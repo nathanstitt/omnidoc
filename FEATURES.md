@@ -1022,6 +1022,16 @@ deps), `pkg/omnidoc/markdown_frontend.go`+`text_frontend.go`):
   sheet plus a loud log. Round-trip parity runs through the `pkg/xlsx` reader, and pdf→xlsx
   extraction is pinned. v1 punts: alignment/fill write-back, typed date cells.
 
+**Compound File Binary reader** (`pkg/internal/cfb`, the OLE2 container of legacy `.xls`/`.doc`/`.ppt`):
+
+- Pure Go, in memory. Reads the v3 (512-byte) and v4 (4096-byte) sector layouts, the header DIFAT
+  and the DIFAT chain past 109 FAT sectors, the FAT, the mini FAT and mini stream (streams under
+  4096 bytes), and the directory red-black tree. Streams are found by path, case-insensitively.
+  A cyclic chain, a cyclic sibling link, a sector past the end of the file, or a stream larger than
+  its chain or than the 256 MiB cap gives `ErrCorrupt`, never a hang or a panic. An unpadded last
+  sector is accepted. Covered by hand-built containers, the two QuickBooks `.xls` samples in
+  `testdata/xls/`, corruption cases, and `FuzzOpen`.
+
 **Stream + MIME input surface** (`pkg/omnidoc` format.go/open.go, first tinycld-adoption PR):
 
 - `FormatFromMIME`/`Format.MIME()` strip params and case-fold. Explicit-Unknown pins cover legacy
