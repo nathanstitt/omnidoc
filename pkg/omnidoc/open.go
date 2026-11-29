@@ -141,6 +141,8 @@ func openDetected(ctx context.Context, f Format, data []byte, dir string, opts [
 		return openReflowFrontend(ctx, OpenTSVBytes, data, dir, opts)
 	case FormatXLSX:
 		return openReflowFrontend(ctx, OpenXLSXBytes, data, dir, opts)
+	case FormatXLS:
+		return openReflowFrontend(ctx, OpenXLSBytes, data, dir, opts)
 	case FormatRTF:
 		return openReflowFrontend(ctx, OpenRTFBytes, data, dir, opts)
 	case FormatPPTX:

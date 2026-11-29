@@ -61,6 +61,14 @@ func maxDigitWidthPx(f Font) float64 {
 	return px
 }
 
+// DefaultColWidthFor returns the default column width, in characters, of a
+// sheet that declares only its base width (sheetFormatPr baseColWidth, or a
+// BIFF DEFCOLWIDTH record) and uses defaultFont. It is the value
+// Sheet.DefaultColWidth carries for such a sheet.
+func DefaultColWidthFor(baseColWidth int, defaultFont Font) float64 {
+	return derivedDefaultColWidth(baseColWidth, defaultFont)
+}
+
 // derivedDefaultColWidth is the default column width, in characters, of a
 // sheet that declares no defaultColWidth. ECMA-376 §18.3.1.81 defines it as
 // baseColWidth plus 5 pixels of padding (2 per side and 1 of gridline);

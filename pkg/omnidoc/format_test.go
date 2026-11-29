@@ -29,6 +29,8 @@ func TestParseFormat(t *testing.T) {
 		{"tab", FormatTSV},
 		{"xlsx", FormatXLSX},
 		{"xlsm", FormatXLSX},
+		{"xls", FormatXLS},
+		{".XLS", FormatXLS},
 		{"rtf", FormatRTF},
 		{"pptx", FormatPPTX},
 		{"pptm", FormatPPTX},
@@ -76,6 +78,7 @@ func TestFormatFromPath(t *testing.T) {
 		{"data.tsv", FormatTSV},
 		{"data.tab", FormatTSV},
 		{"book.xlsx", FormatXLSX},
+		{"legacy.XLS", FormatXLS},
 		{"book.xlsm", FormatXLSX},
 		{"img.png", FormatPNG},
 		{"img.jpg", FormatJPEG},
@@ -202,6 +205,7 @@ func TestFormatFromMIME(t *testing.T) {
 		{"image/heic", FormatHEIC},
 		{"image/heif", FormatHEIC},
 		{"image/webp", FormatWebP},
+		{"application/vnd.ms-excel", FormatXLS},
 	}
 	for _, c := range cases {
 		if got := FormatFromMIME(c.in); got != c.want {
@@ -211,11 +215,11 @@ func TestFormatFromMIME(t *testing.T) {
 
 	// Deliberate FormatUnknown rows. The legacy binary Office types must NEVER
 	// map to their OOXML cousins — a .doc is not a .docx — and generic
-	// containers say nothing about their content.
+	// containers say nothing about their content. (application/vnd.ms-excel
+	// maps to FormatXLS, which pkg/xls reads, never to FormatXLSX.)
 	unknown := []string{
 		"application/msword",
 		"application/vnd.ms-word",
-		"application/vnd.ms-excel",
 		"application/vnd.ms-powerpoint",
 		"image/heic-sequence",
 		"image/heif-sequence",

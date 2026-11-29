@@ -1,12 +1,27 @@
 # Changelog
 
-Notable changes per release. From v1.0.0 the exported API of the seven public
-packages (`omnidoc`, `docx`, `xlsx`, `pdf`, `crop`, `heif`, `resource`) is stable under
+Notable changes per release. From v1.0.0 the exported API of the public
+packages (`omnidoc`, `docx`, `xlsx`, `xls`, `pdf`, `crop`, `heif`, `resource`) is stable under
 semantic versioning: a breaking change means a new major version. Only the latest
 release receives fixes.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- **Legacy Excel `.xls` input** (`pkg/xls`, `omnidoc.FormatXLS`). `xls.Open`/`OpenBytes` read
+  BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95) workbooks into the same
+  `*xlsx.Workbook` model that `pkg/xlsx` returns. `DetectFormat` recognizes a compound file
+  with a `Workbook` or `Book` stream, and every output format converts from it. Errors:
+  `ErrNotXLS`, `ErrEncrypted`, `ErrUnsupportedVersion` (BIFF2–4), `ErrCorrupt`, `ErrTooLarge`.
+- `xlsx.DefaultColWidthFor`, the default column width for a base width and a default font.
+
+### Changed
+
+- `FormatFromMIME("application/vnd.ms-excel")` returns `FormatXLS` (it was `FormatUnknown`).
 
 ## [1.1.2] — 2026-10-29
 

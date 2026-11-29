@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"io"
 	"strings"
+
+	"github.com/nathanstitt/omnidoc/pkg/internal/cfb"
+	"github.com/nathanstitt/omnidoc/pkg/xls"
 )
 
 // DetectFormat sniffs the format of a document from its content, using hint (a
@@ -16,7 +19,10 @@ import (
 //     report.txt is still a PDF: a PDF header (%PDF- within the first 1 KiB,
 //     where the spec allows it), PNG/JPEG signatures, and a ZIP whose central
 //     directory identifies a WordprocessingML package (DOCX). Other ZIPs
-//     (xlsx, epub, plain archives) fall through. A gzip signature decompresses
+//     (xlsx, epub, plain archives) fall through. A Compound File Binary
+//     (OLE2) container is .xls when it holds a Workbook or Book stream; any
+//     other readable compound file (.doc, .ppt) is FormatUnknown even when
+//     the hint names a known extension. A gzip signature decompresses
 //     a small prefix to check for SVG (.svgz); anything else gzipped is
 //     unknown.
 //  2. The hint's extension (FormatFromPath) — the only signal for Markdown and
@@ -37,6 +43,12 @@ import (
 func DetectFormat(data []byte, hint string) Format {
 	if f := detectMagic(data); f != FormatUnknown {
 		return f
+	}
+	if isOtherCompoundFile(data) {
+		// A readable compound file with no workbook stream (.doc, .ppt,
+		// .msg, an encrypted OOXML package) is no format the toolkit reads,
+		// whatever its name says.
+		return FormatUnknown
 	}
 	if f := FormatFromPath(hint); f != FormatUnknown {
 		return f
@@ -66,6 +78,10 @@ func detectMagic(data []byte) Format {
 		return classifyOPC(data) // DOCX, XLSX, or Unknown (epub, plain archive)
 	case bytes.HasPrefix(data, []byte(`{\rtf`)):
 		return FormatRTF
+	case xls.IsXLS(data):
+		// A compound file is .xls only when it holds a Workbook or Book
+		// stream; a .doc or .ppt (also compound files) stays unknown.
+		return FormatXLS
 	case bytes.HasPrefix(data, []byte{0x1f, 0x8b}):
 		return detectGzip(data)
 	case isRIFFWebP(data):
@@ -82,6 +98,18 @@ func detectMagic(data []byte) Format {
 		return FormatPDF
 	}
 	return FormatUnknown
+}
+
+// isOtherCompoundFile reports whether data is a compound file that opens
+// cleanly but holds no Workbook or Book stream. A compound file that does not
+// open (a damaged .xls) is not "other": the extension hint may still name it,
+// and the reader then reports the damage.
+func isOtherCompoundFile(data []byte) bool {
+	if !cfb.IsCFB(data) {
+		return false
+	}
+	f, err := cfb.Open(data)
+	return err == nil && !f.HasStream("Workbook") && !f.HasStream("Book")
 }
 
 // isRIFFWebP reports whether data is a RIFF container whose form type is

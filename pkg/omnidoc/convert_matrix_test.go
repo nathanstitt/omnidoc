@@ -34,6 +34,17 @@ func matrixXLSX() []byte {
 	return genxlsx.New().AddSheet("Data", sheet).Bytes()
 }
 
+// matrixXLS is a real BIFF8 workbook: the QuickBooks Online customer list
+// export in testdata/xls.
+func matrixXLS(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "xls", "testdrive-customers.xls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 // matrixPPTX builds a one-slide deck carrying the matrix marker text.
 func matrixPPTX() []byte {
 	slide := `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -82,6 +93,7 @@ func TestConvertMatrix(t *testing.T) {
 		FormatCSV:      []byte("Name,Qty\nMatrix Title,5\n"),
 		FormatTSV:      []byte("Name\tQty\nMatrix Title\t5\n"),
 		FormatXLSX:     matrixXLSX(),
+		FormatXLS:      matrixXLS(t),
 		FormatRTF:      []byte(`{\rtf1\ansi {\b Matrix Title}\par An introductory paragraph.\par}`),
 		FormatPPTX:     matrixPPTX(),
 		FormatEPUB:     matrixEPUB(),
@@ -99,6 +111,7 @@ func TestConvertMatrix(t *testing.T) {
 		FormatCSV:      "Matrix Title",
 		FormatTSV:      "Matrix Title",
 		FormatXLSX:     "Matrix Title",
+		FormatXLS:      "Bayshore",
 		FormatRTF:      "Matrix Title",
 		FormatPPTX:     "Matrix Title",
 		FormatEPUB:     "Matrix Title",
@@ -118,7 +131,7 @@ func TestConvertMatrix(t *testing.T) {
 		FormatJPEG:     true,
 	}
 	sentinels := []error{ErrUnknownFormat, ErrUnsupportedFormat, ErrSameFormat}
-	all := []Format{FormatPDF, FormatDOCX, FormatHTML, FormatMarkdown, FormatText, FormatCSV, FormatTSV, FormatXLSX, FormatRTF, FormatPPTX, FormatEPUB, FormatPNG, FormatJPEG}
+	all := []Format{FormatPDF, FormatDOCX, FormatHTML, FormatMarkdown, FormatText, FormatCSV, FormatTSV, FormatXLSX, FormatXLS, FormatRTF, FormatPPTX, FormatEPUB, FormatPNG, FormatJPEG}
 
 	for _, from := range all {
 		for _, to := range all {

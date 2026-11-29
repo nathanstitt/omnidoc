@@ -12,7 +12,7 @@ Status legend: ☐ open · ◐ in progress.
 
 ## Where it stands
 
-**39 open · 2 in progress**, audited against the code on 2026-09-01 (see below). The engine is
+**43 open · 2 in progress**, audited against the code on 2026-09-01 (see below). The engine is
 feature-complete across its stated scope; what remains is a long tail of approximations, each
 degrading gracefully — and, where a degradation changes rendering, saying so in the log.
 
@@ -193,6 +193,26 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   `SheetEdit.RowHidden` report only rows with `hidden="1"`, so such a sheet reads as showing
   its unlisted rows. The flag is kept on save. Excel writes it when most rows of a sheet are
   hidden.
+
+## XLS reader (`pkg/xls`)
+
+- ☐ **L1. Number formats beyond dates and percents show as General.** *Medium.* `Cell.Text`
+  goes through the formatter shared with `pkg/xlsx` (`pkg/internal/numfmt`), which models date,
+  time, and percent codes only. `#,##0.00` shows `1234.5`, not `1,234.50`; currency, thousands
+  separators, fixed decimals, sections, and literals are not applied. The same gap applies to
+  `.xlsx`. A fix in `numfmt` fixes both readers (and changes `.xlsx` goldens).
+- ☐ **L2. Formula source text is not decoded.** *Low.* `Cell.Formula` is `""` for `.xls`: the
+  reader keeps the cached value but does not turn BIFF8 `ptg` tokens back into text (about 90
+  token kinds, the built-in function table, `EXTERNSHEET`/`SUPBOOK` for 3-D references, and
+  `SHRFMLA`/`ARRAY` for shared formulas). A `.xls` → `.xlsx` conversion carries values, not
+  live formulas.
+- ☐ **L3. Workbook parts not read.** *Low.* Defined names (`NAME`, which also needs `ptg`
+  decoding), hyperlinks (`HLINK`), cell notes (`NOTE`/`TXO`/`OBJ`), conditional formats
+  (`CF`/`CONDFMT`), data validation, and autofilters are skipped without a log (the reader has
+  no logger). The cell grid and sheet facts are complete without them.
+- ☐ **L4. Encrypted workbooks.** *Low.* A `FILEPASS` record gives `xls.ErrEncrypted`, including
+  the RC4 "VelvetSweatshop" default password Excel uses for write-protected files. Decryption is
+  not implemented.
 
 ## Pagination — structural
 
