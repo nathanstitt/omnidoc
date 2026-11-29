@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
+	"github.com/nathanstitt/omnidoc/pkg/internal/numfmt"
 	"github.com/nathanstitt/omnidoc/pkg/xlsx/internal/xmlpart"
 )
 
@@ -1241,9 +1242,5 @@ func formatCellNumber(v float64) string {
 
 // timeToSerial converts a time to an Excel serial under the date system.
 func timeToSerial(t time.Time, date1904 bool) float64 {
-	epoch := excelEpoch1900
-	if date1904 {
-		epoch = excelEpoch1904
-	}
-	return t.UTC().Sub(epoch).Hours() / 24
+	return t.UTC().Sub(numfmt.Epoch(date1904)).Hours() / 24
 }

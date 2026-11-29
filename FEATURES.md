@@ -1032,6 +1032,41 @@ deps), `pkg/omnidoc/markdown_frontend.go`+`text_frontend.go`):
   sector is accepted. Covered by hand-built containers, the two QuickBooks `.xls` samples in
   `testdata/xls/`, corruption cases, and `FuzzOpen`.
 
+**XLS input** (`pkg/xls` + `pkg/omnidoc/xls_frontend.go`, `OpenXLS*`, `FormatXLS`, `convert list.xls..`):
+
+- Reads legacy Excel workbooks — BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95, byte
+  strings decoded through the `CODEPAGE` record) — from the `Workbook` or `Book` stream of a
+  compound file, into the same `*xlsx.Workbook` model `pkg/xlsx` returns, so one code path reads
+  both. BIFF2–4 give `ErrUnsupportedVersion`; a `FILEPASS` record gives `ErrEncrypted`; a
+  compound file without a workbook stream gives `ErrNotXLS`.
+- Records: `BOF`/`EOF` (embedded chart substreams skipped), `BOUNDSHEET` (names, hidden/very
+  hidden; chart sheets as empty sheets, VBA modules dropped), `SST` with `CONTINUE` (strings split
+  mid-characters with the compressed/UTF-16 switch, rich-text and phonetic blocks skipped),
+  `LABELSST`, `LABEL`, `RSTRING`, `NUMBER`, `RK`, `MULRK`, `BOOLERR`, `FORMULA` (cached number,
+  string via the following `STRING`, bool, error, empty), `BLANK`, `MULBLANK`, `MERGEDCELLS`,
+  `DATEMODE`, `CODEPAGE`, `FORMAT`, `XF`, `FONT`, `PALETTE`, `ROW`, `COLINFO`, `DEFCOLWIDTH`,
+  `STANDARDWIDTH`, `DEFAULTROWHEIGHT`, `WINDOW2`, `PANE`, `SHEETEXT`.
+- Cells: the dense padded grid, `Text` through the number format with the formatter shared with
+  `pkg/xlsx` (`pkg/internal/numfmt`), so a number and a format code give the same `Text` from
+  either format; a date-coded number is `KindDate`. Each cell carries its resolved `Style` (font,
+  fill, borders, alignment, number format, protection, palette colours as RGB); `StyleID` is the
+  BIFF XF index (style and cell XFs share one table). Padding cells take the row format, else the
+  column format, else XF 15.
+- Sheet facts: merges, row heights and hidden rows, column widths and hidden columns, default
+  row height and column width, frozen panes, hidden gridlines, tab colour.
+- Not read (BACKLOG L1–L4): formula source text (`Cell.Formula` is `""`), defined names,
+  hyperlinks, notes, conditional formats, autofilters — skipped silently, as the reader has no
+  logger. Number formats beyond dates and percents show as General, as in `pkg/xlsx`.
+- A used range above `MaxGridCells` (8M cells) gives `ErrTooLarge`, so a small file cannot force
+  a huge grid.
+- `DetectFormat`: a compound file with a `Workbook`/`Book` stream is `xls`; a readable compound
+  file without one (`.doc`, `.ppt`) is unknown even when named `.xls`; a damaged one falls back
+  on the extension so the reader reports the damage. `.xls` extension, `--from xls`, and
+  `application/vnd.ms-excel` map to `FormatXLS`. Input only; every output converts from it.
+- Tests: per-record unit tests on hand-built BIFF streams, the two QuickBooks Online exports as
+  cell-by-cell goldens (`testdata/xls/*.golden.json`), the conversion matrix, the
+  `xls-quickbooks-customers` render golden, and `FuzzOpenBytes`/`FuzzBIFFStream`.
+
 **Stream + MIME input surface** (`pkg/omnidoc` format.go/open.go, first tinycld-adoption PR):
 
 - `FormatFromMIME`/`Format.MIME()` strip params and case-fold. Explicit-Unknown pins cover legacy

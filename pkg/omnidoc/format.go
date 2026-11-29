@@ -34,6 +34,10 @@ const (
 	FormatTSV Format = "tsv"
 	// FormatXLSX is a SpreadsheetML (.xlsx) workbook.
 	FormatXLSX Format = "xlsx"
+	// FormatXLS is a legacy binary Excel (.xls) workbook: BIFF8 (Excel
+	// 97–2003) or BIFF5/BIFF7 (Excel 5.0/95) in a Compound File Binary
+	// container, read by pkg/xls into the same model as .xlsx. Input only.
+	FormatXLS Format = "xls"
 	// FormatRTF is a Rich Text Format document.
 	FormatRTF Format = "rtf"
 	// FormatPPTX is a PresentationML (.pptx) presentation.
@@ -107,6 +111,7 @@ var formatCaps = map[Format]struct{ input, output bool }{
 	FormatCSV:      {input: true, output: true},
 	FormatTSV:      {input: true, output: true},
 	FormatXLSX:     {input: true, output: true},
+	FormatXLS:      {input: true, output: false},
 	FormatRTF:      {input: true, output: true},
 	FormatPPTX:     {input: true, output: true},
 	FormatEPUB:     {input: true, output: true},
@@ -172,6 +177,8 @@ func ParseFormat(s string) (Format, error) {
 		return FormatTSV, nil
 	case "xlsx", "xlsm":
 		return FormatXLSX, nil
+	case "xls":
+		return FormatXLS, nil
 	case "rtf":
 		return FormatRTF, nil
 	case "pptx", "pptm":
@@ -223,11 +230,11 @@ var mimeFormats = map[string]Format{
 	"image/webp":           FormatWebP,
 	"image/svg+xml":        FormatSVG,
 
-	// Deliberate refusals. Legacy binary Office formats have no pure-Go reader
+	"application/vnd.ms-excel": FormatXLS,
+	// Deliberate refusals. Legacy binary Word and PowerPoint have no reader
 	// and are not the OOXML formats their names resemble.
 	"application/msword":            FormatUnknown,
 	"application/vnd.ms-word":       FormatUnknown,
-	"application/vnd.ms-excel":      FormatUnknown,
 	"application/vnd.ms-powerpoint": FormatUnknown,
 	// HEIF image sequences remain refused: pkg/heif decodes still images
 	// only (msf1 sequences are rejected by design).
@@ -242,7 +249,7 @@ var mimeFormats = map[string]Format{
 // first — parameters such as "; charset=utf-8" are stripped and the type is
 // case-folded (mime.ParseMediaType, with a manual strip for malformed values).
 // Unrecognized types, and types the toolkit deliberately does not read (legacy
-// binary Office, HEIC/HEIF sequences, generic zip/octet-stream), return
+// binary Word and PowerPoint, HEIC/HEIF sequences, generic zip/octet-stream), return
 // FormatUnknown;
 // an unlisted text/* subtype falls back to FormatText (unknown text renders as
 // plain text, the browser rule) — listed text/* rows like text/rtf take their
@@ -288,6 +295,8 @@ func (f Format) MIME() string {
 		return "text/tab-separated-values"
 	case FormatXLSX:
 		return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+	case FormatXLS:
+		return "application/vnd.ms-excel"
 	case FormatRTF:
 		return "application/rtf"
 	case FormatPPTX:
@@ -331,6 +340,8 @@ func FormatFromPath(path string) Format {
 		return FormatTSV
 	case ".xlsx", ".xlsm":
 		return FormatXLSX
+	case ".xls":
+		return FormatXLS
 	case ".rtf":
 		return FormatRTF
 	case ".pptx", ".pptm":

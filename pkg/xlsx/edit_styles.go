@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/beevik/etree"
+	"github.com/nathanstitt/omnidoc/pkg/internal/numfmt"
 	"github.com/nathanstitt/omnidoc/pkg/xlsx/internal/xmlpart"
 )
 
@@ -552,7 +553,7 @@ func builtinNumFmtID(code string) (int, bool) {
 		return 0, true
 	}
 	for id := 1; id <= 49; id++ {
-		if builtinNumFmtAll[id] == code {
+		if c, ok := numfmt.Builtin(id); ok && c == code {
 			return id, true
 		}
 	}

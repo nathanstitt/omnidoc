@@ -19,12 +19,12 @@ func pattern(n int, seed byte) []byte {
 
 func sampleStreams() []testStream {
 	return []testStream{
-		{path: []string{"Workbook"}, data: pattern(9000, 1)},
-		{path: []string{"\x05SummaryInformation"}, data: pattern(300, 2)},
-		{path: []string{"Small"}, data: pattern(64, 3)},
-		{path: []string{"Empty"}, data: nil},
-		{path: []string{"Store", "Inner"}, data: pattern(5000, 4)},
-		{path: []string{"Store", "InnerMini"}, data: pattern(130, 5)},
+		{Path: []string{"Workbook"}, Data: pattern(9000, 1)},
+		{Path: []string{"\x05SummaryInformation"}, Data: pattern(300, 2)},
+		{Path: []string{"Small"}, Data: pattern(64, 3)},
+		{Path: []string{"Empty"}, Data: nil},
+		{Path: []string{"Store", "Inner"}, Data: pattern(5000, 4)},
+		{Path: []string{"Store", "InnerMini"}, Data: pattern(130, 5)},
 	}
 }
 
@@ -35,12 +35,12 @@ func TestReadStreams(t *testing.T) {
 			t.Fatalf("v4=%v: Open: %v", v4, err)
 		}
 		for _, s := range sampleStreams() {
-			got, err := f.ReadStream(s.path...)
+			got, err := f.ReadStream(s.Path...)
 			if err != nil {
-				t.Fatalf("v4=%v: ReadStream(%q): %v", v4, s.path, err)
+				t.Fatalf("v4=%v: ReadStream(%q): %v", v4, s.Path, err)
 			}
-			if !bytes.Equal(got, s.data) && (len(got) != 0 || len(s.data) != 0) {
-				t.Errorf("v4=%v: ReadStream(%q): %d bytes differ from the %d written", v4, s.path, len(got), len(s.data))
+			if !bytes.Equal(got, s.Data) && (len(got) != 0 || len(s.Data) != 0) {
+				t.Errorf("v4=%v: ReadStream(%q): %d bytes differ from the %d written", v4, s.Path, len(got), len(s.Data))
 			}
 		}
 	}
@@ -109,7 +109,7 @@ func TestDIFATChain(t *testing.T) {
 		t.Skip("builds an 8 MB file")
 	}
 	big := pattern(110*128*512+1000, 9)
-	data := buildCFB(false, []testStream{{path: []string{"Big"}, data: big}})
+	data := buildCFB(false, []testStream{{Path: []string{"Big"}, Data: big}})
 	if n := binary.LittleEndian.Uint32(data[72:]); n == 0 {
 		t.Fatal("fixture has no DIFAT sector")
 	}
@@ -157,8 +157,8 @@ func TestNotCFB(t *testing.T) {
 // ReadStream fails with ErrCorrupt (and does not hang or panic).
 func TestCorrupt(t *testing.T) {
 	streams := []testStream{
-		{path: []string{"Workbook"}, data: pattern(9000, 1)},
-		{path: []string{"Mini"}, data: pattern(200, 2)},
+		{Path: []string{"Workbook"}, Data: pattern(9000, 1)},
+		{Path: []string{"Mini"}, Data: pattern(200, 2)},
 	}
 	// Directory ids: 0 root, 1 Workbook, 2 Mini.
 	cases := []struct {
@@ -214,8 +214,8 @@ func TestCorrupt(t *testing.T) {
 // tree walk must end, and each entry must be listed once.
 func TestDirectoryCycle(t *testing.T) {
 	data := buildCFB(false, []testStream{
-		{path: []string{"A"}, data: pattern(10, 1)},
-		{path: []string{"B"}, data: pattern(10, 2)},
+		{Path: []string{"A"}, Data: pattern(10, 1)},
+		{Path: []string{"B"}, Data: pattern(10, 2)},
 	})
 	l := layoutOf(data)
 	l.put32(l.dirEntry(2)+72, 1) // B.right = A
@@ -236,7 +236,7 @@ func TestDirectoryCycle(t *testing.T) {
 // TestShortLastSector reads a file whose last sector is not padded to the
 // full sector size, which some writers produce.
 func TestShortLastSector(t *testing.T) {
-	data := buildCFB(false, []testStream{{path: []string{"Workbook"}, data: pattern(5000, 1)}})
+	data := buildCFB(false, []testStream{{Path: []string{"Workbook"}, Data: pattern(5000, 1)}})
 	// The last sector of a built file is the FAT. Its last 100 bytes are
 	// FREESECT entries, so a file cut there is still complete.
 	f, err := Open(data[:len(data)-100])

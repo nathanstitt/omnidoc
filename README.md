@@ -33,9 +33,11 @@ a filter's rasterized input, and a gradient that cannot describe its own geometr
 gradients emit native `<linearGradient>`/`<radialGradient>`. See
 [docs/SVG.md](docs/SVG.md).
 
-One format is input-only: **`heic`**. HEIF/HEIC stills decode through an in-tree
+Two formats are input-only: **`heic`** and **`xls`**. HEIF/HEIC stills decode through an in-tree
 pure-Go HEVC intra decoder — no libheif, no CGo — so an iPhone photo converts to
-any of the fifteen outputs and drops into an HTML or EPUB `<img>` unchanged. WebP
+any of the fifteen outputs and drops into an HTML or EPUB `<img>` unchanged.
+Legacy Excel `.xls` workbooks (BIFF8, and BIFF5/7) read through an in-tree
+compound-file and BIFF reader, `pkg/xls`, into the same model as `.xlsx`. WebP
 reads lossy VP8, lossless VP8L, and alpha; it writes lossless VP8L, so it replaces
 PNG rather than JPEG.
 
@@ -118,7 +120,7 @@ tree and one backend-agnostic paint interface.
 
 ```text
  DOCX · HTML · Markdown · text       ┌────────────────────────────┐
- CSV/TSV · XLSX · RTF · PPTX         │  one CSS layout engine     │     render.Device
+ CSV/TSV · XLSX/XLS · RTF · PPTX     │  one CSS layout engine     │     render.Device
  EPUB · PNG/JPEG/HEIC · http(s) URLs │  (pkg/internal/layout/css) │     ├─ raster   → PNG · JPEG
    frontends lower to a shared  ───▶ │  blocks · inlines ·        │ ──▶ └─ pdfwrite → PDF
    box tree                          │  floats · tables ·         │        (selectable text)
@@ -204,6 +206,10 @@ a panic, and one bad page can't kill a batch. The gaps worth knowing about:
   AVIF are refused with a typed error, and nothing writes HEIC. Decoding is
   intra-only 4:2:0 at 8/10-bit (Main/Main 10/Main Still); P/B slices, range
   extensions, and >10-bit are rejected rather than approximated.
+- **XLS is read-only, and reads cached values.** Formula cells carry their cached
+  result; `Cell.Formula` stays empty because formula tokens are not decoded to text.
+  Defined names, hyperlinks, notes, conditional formats, and charts are not read, and
+  password-protected workbooks give `xls.ErrEncrypted`.
 - **WebP is stills-only, and writes lossless.** Animated WebP is refused with a
   typed `ErrAnimatedImage`. Output is VP8L, since no pure-Go lossy VP8 encoder
   exists — expect PNG-sized files, not JPEG-sized ones.
@@ -221,8 +227,8 @@ The complete feature inventory lives in [FEATURES.md](FEATURES.md).
 | Backends | `pkg/internal/{raster,pdfwrite,svgwrite}`, `pkg/internal/{markdownwrite,htmlwrite,docxwrite,rtfwrite,pptxwrite,epubwrite,csvwrite,xlsxwrite}` | Pixels, PDFs, SVG, and structure output |
 | API / CLI | `pkg/omnidoc`, `cmd/omnidoc` | Public entry points, format detection, the conversion matrix |
 
-**Only seven packages are importable**: `pkg/omnidoc`, `pkg/docx`, `pkg/xlsx`,
-`pkg/pdf`, `pkg/crop`, `pkg/heif`, `pkg/resource`. Everything under
+**Only eight packages are importable**: `pkg/omnidoc`, `pkg/docx`, `pkg/xlsx`,
+`pkg/xls`, `pkg/pdf`, `pkg/crop`, `pkg/heif`, `pkg/resource`. Everything under
 `pkg/internal/` is engine detail — the table describes how the work is laid out,
 not an API surface.
 

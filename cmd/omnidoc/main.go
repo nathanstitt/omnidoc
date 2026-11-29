@@ -83,8 +83,8 @@ usage:
 
 "convert" detects the input format from content and extension (--from overrides)
 and takes the output format from the output extension (--to overrides).
-Inputs:  pdf, docx, xlsx, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg,
-         webp, heic, svg, and http(s) URLs.
+Inputs:  pdf, docx, xlsx, xls, pptx, epub, rtf, html, md, txt, csv, tsv, png,
+         jpg, webp, heic, svg, and http(s) URLs.
 Outputs: pdf, docx, xlsx, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg,
          webp (lossless), svg.
 CSV/TSV/XLSX output carries the document's tables (prose is dropped). SVG output
