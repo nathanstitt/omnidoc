@@ -138,7 +138,9 @@ func Open(data []byte) (*File, error) {
 		return nil, fmt.Errorf("%w: no sectors after the header", ErrCorrupt)
 	}
 	body := len(data) - f.sectorSize
-	n := min((body+f.sectorSize-1)/f.sectorSize, maxRegSect)
+	// uint64, not int: maxRegSect does not fit a 32-bit int, and the package
+	// must build for GOARCH=arm.
+	n := min(uint64((body+f.sectorSize-1)/f.sectorSize), uint64(maxRegSect))
 	f.numSectors = uint32(n)
 
 	if err := f.readFAT(); err != nil {
