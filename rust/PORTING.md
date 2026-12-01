@@ -21,6 +21,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | `crates/font` `face.rs`, `bullet.rs`, `woff.rs`, `colr.rs`, `bitmap.rs` | Ported |
 | `andybalholm/brotli`, `compress/zlib`, `image/png` (in fonts) | `brotli-decompressor` 5, `miniz_oxide`, `png` | Replaced |
 | `pkg/internal/content` (all files) | `crates/content` | Ported |
+| `pkg/internal/css` (all files) | `crates/css` | Ported. One module for each Go file; `color.rs` has `color.go`, `colorspace.go`, `colormix.go`; `page.rs` has `pagesize.go`; `apply.rs` has `applyDeclaration` and `shorthand.go`; `style.rs` has `ComputedStyle` |
+| `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
+| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
@@ -43,6 +46,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `content/interp_test.go`, `sink_test.go` | `crates/content/tests/interp.rs` (differential: 90 content streams) and `tests/resources.rs` (the tests of tint transforms, images, shadings, patterns, soft masks, the operator limit and the sinks) |
 | `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go`, `pageres_test.go` | `crates/raster/tests/pages.rs` (differential, end to end, on the same fixtures) and the unit tests of `image.rs`, `shading.rs`, `mesh.rs` |
 | `font/family_test.go`, `sfnt_test.go`, `collection_test.go`, `woff1_test.go`, `woff2_test.go`, `woff2glyf_test.go`, `colr_test.go`, `bitmap_test.go`, `bullet_test.go`, `notdef_test.go`, `face_embed_test.go`, `vmetrics_test.go` | `crates/font/tests/faces.rs` (differential, on the same fixtures) and the unit tests of `face.rs`, `woff.rs`, `colr.rs`, `bitmap.rs`, `bullet.rs` |
+| `css/*_test.go` | `crates/css/tests/differential.rs` uses each string literal of these tests as input (and those of the layout and HTML tests); the unit tests of each module have the cases that state the rules |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -272,6 +276,65 @@ Not covered by the recording: a symbol character map (the PDF simple-font path l
 U+F000 + code), a font collection, and a font with bitmap or SVG glyphs and outlines (the Go
 library tries the bitmap tables first).
 
+## CSS leaf
+
+`crates/css` is the Go CSS engine: tokenizer, stylesheet and declaration parser, selectors, the
+cascade with presentational hints and custom properties, and the typed values (colours with
+`color-mix()`, gradients, grid tracks and areas, backgrounds, box shadows, radii, transforms,
+counters, `@font-face`, `@page`).
+
+Go `pkg/internal/html/portcss_test.go` (`TestRecordCSS`) records, by reflection (so private
+fields are in the dump): 283 stylesheets with their `@page` resolution; 4604 string literals as
+declaration lists and as colours; each literal as the value of each of 190 properties (85 171
+values that change the style), three ways (direct, through a custom property, and as the
+fallback of an `!important` declaration); the cascade on 525 documents (the showcase and each
+literal that is HTML; 8572 element styles, for screen and for print) with the count of log
+messages; 280 counter formats; 34 gradients and 71 track lists with their geometry.
+`tests/differential.rs` compares 276 020 values: **0 differences**. A float can differ by 1e-12
+relative. The test was checked with a deliberate defect (it reported it). The recording is
+770 MB.
+
+Design differences from Go:
+
+- A keyword of `ComputedStyle` is `Text`: a static string or shared text, so a style copy for
+  each element does not allocate. Go copies string headers.
+- Go `int` is `i64`. On the 32-bit target Go `int` is 32 bits; the Rust port is the same on each
+  platform.
+- `Node::sibling_index` is a method with a default (`None`); Go has the optional interface
+  `SiblingIndexer`.
+- The logger gets one message (`Fn(&str)`); the quoting of a selector in a message is that of
+  Rust `{:?}`.
+- `UsedPage::margin_boxes` is in slot order. Go gives map order.
+- `compute_margin_box` is a function; in Go it is a method of `Stylesheet` that does not use the
+  sheet.
+- The declaration probe (`decl_survives_substitution`): Go changes each field of a style by
+  reflection and applies the declaration; an enumeration gets a value out of range. Rust uses
+  two probes with two different enum variants. The result is the same, including the cases
+  where a declared value is equal to a probe value.
+- Limits where Go has none (its stack grows): `color-mix()` nested above 64 levels is not a
+  colour; an `@media` block nested above 64 levels is ignored.
+- Input is `&str`. Go accepts bytes that are not UTF-8; the caller of the Rust crate converts.
+
+Quirks kept (each is Go behaviour that the recording has; candidates for follow-ups):
+
+- `rem` is read as `em`.
+- After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
+  later declaration with a valid `var()` makes the property valid again.
+- A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
+- In the `background` shorthand all the text after `/` is the size, so
+  `url(a) top / cover fixed` is invalid.
+- `object-position: right 25%` gives x = 25 %.
+- `page: Auto` is the page name `auto`.
+- A declaration list is split at each `;`, also in `url(...)`.
+- `border: 1px bogus red` ignores the component that is not known.
+- `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
+- A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
+
+For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
+and parses the `style` attribute and each matched value again for each element. A rule index by
+tag, id and class, and parsed declarations kept with the rule, are the first candidates. They
+do not change the output.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -305,12 +368,13 @@ library tries the bitmap tables first).
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 145 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 199 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- CSS (unit 3): 276 020 values compared with the Go engine, 0 differences.
 - PDF end to end (unit 1): 53 PDF pages through the full Rust pipeline (parser, fonts,
   interpreter, page resources, images, shadings) against the Go recording: 17 823 Device calls,
   0 differences. JBIG2 and CCITT images are equal; the one JPEG image is equal in luma (mean

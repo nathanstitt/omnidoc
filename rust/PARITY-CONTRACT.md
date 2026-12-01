@@ -108,6 +108,8 @@ The harness has one named rule for each, and the report gives the count.
   Functions: 278 functions, 2974 evaluations (committed).
   Fonts: 20 font programs (55 667 glyphs) and the 54 fonts of 48 PDFs (55 918 glyphs).
   Faces: 999 font files (972 damaged WOFF files), 100 bundled lookups; 514 faces, 837 184 values.
+  CSS: 283 sheets, 4604 literals, 85 171 property values in 3 forms, 525 documents (8572 element
+  styles); 276 020 values.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding
