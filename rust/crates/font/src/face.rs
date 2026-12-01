@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Arc, OnceLock};
 
 use omnidoc_render::Path;
 
@@ -72,13 +73,20 @@ pub struct Face {
     color: Option<(ColrTable, CpalTable)>,
     sbix: Option<SbixTable>,
     cbdt: Option<CbdtTable>,
+    /// The outline of each glyph, decoded at its first use. Text layout
+    /// asks for the same glyphs again and again.
+    outlines: Vec<OnceLock<Option<Arc<Path>>>>,
+    notdef: OnceLock<(Arc<Path>, f64)>,
 }
 
 impl Face {
     fn from_program(prog: Program, embed_kind: ProgramKind) -> Face {
         let names = prog.name_to_gid();
         let agl_gids = agl_rune_gids(&names);
+        let outlines = vec![OnceLock::new(); prog.num_glyphs() as usize];
         Face {
+            outlines,
+            notdef: OnceLock::new(),
             prog,
             embed_kind,
             names,
@@ -169,6 +177,35 @@ impl Face {
             Some(gid) => Some((self.prog.outline(gid), self.prog.advance_em(gid))),
             None => synthetic_bullet(r).map(|p| (Some(p), BULLET_ADVANCE_EM)),
         }
+    }
+
+    /// [`Face::glyph`] with a shared outline: the outline of a glyph is
+    /// decoded one time for the face.
+    pub fn glyph_shared(&self, r: u32) -> Option<(Option<Arc<Path>>, f64)> {
+        match self.gid(r) {
+            Some(gid) => Some((self.outline_shared(gid), self.prog.advance_em(gid))),
+            None => synthetic_bullet(r).map(|p| (Some(Arc::new(p)), BULLET_ADVANCE_EM)),
+        }
+    }
+
+    /// [`Face::outline`] with a shared outline.
+    pub fn outline_shared(&self, gid: u32) -> Option<Arc<Path>> {
+        match self.outlines.get(gid as usize) {
+            Some(cell) => cell
+                .get_or_init(|| self.prog.outline(gid).map(Arc::new))
+                .clone(),
+            None => self.prog.outline(gid).map(Arc::new),
+        }
+    }
+
+    /// [`Face::notdef_glyph`] with a shared outline.
+    pub fn notdef_glyph_shared(&self) -> (Arc<Path>, f64) {
+        self.notdef
+            .get_or_init(|| {
+                let (outline, advance) = self.notdef_glyph();
+                (Arc::new(outline), advance)
+            })
+            .clone()
     }
 
     /// The glyph of a character, in three steps: the standard Latin glyph

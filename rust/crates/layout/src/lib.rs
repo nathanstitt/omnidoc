@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use omnidoc_filtereffects::Function;
 use omnidoc_font::Face;
+pub use omnidoc_font::Runes;
 use omnidoc_render::{Device, Matrix, Path, Pixmap, Rgba8};
 
 pub use radii::{append_rounded_rect, CornerRadii};
@@ -144,37 +145,6 @@ impl FilterItem {
     /// pixel. Such a chain is an approximation at a page break.
     pub fn is_spatial(&self) -> bool {
         self.funcs.iter().any(Function::is_spatial)
-    }
-}
-
-/// The characters of one glyph, for a PDF text layer and text extraction.
-/// A glyph has one character in the common case; that needs no allocation.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum Runes {
-    #[default]
-    None,
-    One(char),
-    Many(Box<[char]>),
-}
-
-impl Runes {
-    pub fn as_slice(&self) -> &[char] {
-        match self {
-            Runes::None => &[],
-            Runes::One(c) => std::slice::from_ref(c),
-            Runes::Many(cs) => cs,
-        }
-    }
-}
-
-impl FromIterator<char> for Runes {
-    fn from_iter<I: IntoIterator<Item = char>>(iter: I) -> Runes {
-        let mut iter = iter.into_iter();
-        match (iter.next(), iter.next()) {
-            (None, _) => Runes::None,
-            (Some(c), None) => Runes::One(c),
-            (Some(a), Some(b)) => Runes::Many([a, b].into_iter().chain(iter).collect()),
-        }
     }
 }
 

@@ -30,6 +30,10 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/resource` `http.go` (`HTTPLoader`) | — | Not ported: it needs an HTTP client crate (a decision for the CLI leaf) |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
 | `adrg/sysfont` | `fontdb` 0.23 | Replaced |
+| `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
+| `textlayout/harfbuzz` | `harfrust` 0.16 | Replaced |
+| `golang.org/x/text/unicode/bidi` | `unicode-bidi` 0.3 (levels only; the order is ported) | Replaced |
+| `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -60,6 +64,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `resource/loader_test.go`, data URL tests of `http_test.go` | `crates/resource` unit tests and `tests/differential.rs` (373 committed URLs) |
 | `resource/http_test.go` (fetch tests) | Not ported: their code is not ported |
 | `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
+| `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -425,6 +430,48 @@ Differences from Go:
   embedded target has no need for it.
 - A face is `Arc<Face>`; a miss is kept in the cache as in Go.
 
+## Inline text layout
+
+`crates/inline`: text runs to glyphs (`shape`), glyphs to lines (`break_lines`, `break_next`),
+the visual order of a line (`reorder`), grapheme cluster starts, truncation with an ellipsis, and
+glyph rotation in vertical text.
+
+Go `TestRecordInline` shapes 32 texts (Latin, accents, tabs and newlines, Hebrew, Arabic with
+marks and ligatures, mixed directions, directional controls, emoji, CJK, control characters) in
+4 families and 2 run layouts (one run; an inline box with two runs, an atomic box and a forced
+break), and records the glyphs, the lines, the visual order for each direction, the cluster
+starts, the rotations and the truncation. `tests/differential.rs`: 256 cases, 9536 glyphs,
+13 998 checks, **0 differences**. The Arabic glyphs, advances and offsets from `harfrust` are
+equal to those of the Go HarfBuzz port on these texts. 6 cases are under the Type 1 `div` rule
+(U+0000 in a Type 1 face).
+
+Measured (this machine, best of 20, shape and break of one paragraph of 85 characters): Go
+176.6 us, Rust 14.6 us. Arabic (17 characters): Go 71.7 us, Rust 13.1 us. The output is equal.
+The reason is the next point.
+
+Design differences from Go:
+
+- `Face` keeps the outline of each glyph after its first use (`outline_shared`), and a glyph has
+  an `Arc` of it. Go decodes the outline again for each character of the text.
+- A glyph has `Runes` (no allocation for one character), `Arc` for its face, inline box and
+  atomic item. `AtomicItem::reference` is a number; in Go it is `any`.
+- `truncate_with_ellipsis` gives `None` if the line fits; Go gives the line and `false`.
+- `shape` has no context parameter; cancellation comes with the pipeline.
+- The grapheme, pictograph, mirror and vertical script tables are written from the Go tables,
+  so the two have the same Unicode data.
+
+Quirks kept:
+
+- The visual order is that of the Go library: runs where the level direction changes, in
+  logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
+  text) this is not the full rule L2 of UAX #9. A follow-up.
+- After a paragraph separator in a line (a carriage return that a face has a glyph for), the
+  rest of the line has the direction of the run before it.
+- Text is shaped one character at a time, with no kerning and no ligatures, but for the scripts
+  of `needs_complex_shaping`.
+- A line breaks at spaces only (and between clusters where `word-break` permits); there is no
+  UAX #14 line breaking.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -458,7 +505,7 @@ Differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 227 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 234 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
