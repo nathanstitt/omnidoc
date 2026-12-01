@@ -9,7 +9,7 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `miniz_oxide` 0.8 | MIT OR Zlib OR Apache-2.0 | `filter` | Inflate. The core API with one non-wrapping buffer gives the Go result on corrupt streams |
 | `md-5` 0.11, `sha2` 0.11, `aes` 0.9 | MIT OR Apache-2.0 | `pdf` | The Standard security handler. RC4 and CBC are written in `crypt.rs` |
 | `libm` 0.2 | MIT | `function` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
-| `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` (survey only, so far) | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
+| `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
 | `png` 0.18 | MIT OR Apache-2.0 | `raster-bench` (scaffolding) | Reads the Go renders |
 
 Planned, not added yet: `hayro-jbig2` (replaces the vendored Go JBIG2 decoder), `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,

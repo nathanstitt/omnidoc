@@ -16,6 +16,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 | `pkg/pdf` (all files) | `crates/pdf` | Ported |
+| `pkg/internal/font/program.go` | `crates/font` `Program` | Ported |
+| `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
@@ -156,49 +158,44 @@ The pages above the limit, with their causes, are in `crates/raster-bench/allow-
 `raster-bench --limit 1 --allow` on the PDF, DOCX and SVG recordings: a page above the limit that
 is not in the file fails, and so does an entry that is no longer above it.
 
-## Font leaf: survey of the replaced library (in progress, 2026-12-01)
+## Font leaf (in progress)
 
 `skrifa` 0.50 (with the `type1` feature) replaces the Go `textlayout` library. It reads SFNT,
-Type 1 (PFB and PFA) and standalone CFF, so `hayro-font` is not necessary. Go records, for 20
-fixture fonts, the values that the Go glyph program layer gives; `crates/font/tests/programs.rs`
-compares. The survey reports and does not fail yet. No font code is ported.
+Type 1 and standalone CFF.
 
-Agree for all 20 fonts: units per em, glyph count, glyph names (a name that `skrifa` synthesizes
-is "no name", as in Go), and the character map of the SFNT fonts.
+Ported: the glyph program layer (`program.go`) as `crates/font` `Program`, with `glyph_names.rs`
+(a port of `glyphsnames.GlyphToRune`; its table is generated from the Go table, MIT) and `glyf.rs`.
+Not ported: the PDF font types (`simple.go`, `type0.go`, `font.go`, `encoding.go`,
+`tounicode.go`), `Face` (`family.go`, `sfnt.go`, `standard/`), WOFF, colour glyphs and bitmaps.
 
-To reproduce in the port (found in the `textlayout` source and confirmed by the survey):
+Go records, for 20 fixture fonts, what the Go layer gives; `tests/programs.rs` compares
+`Program`. Result: 55 667 glyphs; names, advances, metrics and character maps are equal; 48 295
+outlines have the same bits and the others differ by 2e-13 font unit at most (the division by
+the em).
 
-- Go ends a contour with a line back to its start if the contour is not there already; `skrifa`
-  leaves that to the close. With that rule the TrueType outlines agree to 2e-16 em, and all 2478
-  CFF outlines (standalone and in OpenType) have the same bits.
-- Type 1: `closepath` adds that line and leaves the current point of the Go library where it was,
-  so the next `moveto` adds the line a second time. Each contour but the last gets two closing
-  lines. With that rule all Type 1 outlines have the same bits, but the glyphs below.
-- Go gives no character map for a standalone CFF font. `skrifa` makes one from the glyph names.
-- Type 1 character map: the Go library sets `cmap[GlyphToRune(name)] = gid` for each glyph in
-  order, so the last glyph wins (`$` maps to `dollar.oldstyle`, not `dollar`) and each name with no
-  character goes to U+0000. The Go `Face` looks up by glyph name first and uses this map last.
-  The port must build the same map from the names; it needs a port of `GlyphToRune`.
+Where `skrifa` and the Go library differ, `Program` reproduces Go:
 
-Go defects seen (not decided):
+- `glyf` outlines are built from the raw contour points with a port of the Go code
+  (`truetype/metrics.go`, `rd_outlines.go`): a contour that starts off the curve starts at its
+  first on-curve point; a contour always ends with a segment to its start, also of zero length;
+  composite points are `f32` and are not rounded.
+- Charstring outlines (CFF, Type 1) come from `skrifa`. A contour ends with a line back to its
+  start if it is not there already. A Type 1 `closepath` adds that line and leaves the current
+  point of the Go library where it was, so the next `moveto` adds it again.
+- A standalone CFF font has no character map, advance 0 and no metrics.
+- The Type 1 character map is `cmap[GlyphToRune(name)] = gid` for each glyph in order: the last
+  glyph wins (`$` is `dollar.oldstyle`) and each name with no character goes to U+0000.
+- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`. A
+  font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
+  nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
 
-- Type 1: 2 to 5 glyphs in each bundled font have no outline and advance 0 in Go (`hyphen.alt`,
-  `tie`, `undertie`); the Go charstring interpreter fails on them. `skrifa` draws them.
+Pending owner decision: the Go charstring interpreter cannot load 22 glyphs of the 8 bundled
+Type 1 fonts (`hyphen.alt`, `tie`, `undertie`); they have no outline and advance 0 in Go.
+`Program` draws them. The test counts them as a named class.
 
-TrueType (`glyf`) outlines: 469 of 34 000 glyphs differ, for three causes that are all in the
-Go library code (`truetype/rd_outlines.go`):
-
-- A contour whose last point is on the curve always ends with a line to its first point, also
-  when the two points are equal (a zero-length line). `skrifa` does not emit that line.
-- A contour whose first point is off the curve starts, in Go, at the first on-curve point that
-  follows; `skrifa` starts at the last point, as FreeType does. The shape is the same, but the
-  segments are rotated, so the op stream differs in structure (134 glyphs).
-- `skrifa` rounds the points of a scaled composite component to integer units; Go keeps the
-  fraction (0.495 font unit at most in the fixtures; in the accepted tolerance).
-
-Plan: for `glyf` outlines the port reads the raw contour points from `read-fonts` and runs a port
-of the Go segment builder and composite assembly, so that these three differences do not occur.
-CFF and Type 1 outlines come from `skrifa` with the two closing-line rules.
+Not covered by the recording: a symbol character map (the PDF simple-font path looks up
+U+F000 + code), a font collection, and a font with bitmap or SVG glyphs and outlines (the Go
+library tries the bitmap tables first).
 
 ## Follow-ups (after parity)
 
