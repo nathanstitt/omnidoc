@@ -10,14 +10,16 @@ who import the Go module lose the library at v2.0.
 
 ## Unit of parity
 
-There are three units. Each has a different comparison, because the Rust port does not use the Go
+There are four units. Each has a different comparison, because the Rust port does not use the Go
 rasterizer, shaper or font parser.
 
 1. **Device op stream** (frontends: parse, cascade, layout, interpretation). One page of one input
    document gives one sequence of `render::Device` calls. This unit does not depend on the
    rasterizer, so it is the primary evidence for all code above the `Device` seam.
 2. **Raster page** (the raster backend). One op stream gives one RGBA page.
-3. **Output file** (writers: PDF, SVG, DOCX, XLSX, PPTX, EPUB, HTML, Markdown, RTF, CSV; text
+3. **Library function** (leaf packages with no pixels: filters, parsers, codecs). One call with
+   recorded arguments gives one result or one error class.
+4. **Output file** (writers: PDF, SVG, DOCX, XLSX, PPTX, EPUB, HTML, Markdown, RTF, CSV; text
    extraction) and **CLI invocation** (argv in; files, stdout and exit code out).
 
 ## Acceptable differences
@@ -61,7 +63,9 @@ rasterizer, shaper or font parser.
   today) is examined by eye and listed in `PORTING.md` with its cause.
 - **Rust goldens:** generated from the Rust render after that examination. The Go golden PNGs are
   not reused. The Go rule stays: ±4 for each channel, 0.2 % pixel budget, against the Rust goldens.
-- **Unit 3:** each Go output file and the Rust output file are compared after decoding
+- **Unit 3:** a Go test records each call with its result; a Rust test replays the file. Filters:
+  8372 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
+- **Unit 4:** each Go output file and the Rust output file are compared after decoding
   (decompressed streams, parsed XML, extracted text).
 - **CI:** the harness runs on each commit from the first ported leaf. The report gives the
   denominator.
@@ -78,5 +82,6 @@ rasterizer, shaper or font parser.
 
 ## Changes
 
+- 2026-12-01: added the library-function unit (filters).
 - 2026-12-01: first draft. Rasterizer selected by benchmark: `vello_cpu`, single-threaded for each
   page.

@@ -11,8 +11,14 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/raster` `device.go`, `stroke.go`, `blend.go`, `geom.go` | `crates/raster` (`RasterDevice`) | Ported on `vello_cpu` |
 | `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go` | — | Not ported (needs `pdf`, `content`, `function`) |
 | `golang.org/x/image/vector`, `srwiley/rasterx` | `vello_cpu` 0.4 | Replaced |
+| `pkg/internal/filter` `filter.go`, `ascii.go`, `flate.go`, `lzw.go`, `predictor.go` | `crates/filter` | Ported |
+| `pkg/internal/filter` `ccitt.go`, `ccitt_tables.go`, `jbig2decode.go` | — | Not ported. `CCITTFaxDecode` returns `Unsupported` until then (`PORT-TODO`) |
+| `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
+| `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 
 `crates/raster-bench` and Go `pkg/omnidoc/devicerecord_test.go` are port scaffolding (parity unit 2).
+Go `pkg/internal/filter/portcases_test.go` records the cases that
+`crates/filter/tests/differential.rs` replays.
 
 ## Test correspondence
 
@@ -21,6 +27,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `render/matrix_test.go` (8), `render/path_test.go` (5) | `crates/render/src/matrix.rs`, `path.rs` (same names) |
 | `raster/blend_test.go` `TestSeparableBlendMath` | `crates/render/src/blend.rs` `separable_values` |
 | `raster/device_test.go` (8), `group_test.go` (5), `clipmask_test.go` (5), `blend_test.go` (3), `offscreen_test.go` (4), `stroke_test.go` (8), `drawglyph_test.go` (1) | `crates/raster/tests/device.rs` (same names in snake case) |
+| `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
+| `filter/ccitt_test.go`, `jbig2decode_test.go` | Not ported: their code is not ported |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
 ## Intended divergences
@@ -42,6 +50,15 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
+- Filter: `decode` returns `Cow`. A chain with no stage, and a stage with no predictor, gives the
+  input back with no copy, as Go returns the same slice.
+- Filter: the error is `Error { stage, filter, kind, message }`. `ErrorKind` has one variant for
+  each Go sentinel (`Unsupported`, `TooLarge`, `Ccitt`) and `Malformed` for the other errors.
+- Filter: predictor parameters that make Go index out of range (negative `Colors`) give a
+  `Malformed` error. Go panics, and the page-level `recover` catches it.
+- Filter: a PNG predictor with a row longer than the data returns empty output with no
+  allocation. Go allocates two rows of `Columns` size first.
+- Filter: the LZW table stops at 4096 entries. Go lets it grow; the extra entries cannot be read.
 
 ## Quirks kept
 
@@ -50,6 +67,12 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
+  does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
+- Filter: an ASCII85 group above `s8W-!` wraps to 32 bits and is not an error.
+- Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
+- Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
+  only if that fails also. The zlib header test is the Go test (no preset dictionary).
 
 ## Open triage (owner decision)
 
@@ -64,6 +87,13 @@ made for the port. Until the owner decides, these pages stay above the raster li
 
 Options: (1) keep the Rust result and record a dated contract change; (2) reproduce the Go result
 in `RasterDevice::stroke`.
+
+Filter: on a truncated deflate stream, Go `compress/flate` drops a last match whose bits end
+exactly at the end of the data (verified with the Go standard library alone and with an
+independent bit-level decode). `miniz_oxide` emits the match, so the Rust output is the Go output
+and then 258 bytes at most that the stream does encode. 16 of the 8372 recorded cases. The
+differential test counts them as a named class. Options: (1) keep the Rust result; (2) write a
+deflate decoder that reproduces the Go result.
 
 The other 19 pages above 1 %, by cause. Four pairs were compared by eye; the others are assigned
 by fixture type and are not all examined.
@@ -81,7 +111,11 @@ by fixture type and are not all examined.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 56 passed (21 render, 35 raster).
+- `cargo test --all`: 70 passed (21 render, 35 raster, 14 filter).
+- Filter differential run: 8372 cases compared (Go: 3099 ok, 14 unsupported, 23 too large, 5234
+  error, 2 panic). 0 differences that are not explained; 16 in the pending truncated-match class.
+  The cases include the Go traps for this package: wraparound and negative predictor parameters,
+  an empty and a nil-stage chain, and each error sentinel.
 - `cargo clippy --all-targets`: no warnings. `cargo fmt --all` applied to the new files only.
 - `go vet ./pkg/omnidoc/` and `go test ./pkg/omnidoc -run TestRecordDeviceOps`: pass.
 - Differential run, unit 2: 984 pages compared. 639 are in ±4 / 0.2 %. 23 are above 1 %; they are
