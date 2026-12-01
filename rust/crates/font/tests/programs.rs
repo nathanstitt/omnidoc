@@ -162,7 +162,7 @@ fn programs() {
             let go_path = r.path();
             let rust_path = program.outline(gid);
 
-            // PENDING owner decision (PORTING.md): the Go charstring
+            // Accepted Go defect (PARITY-CONTRACT.md, 2026-12-01): the Go charstring
             // interpreter cannot load some Type 1 glyphs; they have no
             // outline and advance 0 in Go.
             if kind == ProgramKind::Type1
@@ -218,7 +218,7 @@ fn programs() {
         }
     }
     eprintln!(
-        "programs: {fonts} fonts, {glyphs} glyphs compared: {exact} outlines have the same bits, the largest difference of the others is {max_units:.3e} font units; {go_cannot_load} Type 1 glyphs that Go cannot load (pending); {} differences",
+        "programs: {fonts} fonts, {glyphs} glyphs compared: {exact} outlines have the same bits, the largest difference of the others is {max_units:.3e} font units; {go_cannot_load} Type 1 glyphs that Go cannot load (accepted); {} differences",
         differences.len()
     );
     for d in &differences {

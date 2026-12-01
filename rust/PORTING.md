@@ -147,7 +147,7 @@ that `crates/pdf/src/differential.rs` compares.
 
 ## Go defects not reproduced (owner decision, 2026-12-01)
 
-The differential runs found four cases where the Go result does not agree with the
+The differential runs found five cases where the Go result does not agree with the
 specification or the data, and the Rust result does. The owner accepted the Rust result for each;
 the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxide`.
 
@@ -157,6 +157,7 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
 | Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
 | Stitching function with one sub-function and `/Bounds []` | Reads the empty array as missing; the function does not parse | Parses |
+| Type 1 glyph whose charstring uses `div` (22 glyphs of the bundled fonts) | No outline, advance 0 | Drawn |
 
 ## Raster pages above 1 %
 
@@ -219,7 +220,7 @@ PDF fonts: Go makes the glyph source of each font in the page resources of 48 fi
 fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs` compares
 55 918 glyphs: code, width, character, the space flag and the outline. 0 differences.
 
-Pending owner decision 1: the Go Type 1 charstring parser has no `div` operator, so it cannot
+Accepted Go defect (2026-12-01): the Go Type 1 charstring parser has no `div` operator, so it cannot
 load a glyph that uses it: 22 glyphs of the 8 bundled Type 1 fonts (`hyphen.alt`,
 `hyphendbl.alt`, `tie`, `undertie`, `undertieinverted`) have no outline and advance 0 in Go.
 `Program` draws them. One visible effect: in a bundled font with no `/Encoding`, code 0 goes
@@ -227,11 +228,10 @@ through the Type 1 character map entry for U+0000, which is the last glyph with 
 (`hyphendbl.alt`). Go shows nothing for code 0 there; Rust shows that glyph. The tests count the
 class (22 glyphs in `programs`, code 0 of 17 fonts in `pdf_fonts`).
 
-Pending owner decision 2: damaged font programs. `skrifa` and the Go library are different
+Accepted difference (2026-12-01): damaged font programs. `skrifa` and the Go library are different
 parsers and do not accept the same damaged fonts. `tests/damaged_programs.rs` measures 900
 damaged variants of 6 fonts: the two agree on 745 (619 parse, 126 do not); only Go parses 52
-(48 of them Type 1), only Rust parses 103. Rust does not panic on any. The contract line "an
-input that Go accepts and Rust rejects, and the reverse" cannot hold for damaged font programs.
+(48 of them Type 1), only Rust parses 103. Rust does not panic on any.
 
 Not covered by the recording: a symbol character map (the PDF simple-font path looks up
 U+F000 + code), a font collection, and a font with bitmap or SVG glyphs and outlines (the Go

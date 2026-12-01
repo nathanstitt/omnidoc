@@ -157,7 +157,7 @@ fn pdf_fonts() {
                         continue;
                     };
                     let (rs, rh, rsum) = summary(g);
-                    // PENDING owner decision (PORTING.md): Type 1 glyphs
+                    // Accepted Go defect (PARITY-CONTRACT.md, 2026-12-01): Type 1 glyphs
                     // that the Go charstring interpreter cannot load have no
                     // outline and no advance in Go.
                     if segs == -1 && rs > 0 && width == 0.0 && g.width > 0.0 {
@@ -191,7 +191,7 @@ fn pdf_fonts() {
         }
     }
     eprintln!(
-        "pdf_fonts: {fonts} fonts ({errors} with an error in Go), {glyphs} glyphs compared; the largest coordinate-sum difference is {max_sum:.2e}; {go_empty_type1} Type 1 glyphs that Go cannot load (pending); {} differences",
+        "pdf_fonts: {fonts} fonts ({errors} with an error in Go), {glyphs} glyphs compared; the largest coordinate-sum difference is {max_sum:.2e}; {go_empty_type1} Type 1 glyphs that Go cannot load (accepted); {} differences",
         differences.len()
     );
     let codes: std::collections::BTreeSet<u32> = pending.keys().map(|k| k.1).collect();

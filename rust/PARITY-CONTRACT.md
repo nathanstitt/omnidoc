@@ -37,6 +37,11 @@ rasterizer, shaper or font parser.
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
   difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.
+- Decoded JPEG samples: ±2 for each channel (owner decision, 2026-12-01). The Rust decoder is
+  not Go `image/jpeg`. The lossless image filters stay exact.
+- Damaged font programs: the two font libraries do not accept the same damaged fonts (measured:
+  agreement on 745 of 900 damaged variants). Rust must not panic; the count is reported (owner
+  decision, 2026-12-01).
 - Byte encoding of PNG, zip and deflate streams. Compare the decoded content.
 - Wording of log and error messages.
 - Timing and the order of work between threads.
@@ -56,6 +61,10 @@ The Rust result is the contract for these. Each is a dated owner decision.
 - 2026-12-01: a stitching function (type 3) with one sub-function and an empty `/Bounds` array
   parses. (Go reads the empty array as missing and rejects the function, so the gradient is lost.)
 
+- 2026-12-01: a Type 1 glyph whose charstring uses `div` is drawn. (The Go parser has no `div`
+  operator; such a glyph has no outline and advance 0 in Go. In a bundled font with no
+  `/Encoding`, code 0 then shows `hyphendbl.alt`, where Go shows nothing.)
+
 The harness has one named rule for each, and the report gives the count.
 
 ## Unacceptable differences
@@ -64,7 +73,7 @@ The harness has one named rule for each, and the report gives the count.
 - A different page count or page size.
 - A different error class or exit code. The Go sentinel errors (`ErrRegionUnsupported`,
   `ErrUnsupportedScheme`, and the others found in phase 1) each get one Rust error variant.
-- An input that Go accepts and Rust rejects, and the reverse.
+- An input that Go accepts and Rust rejects, and the reverse (but damaged font programs, above).
 - A degradation that Go logs and Rust does silently.
 - A panic on malformed input. One bad page must not stop a batch.
 - Decoded image samples from the lossless filters (Flate, LZW, CCITT, JBIG2, predictors).
@@ -114,6 +123,8 @@ The harness has one named rule for each, and the report gives the count.
 
 ## Changes
 
+- 2026-12-01: the owner delegated three decisions ("use best judgement, more tolerance is fine"):
+  the Type 1 `div` glyphs (Rust result), damaged font programs (exception), JPEG samples (±2).
 - 2026-12-01: the owner accepted a separate tolerance for glyph outlines (0.5 font unit).
 - 2026-12-01: the owner accepted the Rust result for a fourth Go defect (empty `/Bounds`).
 - 2026-12-01: the owner accepted the parity units, the 1 % raster limit and the 0.05 px glyph
