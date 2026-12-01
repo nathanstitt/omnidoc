@@ -584,6 +584,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-layout-css"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-css",
+ "omnidoc-gostd",
+ "omnidoc-html",
+ "omnidoc-resource",
+]
+
+[[package]]
 name = "omnidoc-layout-font"
 version = "0.0.0"
 dependencies = [

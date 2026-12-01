@@ -12,7 +12,10 @@ go_struct! {
     /// A 2D transform: the matrix (a, b, c, d, e, f) and a translation in
     /// fractions of the box (`pct_x` of the width, `pct_y` of the height),
     /// which the layout resolves.
-    #[derive(Debug, Clone, Copy, PartialEq)]
+    ///
+    /// The default value is all zeros (the Go zero value), not the
+    /// identity: an anonymous box has that style.
+    #[derive(Debug, Clone, Copy, PartialEq, Default)]
     pub struct Transform {
         pub a: f64 = "A",
         pub b: f64 = "B",
@@ -22,12 +25,6 @@ go_struct! {
         pub f: f64 = "F",
         pub pct_x: f64 = "PctX",
         pub pct_y: f64 = "PctY",
-    }
-}
-
-impl Default for Transform {
-    fn default() -> Self {
-        Transform::IDENTITY
     }
 }
 
@@ -222,6 +219,6 @@ mod tests {
         ] {
             assert!(parse_transform(bad, 16.0).is_none(), "{bad}");
         }
-        assert!(Transform::default().is_identity());
+        assert!(Transform::IDENTITY.is_identity() && !Transform::default().is_identity());
     }
 }

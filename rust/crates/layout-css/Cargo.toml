@@ -1,0 +1,16 @@
+[package]
+name = "omnidoc-layout-css"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The CSS layout engine: box generation and layout of an HTML document."
+
+[dependencies]
+omnidoc-css = { path = "../css" }
+omnidoc-html = { path = "../html" }
+omnidoc-resource = { path = "../resource" }
+omnidoc-gostd = { path = "../gostd" }
+
+[lints]
+workspace = true

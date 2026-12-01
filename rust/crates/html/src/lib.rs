@@ -148,6 +148,14 @@ impl Document {
         ElementRef { doc: self, id: 0 }
     }
 
+    /// The element with an index that [`ElementRef::index`] gave.
+    pub fn element_at(&self, index: usize) -> Option<ElementRef<'_>> {
+        matches!(self.nodes.get(index)?.kind, NodeKind::Element(_)).then_some(ElementRef {
+            doc: self,
+            id: index as Id,
+        })
+    }
+
     fn element(&self, id: Id) -> &ElementData {
         match &self.nodes[id as usize].kind {
             NodeKind::Element(e) => e,

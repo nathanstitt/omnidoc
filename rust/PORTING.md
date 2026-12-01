@@ -34,6 +34,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `textlayout/harfbuzz` | `harfrust` 0.16 | Replaced |
 | `golang.org/x/text/unicode/bidi` | `unicode-bidi` 0.3 (levels only; the order is ported) | Replaced |
 | `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
+| `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
+| `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
+| `pkg/internal/layout/css`, the other 29 files (layout, pagination, paint items) | — | Not ported |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -65,6 +68,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `resource/http_test.go` (fetch tests) | Not ported: their code is not ported |
 | `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
 | `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
+| `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -472,6 +476,33 @@ Quirks kept:
 - A line breaks at spaces only (and between clusters where `word-break` permits); there is no
   UAX #14 line breaking.
 
+## Box generation
+
+`crates/layout-css` has the box tree (`BoxNode`) and `build`: the cascade for each element,
+display classification, floats and positioning, replaced elements and form controls, text
+boxes, then counters and list markers, anonymous boxes and whitespace, table parts, and flex
+and grid items.
+
+Go `TestRecordBoxTrees` records the box tree of 472 documents (the showcase with its linked
+stylesheets, and each HTML literal of the tests of the Go package), for the screen and for
+print: each box with its kinds, spans, text, marker, replaced content and style, the running
+boxes, the font faces, the page rules and the count of log messages. `tests/boxtrees.rs`:
+11 952 boxes, **0 differences**. Styles are compared with the float tolerance (the `cos` of a
+`rotate()` differs in its last bit between `libm` and Go).
+
+Design differences from Go:
+
+- A box has `Arc<ComputedStyle>`. The text children of one element share one style. Go copies
+  the style struct into each box.
+- `build` gives the author stylesheets in its result (`BoxTree::author_sheets`). Go writes them
+  into the document.
+- `ReplacedContent::host_parent` is the index of the element (`Document::element_at`). In Go it
+  is the node.
+- The several `Build…` functions of Go are one `build` with a media parameter.
+- There is no panic recovery around box generation.
+- `css::Transform::default()` is all zeros (the Go zero value): an anonymous box has the zero
+  style, and its dump must be equal.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -505,7 +536,7 @@ Quirks kept:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 234 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 236 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
