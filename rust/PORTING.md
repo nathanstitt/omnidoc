@@ -166,24 +166,31 @@ compares. The survey reports and does not fail yet. No font code is ported.
 Agree for all 20 fonts: units per em, glyph count, glyph names (a name that `skrifa` synthesizes
 is "no name", as in Go), and the character map of the SFNT fonts.
 
-To reproduce in the port:
+To reproduce in the port (found in the `textlayout` source and confirmed by the survey):
 
 - Go ends a contour with a line back to its start if the contour is not there already; `skrifa`
-  leaves that to the close. With that rule, the TrueType outlines agree to 2e-16 em.
+  leaves that to the close. With that rule the TrueType outlines agree to 2e-16 em, and all 2478
+  CFF outlines (standalone and in OpenType) have the same bits.
+- Type 1: `closepath` adds that line and leaves the current point of the Go library where it was,
+  so the next `moveto` adds the line a second time. Each contour but the last gets two closing
+  lines. With that rule all Type 1 outlines have the same bits, but the glyphs below.
 - Go gives no character map for a standalone CFF font. `skrifa` makes one from the glyph names.
+- Type 1 character map: the Go library sets `cmap[GlyphToRune(name)] = gid` for each glyph in
+  order, so the last glyph wins (`$` maps to `dollar.oldstyle`, not `dollar`) and each name with no
+  character goes to U+0000. The Go `Face` looks up by glyph name first and uses this map last.
+  The port must build the same map from the names; it needs a port of `GlyphToRune`.
 
-Open, not examined to the end:
+Go defects seen (not decided):
 
-- TrueType: 469 of 34 000 glyphs differ in structure or by up to 0.5 font unit. One cause is
-  seen: `skrifa` rounds the points of a scaled composite component to integer units; Go keeps the
-  fraction (Roboto gid 361: 1165 against 1164.6 units).
-- Type 1 and CFF: about half of the outlines have one segment more in Go. The closing-line rule
-  of the Go library is different for charstrings; not found yet.
-- Type 1: 2 to 5 glyphs in each font have advance 0 in Go and a real advance in `skrifa`
-  (`hyphen.alt`, `tie`).
-- Type 1: the character map differs for 160 of 518 characters (Go maps `$` to glyph 317 and the
-  digits to glyphs 993 to 1002; `skrifa` maps them to glyphs 33 and 44 to 53). The Go `Face` has
-  its own name-based lookup above this layer, so the effect on rendering is not known yet.
+- Type 1: 2 to 5 glyphs in each bundled font have no outline and advance 0 in Go (`hyphen.alt`,
+  `tie`, `undertie`); the Go charstring interpreter fails on them. `skrifa` draws them.
+
+Open:
+
+- TrueType: 469 of 34 000 glyphs differ. One cause is seen: `skrifa` rounds the points of a
+  scaled composite component to integer units; Go keeps the fraction (Roboto gid 361: 1165
+  against 1164.6 units). That is in the accepted glyph outline tolerance. Some glyphs differ in
+  the number of segments (DejaVu `u`: 21 against 20); not examined.
 
 ## Follow-ups (after parity)
 

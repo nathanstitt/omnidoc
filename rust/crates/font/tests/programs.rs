@@ -77,7 +77,7 @@ impl PathSink for Raw {
 /// The Go `program.outline` conversion: em units, a quadratic raised to a
 /// cubic, and each subpath closed. The Go font library ends a contour with a
 /// line back to its start if the contour is not there already.
-fn go_outline(raw: &[(u8, [f32; 6])], upm: f64) -> Vec<Seg> {
+fn go_outline(raw: &[(u8, [f32; 6])], upm: f64, type1: bool) -> Vec<Seg> {
     let em = |v: f32| f64::from(v) / upm;
     let mut out = Vec::new();
     let mut started = false;
@@ -92,6 +92,12 @@ fn go_outline(raw: &[(u8, [f32; 6])], upm: f64) -> Vec<Seg> {
                 if started {
                     if cur != start {
                         out.push(Seg::Line(start.0, start.1));
+                        // A Type 1 `closepath` adds the line and leaves the
+                        // current point of the Go library where it was, so
+                        // the next `moveto` adds the line a second time.
+                        if type1 {
+                            out.push(Seg::Line(start.0, start.1));
+                        }
                     }
                     out.push(Seg::Close);
                 }
@@ -242,7 +248,7 @@ fn programs() {
             if let Some(o) = scaler.outline(g) {
                 let _ = o.draw(DrawMemory::Scratch, &mut raw);
             }
-            let rust_path = go_outline(&raw.0, upm);
+            let rust_path = go_outline(&raw.0, upm, kind == 2);
             let c = compare(&rust_path, &go_path, 1e-6);
             outline[usize::from(c)] += 1;
             if c == 1 {
