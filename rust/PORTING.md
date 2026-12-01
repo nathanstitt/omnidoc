@@ -11,8 +11,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/raster` `device.go`, `stroke.go`, `blend.go`, `geom.go` | `crates/raster` (`RasterDevice`) | Ported on `vello_cpu` |
 | `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go` | — | Not ported (needs `pdf`, `content`, `function`) |
 | `golang.org/x/image/vector`, `srwiley/rasterx` | `vello_cpu` 0.4 | Replaced |
-| `pkg/internal/filter` `filter.go`, `ascii.go`, `flate.go`, `lzw.go`, `predictor.go` | `crates/filter` | Ported |
-| `pkg/internal/filter` `ccitt.go`, `ccitt_tables.go`, `jbig2decode.go` | — | Not ported. `CCITTFaxDecode` returns `Unsupported` until then (`PORT-TODO`) |
+| `pkg/internal/filter` `filter.go`, `ascii.go`, `flate.go`, `lzw.go`, `predictor.go`, `ccitt.go`, `ccitt_tables.go` | `crates/filter` | Ported. The CCITT tables are generated from the Go file |
+| `pkg/internal/filter/jbig2decode.go` | — | Not ported. It belongs to the image path (`raster/image.go`) and will use `hayro-jbig2` |
 | `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 
@@ -28,7 +28,8 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
 | `raster/blend_test.go` `TestSeparableBlendMath` | `crates/render/src/blend.rs` `separable_values` |
 | `raster/device_test.go` (8), `group_test.go` (5), `clipmask_test.go` (5), `blend_test.go` (3), `offscreen_test.go` (4), `stroke_test.go` (8), `drawglyph_test.go` (1) | `crates/raster/tests/device.rs` (same names in snake case) |
 | `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
-| `filter/ccitt_test.go`, `jbig2decode_test.go` | Not ported: their code is not ported |
+| `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
+| `filter/jbig2decode_test.go` | Not ported: its code is not ported |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
 ## Intended divergences
@@ -58,6 +59,9 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
   `Malformed` error. Go panics, and the page-level `recover` catches it.
 - Filter: a PNG predictor with a row longer than the data returns empty output with no
   allocation. Go allocates two rows of `Columns` size first.
+- Filter: the CCITT decoder stops with `TooLarge` when its output passes the limit (a row can
+  cost one bit of input). Go checks the size only after the stage.
+- Filter: `CcittParams.end_of_block` is not read. The Go decoder stores it and does not read it.
 - Filter: the LZW table stops at 4096 entries. Go lets it grow; the extra entries cannot be read.
 
 ## Quirks kept
@@ -104,13 +108,11 @@ by fixture type and are not all examined.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 70 passed (21 render, 35 raster, 14 filter).
-- Filter differential run: 8372 cases compared (Go: 3099 ok, 14 unsupported, 23 too large, 5234
-  error, 2 panic). 0 differences that are not explained; 16 in the pending truncated-match class.
-  The cases include the Go traps for this package: wraparound and negative predictor parameters,
-  an empty and a nil-stage chain, and each error sentinel.
-- `cargo clippy --all-targets`: no warnings. `cargo fmt --all` applied to the new files only.
-- `go vet ./pkg/omnidoc/` and `go test ./pkg/omnidoc -run TestRecordDeviceOps`: pass.
+- `cargo test --all`: 73 passed (21 render, 35 raster, 17 filter).
+- Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
+  error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
+  truncated-match class. The cases include the Go traps for this package: wraparound and negative
+  predictor parameters, an empty and a nil-stage chain, and each error sentinel.
 - Differential run, unit 2: 984 pages compared. 639 are in ±4 / 0.2 %. 23 are above 1 %; they are
   not examined yet.
 - Not run: the full Go suite (`go test ./...`), the concurrency check, the Go-trap corpus.

@@ -5,9 +5,14 @@
 //!     OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/internal/filter -run TestRecordFilterCases
 //!     OMNIDOC_RECORD_DIR=/abs/dir cargo test -p omnidoc-filter --test differential -- --nocapture
 //!
-//! With no `OMNIDOC_RECORD_DIR` the test does nothing.
+//! With no `OMNIDOC_RECORD_DIR` the test `differential` does nothing.
+//!
+//! The CCITT cases are also committed (`tests/data/ccitt-cases.bin`, written
+//! by the same Go test), so `ccitt_cases` runs with no Go toolchain. It covers
+//! the Go tests of `ccitt_test.go`: those are round trips through a test
+//! encoder, and the recorded cases hold the encoder output and the Go result.
 
-use omnidoc_filter::{decode_with_limit, ErrorKind, Params, Stage, MAX_DECODED_SIZE};
+use omnidoc_filter::{decode_with_limit, CcittParams, ErrorKind, Params, Stage, MAX_DECODED_SIZE};
 
 struct Reader<'a>(&'a [u8]);
 
@@ -40,11 +45,20 @@ fn differential() {
     };
     let path = std::path::Path::new(&dir).join("filter-cases.bin");
     let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mut r = Reader(&file);
-    assert_eq!(r.take(6), b"OFCV1\0");
+    compare("differential", &file);
+}
+
+#[test]
+fn ccitt_cases() {
+    compare("ccitt_cases", include_bytes!("data/ccitt-cases.bin"));
+}
+
+fn compare(label: &str, file: &[u8]) {
+    let mut r = Reader(file);
+    assert_eq!(r.take(6), b"OFCV2\0");
     let total = r.u32();
 
-    let mut by_kind = [0usize; 5];
+    let mut by_kind = [0usize; 6];
     let mut differences = Vec::new();
     let mut known_truncation = 0usize;
     for index in 0..total {
@@ -54,17 +68,24 @@ fn differential() {
                 let (predictor, colors, bits_per_component, columns) =
                     (r.i64(), r.i64(), r.i64(), r.i64());
                 let (has_ec, ec) = (r.u8(), r.i64());
-                let early_change = (has_ec != 0).then_some(ec);
-                Stage {
-                    name,
-                    params: Params {
-                        predictor,
-                        colors,
-                        bits_per_component,
-                        columns,
-                        early_change,
-                    },
-                }
+                let has_ccitt = r.u8() != 0;
+                let ccitt = CcittParams {
+                    k: r.i64(),
+                    columns: r.i64(),
+                    rows: r.i64(),
+                    black_is_1: r.u8() != 0,
+                    encoded_byte_align: r.u8() != 0,
+                    end_of_block: r.u8() != 0,
+                };
+                let params = Params {
+                    predictor,
+                    colors,
+                    bits_per_component,
+                    columns,
+                    early_change: (has_ec != 0).then_some(ec),
+                    ccitt: has_ccitt.then_some(ccitt),
+                };
+                Stage { name, params }
             })
             .collect();
         let limit = match r.i64() {
@@ -98,39 +119,37 @@ fn differential() {
             // 4: Go panics (index out of range) and the page-level recover
             // catches it. Rust returns an error.
             (Err(e), 3 | 4) => e.kind() == ErrorKind::Malformed,
+            (Err(e), 5) => e.kind() == ErrorKind::Ccitt,
             _ => false,
         };
         if !same {
-            let names: Vec<&str> = stages.iter().map(|s| s.name.as_str()).collect();
             let rust = match &got {
                 Ok(out) => format!("ok, {} bytes", out.len()),
                 Err(e) => format!("{:?}: {e}", e.kind()),
             };
             differences.push(format!(
-                "case {index} {names:?} params {:?} input {} bytes: go kind {go_kind} ({} bytes), rust {rust}",
-                stages.iter().map(|s| &s.params).collect::<Vec<_>>(),
+                "case {index} {stages:?} input {} bytes: go kind {go_kind} ({} bytes), rust {rust}",
                 input.len(),
                 go_out.len(),
             ));
         }
     }
     eprintln!(
-        "differential: {total} cases compared (go: ok {} unsupported {} too-large {} error {} panic {}), {} differences",
-        by_kind[0], by_kind[1], by_kind[2], by_kind[3], by_kind[4],
+        "{label}: {total} cases compared (go: ok {} unsupported {} too-large {} error {} panic {} ccitt-error {}), {} differences, {known_truncation} with the accepted truncated-match difference",
+        by_kind[0],
+        by_kind[1],
+        by_kind[2],
+        by_kind[3],
+        by_kind[4],
+        by_kind[5],
         differences.len()
     );
-    eprintln!(
-        "differential: {known_truncation} cases have the accepted truncated-match difference"
-    );
-    for d in differences.iter().take(40) {
+    for d in differences.iter().take(30) {
         eprintln!("  {d}");
     }
     assert!(
         differences.is_empty(),
         "{} of {total} cases differ from Go",
         differences.len()
-    );
-    eprintln!(
-        "differential: {known_truncation} cases have the accepted truncated-match difference"
     );
 }

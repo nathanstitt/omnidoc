@@ -1,10 +1,11 @@
-//! PDF stream filters: Flate, LZW, ASCIIHex, ASCII85, RunLength and the
-//! PNG/TIFF predictors.
+//! PDF stream filters: Flate, LZW, ASCIIHex, ASCII85, RunLength, CCITTFax
+//! and the PNG/TIFF predictors.
 //!
-//! Port of Go `pkg/internal/filter`. `CCITTFaxDecode` and `DecodeJBIG2` are
-//! not ported yet.
+//! Port of Go `pkg/internal/filter`. `DecodeJBIG2` is not ported yet; it
+//! belongs to the image path.
 
 mod ascii;
+mod ccitt;
 mod flate;
 mod lzw;
 mod predictor;
@@ -84,6 +85,29 @@ pub struct Params {
     pub columns: i64,
     /// LZW `EarlyChange`. `None` is the PDF default (1).
     pub early_change: Option<i64>,
+    /// The parameters of a `CCITTFaxDecode` stage. `None` gives the defaults
+    /// with `Columns` 1728.
+    pub ccitt: Option<CcittParams>,
+}
+
+/// The `CCITTFaxDecode` parameters (PDF 32000-1 Table 11). A zero value means
+/// "not specified".
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CcittParams {
+    /// `K < 0`: two-dimensional (Group 4). `K = 0`: one-dimensional (Group 3
+    /// 1D). `K > 0`: mixed (Group 3 2D).
+    pub k: i64,
+    /// The width in pixels. Zero or less is the default, 1728.
+    pub columns: i64,
+    /// The height in pixels. Zero or less: decode to the end of the data.
+    pub rows: i64,
+    /// If false (the default), a 0 bit of the output is black.
+    pub black_is_1: bool,
+    /// Each encoded row starts on a byte boundary.
+    pub encoded_byte_align: bool,
+    /// An end-of-block pattern ends the stream. The decoder stops at such a
+    /// pattern in each case (as the Go decoder does); it does not read this.
+    pub end_of_block: bool,
 }
 
 /// One filter of a chain: the filter name (no leading slash) and its
@@ -166,12 +190,11 @@ fn decode_stage(data: &[u8], st: &Stage, limit: u64) -> Result<Option<Vec<u8>>, 
         "ASCIIHexDecode" | "AHx" => ascii::ascii_hex_decode(data).map(Some),
         "ASCII85Decode" | "A85" => ascii::ascii85_decode(data).map(Some),
         "RunLengthDecode" | "RL" => Ok(Some(ascii::run_length_decode(data))),
-        // PORT-TODO: CCITTFaxDecode is decoded by the Go package. Until it is
-        // ported this is a narrowed input, not a parity result.
-        "CCITTFaxDecode" | "CCF" => Err((
-            ErrorKind::Unsupported,
-            "CCITTFaxDecode is not ported yet".into(),
-        )),
+        // The result is packed 1-bit rows, which the image decoder reads as
+        // a 1-bit DeviceGray image.
+        "CCITTFaxDecode" | "CCF" => {
+            ccitt::ccitt_decode(data, st.params.ccitt.as_ref(), limit).map(Some)
+        }
         name if is_image_filter(name) => Err((
             ErrorKind::Unsupported,
             format!("unsupported filter: {name} is an image filter; decode at draw time"),

@@ -1,6 +1,6 @@
 # Parity contract — Omnidoc Go → Rust (v2.0)
 
-Status: DRAFT. Items marked **(owner decision)** are proposals until the owner confirms them.
+Status: accepted by the owner on 2026-12-01 (parity units, raster limit, glyph tolerance).
 
 ## End state
 
@@ -28,7 +28,7 @@ rasterizer, shaper or font parser.
   `x/image/vector` + `rasterx`.
 - Op stream: coordinates that differ by 1e-6 device pixels or less.
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
-  difference is 0.05 px or less at 150 DPI **(owner decision)**. A larger difference is a defect
+  difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.
 - Byte encoding of PNG, zip and deflate streams. Compare the decoded content.
 - Wording of log and error messages.
@@ -72,12 +72,13 @@ The harness has one named rule for each, and the report gives the count.
 - **Unit 2:** `raster-bench` replays the Go op stream on the Rust backend and compares the page
   with the Go render. A pixel differs if a channel is more than 4 away. Baseline, measured
   2026-12-01 with `vello_cpu` 0.4.0: median 0.03 % of pixels differ, 95th percentile 0.73 %,
-  maximum 4.41 %. Limit **(owner decision)**: 1 % for each page; each page above the limit (23
+  maximum 4.41 %. Limit: 1 % for each page; each page above the limit (23
   today) is examined by eye and listed in `PORTING.md` with its cause.
 - **Rust goldens:** generated from the Rust render after that examination. The Go golden PNGs are
   not reused. The Go rule stays: ±4 for each channel, 0.2 % pixel budget, against the Rust goldens.
 - **Unit 3:** a Go test records each call with its result; a Rust test replays the file. Filters:
-  8372 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
+  11110 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
+  The 2738 CCITT cases are committed, so they run with no Go toolchain.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding
   (decompressed streams, parsed XML, extracted text).
 - **CI:** the harness runs on each commit from the first ported leaf. The report gives the
@@ -90,11 +91,15 @@ The harness has one named rule for each, and the report gives the count.
 ## Not ported
 
 - `pkg/internal/filter/jbig2` (vendored): replaced by `hayro-jbig2`.
+- `hayro-ccitt` is not used. The Go CCITT decoder is project code (375 lines and tables), and a
+  direct port gives the Go result on damaged streams.
 - The Go test-only recorder. It is deleted at cut-over.
 - Code that phase 1 finds to be dead. Each item is listed here before it is skipped.
 
 ## Changes
 
+- 2026-12-01: the owner accepted the parity units, the 1 % raster limit and the 0.05 px glyph
+  tolerance. The status is no longer a draft.
 - 2026-12-01: the owner accepted the Rust result for three Go defects (see "Accepted Go defects").
 - 2026-12-01: added the library-function unit (filters).
 - 2026-12-01: first draft. Rasterizer selected by benchmark: `vello_cpu`, single-threaded for each
