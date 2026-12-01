@@ -1,0 +1,82 @@
+# Parity contract — Omnidoc Go → Rust (v2.0)
+
+Status: DRAFT. Items marked **(owner decision)** are proposals until the owner confirms them.
+
+## End state
+
+**A — replacement.** A Rust workspace replaces the Go module. No bindings, no cgo. Work is done in
+`rust/`. At cut-over the Go code is deleted and the workspace moves to the repository root. Users
+who import the Go module lose the library at v2.0.
+
+## Unit of parity
+
+There are three units. Each has a different comparison, because the Rust port does not use the Go
+rasterizer, shaper or font parser.
+
+1. **Device op stream** (frontends: parse, cascade, layout, interpretation). One page of one input
+   document gives one sequence of `render::Device` calls. This unit does not depend on the
+   rasterizer, so it is the primary evidence for all code above the `Device` seam.
+2. **Raster page** (the raster backend). One op stream gives one RGBA page.
+3. **Output file** (writers: PDF, SVG, DOCX, XLSX, PPTX, EPUB, HTML, Markdown, RTF, CSV; text
+   extraction) and **CLI invocation** (argv in; files, stdout and exit code out).
+
+## Acceptable differences
+
+- Pixels, in the limits of "Measurement" below. The rasterizer is `vello_cpu`, not
+  `x/image/vector` + `rasterx`.
+- Op stream: coordinates that differ by 1e-6 device pixels or less.
+- Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
+  difference is 0.05 px or less at 150 DPI **(owner decision)**. A larger difference is a defect
+  until it is examined and recorded here.
+- Byte encoding of PNG, zip and deflate streams. Compare the decoded content.
+- Wording of log and error messages.
+- Timing and the order of work between threads.
+- Order of map iteration in an output, only where Go did not sort it.
+
+## Unacceptable differences
+
+- An op that is missing, added, reordered or of a different kind.
+- A different page count or page size.
+- A different error class or exit code. The Go sentinel errors (`ErrRegionUnsupported`,
+  `ErrUnsupportedScheme`, and the others found in phase 1) each get one Rust error variant.
+- An input that Go accepts and Rust rejects, and the reverse.
+- A degradation that Go logs and Rust does silently.
+- A panic on malformed input. One bad page must not stop a batch.
+- Decoded image samples from the lossless filters (Flate, LZW, CCITT, JBIG2, predictors).
+- Text content of an output file or of text extraction.
+
+## Measurement
+
+- **Corpus:** `gen.Core` (37 pages), `testdata/external` PDF (16) and DOCX (13), the `htmldoc`
+  showcase (51), and the resvg SVG suite (867). 984 pages. New formats add their fixtures as their
+  frontend is ported.
+- **Recorder:** Go `pkg/omnidoc/devicerecord_test.go` writes the op stream and the Go render of
+  each page (`OMNIDOC_RECORD_DIR`).
+- **Unit 1:** the Rust frontend records its op stream in the same format. The harness compares the
+  two streams op by op and reports pages compared and pages that differ.
+- **Unit 2:** `raster-bench` replays the Go op stream on the Rust backend and compares the page
+  with the Go render. A pixel differs if a channel is more than 4 away. Baseline, measured
+  2026-12-01 with `vello_cpu` 0.4.0: median 0.03 % of pixels differ, 95th percentile 0.73 %,
+  maximum 4.41 %. Limit **(owner decision)**: 1 % for each page; each page above the limit (23
+  today) is examined by eye and listed in `PORTING.md` with its cause.
+- **Rust goldens:** generated from the Rust render after that examination. The Go golden PNGs are
+  not reused. The Go rule stays: ±4 for each channel, 0.2 % pixel budget, against the Rust goldens.
+- **Unit 3:** each Go output file and the Rust output file are compared after decoding
+  (decompressed streams, parsed XML, extracted text).
+- **CI:** the harness runs on each commit from the first ported leaf. The report gives the
+  denominator.
+- **Go traps** (one case each, added as the code that has them is ported): integer wraparound,
+  zero-value struct, nil map or nil slice, mutated subslice, caller that matches an error sentinel.
+- **Concurrency:** the multi-page render runs with more than one worker under the differential
+  harness.
+
+## Not ported
+
+- `pkg/internal/filter/jbig2` (vendored): replaced by `hayro-jbig2`.
+- The Go test-only recorder. It is deleted at cut-over.
+- Code that phase 1 finds to be dead. Each item is listed here before it is skipped.
+
+## Changes
+
+- 2026-12-01: first draft. Rasterizer selected by benchmark: `vello_cpu`, single-threaded for each
+  page.
