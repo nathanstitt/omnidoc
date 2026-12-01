@@ -117,6 +117,71 @@ jobs:
         if: matrix.os != 'ubuntu-latest'
         run: go test -p 2 ./...
 
+  # The Rust port (rust/, see rust/PARITY-CONTRACT.md). Go records its results
+  # for the ported packages, and the Rust tests must give the same results.
+  # This job goes away with the Go implementation at cut-over.
+  rust:
+    name: Rust port (differential)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache: true
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+
+      - name: Verify formatting
+        working-directory: rust
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        working-directory: rust
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # The device recorder writes one file for each page. The HTML showcase is
+      # left out: its gradient pages are 4 GB of sampled shader grids.
+      - name: Record the Go results
+        env:
+          OMNIDOC_RECORD_DIR: ${{ runner.temp }}/omnidoc-record
+          OMNIDOC_RECORD_ONLY: core-,pdf-,docx-,svg-
+        run: |
+          mkdir -p "$OMNIDOC_RECORD_DIR"
+          go test ./pkg/internal/filter -run TestRecordFilterCases -count=1
+          go test ./pkg/pdf -run TestRecordPDFCases -count=1
+          go test ./pkg/omnidoc -run TestRecordDeviceOps -count=1
+
+      - name: Test (unit, ported and differential)
+        working-directory: rust
+        env:
+          OMNIDOC_RECORD_DIR: ${{ runner.temp }}/omnidoc-record
+        run: cargo test --all --locked -- --nocapture
+
+      # Parity unit 2: a page that differs from the Go render on more than 1 %
+      # of its pixels must be in the allow file, with its cause.
+      - name: Raster pages against the Go renders
+        working-directory: rust
+        run: >
+          cargo run --release --locked -p raster-bench --
+          "${{ runner.temp }}/omnidoc-record" --iters 1
+          --limit 1 --allow crates/raster-bench/allow-1pct.txt
+
   lint:
     name: Lint
     runs-on: ubuntu-latest

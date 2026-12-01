@@ -12,6 +12,10 @@ package omnidoc
 //
 //	OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/omnidoc -run TestRecordDeviceOps
 //
+// OMNIDOC_RECORD_ONLY, if set, is a comma-separated list of name prefixes
+// (core-, pdf-, docx-, htmldoc, svg-); only those inputs are recorded. The
+// full corpus is 984 pages and 4.4 GB.
+//
 // Each page gives <name>.odr (ops), <name>.png (the Go render) and one line in
 // manifest.tsv (name, width, height, op count, median Go device time in ms).
 // The Go device time is the time in top-level Device calls only; it does not
@@ -29,6 +33,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -485,6 +490,13 @@ func TestRecordDeviceOps(t *testing.T) {
 		}
 		return doc
 	}})
+
+	if only := os.Getenv("OMNIDOC_RECORD_ONLY"); only != "" {
+		prefixes := strings.Split(only, ",")
+		inputs = slices.DeleteFunc(inputs, func(in recordInput) bool {
+			return !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(in.name, p) })
+		})
+	}
 
 	var manifest []string
 	for _, in := range inputs {

@@ -2,6 +2,12 @@
 //! reports time and pixel difference from the Go render (parity unit 2).
 //!
 //!     raster-bench <record-dir> [--iters N] [--png-out DIR] [--filter SUBSTR] [--hist]
+//!                  [--limit PERCENT --allow FILE]
+//!
+//! With `--limit`, the exit status is a failure if a page differs on more
+//! than PERCENT of its pixels and its name is not in the allow file (one name
+//! for each line; `#` starts a comment). A name in the allow file that is at
+//! or below the limit is also a failure, so the file cannot go stale.
 
 mod odr;
 
@@ -112,6 +118,8 @@ struct Args {
     png_out: Option<PathBuf>,
     filter: Option<String>,
     hist: bool,
+    limit: Option<f64>,
+    allow: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -121,6 +129,8 @@ fn parse_args() -> Result<Args, String> {
         png_out: None,
         filter: None,
         hist: false,
+        limit: None,
+        allow: None,
     };
     let mut it = std::env::args().skip(1);
     let mut dir = None;
@@ -135,12 +145,20 @@ fn parse_args() -> Result<Args, String> {
             "--png-out" => args.png_out = Some(value("--png-out")?.into()),
             "--filter" => args.filter = Some(value("--filter")?),
             "--hist" => args.hist = true,
+            "--limit" => {
+                args.limit = Some(
+                    value("--limit")?
+                        .parse()
+                        .map_err(|e| format!("--limit: {e}"))?,
+                );
+            }
+            "--allow" => args.allow = Some(value("--allow")?.into()),
             _ if dir.is_none() => dir = Some(PathBuf::from(a)),
             other => return Err(format!("unexpected argument {other}")),
         }
     }
     args.dir = dir.ok_or(
-        "usage: raster-bench <record-dir> [--iters N] [--png-out DIR] [--filter SUBSTR] [--hist]",
+        "usage: raster-bench <record-dir> [--iters N] [--png-out DIR] [--filter SUBSTR] [--hist] [--limit PERCENT --allow FILE]",
     )?;
     if args.iters == 0 {
         return Err("--iters must be 1 or more".into());
@@ -161,6 +179,18 @@ fn main() -> Result<(), String> {
         print!("\t{name}_ms\t{name}_diff%");
     }
     println!();
+
+    let allowed: std::collections::BTreeSet<String> = match &args.allow {
+        None => Default::default(),
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .lines()
+            .map(|l| l.split('#').next().unwrap_or("").trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
+    };
+    let mut over_limit = Vec::new();
+    let mut stale_allow = Vec::new();
 
     let mut pages = 0usize;
     let mut go_total = 0.0;
@@ -205,6 +235,14 @@ fn main() -> Result<(), String> {
             totals[i] += t;
             log_ratio[i] += (t / go_ms.max(0.001)).ln();
             within[i] += usize::from(diff <= PIXEL_BUDGET);
+            if let Some(limit) = args.limit {
+                let over = diff * 100.0 > limit;
+                match (over, allowed.contains(name)) {
+                    (true, false) => over_limit.push(format!("{name} ({:.3} %)", diff * 100.0)),
+                    (false, true) => stale_allow.push(name.to_string()),
+                    _ => {}
+                }
+            }
             if let Some(dir) = &args.png_out {
                 write_png(
                     &dir.join(format!("{name}.{backend}.png")),
@@ -235,6 +273,22 @@ fn main() -> Result<(), String> {
             wins[i],
             within[i],
         );
+    }
+    if let Some(limit) = args.limit {
+        eprintln!(
+            "limit {limit} %: {} pages above it and not in the allow file, {} allow entries that are not above it",
+            over_limit.len(),
+            stale_allow.len()
+        );
+        for name in &over_limit {
+            eprintln!("  above the limit: {name}");
+        }
+        for name in &stale_allow {
+            eprintln!("  not above the limit, remove from the allow file: {name}");
+        }
+        if !over_limit.is_empty() || !stale_allow.is_empty() {
+            return Err("the raster pages do not agree with the allow file".into());
+        }
     }
     Ok(())
 }

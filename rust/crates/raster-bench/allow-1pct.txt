@@ -1,0 +1,27 @@
+# Pages where the Rust raster differs from the Go render on more than 1 % of
+# the pixels (PARITY-CONTRACT.md, unit 2). One name for each line, then the
+# cause. raster-bench --limit 1 --allow <this file> fails if a page is above
+# the limit and not here, or is here and not above the limit.
+pdf-multicolumn-p1  # antialiasing of dense text
+pdf-multicolumn-p2  # antialiasing of dense text
+pdf-pdflatex-4-pages-p1  # antialiasing of dense text
+pdf-pdflatex-4-pages-p2  # antialiasing of dense text
+pdf-pdflatex-4-pages-p3  # antialiasing of dense text
+svg-paint-servers-pattern-recursive-on-child-p1  # antialiasing of dense small shapes
+svg-paint-servers-pattern-self-recursive-p1  # antialiasing of dense small shapes
+svg-paint-servers-pattern-tiny-pattern-upscaled-p1  # antialiasing of dense small shapes
+svg-paint-servers-pattern-transform-and-patternTransform-p1  # antialiasing of dense small shapes
+svg-painting-marker-marker-on-circle-p1  # antialiasing of dense small shapes
+svg-painting-marker-marker-on-polygon-p1  # antialiasing of dense small shapes
+svg-painting-marker-marker-on-polyline-p1  # antialiasing of dense small shapes
+svg-painting-stroke-control-points-clamping-1-p1  # not examined
+svg-painting-stroke-dasharray-even-count-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-dasharray-on-a-circle-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-dashoffset-default-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-dashoffset-mm-units-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-dashoffset-negative-value-p1  # accepted Go defect: negative dash offset
+svg-painting-stroke-dashoffset-percent-units-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-dashoffset-px-units-p1  # dashes drift about 1 px along the arc (cubic length)
+svg-painting-stroke-miterlimit-default-p1  # accepted Go defect: miter limit
+svg-painting-stroke-miterlimit-invalid-value-p1  # accepted Go defect: miter limit
+svg-painting-stroke-miterlimit-value-with-percent-p1  # accepted Go defect: miter limit

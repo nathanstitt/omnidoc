@@ -132,6 +132,10 @@ by fixture type and are not all examined.
   `rasterx` measure the length of a cubic differently.
 - `stroke-control-points-clamping-1`: not examined.
 
+The pages above the limit, with their causes, are in `crates/raster-bench/allow-1pct.txt`. CI runs
+`raster-bench --limit 1 --allow` on the PDF, DOCX and SVG recordings: a page above the limit that
+is not in the file fails, and so does an entry that is no longer above it.
+
 ## Follow-ups (after parity)
 
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
@@ -151,4 +155,5 @@ by fixture type and are not all examined.
   be those of a prefix of the Rust output.
 - Differential run, unit 2: 984 pages compared. 639 are in ±4 / 0.2 %. 23 are above 1 %; they are
   not examined yet.
-- Not run: the full Go suite (`go test ./...`), the concurrency check, the Go-trap corpus.
+- Not run: the full Go suite (`go test ./...`); `golangci-lint` (the local binary is built with
+  Go 1.26 and cannot read the Go 1.27 standard library; CI has its own); the new CI job itself.
