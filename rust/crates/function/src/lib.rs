@@ -313,10 +313,18 @@ impl Stitching {
             })
             .collect::<Result<_, _>>()?;
 
-        // With one sub-function `/Bounds` is an empty array, which Go reads
-        // as "missing" (a nil slice): a stitching function of one
-        // sub-function is an error.
-        let bounds = require_float_array(doc, dict, "Bounds")?;
+        // With one sub-function `/Bounds` is an empty array. Go reads an empty
+        // array as "missing" (a nil slice) and rejects the function; that is
+        // an accepted Go defect (PARITY-CONTRACT.md, 2026-12-01), and here
+        // the function parses.
+        let empty_bounds = doc
+            .get_array(dict.get("Bounds"))
+            .is_some_and(|b| b.is_empty());
+        let bounds = if k == 1 && empty_bounds {
+            Vec::new()
+        } else {
+            require_float_array(doc, dict, "Bounds")?
+        };
         if bounds.len() != k - 1 {
             return err(format!(
                 "Type 3 /Bounds has {} values, want k-1={}",
@@ -370,4 +378,56 @@ pub(crate) fn dict_int(doc: &Document, dict: &Dict, key: &str) -> Option<i64> {
 
 pub(crate) fn object_int(doc: &Document, o: &Object) -> Option<i64> {
     int_value(&doc.resolve(o))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnidoc_pdf::{ContentItem, ContentScanner};
+
+    fn parse(text: &str) -> Result<Function, Error> {
+        let Ok(Some(ContentItem::Operand(obj))) = ContentScanner::new(text.as_bytes()).next()
+        else {
+            panic!("not one object: {text}");
+        };
+        Function::parse(&Document::empty(), &obj)
+    }
+
+    const SUB: &str = "<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0.2 1] /C1 [0.8 0] >>";
+
+    // Accepted Go defect: Go rejects this function (PARITY-CONTRACT.md).
+    #[test]
+    fn stitching_with_one_sub_function_and_empty_bounds() {
+        let text = format!(
+            "<< /FunctionType 3 /Domain [0 2] /Functions [{SUB}] /Bounds [] /Encode [1 0] >>"
+        );
+        let f = parse(&text).unwrap();
+        assert_eq!(f.num_outputs(), 2);
+        // The domain [0 2] maps to the encode interval [1 0].
+        assert_eq!(f.eval(&[0.0]), [0.8, 0.0]);
+        assert_eq!(f.eval(&[2.0]), [0.2, 1.0]);
+        assert_eq!(f.eval(&[1.0]), [0.5, 0.5]);
+        assert_eq!(
+            f.eval(&[9.0]),
+            [0.2, 1.0],
+            "the input is clamped to the domain"
+        );
+    }
+
+    #[test]
+    fn stitching_bounds_that_stay_errors() {
+        // No /Bounds key.
+        assert!(parse(&format!(
+            "<< /FunctionType 3 /Domain [0 1] /Functions [{SUB}] /Encode [0 1] >>"
+        ))
+        .is_err());
+        // An empty /Bounds with two sub-functions.
+        let two = format!("<< /FunctionType 3 /Domain [0 1] /Functions [{SUB} {SUB}] /Bounds [] /Encode [0 1 0 1] >>");
+        assert!(parse(&two).is_err());
+        // A /Bounds that is not an array.
+        assert!(parse(&format!(
+            "<< /FunctionType 3 /Domain [0 1] /Functions [{SUB}] /Bounds 3 /Encode [0 1] >>"
+        ))
+        .is_err());
+    }
 }

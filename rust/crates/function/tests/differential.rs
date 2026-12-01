@@ -58,6 +58,7 @@ fn differential() {
 
     let (mut parsed, mut evals, mut exact, mut go_panics) = (0, 0, 0, 0);
     let mut differences = Vec::new();
+    let mut accepted_bounds = 0;
     for _ in 0..total {
         let text = r.bytes();
         let is_stream = r.u8() != 0;
@@ -84,7 +85,15 @@ fn differential() {
         let rust = Function::parse(&doc, &obj);
 
         if r.u8() == 0 {
-            if rust.is_ok() {
+            // Accepted Go defect (PARITY-CONTRACT.md, 2026-12-01): Go rejects
+            // a stitching function with one sub-function, because its empty
+            // /Bounds array reads as "missing". The values of that function
+            // are tested in `lib.rs`.
+            let one_sub_function =
+                String::from_utf8_lossy(text).contains("] /Bounds [] /Encode [0 1] >>");
+            if rust.is_ok() && one_sub_function {
+                accepted_bounds += 1;
+            } else if rust.is_ok() {
                 differences.push(format!("go does not parse, rust does: {label}"));
             }
             continue;
@@ -135,6 +144,13 @@ fn differential() {
         "differential: {total} functions compared ({parsed} parse in Go), {evals} evaluations: {exact} bit-exact, {} near, {go_panics} Go panics, {} differences",
         evals - exact - go_panics - differences.len().min(evals - exact - go_panics),
         differences.len()
+    );
+    eprintln!(
+        "differential: {accepted_bounds} functions with the accepted empty-/Bounds difference"
+    );
+    assert_eq!(
+        accepted_bounds, 1,
+        "the empty-/Bounds rule must apply to its one case only"
     );
     for d in differences.iter().take(40) {
         eprintln!("  {d:.400}");

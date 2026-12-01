@@ -49,6 +49,9 @@ The Rust result is the contract for these. Each is a dated owner decision.
   drops the last complete symbol, a match or a literal; the Rust output is the Go output and then
   258 bytes at most.)
 
+- 2026-12-01: a stitching function (type 3) with one sub-function and an empty `/Bounds` array
+  parses. (Go reads the empty array as missing and rejects the function, so the gradient is lost.)
+
 The harness has one named rule for each, and the report gives the count.
 
 ## Unacceptable differences
@@ -104,6 +107,7 @@ The harness has one named rule for each, and the report gives the count.
 
 ## Changes
 
+- 2026-12-01: the owner accepted the Rust result for a fourth Go defect (empty `/Bounds`).
 - 2026-12-01: the owner accepted the parity units, the 1 % raster limit and the 0.05 px glyph
   tolerance. The status is no longer a draft.
 - 2026-12-01: the owner accepted the Rust result for three Go defects (see "Accepted Go defects").

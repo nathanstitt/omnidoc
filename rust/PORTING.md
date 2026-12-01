@@ -103,8 +103,8 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
-- Function: an empty array is "missing" (a nil slice in Go). So a stitching function with one
-  sub-function and `/Bounds []` is a parse error. See "Open triage".
+- Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
+  function with one sub-function (an accepted Go defect).
 - Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
   between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
 - Function: a program error gives zeros that are not clamped to `/Range`; a short stack is
@@ -131,7 +131,7 @@ that `crates/pdf/src/differential.rs` compares.
 
 ## Go defects not reproduced (owner decision, 2026-12-01)
 
-The differential runs found three cases where the Go result does not agree with the
+The differential runs found four cases where the Go result does not agree with the
 specification or the data, and the Rust result does. The owner accepted the Rust result for each;
 the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxide`.
 
@@ -140,14 +140,7 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip at ratio 4.12 with limit 4 | Bevel |
 | `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
 | Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
-
-## Open triage (owner decision)
-
-A stitching function (type 3) with one sub-function has an empty `/Bounds` array. That is legal
-PDF, and it occurs in real gradients. Go reads an empty array as a nil slice, which
-`requireFloatArray` reports as "missing or invalid /Bounds", so the function does not parse and
-the gradient is lost. The Rust port reproduces this. Options: (1) accept an empty `/Bounds` when
-there is one sub-function, as a dated contract change; (2) keep the Go result.
+| Stitching function with one sub-function and `/Bounds []` | Reads the empty array as missing; the function does not parse | Parses |
 
 ## Raster pages above 1 %
 
@@ -175,7 +168,7 @@ is not in the file fails, and so does an entry that is no longer above it.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 96 passed (21 render, 35 raster, 17 filter, 18 pdf, 5 function).
+- `cargo test --all`: 98 passed (21 render, 35 raster, 17 filter, 18 pdf, 7 function).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
