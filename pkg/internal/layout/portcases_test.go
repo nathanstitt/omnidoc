@@ -50,7 +50,9 @@ func TestRecordLayoutCases(t *testing.T) {
 			BR: [2]float64{next(), next()}, BL: [2]float64{next(), next()},
 		}
 	}
-	putRadii := func(r CornerRadii) { put([8]float64{r.TL[0], r.TL[1], r.TR[0], r.TR[1], r.BR[0], r.BR[1], r.BL[0], r.BL[1]}) }
+	putRadii := func(r CornerRadii) {
+		put([8]float64{r.TL[0], r.TL[1], r.TR[0], r.TR[1], r.BR[0], r.BR[1], r.BL[0], r.BL[1]})
+	}
 
 	const n = 400
 	put(uint32(n))

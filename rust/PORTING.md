@@ -427,7 +427,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 214 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 213 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
