@@ -15,10 +15,13 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filter/jbig2decode.go` | — | Not ported. It belongs to the image path (`raster/image.go`) and will use `hayro-jbig2` |
 | `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
+| `pkg/pdf` (all files) | `crates/pdf` | Ported |
+| `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
 
 `crates/raster-bench` and Go `pkg/omnidoc/devicerecord_test.go` are port scaffolding (parity unit 2).
 Go `pkg/internal/filter/portcases_test.go` records the cases that
-`crates/filter/tests/differential.rs` replays.
+`crates/filter/tests/differential.rs` replays. Go `pkg/pdf/portcases_test.go` records the dumps
+that `crates/pdf/src/differential.rs` compares.
 
 ## Test correspondence
 
@@ -30,6 +33,12 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
 | `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
 | `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
 | `filter/jbig2decode_test.go` | Not ported: its code is not ported |
+| `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
+| `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
+| `pdf/pdf_test.go` concurrency and size-limit tests | `differential.rs` `concurrent_access_gives_the_same_objects`, `decoded_size_limit_is_an_error_class` |
+| `pdf/content_scan_test.go` | `content_scan.rs` tests |
+| `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
+| lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
 ## Intended divergences
@@ -51,6 +60,19 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
+- PDF: `Object` is an enum; the compound variants hold an `Arc`. A key that is absent is `None`,
+  which is not `Object::Null` (Go: a nil interface and `Null{}`).
+- PDF: `Dict` iterates in key order (a Go map is random). `debug()` prints in that order, and a
+  real with the Rust float format, not `%g`.
+- PDF: `Page` has no pointer to its document. `content_bytes` takes the document.
+- PDF: `Document::page` returns `Option`; Go returns an error for a bad index.
+- PDF: the decoded-size limit is an argument (`parse_with_limit`), not a package variable.
+- PDF: the error is `Error::{Io, Encrypted, NeedsPassword, Filter, Malformed}`. `Filter` holds
+  the filter error, so its kind is the class that Go finds with `errors.Is`.
+- PDF: with no trailer and two catalog objects, the rebuild takes the catalog with the lowest
+  object number. Go ranges over a map, so its choice is random.
+- PDF: `ContentScanner` gives an operator as a `String` (lossy for bytes that are not UTF-8).
+- PDF: `decoded_stream` loses the image filter name when the decode fails (Go returns the two).
 - Filter: `decode` returns `Cow`. A chain with no stage, and a stage with no predictor, gives the
   input back with no copy, as Go returns the same slice.
 - Filter: the error is `Error { stage, filter, kind, message }`. `ErrorKind` has one variant for
@@ -71,6 +93,16 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
+  out of the integer range saturates (in Go the result depends on the CPU).
+- PDF: an empty `/Kids` array counts as no array (it is a nil slice in Go), so such a node with
+  `/Contents` or `/MediaBox` and no `/Type` is a page.
+- PDF: `/DP` is read only if `/DecodeParms` is absent; a null `/DecodeParms` hides `/DP`.
+- PDF: a lexer error in the two tokens after an integer, or in the token after `>>`, fails the
+  object.
+- PDF: cross-reference entries that were read before an error stay, and the rebuild adds to them.
+- PDF: only the empty user password is tried. `aes_cbc_decrypt` gives malformed input back as it
+  is, less the IV block.
 - Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
   does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
 - Filter: an ASCII85 group above `s8W-!` wraps to 32 bits and is not an error.
@@ -88,7 +120,7 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | --- | --- | --- |
 | `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip at ratio 4.12 with limit 4 | Bevel |
 | `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
-| Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops a last match whose bits end exactly at the end of the data | Emits the match (258 bytes at most) |
+| Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
 
 ## Raster pages above 1 %
 
@@ -108,11 +140,15 @@ by fixture type and are not all examined.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 73 passed (21 render, 35 raster, 17 filter).
+- `cargo test --all`: 91 passed (21 render, 35 raster, 17 filter, 18 pdf).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- PDF differential run: 1881 documents compared (50 fixtures and 1831 damaged variants; Go parses
+  1279 and gives an error class for 602). 0 differences that are not explained; 1 stream in the
+  accepted truncated-symbol class. The check of that class is exact: the Go length and hash must
+  be those of a prefix of the Rust output.
 - Differential run, unit 2: 984 pages compared. 639 are in ±4 / 0.2 %. 23 are above 1 %; they are
   not examined yet.
 - Not run: the full Go suite (`go test ./...`), the concurrency check, the Go-trap corpus.

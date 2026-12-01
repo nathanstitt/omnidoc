@@ -43,8 +43,8 @@ The Rust result is the contract for these. Each is a dated owner decision.
   with limit 4.)
 - 2026-12-01: a negative dash offset shifts the pattern as the SVG specification says.
 - 2026-12-01: a truncated deflate stream gives all the complete symbols. (Go `compress/flate`
-  drops a last match that ends on the last bit of the data; the Rust output is the Go output and
-  then 258 bytes at most.)
+  drops the last complete symbol, a match or a literal; the Rust output is the Go output and then
+  258 bytes at most.)
 
 The harness has one named rule for each, and the report gives the count.
 
@@ -79,6 +79,8 @@ The harness has one named rule for each, and the report gives the count.
 - **Unit 3:** a Go test records each call with its result; a Rust test replays the file. Filters:
   11110 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
   The 2738 CCITT cases are committed, so they run with no Go toolchain.
+  PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
+  or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding
   (decompressed streams, parsed XML, extracted text).
 - **CI:** the harness runs on each commit from the first ported leaf. The report gives the

@@ -1,0 +1,13 @@
+[package]
+name = "omnidoc-pdf"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "PDF parser: objects, cross-reference, encryption, page tree."
+
+[dependencies]
+aes = "0.9.4"
+md-5 = "0.11.0"
+omnidoc-filter = { path = "../filter" }
+sha2 = "0.11.3"
