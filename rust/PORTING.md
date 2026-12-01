@@ -36,7 +36,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
 | `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
 | `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
-| `pkg/internal/layout/css`, the other 29 files (layout, pagination, paint items) | — | Not ported |
+| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
+| `pkg/internal/layout/css` table, flex, grid, SVG, pagination, margin boxes (17 files) | — | Not ported |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -503,6 +504,45 @@ Design differences from Go:
 - `css::Transform::default()` is all zeros (the Go zero value): an anonymous box has the zero
   style, and its dump must be equal.
 
+## CSS layout engine (in progress)
+
+`Engine::layout` lays out a box tree as one page: block and inline formatting contexts, margin
+collapse, floats, relative, absolute and fixed positioning with stacking contexts, replaced
+elements, form controls, background images and gradients, box shadows, filters and transforms.
+`Frags::append_items` gives the items in paint order.
+
+Go `TestRecordLayouts` records the items of the layout of the 472 documents of the box tree
+test at 800 points. `tests/layouts.rs` compares each item (kind and numbers, tolerance 1e-6),
+the page size, the canvas background and the count of log messages: **421 documents, 3531
+items, 0 differences**. Not compared, because they use a part that is not ported yet: table 18,
+SVG 15, grid 11, flex 10 (a document can be in more than one count).
+
+Design differences from Go:
+
+- The fragments are in an arena (`Frags`), and a fragment names another by its index. Go has
+  pointers; the layout moves a fragment after it is in several lists.
+- `Fragment::bg_images` only: Go has `BgImage` too, which is the last layer.
+- `propagate_canvas_background` is a function for the caller (it changes the style of a box);
+  in Go it is in `Layout`.
+- No cancellation and no panic recovery in `layout`.
+- `text-transform`: `char::to_uppercase` where the result is one character. Go `strings.ToUpper`
+  uses the simple case mapping, which differs for a few characters. `capitalize` uses
+  `char::is_alphabetic`; Go uses `unicode.IsLetter`.
+- GIF, WebP and HEIF images do not decode yet (logged).
+- An SVG reference is found by its text (`.svg`, `data:image/svg`); Go reads the content.
+
+Quirks kept:
+
+- The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
+  the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
+  a zero matrix.
+- A rule (underline, border of an inline box) does not move with the relative offset of its
+  box (`translate_items`).
+- Each background layer uses the repeat, position, size, origin and clip of the box, not of
+  the layer.
+- A rounded box paints no inset shadow.
+- A percentage `height` is a percentage of the width of the containing block.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -536,7 +576,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 236 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 241 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

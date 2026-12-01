@@ -1,0 +1,918 @@
+//! The layout engine: block layout, floats and positioning. Port of Go
+//! `block.go` and the engine parts of `positioning.go`, `filter.go` and
+//! `boxshadow.go`.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use omnidoc_filtereffects::Function;
+use omnidoc_layout::{BorderItem, BorderStyle, Pages};
+use omnidoc_layout_font::FaceCache;
+use omnidoc_render::Rgba8;
+use omnidoc_resource::ResourceLoader;
+
+use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, PositionKind};
+use crate::build::Logf;
+use crate::floats::FloatContext;
+use crate::fragment::{
+    shift_lines, BorderEdge, FragId, Fragment, Frags, LineFragment, PositionedInfo, ShadowSpec,
+};
+use crate::geom::*;
+use crate::images::ImageCache;
+
+/// The min-content and max-content widths of a box, when they are known.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct MinMaxContent {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// The layout of one box tree. The fragments are in [`Engine::frags`].
+pub struct Engine<'a> {
+    pub(crate) faces: Arc<FaceCache>,
+    pub(crate) images: ImageCache<'a>,
+    pub(crate) logf: Option<Logf>,
+    pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
+    warned: HashSet<&'static str>,
+    /// The font size of the root box, for `rem`.
+    pub(crate) root_font_size_pt: f64,
+    pub frags: Frags<'a>,
+    /// The features that the layout met and that are not ported yet.
+    pub unported: Vec<&'static str>,
+}
+
+/// The owner of the containing block of absolutely positioned boxes: the
+/// page, or a positioned box (its fragment is known after its layout).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PosCbOwner<'a> {
+    pub frag: Option<FragId>,
+    pub node: Option<&'a BoxNode>,
+    pub is_page: bool,
+}
+
+impl<'a> PosCbOwner<'a> {
+    pub const PAGE: PosCbOwner<'static> = PosCbOwner {
+        frag: None,
+        node: None,
+        is_page: true,
+    };
+
+    fn of(node: &'a BoxNode) -> PosCbOwner<'a> {
+        PosCbOwner {
+            frag: None,
+            node: Some(node),
+            is_page: false,
+        }
+    }
+
+    fn is_node(&self, b: &BoxNode) -> bool {
+        self.node.is_some_and(|n| std::ptr::eq(n, b))
+    }
+}
+
+/// An absolutely positioned box, which is laid out after the flow.
+pub(crate) struct DeferredAbs<'a> {
+    node: &'a BoxNode,
+    cb: PosCbOwner<'a>,
+}
+
+/// A relatively positioned fragment on its way to the nearest stacking
+/// context, with the clips of the ancestors that it passed.
+#[derive(Clone)]
+pub(crate) struct PendingPos {
+    pub frag: FragId,
+    pub clip_chain: Vec<Rect>,
+}
+
+#[derive(Default)]
+pub(crate) struct PositionedContext<'a> {
+    pub deferred: Vec<DeferredAbs<'a>>,
+}
+
+pub(crate) struct BlockResult {
+    pub frag: FragId,
+    /// The used margins, after the collapse with the first and last child.
+    pub margin_top: f64,
+    pub margin_bottom: f64,
+    pub pending_positioned: Vec<PendingPos>,
+}
+
+/// The content of a box, with Y from the top of its content box.
+#[derive(Default)]
+pub(crate) struct Interior {
+    pub children: Vec<FragId>,
+    pub lines: Vec<LineFragment>,
+    pub content_height: f64,
+    /// The top margin of the first child and the bottom margin of the last
+    /// child in the flow (block flow only).
+    pub leading_margin: f64,
+    pub trailing_margin: f64,
+    /// The floats of the block formatting context of the box, if it makes
+    /// one, and their lowest bottom.
+    pub bfc_floats: Vec<FragId>,
+    pub floats_bottom: f64,
+    pub pending_positioned: Vec<PendingPos>,
+    pub collapsed_borders: Vec<BorderItem>,
+    pub header_bottom: f64,
+    /// The width that the content wants (tables, inline grids); 0 for none.
+    pub intrinsic_width: f64,
+}
+
+impl<'a> Engine<'a> {
+    pub fn new(
+        faces: Arc<FaceCache>,
+        loader: Option<&'a dyn ResourceLoader>,
+        logf: Option<Logf>,
+    ) -> Engine<'a> {
+        Engine {
+            faces,
+            images: ImageCache::new(loader),
+            logf,
+            measures: HashMap::new(),
+            warned: HashSet::new(),
+            root_font_size_pt: 0.0,
+            frags: Frags::default(),
+            unported: Vec::new(),
+        }
+    }
+
+    pub(crate) fn log(&self, message: impl AsRef<str>) {
+        if let Some(logf) = &self.logf {
+            logf(message.as_ref());
+        }
+    }
+
+    /// Logs a message one time for a key.
+    pub(crate) fn warn_once(&mut self, key: &'static str, message: impl FnOnce() -> String) {
+        if self.warned.insert(key) {
+            self.log(message());
+        }
+    }
+
+    pub(crate) fn mark_unported(&mut self, feature: &'static str) {
+        if !self.unported.contains(&feature) {
+            self.unported.push(feature);
+        }
+    }
+
+    /// Lays out a box tree as one page of the width of the viewport and
+    /// the height of the content.
+    pub fn layout(&mut self, root: &'a BoxNode, viewport_w: f64) -> Pages {
+        let frag = self.layout_tree(root, viewport_w);
+        let f = &self.frags.0[frag];
+        let page = self.frags.page(frag, viewport_w, f.y + f.h);
+        Pages {
+            pages: vec![page],
+            canvas_background: Rgba8::default(),
+        }
+    }
+
+    /// Lays out a box tree; gives the fragment of the root.
+    pub fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
+        self.root_font_size_pt = root.style.font_size_pt;
+        let mut fc = FloatContext::new(0.0, viewport_w);
+        let mut pos_ctx = PositionedContext::default();
+        let res = self.layout_block(
+            root,
+            viewport_w,
+            0.0,
+            0.0,
+            0.0,
+            &mut fc,
+            &mut pos_ctx,
+            PosCbOwner::PAGE,
+        );
+        let f = &mut self.frags.0[res.frag];
+        // The root makes the first stacking context.
+        f.is_bfc = true;
+        f.is_stacking_context = true;
+        if f.floats.is_empty() {
+            f.floats = fc.fragments();
+        }
+        consume_pending_positioned(f, res.pending_positioned);
+        let page_h = f.y + f.h;
+        self.resolve_absolute(&mut pos_ctx, res.frag, viewport_w, page_h);
+        res.frag
+    }
+
+    /// Lays out a block-level box. `origin_x` is the left of its containing
+    /// block, `margin_top_edge_y` the Y of its top margin edge, and
+    /// `band_origin_y` that Y in the coordinates of the float context.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn layout_block(
+        &mut self,
+        b: &'a BoxNode,
+        cb_width: f64,
+        origin_x: f64,
+        margin_top_edge_y: f64,
+        band_origin_y: f64,
+        fc: &mut FloatContext,
+        pos_ctx: &mut PositionedContext<'a>,
+        pos_cb: PosCbOwner<'a>,
+    ) -> BlockResult {
+        if b.kind == BoxKind::Replaced {
+            return self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
+        }
+        let s = &*b.style;
+        let mut ed = used_edges(b, cb_width);
+        let mut content_w = resolve_content_width(b, cb_width, &ed);
+        let mut border_w = content_w + ed.insets_x();
+        resolve_auto_margins_x(b, cb_width, border_w, &mut ed);
+        let content_x = origin_x + ed.ml + ed.bl + ed.pl;
+        let child_band_origin = band_origin_y + ed.mt + ed.bt + ed.pt;
+        let stacking = establishes_stacking_context(b);
+        let child_pos_cb = if stacking { PosCbOwner::of(b) } else { pos_cb };
+        let deferred_before = pos_ctx.deferred.len();
+        let mut inner = self.layout_interior(
+            b,
+            content_w,
+            content_x,
+            child_band_origin,
+            fc,
+            pos_ctx,
+            child_pos_cb,
+        );
+        // A table and an inline grid shrink to their content.
+        let shrinks =
+            b.formatting == FormattingContext::Table || b.display == DisplayKind::InlineGrid;
+        if inner.intrinsic_width > 0.0
+            && shrinks
+            && is_auto(s.width)
+            && inner.intrinsic_width < content_w
+        {
+            content_w = inner.intrinsic_width;
+            border_w = content_w + ed.insets_x();
+        }
+
+        // Margin collapse with the first and the last child (CSS 2.1 §8.3.1).
+        let new_bfc = establishes_new_bfc(b);
+        let mut margin_top = ed.mt;
+        let mut leading_gap = inner.leading_margin;
+        if !new_bfc && ed.bt == 0.0 && ed.pt == 0.0 {
+            margin_top = collapse_margins(ed.mt, inner.leading_margin);
+            leading_gap = 0.0;
+        }
+        let mut content_h = inner.content_height + leading_gap;
+        let height_auto = is_height_auto(b);
+        let mut margin_bottom = ed.mb;
+        if !height_auto {
+            content_h = resolve_fixed_height(b, cb_width, &ed);
+        } else if !new_bfc && ed.bb == 0.0 && ed.pb == 0.0 {
+            margin_bottom = collapse_margins(ed.mb, inner.trailing_margin);
+        } else {
+            content_h += inner.trailing_margin;
+        }
+        content_h = content_h.max(0.0);
+        if new_bfc && height_auto && inner.floats_bottom > content_h {
+            content_h = inner.floats_bottom;
+        }
+        if height_auto && !is_anonymous(b) {
+            content_h = clamp_auto_height(b, content_h, cb_width, &ed);
+        }
+
+        let border_h = content_h + ed.insets_y();
+        let border_x = origin_x + ed.ml;
+        let border_y = margin_top_edge_y + margin_top;
+        let content_top_y = border_y + ed.bt + ed.pt;
+        self.frags
+            .shift_all(&inner.children, content_top_y + leading_gap);
+        shift_lines(&mut inner.lines, content_top_y + leading_gap);
+
+        let mut frag = Fragment {
+            x: border_x,
+            y: border_y,
+            w: border_w,
+            h: border_h,
+            background: s.background_color,
+            children: inner.children,
+            lines: inner.lines,
+            debug_tag: debug_tag(b),
+            node: Some(b),
+            ..Default::default()
+        };
+        (frag.filter, frag.filter_shadows) = self.filter_chain(b);
+        frag.shadows = box_shadows(b);
+        frag.bg_images = self.resolve_background_images(
+            b,
+            Rect {
+                x: border_x,
+                y: border_y,
+                w: border_w,
+                h: border_h,
+            },
+            &ed,
+        );
+        frag.collapsed = inner.collapsed_borders;
+        for border in &mut frag.collapsed {
+            border.y_pt += content_top_y + leading_gap;
+        }
+        if inner.header_bottom > 0.0 {
+            frag.header_bottom = inner.header_bottom + content_top_y + leading_gap;
+        }
+        frag.border = border_edges(b, &ed);
+        frag.radii = used_radii(s, border_w, border_h);
+        self.log_rounded_border_degradation(&frag);
+        if clips(b) {
+            frag.clips = true;
+            frag.clip_rect = Rect {
+                x: border_x + ed.bl,
+                y: border_y + ed.bt,
+                w: (border_w - ed.bl - ed.br).max(0.0),
+                h: (border_h - ed.bt - ed.bb).max(0.0),
+            };
+            if s.overflow == "scroll" || s.overflow == "auto" {
+                self.log(format!(
+                    "css layout: overflow:{} clips like hidden (no scroll affordance in the single-tall-page model)",
+                    s.overflow
+                ));
+            }
+        }
+        if new_bfc {
+            frag.is_bfc = true;
+            self.frags.shift_all(&inner.bfc_floats, content_top_y);
+            frag.floats = inner.bfc_floats;
+        }
+
+        // The relatively positioned descendants stop at a stacking context;
+        // through a box that clips, they take its clip with them.
+        let mut bubble = inner.pending_positioned;
+        if stacking {
+            frag.is_stacking_context = true;
+            for pp in bubble.drain(..) {
+                frag.positioned_info.push(PositionedInfo {
+                    cb_owned: frag.clips,
+                    clip_chain: pp.clip_chain,
+                });
+                frag.positioned.push(pp.frag);
+            }
+        } else if frag.clips {
+            for pp in &mut bubble {
+                pp.clip_chain.insert(0, frag.clip_rect);
+            }
+        }
+        let id = self.frags.push(frag);
+        if stacking {
+            for d in &mut pos_ctx.deferred[deferred_before..] {
+                if d.cb.is_node(b) && d.cb.frag.is_none() {
+                    d.cb.frag = Some(id);
+                }
+            }
+        }
+        BlockResult {
+            frag: id,
+            margin_top,
+            margin_bottom,
+            pending_positioned: bubble,
+        }
+    }
+
+    /// Lays out the content of a box in its formatting context.
+    #[allow(clippy::too_many_arguments)]
+    fn layout_interior(
+        &mut self,
+        b: &'a BoxNode,
+        content_w: f64,
+        content_x: f64,
+        band_origin_y: f64,
+        fc: &mut FloatContext,
+        pos_ctx: &mut PositionedContext<'a>,
+        pos_cb: PosCbOwner<'a>,
+    ) -> Interior {
+        let new_bfc = establishes_new_bfc(b);
+        let mut own_fc = FloatContext::new(content_x, content_x + content_w);
+        let (child_fc, child_band) = if new_bfc {
+            (&mut own_fc, 0.0)
+        } else {
+            (fc, band_origin_y)
+        };
+        if b.style.writing_mode == "vertical-lr" {
+            self.warn_once("css-writing-mode-vertical-lr-stacking", || {
+                "css layout: writing-mode=vertical-lr lays out as vertical-rl; multi-line stacking direction is not implemented".into()
+            });
+        }
+        let mut inner = match b.formatting {
+            FormattingContext::Inline => {
+                let (lines, content_height, children) =
+                    self.layout_inline(b, content_w, 0.0, content_x, child_band, child_fc);
+                Interior {
+                    lines,
+                    children,
+                    content_height,
+                    ..Default::default()
+                }
+            }
+            FormattingContext::Block => self.layout_block_children(
+                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
+            ),
+            FormattingContext::Table => {
+                self.layout_table(b, content_w, content_x, child_band, child_fc)
+            }
+            FormattingContext::Flex => self.layout_flex(
+                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
+            ),
+            FormattingContext::Grid => {
+                self.layout_grid(b, content_w, content_x, child_band, child_fc)
+            }
+        };
+        if new_bfc {
+            inner.bfc_floats = own_fc.fragments();
+            inner.floats_bottom = own_fc.max_bottom();
+        }
+        inner
+    }
+
+    /// Lays out the block-level children of a box, top to bottom, with
+    /// margin collapse between siblings.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn layout_block_children(
+        &mut self,
+        b: &'a BoxNode,
+        content_w: f64,
+        content_x: f64,
+        band_origin_y: f64,
+        fc: &mut FloatContext,
+        pos_ctx: &mut PositionedContext<'a>,
+        pos_cb: PosCbOwner<'a>,
+    ) -> Interior {
+        let mut out = Interior::default();
+        // The bottom margin and the border-box bottom of the last sibling.
+        let (mut prev_bottom, mut prev_border) = (0.0f64, 0.0f64);
+        let mut first = true;
+        let mut cursor_y = 0.0f64;
+        for child in &b.children {
+            if !child.kind.is_block_level()
+                && !(child.kind == BoxKind::Replaced && child.display.is_block_level_outer())
+            {
+                self.log("css layout: unexpected inline-level child in block formatting context; skipping");
+                continue;
+            }
+            match child.position {
+                PositionKind::Absolute => {
+                    pos_ctx.deferred.push(DeferredAbs {
+                        node: child,
+                        cb: pos_cb,
+                    });
+                    continue;
+                }
+                PositionKind::Fixed => {
+                    pos_ctx.deferred.push(DeferredAbs {
+                        node: child,
+                        cb: PosCbOwner::PAGE,
+                    });
+                    continue;
+                }
+                _ => {}
+            }
+            if child.float != FloatKind::None {
+                let mut float_top = cursor_y;
+                if !first {
+                    float_top = float_top.max(prev_border + prev_bottom);
+                }
+                self.place_float(
+                    child,
+                    content_w,
+                    content_x,
+                    band_origin_y + float_top,
+                    fc,
+                    pos_ctx,
+                    pos_cb,
+                );
+                continue;
+            }
+            let mut start_y = cursor_y;
+            let clear = child.style.clear.as_str();
+            if !clear.is_empty() && clear != "none" {
+                start_y = start_y.max(fc.clear_y(clear, band_origin_y + cursor_y) - band_origin_y);
+            }
+            // A new block formatting context does not overlap a float: it
+            // is narrower beside the float, or it goes below.
+            let (mut child_origin_x, mut child_width) = (content_x, content_w);
+            if establishes_new_bfc(child) {
+                let h = bfc_child_band_height(child, content_w);
+                loop {
+                    let left = fc.left_edge(band_origin_y + start_y, h);
+                    let right = fc.right_edge(band_origin_y + start_y, h);
+                    let avail = right - left;
+                    if left <= content_x + 1e-6 && right >= content_x + content_w - 1e-6 {
+                        break;
+                    }
+                    if avail >= child_width_for(child, content_w) + 1e-6
+                        || avail >= content_w - 1e-6
+                    {
+                        (child_origin_x, child_width) = (left, avail);
+                        break;
+                    }
+                    let next = fc.next_drop_y(band_origin_y + start_y, h) - band_origin_y;
+                    if next <= start_y {
+                        (child_origin_x, child_width) = (left, avail);
+                        self.log("css layout: overflow\u{2260}visible box cannot fit beside a float; placed at the narrowed band");
+                        break;
+                    }
+                    start_y = next;
+                }
+            }
+            let floats_before = fc.floats.len();
+            let res = self.layout_block(
+                child,
+                child_width,
+                child_origin_x,
+                0.0,
+                band_origin_y + start_y,
+                fc,
+                pos_ctx,
+                pos_cb,
+            );
+            let border_top = if first {
+                first = false;
+                out.leading_margin = res.margin_top;
+                start_y
+            } else {
+                // Clearance can put the box below the collapsed margin.
+                (prev_border + collapse_margins(prev_bottom, res.margin_top)).max(start_y)
+            };
+            self.warn_collapse_through(child, &res);
+            self.frags
+                .translate(res.frag, 0.0, border_top - res.margin_top);
+            if fc.floats.len() > floats_before {
+                // The floats in the child were placed before its position
+                // was final.
+                let adjust = border_top - start_y - used_edges(child, child_width).mt;
+                if adjust != 0.0 {
+                    for float in &mut fc.floats[floats_before..] {
+                        float.y += adjust;
+                        if let Some(id) = float.frag {
+                            self.frags.translate(id, 0.0, adjust);
+                        }
+                    }
+                }
+            }
+            out.children.push(res.frag);
+            if child.position == PositionKind::Relative {
+                let (dx, dy) = relative_offset(child, content_w, 0.0);
+                let f = &mut self.frags.0[res.frag];
+                f.is_positioned = true;
+                f.is_stacking_context = true;
+                (f.rel_offset_x, f.rel_offset_y) = (dx, dy);
+                out.pending_positioned.push(PendingPos {
+                    frag: res.frag,
+                    clip_chain: Vec::new(),
+                });
+            }
+            out.pending_positioned.extend(res.pending_positioned);
+            let f = &self.frags.0[res.frag];
+            prev_border = f.y + f.h;
+            prev_bottom = res.margin_bottom;
+            cursor_y = prev_border;
+        }
+        out.content_height = prev_border;
+        out.trailing_margin = prev_bottom;
+        out
+    }
+
+    /// Lays out a float and places it in the float context.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn place_float(
+        &mut self,
+        child: &'a BoxNode,
+        cb_width: f64,
+        content_x: f64,
+        place_y: f64,
+        fc: &mut FloatContext,
+        pos_ctx: &mut PositionedContext<'a>,
+        pos_cb: PosCbOwner<'a>,
+    ) {
+        let res = self.layout_block(
+            child, cb_width, content_x, 0.0, place_y, fc, pos_ctx, pos_cb,
+        );
+        let ed = used_edges(child, cb_width);
+        let f = &self.frags.0[res.frag];
+        let (margin_w, margin_h) = (
+            ed.ml + f.w + ed.mr,
+            res.margin_top + f.h + res.margin_bottom,
+        );
+        let (fx, fy) = (f.x, f.y);
+        let fb = fc.place(
+            child.float,
+            margin_w,
+            margin_h,
+            place_y,
+            content_x,
+            content_x + cb_width,
+        );
+        let (dx, dy) = (fb.x + ed.ml - fx, fb.y + res.margin_top - fy);
+        self.frags.translate(res.frag, dx, dy);
+        let f = &mut self.frags.0[res.frag];
+        f.is_float = true;
+        for mut pp in res.pending_positioned {
+            for r in &mut pp.clip_chain {
+                r.x += dx;
+                r.y += dy;
+            }
+            f.positioned_info.push(PositionedInfo {
+                cb_owned: false,
+                clip_chain: pp.clip_chain,
+            });
+            f.positioned.push(pp.frag);
+        }
+        if child.position == PositionKind::Relative {
+            f.is_positioned = true;
+            (f.rel_offset_x, f.rel_offset_y) = relative_offset(child, cb_width, 0.0);
+        }
+        fc.floats.last_mut().expect("the float was placed").frag = Some(res.frag);
+    }
+
+    /// Lays out the absolutely positioned boxes of a positioned context,
+    /// each in its containing block. A box can add boxes to the list.
+    pub(crate) fn resolve_absolute(
+        &mut self,
+        pos_ctx: &mut PositionedContext<'a>,
+        root: FragId,
+        viewport_w: f64,
+        page_h: f64,
+    ) {
+        let page_rect = Rect {
+            x: 0.0,
+            y: 0.0,
+            w: viewport_w,
+            h: page_h,
+        };
+        let mut i = 0;
+        while i < pos_ctx.deferred.len() {
+            let (node, owner) = (pos_ctx.deferred[i].node, pos_ctx.deferred[i].cb);
+            i += 1;
+            let cb_frag = owner.frag.filter(|_| !owner.is_page);
+            let cb = match (cb_frag, owner.node) {
+                (Some(id), Some(owner_node)) => {
+                    let f = &self.frags.0[id];
+                    let ed = used_edges(owner_node, f.w);
+                    Rect {
+                        x: f.x + ed.bl + ed.pl,
+                        y: f.y + ed.bt + ed.pt,
+                        w: f.w - ed.insets_x(),
+                        h: f.h - ed.insets_y(),
+                    }
+                }
+                _ => page_rect,
+            };
+            let ed = used_edges(node, cb.w);
+            let chrome = ed.ml + ed.mr + ed.insets_x();
+            let mut auto_fill_w = (cb.w - chrome).max(0.0);
+            let shrinks = abs_width_shrinks_to_fit(node);
+            if shrinks {
+                let (max_c, min_c) = (
+                    self.measure_max_content(node),
+                    self.measure_min_content(node),
+                );
+                auto_fill_w = auto_fill_w.min(max_c).max(min_c).max(0.0);
+            }
+            let (border, content_w) = abs_rect(node, &ed, cb, auto_fill_w);
+            let layout_cb_width = if abs_width_is_offset_constrained(node) || shrinks {
+                content_w + chrome
+            } else {
+                cb.w
+            };
+            let mut child_fc = FloatContext::new(cb.x, cb.x + layout_cb_width);
+            let before = pos_ctx.deferred.len();
+            let res = self.layout_block(
+                node,
+                layout_cb_width,
+                cb.x,
+                cb.y,
+                0.0,
+                &mut child_fc,
+                pos_ctx,
+                PosCbOwner::of(node),
+            );
+            for d in &mut pos_ctx.deferred[before..] {
+                if d.cb.is_node(node) && d.cb.frag.is_none() {
+                    d.cb.frag = Some(res.frag);
+                }
+            }
+            let (fx, fy) = (self.frags.0[res.frag].x, self.frags.0[res.frag].y);
+            self.frags.translate(res.frag, border.x - fx, border.y - fy);
+            let s = &*node.style;
+            let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
+            if is_height_auto(node) && !top_auto && !bottom_auto {
+                self.frags.set_height(res.frag, border.h);
+            }
+            if is_height_auto(node) && top_auto && !bottom_auto {
+                self.log("css layout: abs-pos bottom-only auto-height box positioned against a provisional height (approximate)");
+            }
+            if is_auto(s.left) && is_auto(s.right) {
+                self.log("css layout: abs-pos box with no horizontal offset placed at its containing block's left (static-position approximation)");
+            }
+            let f = &mut self.frags.0[res.frag];
+            f.is_positioned = true;
+            f.is_stacking_context = true;
+            (f.rel_offset_x, f.rel_offset_y) = (0.0, 0.0);
+            let owner_frag = &mut self.frags.0[cb_frag.unwrap_or(root)];
+            owner_frag.positioned_info.push(PositionedInfo {
+                cb_owned: cb_frag.is_some(),
+                clip_chain: Vec::new(),
+            });
+            owner_frag.positioned.push(res.frag);
+        }
+    }
+
+    fn warn_collapse_through(&mut self, b: &BoxNode, res: &BlockResult) {
+        let f = &self.frags.0[res.frag];
+        if f.h != 0.0
+            || !f.children.is_empty()
+            || res.margin_top == 0.0
+            || res.margin_bottom == 0.0
+            || establishes_new_bfc(b)
+        {
+            return;
+        }
+        let (top, bottom) = (res.margin_top, res.margin_bottom);
+        self.warn_once("margin-collapse-through", || {
+            format!(
+                "css layout: an empty block's top and bottom margins do not collapse through it (CSS 2.1 8.3.1); the {top}pt/{bottom}pt margins each collapse with a sibling instead, so the gap is up to twice what a browser gives"
+            )
+        });
+    }
+
+    /// A rounded border is one ring of one colour and style: logs what is
+    /// lost.
+    pub(crate) fn log_rounded_border_degradation(&self, f: &Fragment) {
+        if f.radii.is_zero() {
+            return;
+        }
+        let mut visible = f
+            .border
+            .iter()
+            .filter(|e| e.width > 0.0 && e.style != BorderStyle::None);
+        let Some(first) = visible.next() else { return };
+        if first.style != BorderStyle::Solid {
+            self.log(format!(
+                "css layout: rounded border painted solid; {:?} style is not followed around a corner",
+                first.style
+            ));
+        }
+        if visible.any(|e| e.color != first.color) {
+            self.log("css layout: rounded border painted in one colour; per-side border colours are not followed around a corner");
+        }
+    }
+
+    /// The filter functions of a box and the colour of each drop shadow.
+    fn filter_chain(&mut self, b: &BoxNode) -> (Vec<Function>, Vec<Rgba8>) {
+        let s = &*b.style;
+        if s.filter.is_empty() {
+            return Default::default();
+        }
+        let resolve = |token: &str| filter_length(token, s.font_size_pt, self.root_font_size_pt);
+        let Some(parsed) = omnidoc_filtereffects::parse(&s.filter, &resolve) else {
+            return Default::default();
+        };
+        let (mut funcs, mut shadows) = (Vec::new(), Vec::new());
+        for f in parsed {
+            if let Function::Url(reference) = &f {
+                self.warn_once("css-filter-url", || {
+                    format!(
+                        "css: filter: {reference} references an SVG <filter> element, which an HTML box cannot resolve; that entry was dropped and the rest of the list still applies"
+                    )
+                });
+                continue;
+            }
+            shadows.push(drop_shadow_color(&f, s.color));
+            funcs.push(f);
+        }
+        (funcs, shadows)
+    }
+}
+
+/// Gives the pending positioned fragments to a fragment that is not their
+/// containing block.
+pub(crate) fn consume_pending_positioned(f: &mut Fragment, pending: Vec<PendingPos>) {
+    for pp in pending {
+        f.positioned_info.push(PositionedInfo {
+            cb_owned: false,
+            clip_chain: pp.clip_chain,
+        });
+        f.positioned.push(pp.frag);
+    }
+}
+
+pub(crate) fn border_edges(b: &BoxNode, ed: &Edges) -> [BorderEdge; 4] {
+    let s = &*b.style;
+    let edge = |width: f64, color: Rgba8, style: &str| BorderEdge {
+        width,
+        color,
+        style: map_border_style(style),
+    };
+    [
+        edge(ed.bt, s.border_top_color, &s.border_top_style),
+        edge(ed.br, s.border_right_color, &s.border_right_style),
+        edge(ed.bb, s.border_bottom_color, &s.border_bottom_style),
+        edge(ed.bl, s.border_left_color, &s.border_left_style),
+    ]
+}
+
+/// The text colour, or black for a style with no colour.
+fn current_color(color: Rgba8) -> Rgba8 {
+    if color == Rgba8::default() {
+        Rgba8::new(0, 0, 0, 255)
+    } else {
+        color
+    }
+}
+
+fn drop_shadow_color(f: &Function, text_color: Rgba8) -> Rgba8 {
+    let Function::DropShadow { color, .. } = f else {
+        return Rgba8::new(0, 0, 0, 255);
+    };
+    let raw = color.trim();
+    if raw.is_empty() || omnidoc_gostd::equal_fold(raw, "currentcolor") {
+        return current_color(text_color);
+    }
+    omnidoc_css::parse_color_value(raw).unwrap_or(current_color(text_color))
+}
+
+/// The `box-shadow` list of a box, in points. A transparent shadow is
+/// dropped.
+fn box_shadows(b: &BoxNode) -> Vec<ShadowSpec> {
+    let s = &*b.style;
+    let len = |l| {
+        Some(len_or_zero(l, s.font_size_pt, 0.0))
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.0)
+    };
+    let specs = s.box_shadow.iter().map(|sh| ShadowSpec {
+        offset_x: len(sh.offset_x),
+        offset_y: len(sh.offset_y),
+        blur: len(sh.blur).max(0.0),
+        spread: len(sh.spread),
+        color: if sh.has_color {
+            sh.color
+        } else {
+            current_color(s.color)
+        },
+        inset: sh.inset,
+    });
+    specs.filter(|sh| sh.color.a != 0).collect()
+}
+
+/// A length of the filter grammar in points; `None` for a percentage, for
+/// a number that is not 0 with no unit, and for text that is no length.
+fn filter_length(token: &str, font_size_pt: f64, root_font_size_pt: f64) -> Option<f64> {
+    let token = token.trim();
+    if token.is_empty() || token.ends_with('%') {
+        return None;
+    }
+    let rem = if root_font_size_pt > 0.0 {
+        root_font_size_pt
+    } else {
+        font_size_pt
+    };
+    let lower = omnidoc_gostd::to_lower(token);
+    let number = |s: &str| omnidoc_gostd::parse_float(s.trim()).filter(|v| v.is_finite());
+    let units = [
+        ("rem", rem),
+        ("em", font_size_pt),
+        ("ex", font_size_pt / 2.0),
+        ("px", 1.0),
+        ("pt", 1.0),
+        ("pc", 12.0),
+        ("in", 72.0),
+        ("cm", 72.0 / 2.54),
+        ("mm", 72.0 / 25.4),
+    ];
+    for (suffix, scale) in units {
+        if let Some(n) = lower.strip_suffix(suffix) {
+            return number(n).map(|n| n * scale);
+        }
+    }
+    number(&lower).filter(|n| *n == 0.0)
+}
+
+/// Reports whether a box has a filter that applies (a function that is
+/// not a `url()`).
+pub(crate) fn has_filter(b: &BoxNode) -> bool {
+    let s = &*b.style;
+    if s.filter.is_empty() {
+        return false;
+    }
+    let resolve = |token: &str| filter_length(token, s.font_size_pt, 0.0);
+    omnidoc_filtereffects::parse(&s.filter, &resolve)
+        .is_some_and(|fs| fs.iter().any(|f| !matches!(f, Function::Url(_))))
+}
+
+/// Takes the background colour of the root box, or of the body if the
+/// root has none, for the canvas (CSS 2.1 §14.2). The box no longer has
+/// the colour.
+pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
+    let source = if root.style.background_color.a == 0 {
+        match root.children.iter_mut().find(|c| c.kind == BoxKind::Block) {
+            Some(body) => body,
+            None => root,
+        }
+    } else {
+        root
+    };
+    let bg = source.style.background_color;
+    if bg.a == 0 {
+        return Rgba8::default();
+    }
+    Arc::make_mut(&mut source.style).background_color = Rgba8::default();
+    bg
+}

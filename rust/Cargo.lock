@@ -588,9 +588,17 @@ name = "omnidoc-layout-css"
 version = "0.0.0"
 dependencies = [
  "omnidoc-css",
+ "omnidoc-filtereffects",
+ "omnidoc-font",
  "omnidoc-gostd",
  "omnidoc-html",
+ "omnidoc-inline",
+ "omnidoc-layout",
+ "omnidoc-layout-font",
+ "omnidoc-render",
  "omnidoc-resource",
+ "png",
+ "zune-jpeg",
 ]
 
 [[package]]

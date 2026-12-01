@@ -1,0 +1,222 @@
+//! Background images and gradients of a box. Port of Go `background.go`.
+
+use omnidoc_css::{BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit};
+use omnidoc_layout::{BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop};
+
+use crate::boxtree::BoxNode;
+use crate::engine::Engine;
+use crate::fragment::BackgroundImageContent;
+use crate::geom::{len_or_zero, Edges, Rect};
+
+/// The box that a `background-origin` or `background-clip` keyword names.
+fn bg_box(keyword: &str, border: Rect, ed: &Edges) -> Rect {
+    match keyword {
+        "border-box" => border,
+        "content-box" => Rect {
+            x: border.x + ed.bl + ed.pl,
+            y: border.y + ed.bt + ed.pt,
+            w: border.w - ed.insets_x(),
+            h: border.h - ed.insets_y(),
+        },
+        _ => Rect {
+            x: border.x + ed.bl,
+            y: border.y + ed.bt,
+            w: border.w - ed.bl - ed.br,
+            h: border.h - ed.bt - ed.bb,
+        },
+    }
+}
+
+fn pos_axis(l: Length, fs: f64) -> (bool, f64, f64) {
+    if l.unit == LengthUnit::Percent {
+        (true, l.value / 100.0, 0.0)
+    } else {
+        (false, 0.0, len_or_zero(l, fs, 0.0))
+    }
+}
+
+/// A gradient in the coordinates of one tile; `None` for a gradient with
+/// no extent or with less than two stops.
+fn resolve_gradient(g: &Gradient, tile_w: f64, tile_h: f64, fs: f64) -> Option<BackgroundGradient> {
+    if tile_w <= 0.0 || tile_h <= 0.0 {
+        return None;
+    }
+    let mut out = BackgroundGradient {
+        repeating: g.repeating,
+        ..Default::default()
+    };
+    let line_len = if g.kind == GradientKind::Radial {
+        out.kind = omnidoc_layout::GradientKind::Radial;
+        let (cx, cy) = (
+            len_or_zero(g.center.x, fs, tile_w),
+            len_or_zero(g.center.y, fs, tile_h),
+        );
+        let (rx, ry) = g.radial_radii(tile_w, tile_h, cx, cy, fs);
+        if rx <= 0.0 || ry <= 0.0 {
+            return None;
+        }
+        (out.cx, out.cy, out.rx, out.ry) = (cx, cy, rx, ry);
+        rx
+    } else {
+        out.kind = omnidoc_layout::GradientKind::Linear;
+        let (x0, y0, x1, y1, len) = g.gradient_line(tile_w, tile_h);
+        if len <= 0.0 {
+            return None;
+        }
+        (out.x0, out.y0, out.x1, out.y1) = (x0, y0, x1, y1);
+        len
+    };
+    let mut stops = omnidoc_css::normalize_stops(&g.stops, line_len, fs);
+    if stops.len() < 2 {
+        return None;
+    }
+    if g.repeating {
+        // One period of the pattern is 0 to 1.
+        let (lo, hi) = (stops[0].pos, stops[stops.len() - 1].pos);
+        if hi - lo > 0.0 {
+            for s in &mut stops {
+                s.pos = (s.pos - lo) / (hi - lo);
+            }
+            out.reparameterize(lo, hi);
+        } else {
+            out.repeating = false;
+        }
+    }
+    out.stops = stops
+        .iter()
+        .map(|s| GradientStop {
+            pos: s.pos,
+            color: s.color,
+        })
+        .collect();
+    Some(out)
+}
+
+impl Engine<'_> {
+    /// The background image layers of a box, the bottom layer first.
+    pub(crate) fn resolve_background_images(
+        &mut self,
+        b: &BoxNode,
+        border: Rect,
+        ed: &Edges,
+    ) -> Vec<BackgroundImageContent> {
+        let s = &*b.style;
+        if s.background_layers.is_empty() {
+            return self
+                .resolve_background_layer(
+                    b,
+                    &s.background_image,
+                    s.background_gradient.as_deref(),
+                    border,
+                    ed,
+                )
+                .into_iter()
+                .collect();
+        }
+        let layers = s.background_layers.iter().rev().filter(|l| l.has_image());
+        layers
+            .filter_map(|l| {
+                self.resolve_background_layer(b, &l.image, l.gradient.as_deref(), border, ed)
+            })
+            .collect()
+    }
+
+    /// One layer. The repeat, position, size, origin and clip are those of
+    /// the box for each layer, as in Go.
+    fn resolve_background_layer(
+        &mut self,
+        b: &BoxNode,
+        reference: &str,
+        gradient: Option<&Gradient>,
+        border: Rect,
+        ed: &Edges,
+    ) -> Option<BackgroundImageContent> {
+        if reference.is_empty() && gradient.is_none() {
+            return None;
+        }
+        let s = &*b.style;
+        let origin = bg_box(&s.background_origin, border, ed);
+        let mut bg = if gradient.is_some() {
+            if origin.w <= 0.0 || origin.h <= 0.0 {
+                return None;
+            }
+            BackgroundImageContent {
+                intrinsic_w: origin.w,
+                intrinsic_h: origin.h,
+                ..Default::default()
+            }
+        } else {
+            self.background_source(reference)?
+        };
+        let clip = bg_box(&s.background_clip, border, ed);
+        if origin.w <= 0.0 || origin.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 {
+            return None;
+        }
+        (bg.origin, bg.clip) = (origin, clip);
+        let fs = s.font_size_pt;
+        let size = s.background_size;
+        bg.size_kind = match size.kind {
+            BackgroundSizeKind::Cover => BgSizeKind::Cover,
+            BackgroundSizeKind::Contain => BgSizeKind::Contain,
+            BackgroundSizeKind::Explicit => {
+                // 0 is `auto` for one axis.
+                bg.size_w = len_or_zero(size.w, fs, origin.w);
+                bg.size_h = len_or_zero(size.h, fs, origin.h);
+                BgSizeKind::Explicit
+            }
+            BackgroundSizeKind::Auto => BgSizeKind::Auto,
+        };
+        (bg.pos_x_is_pct, bg.pos_x_frac, bg.pos_x_px) = pos_axis(s.background_position.x, fs);
+        (bg.pos_y_is_pct, bg.pos_y_frac, bg.pos_y_px) = pos_axis(s.background_position.y, fs);
+        (bg.repeat_x, bg.repeat_y) = match s.background_repeat.as_str() {
+            "repeat-x" => (true, false),
+            "repeat-y" => (false, true),
+            "no-repeat" => (false, false),
+            _ => (true, true),
+        };
+        if bg.scene.is_some() && (bg.repeat_x || bg.repeat_y) {
+            self.warn_once("bg-svg-repeat", || {
+                format!("css layout: background-repeat of an SVG background is not supported; painting {reference:?} once")
+            });
+            (bg.repeat_x, bg.repeat_y) = (false, false);
+        }
+        if let Some(g) = gradient {
+            let (tw, th) = BackgroundImageItem {
+                intrinsic_w: bg.intrinsic_w,
+                intrinsic_h: bg.intrinsic_h,
+                origin_w: origin.w,
+                origin_h: origin.h,
+                size_kind: bg.size_kind,
+                size_w: bg.size_w,
+                size_h: bg.size_h,
+                ..Default::default()
+            }
+            .tile_size();
+            let Some(resolved) = resolve_gradient(g, tw, th, fs) else {
+                self.warn_once("bg-gradient-degenerate", || {
+                    format!("css layout: background gradient has degenerate geometry (tile {tw}x{th}); not painting it")
+                });
+                return None;
+            };
+            bg.gradient = Some(Box::new(resolved));
+        }
+        Some(bg)
+    }
+
+    /// The image of a background reference. An SVG background is not
+    /// ported yet.
+    fn background_source(&mut self, reference: &str) -> Option<BackgroundImageContent> {
+        if crate::replaced::looks_like_svg_ref(reference) {
+            self.mark_unported("svg");
+            return None;
+        }
+        let img = self.image(reference)?;
+        let (w, h) = (f64::from(img.width), f64::from(img.height));
+        (w > 0.0 && h > 0.0).then(|| BackgroundImageContent {
+            img: Some(img),
+            intrinsic_w: w,
+            intrinsic_h: h,
+            ..Default::default()
+        })
+    }
+}

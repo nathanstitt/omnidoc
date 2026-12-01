@@ -11,6 +11,17 @@ omnidoc-css = { path = "../css" }
 omnidoc-html = { path = "../html" }
 omnidoc-resource = { path = "../resource" }
 omnidoc-gostd = { path = "../gostd" }
+omnidoc-layout = { path = "../layout" }
+omnidoc-layout-font = { path = "../layout-font" }
+omnidoc-inline = { path = "../inline" }
+omnidoc-font = { path = "../font" }
+omnidoc-render = { path = "../render" }
+omnidoc-filtereffects = { path = "../filtereffects" }
+png = "0.18"
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+omnidoc-layout-font = { path = "../layout-font" }
 
 [lints]
 workspace = true
