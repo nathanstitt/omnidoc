@@ -1,0 +1,499 @@
+//! Selectors: compound selectors joined by the descendant combinator. Port
+//! of Go `selector.go`.
+
+use omnidoc_gostd::{atoi, equal_fold, to_lower};
+
+use crate::dom::Node;
+use crate::port::go_struct;
+
+/// A specificity (ids, classes, types). The derived order compares the
+/// three in that order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Specificity {
+    pub ids: i64,
+    pub classes: i64,
+    pub types: i64,
+}
+
+go_struct! {
+    /// A structural `:nth-*()` test: position p (from 1) matches if
+    /// p = a·k + b for an integer k of 0 or more.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) struct NthTest {
+        a: i64 = "a",
+        b: i64 = "b",
+        from_end: bool = "fromEnd",
+        of_type: bool = "ofType",
+    }
+}
+
+impl NthTest {
+    fn matches_pos(&self, p: i64) -> bool {
+        if self.a == 0 {
+            return p == self.b;
+        }
+        let d = p.wrapping_sub(self.b);
+        d.wrapping_rem(self.a) == 0 && d.wrapping_div(self.a) >= 0
+    }
+}
+
+go_struct! {
+    /// One element test: an optional type, and class, id and pseudo-class
+    /// qualifiers.
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    pub(crate) struct SimpleSelector {
+        /// Empty for each element.
+        tag: String = "tag",
+        id: String = "id",
+        classes: Vec<String> = "classes",
+        /// Pseudo-class names, lowercase, with no `:`.
+        pseudos: Vec<String> = "pseudos",
+        nths: Vec<NthTest> = "nths",
+    }
+}
+
+go_struct! {
+    /// Compound selectors from the ancestor to the subject. The last one is
+    /// the element that the selector matches.
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    pub struct Selector {
+        parts: Vec<SimpleSelector> = "parts",
+    }
+}
+
+impl Selector {
+    pub fn specificity(&self) -> Specificity {
+        let mut sp = Specificity::default();
+        for p in &self.parts {
+            sp.ids += i64::from(!p.id.is_empty());
+            // A pseudo-class counts as a class.
+            sp.classes += (p.classes.len() + p.pseudos.len() + p.nths.len()) as i64;
+            sp.types += i64::from(!p.tag.is_empty());
+        }
+        sp
+    }
+
+    /// Reports whether the selector matches the element. Each earlier part
+    /// must match an ancestor, in order; each takes the nearest ancestor
+    /// that matches.
+    pub fn matches(&self, n: &dyn Node) -> bool {
+        let Some((subject, ancestors)) = self.parts.split_last() else {
+            return false;
+        };
+        if !subject.matches(n) {
+            return false;
+        }
+        let mut cur = n.parent();
+        for part in ancestors.iter().rev() {
+            loop {
+                let Some(node) = cur else { return false };
+                cur = node.parent();
+                if part.matches(node) {
+                    break;
+                }
+            }
+        }
+        true
+    }
+}
+
+impl SimpleSelector {
+    fn matches(&self, n: &dyn Node) -> bool {
+        // HTML tags are lowercase already. SVG names are as written, and no
+        // two SVG names differ only in case.
+        if !self.tag.is_empty() && !equal_fold(&self.tag, n.tag()) {
+            return false;
+        }
+        if !self.id.is_empty() && self.id != n.id() {
+            return false;
+        }
+        self.classes.iter().all(|c| n.classes().contains(c))
+            && self.pseudos.iter().all(|p| match_pseudo_class(p, n))
+            && self.nths.iter().all(|t| {
+                structural_pos(n, t.of_type, t.from_end).is_some_and(|pos| t.matches_pos(pos))
+            })
+    }
+}
+
+fn structural_pos(n: &dyn Node, of_type: bool, from_end: bool) -> Option<i64> {
+    let si = n.sibling_index().filter(|si| si.pos >= 1)?;
+    Some(match (of_type, from_end) {
+        (true, true) => si.type_last,
+        (true, false) => si.type_pos,
+        (false, true) => si.last,
+        (false, false) => si.pos,
+    })
+}
+
+/// A pseudo-class in a static render with no history: `:link` is a link with
+/// an `href`; `:visited` and the dynamic classes (`:hover`, `:focus`) match
+/// nothing, so their rules do not apply.
+fn match_pseudo_class(p: &str, n: &dyn Node) -> bool {
+    let first = |of_type| structural_pos(n, of_type, false) == Some(1);
+    let last = |of_type| structural_pos(n, of_type, true) == Some(1);
+    match p {
+        "link" => {
+            matches!(n.tag(), "a" | "area" | "link")
+                && n.attr("href").is_some_and(|h| !h.is_empty())
+        }
+        // `:root { --brand: … }` is the usual place for custom properties.
+        "root" => n.parent().is_none(),
+        "first-child" => first(false),
+        "last-child" => last(false),
+        "only-child" => first(false) && last(false),
+        "first-of-type" => first(true),
+        "last-of-type" => last(true),
+        "only-of-type" => first(true) && last(true),
+        _ => false,
+    }
+}
+
+/// A selector construct that this parser does not have. The selector that
+/// uses it is dropped, so its rule never matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unsupported {
+    Child,
+    Adjacent,
+    GeneralSibling,
+    Attribute,
+    Namespace,
+}
+
+impl Unsupported {
+    /// The name in the log message.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Unsupported::Child => "child combinator (>)",
+            Unsupported::Adjacent => "adjacent-sibling combinator (+)",
+            Unsupported::GeneralSibling => "general-sibling combinator (~)",
+            Unsupported::Attribute => "attribute selector ([...])",
+            Unsupported::Namespace => "namespace selector (|)",
+        }
+    }
+}
+
+/// The first unsupported construct of a selector. Text in parentheses is not
+/// examined: `:nth-child(2n+1)` has a `+` that is not a combinator.
+fn unsupported_construct_in(src: &str) -> Option<Unsupported> {
+    let mut depth = 0u32;
+    for c in src.bytes() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => {}
+            b'>' => return Some(Unsupported::Child),
+            b'+' => return Some(Unsupported::Adjacent),
+            b'~' => return Some(Unsupported::GeneralSibling),
+            b'[' => return Some(Unsupported::Attribute),
+            b'|' => return Some(Unsupported::Namespace),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Parses a selector list. A selector that is malformed or not supported is
+/// dropped; the others of the list stay. The second result has, for each
+/// selector that was dropped for an unsupported construct, the name of the
+/// construct and the selector text.
+pub(crate) fn parse_selector_list(src: &str) -> (Vec<Selector>, Vec<(&'static str, String)>) {
+    let (mut out, mut diag) = (Vec::new(), Vec::new());
+    for group in src.split(',') {
+        let group = group.trim();
+        match parse_one_selector(group) {
+            Some(sel) => out.push(sel),
+            None => {
+                if let Some(c) = unsupported_construct_in(group) {
+                    diag.push((c.name(), group.to_string()));
+                }
+            }
+        }
+    }
+    (out, diag)
+}
+
+fn parse_one_selector(src: &str) -> Option<Selector> {
+    let mut parts = Vec::new();
+    for f in src.split_whitespace() {
+        if matches!(f, ">" | "+" | "~") {
+            return None;
+        }
+        parts.push(parse_simple(f)?);
+    }
+    (!parts.is_empty()).then_some(Selector { parts })
+}
+
+/// Parses one compound selector (`div.intro#lead`, `a:link`, `*`). A
+/// pseudo-element (`::name`, and `:before`, `:after`, `:first-line`,
+/// `:first-letter`) and a functional pseudo-class other than `:nth-*()` make
+/// the selector invalid.
+fn parse_simple(f: &str) -> Option<SimpleSelector> {
+    let mut ss = SimpleSelector::default();
+    if f == "*" {
+        return Some(ss);
+    }
+    if f.is_empty() || unsupported_construct_in(f).is_some() {
+        return None;
+    }
+    let bytes = f.as_bytes();
+    let is_marker = |c: u8| matches!(c, b'.' | b'#' | b':' | b'(');
+    let name_end = |from: usize| {
+        from + bytes[from..]
+            .iter()
+            .position(|&c| is_marker(c))
+            .unwrap_or(bytes.len() - from)
+    };
+    let mut i = name_end(0);
+    if &f[..i] != "*" {
+        ss.tag = f[..i].to_string();
+    }
+    while i < bytes.len() {
+        let marker = bytes[i];
+        if marker == b'(' {
+            return None; // no pseudo-class name before it
+        }
+        i += 1;
+        if marker == b':' && bytes.get(i) == Some(&b':') {
+            return None; // a pseudo-element
+        }
+        let start = i;
+        i = name_end(i);
+        let name = &f[start..i];
+        if name.is_empty() {
+            return None;
+        }
+        match marker {
+            b'.' => ss.classes.push(name.to_string()),
+            b'#' => ss.id = name.to_string(),
+            _ => {
+                let lower = to_lower(name);
+                if matches!(
+                    lower.as_str(),
+                    "before" | "after" | "first-line" | "first-letter"
+                ) {
+                    return None;
+                }
+                if bytes.get(i) == Some(&b'(') {
+                    let close = i + f[i..].find(')')?;
+                    let arg = &f[i + 1..close];
+                    i = close + 1;
+                    ss.nths.push(parse_nth_pseudo(&lower, arg)?);
+                    continue;
+                }
+                ss.pseudos.push(lower);
+            }
+        }
+    }
+    Some(ss)
+}
+
+fn parse_nth_pseudo(name: &str, arg: &str) -> Option<NthTest> {
+    let (from_end, of_type) = match name {
+        "nth-child" => (false, false),
+        "nth-last-child" => (true, false),
+        "nth-of-type" => (false, true),
+        "nth-last-of-type" => (true, true),
+        _ => return None,
+    };
+    let (a, b) = parse_an_plus_b(arg)?;
+    Some(NthTest {
+        a,
+        b,
+        from_end,
+        of_type,
+    })
+}
+
+/// The An+B syntax: `even`, `odd`, `5`, `n`, `-n+3`, `2n`, `2n+1`, `3n-2`,
+/// with optional space around the sign.
+fn parse_an_plus_b(src: &str) -> Option<(i64, i64)> {
+    let s = to_lower(src.trim());
+    match s.as_str() {
+        "even" => return Some((2, 0)),
+        "odd" => return Some((2, 1)),
+        "" => return None,
+        _ => {}
+    }
+    let Some(n) = s.find('n') else {
+        return Some((0, atoi(&s)?));
+    };
+    let a = match s[..n].trim() {
+        "" | "+" => 1,
+        "-" => -1,
+        coef => atoi(coef)?,
+    };
+    let rest = s[n + 1..].trim();
+    if rest.is_empty() {
+        return Some((a, 0));
+    }
+    let sign = match rest.as_bytes()[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    // The sign is separate: `2n+-3` is invalid.
+    let v = atoi(rest[1..].trim()).filter(|&v| v >= 0)?;
+    Some((a, sign * v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::SiblingIndex;
+
+    struct El {
+        tag: &'static str,
+        id: &'static str,
+        classes: Vec<String>,
+        parent: Option<Box<El>>,
+        pos: i64,
+        href: Option<&'static str>,
+    }
+
+    impl Node for El {
+        fn tag(&self) -> &str {
+            self.tag
+        }
+        fn id(&self) -> &str {
+            self.id
+        }
+        fn classes(&self) -> &[String] {
+            &self.classes
+        }
+        fn parent(&self) -> Option<&dyn Node> {
+            self.parent.as_deref().map(|p| p as &dyn Node)
+        }
+        fn attr(&self, key: &str) -> Option<&str> {
+            (key == "href").then_some(self.href).flatten()
+        }
+        fn sibling_index(&self) -> Option<SiblingIndex> {
+            Some(SiblingIndex {
+                pos: self.pos,
+                last: 4 - self.pos,
+                type_pos: 1,
+                type_last: 1,
+            })
+        }
+    }
+
+    fn el(
+        tag: &'static str,
+        id: &'static str,
+        classes: &[&str],
+        pos: i64,
+        parent: Option<El>,
+    ) -> El {
+        El {
+            tag,
+            id,
+            classes: classes.iter().map(|c| c.to_string()).collect(),
+            parent: parent.map(Box::new),
+            pos,
+            href: None,
+        }
+    }
+
+    fn sel(src: &str) -> Selector {
+        let (mut sels, _) = parse_selector_list(src);
+        assert_eq!(sels.len(), 1, "{src}");
+        sels.remove(0)
+    }
+
+    // Go TestSelectorMatch*, TestSpecificity*.
+    #[test]
+    fn matching_and_specificity() {
+        let body = el("body", "", &[], 1, None);
+        let div = el("div", "main", &["a", "b"], 1, Some(body));
+        let p = el("p", "", &["x"], 2, Some(div));
+        assert!(sel("p").matches(&p) && sel("*").matches(&p) && sel("P.x").matches(&p));
+        assert!(
+            sel("div p").matches(&p)
+                && sel("body p").matches(&p)
+                && sel("body #main .x").matches(&p)
+        );
+        assert!(
+            !sel("p div").matches(&p) && !sel("div.c p").matches(&p) && !sel("#main").matches(&p)
+        );
+        assert!(sel("div.a.b p:nth-child(2)").matches(&p) && sel("p:nth-child(even)").matches(&p));
+        assert!(!sel("p:first-child").matches(&p) && sel("p:nth-last-child(n+2)").matches(&p));
+        assert!(sel("p:only-of-type").matches(&p) && !sel("p:hover").matches(&p));
+        assert!(!sel("p:root").matches(&p));
+        assert_eq!(
+            sel("body #main .x:first-child p").specificity(),
+            Specificity {
+                ids: 1,
+                classes: 2,
+                types: 2
+            }
+        );
+        assert!(
+            Specificity {
+                ids: 0,
+                classes: 9,
+                types: 9
+            } < Specificity {
+                ids: 1,
+                classes: 0,
+                types: 0
+            }
+        );
+    }
+
+    #[test]
+    fn link() {
+        let mut a = el("a", "", &[], 1, None);
+        assert!(!sel("a:link").matches(&a));
+        a.href = Some("x");
+        assert!(
+            sel("a:link").matches(&a) && !sel("a:visited").matches(&a) && sel(":root").matches(&a)
+        );
+    }
+
+    // Go TestParseSelectorListDiag*, TestUnsupportedConstruct*.
+    #[test]
+    fn dropped_selectors() {
+        let (sels, diag) = parse_selector_list("a > b, p, li:nth-child(2n+1), x[y], q::before, r:not(.a), s+t, u~v, w|x, :nth-child(2n + 1)");
+        assert_eq!(sels.len(), 2);
+        let names: Vec<_> = diag.iter().map(|d| d.0).collect();
+        assert_eq!(
+            names,
+            [
+                "child combinator (>)",
+                "attribute selector ([...])",
+                "adjacent-sibling combinator (+)",
+                "general-sibling combinator (~)",
+                "namespace selector (|)"
+            ]
+        );
+        assert_eq!(diag[0].1, "a > b");
+    }
+
+    #[test]
+    fn an_plus_b() {
+        for (src, want) in [
+            ("even", Some((2, 0))),
+            (" ODD ", Some((2, 1))),
+            ("5", Some((0, 5))),
+            ("-3", Some((0, -3))),
+            ("n", Some((1, 0))),
+            ("-n+3", Some((-1, 3))),
+            ("2n", Some((2, 0))),
+            ("2n + 1", Some((2, 1))),
+            ("3n-2", Some((3, -2))),
+            ("+n", Some((1, 0))),
+            ("2n+-3", None),
+            ("2n3", None),
+            ("x", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_an_plus_b(src), want, "{src}");
+        }
+        let t = NthTest {
+            a: -1,
+            b: 3,
+            from_end: false,
+            of_type: false,
+        };
+        assert!(t.matches_pos(1) && t.matches_pos(3) && !t.matches_pos(4));
+    }
+}

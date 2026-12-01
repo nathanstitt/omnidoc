@@ -1,0 +1,380 @@
+//! Stylesheets and declaration lists. Port of Go `parse.go`.
+
+use crate::fontface::{parse_font_face, FontFace};
+use crate::media::{media_from_prelude, Media};
+use crate::page::{parse_page_rule, PageRule};
+use crate::port::go_struct;
+use crate::selector::{parse_selector_list, Selector};
+use crate::util::has_fold_prefix;
+
+go_struct! {
+    /// One `property: value` of a rule body. The value is text; the cascade
+    /// reads it, so a property that is not known is kept.
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    pub struct Declaration {
+        pub property: String = "Property",
+        pub value: String = "Value",
+        pub important: bool = "Important",
+    }
+}
+
+go_struct! {
+    /// A style rule: selectors and declarations, and the media type of the
+    /// `@media` block that it is in.
+    #[derive(Debug, Clone, PartialEq, Default)]
+    pub struct Rule {
+        pub selectors: Vec<Selector> = "Selectors",
+        pub declarations: Vec<Declaration> = "Declarations",
+        pub media: Media = "Media",
+    }
+}
+
+go_struct! {
+    /// A selector that was dropped, or an `@font-face` descriptor that has
+    /// no effect, because this engine does not have the construct.
+    #[derive(Debug, Clone, PartialEq, Eq, Default)]
+    pub struct UnsupportedSelector {
+        /// A short name of the CSS feature, for a log message.
+        pub construct: String = "Construct",
+        /// The source text.
+        pub selector: String = "Selector",
+        /// A descriptor, not a selector: the rule stays in effect.
+        pub descriptor: bool = "Descriptor",
+    }
+}
+
+go_struct! {
+    /// A parsed stylesheet, in source order (the cascade uses the order).
+    #[derive(Debug, Clone, PartialEq, Default)]
+    pub struct Stylesheet {
+        pub rules: Vec<Rule> = "Rules",
+        pub font_faces: Vec<FontFace> = "FontFaces",
+        pub pages: Vec<PageRule> = "Pages",
+        /// The constructs that made a selector of this sheet be dropped;
+        /// each (construct, selector) one time, 64 at most. A dropped
+        /// selector never matches, with no other sign, so a caller with a
+        /// logger reports these.
+        pub unsupported: Vec<UnsupportedSelector> = "Unsupported",
+    }
+}
+
+const MAX_UNSUPPORTED_SELECTORS: usize = 64;
+const MAX_MEDIA_NESTING: usize = 64;
+
+impl Stylesheet {
+    /// Parses a stylesheet. A malformed rule and an at-rule that is not
+    /// known are skipped with their block; the rest of the sheet stays.
+    pub fn parse(src: &str) -> Stylesheet {
+        Stylesheet::parse_nested(src, 0)
+    }
+
+    /// `depth` counts `@media` blocks around the text. Go has no limit (its
+    /// stack grows); here a block that is nested too deeply is ignored.
+    fn parse_nested(src: &str, depth: usize) -> Stylesheet {
+        let mut sheet = Stylesheet::default();
+        let mut scanner = RuleScanner { src, pos: 0 };
+        while let Some((prelude, body)) = scanner.next_rule() {
+            let prelude = prelude.trim();
+            if prelude.is_empty() {
+                continue;
+            }
+            if !prelude.starts_with('@') {
+                let (selectors, diag) = parse_selector_list(prelude);
+                sheet.add_unsupported(diag.into_iter().map(|(construct, selector)| {
+                    UnsupportedSelector {
+                        construct: construct.to_string(),
+                        selector,
+                        descriptor: false,
+                    }
+                }));
+                if !selectors.is_empty() {
+                    let declarations = parse_declarations(&body);
+                    sheet.rules.push(Rule {
+                        selectors,
+                        declarations,
+                        media: Media::All,
+                    });
+                }
+            } else if omnidoc_gostd::equal_fold(prelude, "@font-face") {
+                if let Some((face, diag)) = parse_font_face(&parse_declarations(&body)) {
+                    sheet.font_faces.push(face);
+                    sheet.add_unsupported(diag);
+                }
+            } else if let Some(rest) = at_keyword(prelude, "@page") {
+                let order = sheet.pages.len() as i64;
+                sheet.pages.push(parse_page_rule(rest, &body, order));
+            } else if let Some(rest) =
+                at_keyword(prelude, "@media").filter(|_| depth < MAX_MEDIA_NESTING)
+            {
+                // The body is a stylesheet. Its rules get the media type of
+                // this block; a rule of a nested block keeps its own.
+                let media = media_from_prelude(rest);
+                let inner = Stylesheet::parse_nested(&body, depth + 1);
+                sheet.rules.extend(inner.rules.into_iter().map(|mut r| {
+                    if r.media == Media::All {
+                        r.media = media;
+                    }
+                    r
+                }));
+                sheet.font_faces.extend(inner.font_faces);
+                sheet.pages.extend(inner.pages);
+                sheet.add_unsupported(inner.unsupported);
+            }
+            // The block of each other at-rule is consumed and ignored.
+        }
+        sheet
+    }
+
+    fn add_unsupported(&mut self, diag: impl IntoIterator<Item = UnsupportedSelector>) {
+        for d in diag {
+            if self.unsupported.len() >= MAX_UNSUPPORTED_SELECTORS {
+                return;
+            }
+            if !self.unsupported.contains(&d) {
+                self.unsupported.push(d);
+            }
+        }
+    }
+
+    /// The rules that apply in a media context: those for each context and
+    /// those for `media`.
+    pub fn rules_for_media(&self, media: Media) -> Vec<Rule> {
+        self.rules
+            .iter()
+            .filter(|r| r.media == Media::All || r.media == media)
+            .cloned()
+            .collect()
+    }
+}
+
+/// The text after an at-keyword, trimmed; `None` if the prelude starts with
+/// a longer keyword (`@page-break`).
+fn at_keyword<'a>(prelude: &'a str, keyword: &str) -> Option<&'a str> {
+    if !has_fold_prefix(prelude, keyword) {
+        return None;
+    }
+    let rest = &prelude[keyword.len()..];
+    match rest.as_bytes().first() {
+        None => Some(""),
+        Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0C | b':') => Some(rest.trim()),
+        Some(_) => None,
+    }
+}
+
+/// Gives the (prelude, body) of each top-level `{...}` block. Comments are
+/// removed from the two, so a brace in a comment has no effect.
+pub(crate) struct RuleScanner<'a> {
+    pub src: &'a str,
+    pub pos: usize,
+}
+
+impl RuleScanner<'_> {
+    fn at(&self, c: u8) -> bool {
+        self.src.as_bytes().get(self.pos) == Some(&c)
+    }
+
+    fn at_comment(&self) -> bool {
+        self.src.as_bytes().get(self.pos..self.pos + 2) == Some(b"/*")
+    }
+
+    /// A comment with no end goes to the end of the input.
+    fn skip_comment(&mut self) {
+        self.pos = match self.src[self.pos + 2..].find("*/") {
+            Some(i) => self.pos + 2 + i + 2,
+            None => self.src.len(),
+        };
+    }
+
+    pub fn next_rule(&mut self) -> Option<(String, String)> {
+        let mut prelude = String::new();
+        let mut span = self.pos;
+        while self.pos < self.src.len() {
+            if self.at_comment() {
+                prelude.push_str(&self.src[span..self.pos]);
+                self.skip_comment();
+                span = self.pos;
+            } else if self.at(b'{') {
+                prelude.push_str(&self.src[span..self.pos]);
+                self.pos += 1;
+                return Some((prelude, self.read_body()));
+            } else {
+                self.pos += 1;
+            }
+        }
+        None
+    }
+
+    /// The text up to the closing brace of the block. Nested braces are
+    /// counted, so the block of an at-rule is consumed whole.
+    fn read_body(&mut self) -> String {
+        let mut body = String::new();
+        let mut span = self.pos;
+        let mut depth = 0u32;
+        while self.pos < self.src.len() {
+            if self.at_comment() {
+                body.push_str(&self.src[span..self.pos]);
+                self.skip_comment();
+                span = self.pos;
+                continue;
+            }
+            if self.at(b'{') {
+                depth += 1;
+            } else if self.at(b'}') {
+                if depth == 0 {
+                    body.push_str(&self.src[span..self.pos]);
+                    self.pos += 1;
+                    return body;
+                }
+                depth -= 1;
+            }
+            self.pos += 1;
+        }
+        body.push_str(&self.src[span..self.pos]); // a body with no end
+        body
+    }
+}
+
+/// The text with each comment removed. A comment with no end removes the
+/// rest of the text.
+fn strip_comments(src: &str) -> std::borrow::Cow<'_, str> {
+    if !src.contains("/*") {
+        return src.into();
+    }
+    let mut out = String::new();
+    let mut rest = src;
+    loop {
+        let Some(start) = rest.find("/*") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let Some(end) = rest[start + 2..].find("*/") else {
+            break;
+        };
+        rest = &rest[start + 2 + end + 2..];
+    }
+    out.into()
+}
+
+/// Parses a declaration list: the body of a rule or the value of a `style`
+/// attribute. A declaration with no colon, no property or no value is
+/// dropped; the others stay.
+///
+/// The list is split at each `;`, also in a `url(...)` (an accepted limit
+/// of this engine). `!important` is recognized as the end of the value, in
+/// each case; `! important` is not.
+pub fn parse_declarations(body: &str) -> Vec<Declaration> {
+    const BANG: &str = "!important";
+    let body = strip_comments(body);
+    let mut out = Vec::new();
+    for chunk in body.split(';') {
+        let Some((prop, val)) = chunk.trim().split_once(':') else {
+            continue;
+        };
+        let (prop, mut val) = (prop.trim(), val.trim());
+        if prop.is_empty() || val.is_empty() {
+            continue;
+        }
+        let important = omnidoc_gostd::to_lower(val).ends_with(BANG);
+        if important {
+            // Go removes that count of bytes from the value as written.
+            let mut cut = val.len().saturating_sub(BANG.len());
+            while !val.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            val = val[..cut].trim();
+            if val.is_empty() {
+                continue;
+            }
+        }
+        // A property name has no case, but a custom property name has:
+        // `--Foo` and `--foo` are two properties.
+        let property = if crate::is_custom_property(prop) {
+            prop.to_string()
+        } else {
+            omnidoc_gostd::to_lower(prop)
+        };
+        out.push(Declaration {
+            property,
+            value: val.to_string(),
+            important,
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decl(p: &str, v: &str, important: bool) -> Declaration {
+        Declaration {
+            property: p.into(),
+            value: v.into(),
+            important,
+        }
+    }
+
+    // Go TestParseDeclarations*.
+    #[test]
+    fn declarations() {
+        let got = parse_declarations(" Color : RED ; margin:0 auto!IMPORTANT; --Foo: a b ;bad; :x; y:; z: !important;/*c*/fill:green/*c*/");
+        assert_eq!(
+            got,
+            [
+                decl("color", "RED", false),
+                decl("margin", "0 auto", true),
+                decl("--Foo", "a b", false),
+                decl("fill", "green", false)
+            ]
+        );
+        assert_eq!(parse_declarations("a:b /* open"), [decl("a", "b", false)]);
+        assert_eq!(
+            parse_declarations("a:url(x!important.png)"),
+            [decl("a", "url(x!important.png)", false)]
+        );
+    }
+
+    // Go TestParse*.
+    #[test]
+    fn sheets() {
+        let sheet = Stylesheet::parse(
+            "p, a > b { color: red } /* { */ @import url(x); div{margin:0}\
+             @media print { p { color: blue } @media screen { q { x: y } } }\
+             @font-face { font-family: F; src: url(f.woff2) } @page :first { margin: 1in }\
+             @supports (x) { r { a: b } } @PAGE-break { } s { ",
+        );
+        let media: Vec<_> = sheet.rules.iter().map(|r| r.media).collect();
+        // `@import url(x); div` is the prelude of one at-rule that is not
+        // known, so the `div` block is consumed with it.
+        assert_eq!(media, [Media::All, Media::Print, Media::Screen, Media::All]);
+        assert_eq!(sheet.rules[0].selectors.len(), 1);
+        assert_eq!(sheet.unsupported.len(), 1);
+        assert_eq!(sheet.unsupported[0].construct, "child combinator (>)");
+        assert_eq!((sheet.font_faces.len(), sheet.pages.len()), (1, 1));
+        assert_eq!(sheet.rules_for_media(Media::Screen).len(), 3);
+        assert_eq!(sheet.rules[3].declarations, []);
+        // Deep nesting does not use the stack without limit.
+        let deep = format!(
+            "{}p {{ color: red }}{}",
+            "@media print {".repeat(100_000),
+            "}".repeat(100_000)
+        );
+        assert!(Stylesheet::parse(&deep).rules.is_empty());
+        let nested = format!(
+            "{}p {{ color: red }}{}",
+            "@media print {".repeat(10),
+            "}".repeat(10)
+        );
+        assert_eq!(Stylesheet::parse(&nested).rules.len(), 1);
+    }
+
+    #[test]
+    fn at_keywords() {
+        assert_eq!(at_keyword("@page", "@page"), Some(""));
+        assert_eq!(at_keyword("@PAGE :first", "@page"), Some(":first"));
+        assert_eq!(at_keyword("@page:first", "@page"), Some(":first"));
+        assert_eq!(at_keyword("@page-break", "@page"), None);
+        assert_eq!(at_keyword("@pag", "@page"), None);
+    }
+}

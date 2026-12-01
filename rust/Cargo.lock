@@ -410,6 +410,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-css"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "omnidoc-gostd",
+ "omnidoc-render",
+]
+
+[[package]]
 name = "omnidoc-filter"
 version = "0.0.0"
 dependencies = [
