@@ -253,12 +253,24 @@ library tries the bitmap tables first).
 
 ## Follow-ups (after parity)
 
-- **HTML render speed (owner goal, 2026-12-01).** HTML rendering runs on an embedded chip and
-  takes 5 to 10 s for a complex page. When the HTML leaves are ported: measure first (profile
-  the showcase and a complex real page, on the target chip if possible), then optimize. Changes
-  that do not change the output can go in with the port; others wait for parity. Known
-  candidates: fonts made again at each `Tf` and each text run; gradients sampled for each
-  device pixel; one pixmap for each group.
+- **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
+  Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
+  Linux (Buildroot), a static binary. It renders one 1920x480 HTML page for each frame. Figures
+  from that project (2026-11-12, Go): frame 4.7 s = layout 0.57 s + raster 3.9 s + pack 0.22 s;
+  172 ms on an M4 Pro; peak memory 91 MB. Thus the raster backend is 83 % of the time.
+  - **Not verified, and a risk:** `fearless_simd` 1.3 (the SIMD layer of `vello_cpu`) has NEON
+    code for `aarch64` only. On armv7 it uses the scalar fallback, so the benchmark that selected
+    `vello_cpu` (made on arm64) does not apply to the target. Measure `raster-bench` on the board
+    (`armv7-unknown-linux-musleabihf`) before more work depends on the backend.
+  - The dashboard calls `RasterizePageRegion` (strips on 3 cores; Go `NewRegion`). That is not
+    ported yet and the target needs it, or the multi-thread mode of `vello_cpu`.
+  - The dashboard is a Go program that imports the Go module. After the cut-over it must call a
+    Rust binary or be ported; the owner has not decided.
+  - `usize` is 32 bits on the target: CI needs an armv7 `cargo check`.
+  - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
+    the output can go in with the port; others wait for parity. Known candidates: fonts made
+    again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
+    for each group.
 - Fix the two image defects above (soft-mask colours, 16-bit samples).
 
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
