@@ -262,10 +262,11 @@ library tries the bitmap tables first).
     code for `aarch64` only. On armv7 it uses the scalar fallback, so the benchmark that selected
     `vello_cpu` (made on arm64) does not apply to the target. Measure `raster-bench` on the board
     (`armv7-unknown-linux-musleabihf`) before more work depends on the backend.
-  - The dashboard calls `RasterizePageRegion` (strips on 3 cores; Go `NewRegion`). That is not
-    ported yet and the target needs it, or the multi-thread mode of `vello_cpu`.
-  - The dashboard is a Go program that imports the Go module. After the cut-over it must call a
-    Rust binary or be ported; the owner has not decided.
+  - Owner, 2026-12-01: the dashboard never used `RasterizePageRegion` in service (the strips
+    caused a fault on the board, not examined). `NewRegion` stays not ported. For 3 cores, use
+    the multi-thread mode of `vello_cpu` or strips in Rust, after a measurement.
+  - Owner, 2026-12-01: the dashboard will be written again in Rust after this port, so the
+    Rust library API is its interface. No Go binding is necessary.
   - `usize` is 32 bits on the target: CI needs an armv7 `cargo check`.
   - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
     the output can go in with the port; others wait for parity. Known candidates: fonts made
