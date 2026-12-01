@@ -16,6 +16,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 | `pkg/pdf` (all files) | `crates/pdf` | Ported |
+| `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
+| `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
 
 `crates/raster-bench` and Go `pkg/omnidoc/devicerecord_test.go` are port scaffolding (parity unit 2).
@@ -33,6 +35,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
 | `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
 | `filter/jbig2decode_test.go` | Not ported: its code is not ported |
+| `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
 | `pdf/pdf_test.go` concurrency and size-limit tests | `differential.rs` `concurrent_access_gives_the_same_objects`, `decoded_size_limit_is_an_error_class` |
@@ -60,6 +63,13 @@ that `crates/pdf/src/differential.rs` compares.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
+- Function: a result of `pow`, `sin`, `cos`, `atan2` or `log` can differ from Go in the last bits
+  (Go has its own implementations). Go on arm64 also fuses a multiply and an add into one
+  operation, and Rust does not. The differential test accepts a relative difference of 1e-12.
+- Function: a sampled function whose sample count overflows is a parse error. Go multiplies with
+  wraparound, parses a table of the wrong size, and panics at each evaluation.
+- Function: `Function::parse` takes a document, not an optional one; `Document::empty()` is the
+  Go nil document.
 - PDF: `Object` is an enum; the compound variants hold an `Arc`. A key that is absent is `None`,
   which is not `Object::Null` (Go: a nil interface and `Null{}`).
 - PDF: `Dict` iterates in key order (a Go map is random). `debug()` prints in that order, and a
@@ -93,6 +103,15 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- Function: an empty array is "missing" (a nil slice in Go). So a stitching function with one
+  sub-function and `/Bounds []` is a parse error. See "Open triage".
+- Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
+  between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
+- Function: a program error gives zeros that are not clamped to `/Range`; a short stack is
+  right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
+  not 0 or 1 is the bitwise complement.
+- Function: a float goes to an integer with saturation, NaN to 0 (in Go it depends on the CPU).
+- Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
 - PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
   out of the integer range saturates (in Go the result depends on the CPU).
 - PDF: an empty `/Kids` array counts as no array (it is a nil slice in Go), so such a node with
@@ -122,6 +141,14 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
 | Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
 
+## Open triage (owner decision)
+
+A stitching function (type 3) with one sub-function has an empty `/Bounds` array. That is legal
+PDF, and it occurs in real gradients. Go reads an empty array as a nil slice, which
+`requireFloatArray` reports as "missing or invalid /Bounds", so the function does not parse and
+the gradient is lost. The Rust port reproduces this. Options: (1) accept an empty `/Bounds` when
+there is one sub-function, as a dated contract change; (2) keep the Go result.
+
 ## Raster pages above 1 %
 
 The other 19 pages above 1 %, by cause. Four pairs were compared by eye; the others are assigned
@@ -148,11 +175,14 @@ is not in the file fails, and so does an entry that is no longer above it.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 91 passed (21 render, 35 raster, 17 filter, 18 pdf).
+- `cargo test --all`: 96 passed (21 render, 35 raster, 17 filter, 18 pdf, 5 function).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- Function differential run: 278 functions compared (Go parses 224), 2974 evaluations: 2885 have
+  the same bits as Go, 45 are near (1e-12), 44 are Go panics that Rust reports as a parse error
+  (the sample count that wraps). 0 differences.
 - PDF differential run: 1881 documents compared (50 fixtures and 1831 damaged variants; Go parses
   1279 and gives an error class for 602). 0 differences that are not explained; 1 stream in the
   accepted truncated-symbol class. The check of that class is exact: the Go length and hash must

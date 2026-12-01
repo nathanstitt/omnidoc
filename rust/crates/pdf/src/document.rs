@@ -43,6 +43,21 @@ pub struct Document {
 }
 
 impl Document {
+    /// A document with no objects and no pages. Each reference resolves to
+    /// `Null`. It is for code that takes a document and gets direct objects
+    /// only (Go passes a nil document there).
+    pub fn empty() -> Document {
+        Document {
+            data: Vec::new(),
+            xref: HashMap::new(),
+            trailer: None,
+            caches: Mutex::default(),
+            enc: None,
+            pages: Vec::new(),
+            max_decoded_size: omnidoc_filter::MAX_DECODED_SIZE,
+        }
+    }
+
     /// Reads and parses a PDF file.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, Error> {
         Document::parse(std::fs::read(path)?)

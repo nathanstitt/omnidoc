@@ -27,6 +27,9 @@ rasterizer, shaper or font parser.
 - Pixels, in the limits of "Measurement" below. The rasterizer is `vello_cpu`, not
   `x/image/vector` + `rasterx`.
 - Op stream: coordinates that differ by 1e-6 device pixels or less.
+- A float result that differs from Go in the last bits (relative 1e-12): Go has its own `pow`,
+  `sin`, `cos`, `atan2` and `log`, and on arm64 it fuses a multiply and an add. The Rust port uses
+  the `libm` crate, so its results are the same on each platform.
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
   difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.
@@ -79,6 +82,7 @@ The harness has one named rule for each, and the report gives the count.
 - **Unit 3:** a Go test records each call with its result; a Rust test replays the file. Filters:
   11110 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
   The 2738 CCITT cases are committed, so they run with no Go toolchain.
+  Functions: 278 functions, 2974 evaluations (committed).
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

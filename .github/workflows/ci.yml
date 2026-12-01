@@ -164,6 +164,7 @@ jobs:
         run: |
           mkdir -p "$OMNIDOC_RECORD_DIR"
           go test ./pkg/internal/filter -run TestRecordFilterCases -count=1
+          go test ./pkg/internal/function -run TestRecordFunctionCases -count=1
           go test ./pkg/pdf -run TestRecordPDFCases -count=1
           go test ./pkg/omnidoc -run TestRecordDeviceOps -count=1
 
