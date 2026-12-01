@@ -138,6 +138,10 @@ is not in the file fails, and so does an entry that is no longer above it.
 
 ## Follow-ups (after parity)
 
+- No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
+  local branch with a commit for each leaf.
+- Generate the third-party notices for a binary release (`cargo about`).
+
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
 - Sample a shading only in the exact clip, not its bounding box.
 - Go `TestHTMLDocShowcase` needs a loopback socket and fails in a sandbox without one.
