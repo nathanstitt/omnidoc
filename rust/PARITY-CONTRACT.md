@@ -79,6 +79,8 @@ The harness has one named rule for each, and the report gives the count.
   each page (`OMNIDOC_RECORD_DIR`).
 - **Unit 1:** the Rust frontend records its op stream in the same format. The harness compares the
   two streams op by op and reports pages compared and pages that differ.
+- **Unit 1, content interpreter:** 90 content streams, 18 053 Device calls, with resources for
+  fonts, forms and ExtGState values.
 - **Unit 2:** `raster-bench` replays the Go op stream on the Rust backend and compares the page
   with the Go render. A pixel differs if a channel is more than 4 away. Baseline, measured
   2026-12-01 with `vello_cpu` 0.4.0: median 0.03 % of pixels differ, 95th percentile 0.73 %,
@@ -90,6 +92,7 @@ The harness has one named rule for each, and the report gives the count.
   11110 cases (valid, truncated and corrupted input for each filter, chains, the size limit).
   The 2738 CCITT cases are committed, so they run with no Go toolchain.
   Functions: 278 functions, 2974 evaluations (committed).
+  Fonts: 20 font programs (55 667 glyphs) and the 54 fonts of 48 PDFs (55 918 glyphs).
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

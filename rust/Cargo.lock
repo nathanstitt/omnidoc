@@ -333,6 +333,9 @@ dependencies = [
 name = "omnidoc-content"
 version = "0.0.0"
 dependencies = [
+ "omnidoc-font",
+ "omnidoc-odr",
+ "omnidoc-pdf",
  "omnidoc-render",
 ]
 
@@ -359,6 +362,13 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "omnidoc-pdf",
+]
+
+[[package]]
+name = "omnidoc-odr"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-render",
 ]
 
 [[package]]
@@ -446,6 +456,7 @@ dependencies = [
 name = "raster-bench"
 version = "0.0.0"
 dependencies = [
+ "omnidoc-odr",
  "omnidoc-raster",
  "omnidoc-render",
  "png",

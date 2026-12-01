@@ -168,6 +168,7 @@ jobs:
           go test ./pkg/internal/font -run 'TestRecord(FontPrograms|PDFFonts|DamagedFontPrograms)' -count=1
           go test ./pkg/pdf -run TestRecordPDFCases -count=1
           go test ./pkg/omnidoc -run TestRecordDeviceOps -count=1
+          go test ./pkg/omnidoc -run TestRecordContentOps -count=1
 
       - name: Test (unit, ported and differential)
         working-directory: rust

@@ -4,7 +4,12 @@ version = "0.0.0"
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "PDF content-stream interpreter (in progress: the glyph source types only)."
+description = "PDF content-stream interpreter: operators to Device calls."
 
 [dependencies]
 omnidoc-render = { path = "../render" }
+omnidoc-pdf = { path = "../pdf" }
+
+[dev-dependencies]
+omnidoc-odr = { path = "../odr" }
+omnidoc-font = { path = "../font" }

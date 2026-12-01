@@ -18,7 +18,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/pdf` (all files) | `crates/pdf` | Ported |
 | `pkg/internal/font` `program.go`, `font.go`, `simple.go`, `type0.go`, `encoding.go`, `tounicode.go`, `errors.go`, `standard/` | `crates/font` | Ported |
 | `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | — | Not ported |
-| `pkg/internal/content/font.go` | `crates/content` | Ported (the rest of `content` is not) |
+| `pkg/internal/content` (all files) | `crates/content` | Ported |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
@@ -38,6 +38,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `raster/device_test.go` (8), `group_test.go` (5), `clipmask_test.go` (5), `blend_test.go` (3), `offscreen_test.go` (4), `stroke_test.go` (8), `drawglyph_test.go` (1) | `crates/raster/tests/device.rs` (same names in snake case) |
 | `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
 | `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
+| `content/interp_test.go`, `sink_test.go` | `crates/content/tests/interp.rs` (differential: 90 content streams) and `tests/resources.rs` (the tests of tint transforms, images, shadings, patterns, soft masks, the operator limit and the sinks) |
 | `filter/jbig2decode_test.go` | Not ported: its code is not ported |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -67,6 +68,14 @@ that `crates/pdf/src/differential.rs` compares.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
+- Content: `Interpreter::new` does not take the document (the Go interpreter does not read it),
+  and `run` returns nothing (the Go error is always nil).
+- Content: the blend mode is parsed when the ExtGState is applied. An unknown name paints as
+  `Normal`, and a form group still isolates for it, as in Go.
+- Content: `TextGlyph.font_id` is the address of the glyph source as a number, not a string.
+- Content: an alpha out of `[0, 1]` saturates when it scales a colour (in Go the conversion to
+  8 bits depends on the CPU).
+- Content: `transform_outline` does not keep the `continuation` flag (Go makes new segments).
 - Function: a result of `pow`, `sin`, `cos`, `atan2` or `log` can differ from Go in the last bits
   (Go has its own implementations). Go on arm64 also fuses a multiply and an add into one
   operation, and Rust does not. The differential test accepts a relative difference of 1e-12.
@@ -107,6 +116,9 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
+  does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
+  keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
   function with one sub-function (an accepted Go defect).
 - Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
@@ -237,11 +249,18 @@ library tries the bitmap tables first).
 
 ## Verification (2026-12-01)
 
-- `cargo test --all`: 98 passed (21 render, 35 raster, 17 filter, 18 pdf, 7 function).
+- `cargo test --all` with the recordings: 120 passed.
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- Content differential run (unit 1, the Device op stream): Go runs its interpreter on 90 content
+  streams (53 fixture pages and 34 synthetic streams that have each operator, short operand
+  lists and malformed input) with resources that give fonts, forms and ExtGState values;
+  18 053 Device calls. The Rust op stream is equal (coordinates to 1e-6 px), and the count of log
+  messages is equal for each stream. A fault that I put in for a check (`Tz` divided by 100.5)
+  was found. Images, shadings, patterns, tint transforms and soft masks have unit tests only;
+  their differential test comes with the PDF half of the raster package.
 - Function differential run: 278 functions compared (Go parses 224), 2974 evaluations: 2885 have
   the same bits as Go, 45 are near (1e-12), 44 are Go panics that Rust reports as a parse error
   (the sample count that wraps). 0 differences.

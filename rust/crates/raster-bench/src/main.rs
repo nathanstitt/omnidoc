@@ -9,7 +9,7 @@
 //! for each line; `#` starts a comment). A name in the allow file that is at
 //! or below the limit is also a failure, so the file cannot go stale.
 
-mod odr;
+use omnidoc_odr as odr;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
