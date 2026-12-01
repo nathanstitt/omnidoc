@@ -27,6 +27,10 @@ rasterizer, shaper or font parser.
 - Pixels, in the limits of "Measurement" below. The rasterizer is `vello_cpu`, not
   `x/image/vector` + `rasterx`.
 - Op stream: coordinates that differ by 1e-6 device pixels or less.
+- Glyph outlines: a coordinate that differs by 0.5 font unit or less (owner decision, 2026-12-01).
+  `skrifa` replaces the Go font library and, for example, rounds the points of a scaled composite
+  component to integer units. A difference in the number or kind of segments is not in this
+  tolerance.
 - A float result that differs from Go in the last bits (relative 1e-12): Go has its own `pow`,
   `sin`, `cos`, `atan2` and `log`, and on arm64 it fuses a multiply and an add. The Rust port uses
   the `libm` crate, so its results are the same on each platform.
@@ -107,6 +111,7 @@ The harness has one named rule for each, and the report gives the count.
 
 ## Changes
 
+- 2026-12-01: the owner accepted a separate tolerance for glyph outlines (0.5 font unit).
 - 2026-12-01: the owner accepted the Rust result for a fourth Go defect (empty `/Bounds`).
 - 2026-12-01: the owner accepted the parity units, the 1 % raster limit and the 0.05 px glyph
   tolerance. The status is no longer a draft.
