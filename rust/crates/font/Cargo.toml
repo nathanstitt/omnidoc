@@ -11,3 +11,6 @@ omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 omnidoc-content = { path = "../content" }
 skrifa = { version = "0.50", features = ["type1"] }
+
+[lints]
+workspace = true

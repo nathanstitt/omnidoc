@@ -11,3 +11,6 @@ aes = "0.9.4"
 md-5 = "0.11.0"
 omnidoc-filter = { path = "../filter" }
 sha2 = "0.11.3"
+
+[lints]
+workspace = true

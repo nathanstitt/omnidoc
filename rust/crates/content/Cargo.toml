@@ -13,3 +13,6 @@ omnidoc-pdf = { path = "../pdf" }
 [dev-dependencies]
 omnidoc-odr = { path = "../odr" }
 omnidoc-font = { path = "../font" }
+
+[lints]
+workspace = true

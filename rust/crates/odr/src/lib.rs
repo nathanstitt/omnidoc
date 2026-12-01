@@ -706,6 +706,12 @@ fn matrix_near(a: Matrix, b: Matrix, tol: f64) -> bool {
 ///
 /// Returns a description of the first difference.
 pub fn compare(want: &[Op], got: &[Op], tol: f64) -> Result<(), String> {
+    compare_with(want, got, tol, 0.0)
+}
+
+/// As [`compare`]; the luma of an image can differ by `image_tol` in the mean
+/// (a JPEG decoder is not exact). With 0 an image must be equal.
+pub fn compare_with(want: &[Op], got: &[Op], tol: f64, image_tol: f64) -> Result<(), String> {
     for (i, (a, b)) in want.iter().zip(got).enumerate() {
         let name = |op: &Op| format!("{:?}", std::mem::discriminant(op));
         let fail = |what: String| Err(format!("op {i}: {what}"));
@@ -758,8 +764,21 @@ pub fn compare(want: &[Op], got: &[Op], tol: f64) -> Result<(), String> {
                 {
                     return fail("image placement differs".into());
                 }
+                // Exact, or (with a tolerance) near in luma: a JPEG decoder
+                // can interpolate chroma in another way, and that does not
+                // change the luma.
                 if pix.data != p2.data {
-                    return fail("image pixels differ".into());
+                    let luma = |p: &[u8]| {
+                        0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])
+                    };
+                    let pairs = pix.data.chunks_exact(4).zip(p2.data.chunks_exact(4));
+                    let sum: f64 = pairs
+                        .map(|(x, y)| (luma(x) - luma(y)).abs() + f64::from(x[3].abs_diff(y[3])))
+                        .sum();
+                    let mean = sum / (pix.data.len() / 4).max(1) as f64;
+                    if pix.data.len() != p2.data.len() || image_tol <= 0.0 || mean > image_tol {
+                        return fail(format!("image differs: mean luma difference {mean:.2}"));
+                    }
                 }
             }
             (Op::FillGlyph(p, c, bl), Op::FillGlyph(q, c2, bl2)) => {
@@ -879,13 +898,15 @@ pub fn compare(want: &[Op], got: &[Op], tol: f64) -> Result<(), String> {
                 if (size, alpha_only, id) != (s2, a2, id2) {
                     return fail("luminance mask header differs".into());
                 }
-                compare(body, b2, tol).map_err(|e| format!("op {i}: in luminance mask: {e}"))?;
+                compare_with(body, b2, tol, image_tol)
+                    .map_err(|e| format!("op {i}: in luminance mask: {e}"))?;
             }
             (Op::Offscreen { size, body }, Op::Offscreen { size: s2, body: b2 }) => {
                 if size != s2 {
                     return fail("offscreen size differs".into());
                 }
-                compare(body, b2, tol).map_err(|e| format!("op {i}: in offscreen: {e}"))?;
+                compare_with(body, b2, tol, image_tol)
+                    .map_err(|e| format!("op {i}: in offscreen: {e}"))?;
             }
             (Op::DefineMask { id, mask }, Op::DefineMask { id: id2, mask: m2 }) => {
                 if id != id2 || mask != m2 {

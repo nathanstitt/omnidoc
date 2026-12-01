@@ -37,8 +37,11 @@ rasterizer, shaper or font parser.
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
   difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.
-- Decoded JPEG samples: ±2 for each channel (owner decision, 2026-12-01). The Rust decoder is
-  not Go `image/jpeg`. The lossless image filters stay exact.
+- Decoded JPEG images: compared by luma, mean difference 3 at most (owner decision, 2026-12-01:
+  "more tolerance is fine"). The Rust decoder (`zune-jpeg`) interpolates the chroma planes, as
+  libjpeg does; Go `image/jpeg` repeats the chroma samples, so chroma differs at sharp colour
+  edges (up to 112 of 255 in the 16 px checkerboard fixture). The lossless image filters,
+  JBIG2 and CCITT included, stay exact.
 - Damaged font programs: the two font libraries do not accept the same damaged fonts (measured:
   agreement on 745 of 900 damaged variants). Rust must not panic; the count is reported (owner
   decision, 2026-12-01).
@@ -90,6 +93,8 @@ The harness has one named rule for each, and the report gives the count.
   two streams op by op and reports pages compared and pages that differ.
 - **Unit 1, content interpreter:** 90 content streams, 18 053 Device calls, with resources for
   fonts, forms and ExtGState values.
+- **Unit 1, PDF end to end:** the 53 recorded PDF pages (17 823 Device calls) through the full
+  Rust pipeline against the full Go pipeline.
 - **Unit 2:** `raster-bench` replays the Go op stream on the Rust backend and compares the page
   with the Go render. A pixel differs if a channel is more than 4 away. Baseline, measured
   2026-12-01 with `vello_cpu` 0.4.0: median 0.03 % of pixels differ, 95th percentile 0.73 %,

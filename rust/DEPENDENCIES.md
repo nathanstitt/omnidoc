@@ -10,10 +10,12 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `md-5` 0.11, `sha2` 0.11, `aes` 0.9 | MIT OR Apache-2.0 | `pdf` | The Standard security handler. RC4 and CBC are written in `crypt.rs` |
 | `libm` 0.2 | MIT | `function` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
 | `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
+| `hayro-jbig2` 0.4 | Apache-2.0 OR MIT | `raster` | JBIG2 images. Replaces the vendored Go decoder; equal on the fixtures |
+| `zune-jpeg` 0.5 | MIT OR Apache-2.0 OR Zlib | `raster` | JPEG images. Chroma interpolation differs from Go `image/jpeg` |
 | `png` 0.18 | MIT OR Apache-2.0 | `raster-bench` (scaffolding) | Reads the Go renders |
 
-Planned, not added yet: `hayro-jbig2` (replaces the vendored Go JBIG2 decoder), `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
-`brotli-decompressor`, `wuff`, `image-webp`, `zune-jpeg`, `moxcms`, `rayon`, `clap`.
+Planned, not added yet: `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
+`brotli-decompressor`, `wuff`, `image-webp`, `moxcms`, `rayon`, `clap`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
 Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower

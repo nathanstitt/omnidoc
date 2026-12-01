@@ -8,4 +8,16 @@ description = "Bitmap backend: the render Device on vello_cpu."
 
 [dependencies]
 omnidoc-render = { path = "../render" }
+omnidoc-pdf = { path = "../pdf" }
+omnidoc-content = { path = "../content" }
+omnidoc-font = { path = "../font" }
+omnidoc-function = { path = "../function" }
+hayro-jbig2 = "0.4"
+zune-jpeg = "0.5"
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
+
+[dev-dependencies]
+omnidoc-odr = { path = "../odr" }
+
+[lints]
+workspace = true

@@ -8,3 +8,6 @@ description = "Port scaffolding: Device op recordings (read, record, replay, com
 
 [dependencies]
 omnidoc-render = { path = "../render" }
+
+[lints]
+workspace = true

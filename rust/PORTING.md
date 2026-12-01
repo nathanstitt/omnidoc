@@ -9,7 +9,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/render` `device.go`, `paint.go`, `color.go`, `matrix.go`, `path.go`, `blend.go` | `crates/render` | Ported |
 | `pkg/internal/render/vertex.go` | — | Not ported |
 | `pkg/internal/raster` `device.go`, `stroke.go`, `blend.go`, `geom.go` | `crates/raster` (`RasterDevice`) | Ported on `vello_cpu` |
-| `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go` | — | Not ported (needs `pdf`, `content`, `function`) |
+| `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go`, `pkg/internal/pageres`, `filter/jbig2decode.go` | `crates/raster` `page.rs`, `image.rs`, `shading.rs`, `mesh.rs` | Ported. `NewRegion` (sub-region render) and cancellation by context are not |
+| vendored `filter/jbig2`, `image/jpeg` | `hayro-jbig2` 0.4, `zune-jpeg` 0.5 | Replaced |
 | `golang.org/x/image/vector`, `srwiley/rasterx` | `vello_cpu` 0.4 | Replaced |
 | `pkg/internal/filter` `filter.go`, `ascii.go`, `flate.go`, `lzw.go`, `predictor.go`, `ccitt.go`, `ccitt_tables.go` | `crates/filter` | Ported. The CCITT tables are generated from the Go file |
 | `pkg/internal/filter/jbig2decode.go` | — | Not ported. It belongs to the image path (`raster/image.go`) and will use `hayro-jbig2` |
@@ -39,6 +40,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
 | `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
 | `content/interp_test.go`, `sink_test.go` | `crates/content/tests/interp.rs` (differential: 90 content streams) and `tests/resources.rs` (the tests of tint transforms, images, shadings, patterns, soft masks, the operator limit and the sinks) |
+| `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go`, `pageres_test.go` | `crates/raster/tests/pages.rs` (differential, end to end, on the same fixtures) and the unit tests of `image.rs`, `shading.rs`, `mesh.rs` |
 | `filter/jbig2decode_test.go` | Not ported: its code is not ported |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -68,6 +70,14 @@ that `crates/pdf/src/differential.rs` compares.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
+- Raster: JPEG chroma is interpolated (see the contract).
+- Raster: `render_page` after a panic gives the background only (Go gives the page as painted up
+  to the fault; the vello backend paints nothing before the end). Cancellation is not ported.
+- Raster: an image above the pixel limit is an error before allocation, also for a stencil mask.
+- Raster: an `/Alternate` chain of an ICCBased space stops at 16 levels (Go has no limit).
+- Raster: a JBIG2 stream that is a complete file is read as embedded segments, because
+  `hayro-jbig2` sorts the segments of a file by number and a jbig2enc file (end-of-page segment
+  number 0) then decodes as a blank page.
 - Content: `Interpreter::new` does not take the document (the Go interpreter does not read it),
   and `run` returns nothing (the Go error is always nil).
 - Content: the blend mode is parsed when the ExtGState is applied. An unknown name paints as
@@ -116,6 +126,10 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- Raster (Go defects kept, each a follow-up): the colours of an image with an `/SMask` are
+  divided by the mask alpha as if they were premultiplied, and wrap above 255, so such an image
+  is too bright where the mask is not opaque; a 16-bit image sample is its high byte divided by
+  65535, so a 16-bit image is almost black; a font is made again at each `Tf`.
 - Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
   does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
   keeps the last 64 operands.
@@ -239,6 +253,14 @@ library tries the bitmap tables first).
 
 ## Follow-ups (after parity)
 
+- **HTML render speed (owner goal, 2026-12-01).** HTML rendering runs on an embedded chip and
+  takes 5 to 10 s for a complex page. When the HTML leaves are ported: measure first (profile
+  the showcase and a complex real page, on the target chip if possible), then optimize. Changes
+  that do not change the output can go in with the port; others wait for parity. Known
+  candidates: fonts made again at each `Tf` and each text run; gradients sampled for each
+  device pixel; one pixmap for each group.
+- Fix the two image defects above (soft-mask colours, 16-bit samples).
+
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
   local branch with a commit for each leaf.
 - Generate the third-party notices for a binary release (`cargo about`).
@@ -249,11 +271,16 @@ library tries the bitmap tables first).
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 120 passed.
+- `cargo test --all` with the recordings: 130 passed. Rust 1.100.1 (the toolchain was updated
+  from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- PDF end to end (unit 1): 53 PDF pages through the full Rust pipeline (parser, fonts,
+  interpreter, page resources, images, shadings) against the Go recording: 17 823 Device calls,
+  0 differences. JBIG2 and CCITT images are equal; the one JPEG image is equal in luma (mean
+  difference under 3).
 - Content differential run (unit 1, the Device op stream): Go runs its interpreter on 90 content
   streams (53 fixture pages and 34 synthetic streams that have each operator, short operand
   lists and malformed input) with resources that give fonts, forms and ExtGState values;

@@ -1,0 +1,433 @@
+//! A PDF page on a device: the page matrix, the page resources, and the
+//! bitmap entry point. Port of Go `page.go` and `pkg/internal/pageres`.
+
+use std::fmt;
+use std::sync::Arc;
+
+use omnidoc_content::{
+    ExtGStateParams, Form, GlyphSource, Interpreter, Resources, SoftMask, TintTransform,
+};
+use omnidoc_font::Provider;
+use omnidoc_function::Function;
+use omnidoc_pdf::{number, Dict, Document, Object, Page};
+use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
+
+use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};
+use crate::shading::{form_matrix, new_shader, shading_dict};
+use crate::RasterDevice;
+
+/// A debug logger that page resources can keep.
+pub type Logf = Option<Arc<dyn Fn(&str) + Send + Sync>>;
+
+/// Options of [`render_page`] and [`run_page`].
+#[derive(Clone, Default)]
+pub struct Options {
+    /// The resolution; 72 if it is 0 or less.
+    pub dpi: f64,
+    /// The page background; opaque white if `None`.
+    pub background: Option<Rgba8>,
+    pub logf: Logf,
+    /// Gives font files for fonts that are not embedded; `None` uses the
+    /// bundled substitutes only.
+    pub font_provider: Option<Arc<dyn Provider>>,
+}
+
+/// A page cannot be rendered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RasterError(String);
+
+impl fmt::Display for RasterError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "raster: {}", self.0)
+    }
+}
+
+impl std::error::Error for RasterError {}
+
+fn log(logf: &Logf, message: impl FnOnce() -> String) {
+    if let Some(f) = logf {
+        f(&message());
+    }
+}
+
+/// Renders a page to a bitmap (premultiplied RGBA).
+///
+/// A page with content that is missing or cannot be decoded is blank; that
+/// is not an error. A panic in the render of a page is caught and logged, and
+/// the result is then the background only: one bad page must not stop a
+/// batch. (Go gives the page as painted up to the fault; this backend paints
+/// nothing before the end.)
+pub fn render_page(
+    doc: &Arc<Document>,
+    page: &Page,
+    opts: &Options,
+) -> Result<Pixmap, RasterError> {
+    let scale = if opts.dpi > 0.0 { opts.dpi } else { 72.0 } / 72.0;
+    let (wpt, hpt) = (page.media_box.width(), page.media_box.height());
+    let positive = |v: f64| v > 0.0 && v.is_finite();
+    if !positive(wpt) || !positive(hpt) {
+        return Err(RasterError(format!("invalid MediaBox {wpt}x{hpt}")));
+    }
+    let (fw, fh) = ((wpt * scale).ceil(), (hpt * scale).ceil());
+    if !positive(fw) || !positive(fh) {
+        return Err(RasterError(format!("degenerate scaled size {fw}x{fh}")));
+    }
+    if fw * fh > MAX_PIXELS as f64 {
+        return Err(RasterError(format!(
+            "page too large ({fw:.0}x{fh:.0} px exceeds {MAX_PIXELS}-pixel cap; lower DPI)"
+        )));
+    }
+    let (mut w, mut h) = (fw as u32, fh as u32);
+    if page.rotate == 90 || page.rotate == 270 {
+        (w, h) = (h, w);
+    }
+    let background = opts.background.unwrap_or(Rgba8::new(255, 255, 255, 255));
+    let device = || {
+        RasterDevice::new(w, h, background)
+            .ok_or_else(|| RasterError(format!("degenerate page size {w}x{h}")))
+    };
+    let mut dev = device()?;
+    let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_page(doc, page, &mut dev, scale, opts);
+        dev.finish()
+    }));
+    match painted {
+        Ok(pixmap) => Ok(pixmap),
+        Err(_) => {
+            log(&opts.logf, || {
+                "raster: recovered from panic rendering page".into()
+            });
+            Ok(device()?.finish())
+        }
+    }
+}
+
+/// Interprets the content of a page against a device, at `scale` pixels for
+/// each point, with the `/Rotate` of the page. This is the part of
+/// [`render_page`] that does not depend on the backend.
+pub fn run_page(
+    doc: &Arc<Document>,
+    page: &Page,
+    dev: &mut dyn Device,
+    scale: f64,
+    opts: &Options,
+) {
+    let base = page_matrix(page, scale);
+    let content = match page.content_bytes(doc) {
+        Ok(content) => content,
+        Err(e) => {
+            log(&opts.logf, || {
+                format!("raster: page content unavailable: {e}")
+            });
+            return;
+        }
+    };
+    let res = PageResources {
+        doc: doc.clone(),
+        dict: page.resources.clone(),
+        logf: opts.logf.clone(),
+        provider: opts.font_provider.clone(),
+    };
+    let logf = opts.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
+    let interp_opts = omnidoc_content::Options {
+        logf,
+        max_ops: 5_000_000,
+        ..Default::default()
+    };
+    Interpreter::new(dev, Some(Arc::new(res)), base, interp_opts).run(&content);
+}
+
+/// The matrix from the default user space (y up) to device space (y down),
+/// with the rotation of the page.
+fn page_matrix(page: &Page, scale: f64) -> Matrix {
+    let (w, h) = (
+        page.media_box.width() * scale,
+        page.media_box.height() * scale,
+    );
+    let m = |a, b, c, d, e, f| Matrix { a, b, c, d, e, f };
+    match page.rotate {
+        90 => m(0.0, scale, scale, 0.0, 0.0, 0.0),
+        180 => m(-scale, 0.0, 0.0, scale, w, 0.0),
+        270 => m(0.0, -scale, -scale, 0.0, h, w),
+        _ => m(scale, 0.0, 0.0, -scale, 0.0, h),
+    }
+}
+
+/// The resources of a page or form, for the interpreter.
+pub struct PageResources {
+    doc: Arc<Document>,
+    dict: Arc<Dict>,
+    logf: Logf,
+    provider: Option<Arc<dyn Provider>>,
+}
+
+impl PageResources {
+    pub fn new(
+        doc: Arc<Document>,
+        dict: Arc<Dict>,
+        logf: Logf,
+        provider: Option<Arc<dyn Provider>>,
+    ) -> Self {
+        PageResources {
+            doc,
+            dict,
+            logf,
+            provider,
+        }
+    }
+
+    fn child(&self, dict: Arc<Dict>) -> Arc<dyn Resources> {
+        Arc::new(PageResources {
+            doc: self.doc.clone(),
+            dict,
+            logf: self.logf.clone(),
+            provider: self.provider.clone(),
+        })
+    }
+
+    /// The entry `name` of the resource category.
+    fn entry(&self, category: &str, name: &str) -> Option<Object> {
+        self.doc
+            .get_dict(self.dict.get(category))?
+            .get(name)
+            .cloned()
+    }
+
+    /// Decodes a form XObject. A form with no `/Resources` uses those of its
+    /// parent.
+    fn decode_form(&self, obj: Option<&Object>, desc: &str) -> Option<Form> {
+        let doc = &self.doc;
+        let s = doc.get_stream(obj)?;
+        if doc
+            .get_name(s.dict.get("Subtype"))
+            .is_none_or(|n| n != "Form")
+        {
+            return None;
+        }
+        let data = match doc.decoded_stream(&s) {
+            Ok((data, _)) => data.into_owned(),
+            Err(e) => {
+                log(&self.logf, || format!("raster: {desc}: {e}"));
+                return None;
+            }
+        };
+        let child = doc
+            .get_dict(s.dict.get("Resources"))
+            .unwrap_or_else(|| self.dict.clone());
+        let group = doc.get_dict(s.dict.get("Group"));
+        let is_group = group.is_some_and(|g| {
+            doc.get_name(g.get("S"))
+                .is_some_and(|n| n == "Transparency")
+        });
+        Some(Form {
+            content: data.into(),
+            resources: Some(self.child(child)),
+            matrix: form_matrix(doc, s.dict.get("Matrix")),
+            bbox: form_bbox(doc, s.dict.get("BBox")),
+            is_group,
+        })
+    }
+
+    /// `/SMask` of an ExtGState.
+    fn resolve_soft_mask(&self, value: &Object, p: &mut ExtGStateParams) {
+        let doc = &self.doc;
+        if let Some(name) = doc.get_name(Some(value)) {
+            if name == "None" {
+                p.explicit_none = true;
+            } else {
+                p.has_unsupported = true;
+            }
+            return;
+        }
+        let mask = doc.get_dict(Some(value)).and_then(|d| {
+            let subtype = doc.get_name(d.get("S"))?;
+            let alpha_only = subtype == "Alpha";
+            if !alpha_only && subtype != "Luminosity" {
+                return None;
+            }
+            let form = self.decode_form(d.get("G"), "form object")?;
+            Some(SoftMask {
+                alpha_only,
+                content: form.content,
+                resources: form.resources,
+                matrix: form.matrix,
+                bbox: form.bbox,
+            })
+        });
+        match mask {
+            Some(mask) => p.soft_mask = Some(Arc::new(mask)),
+            None => p.has_unsupported = true,
+        }
+    }
+}
+
+/// `/BBox` with its corners in order. An element that is not a number is 0.
+fn form_bbox(doc: &Document, o: Option<&Object>) -> Option<[f64; 4]> {
+    let arr = doc.get_array(o).filter(|a| a.len() == 4)?;
+    let v: [f64; 4] = std::array::from_fn(|i| number(&doc.resolve(&arr[i])).unwrap_or(0.0));
+    let order = |a: f64, b: f64| if a > b { (b, a) } else { (a, b) };
+    let ((min_x, max_x), (min_y, max_y)) = (order(v[0], v[2]), order(v[1], v[3]));
+    Some([min_x, min_y, max_x, max_y])
+}
+
+/// The component count of an alternate colour space; 0 if it is not known.
+fn color_space_components(doc: &Document, o: &Object) -> usize {
+    if let Some(n) = doc.get_name(Some(o)) {
+        return match n.as_bytes() {
+            b"DeviceGray" | b"G" | b"CalGray" => 1,
+            b"DeviceRGB" | b"RGB" | b"CalRGB" | b"Lab" => 3,
+            b"DeviceCMYK" | b"CMYK" => 4,
+            _ => 0,
+        };
+    }
+    let Some(arr) = doc.get_array(Some(o)).filter(|a| !a.is_empty()) else {
+        return 0;
+    };
+    match doc.get_name(arr.first()).unwrap_or_default().as_bytes() {
+        b"CalGray" => 1,
+        b"CalRGB" | b"Lab" => 3,
+        b"ICCBased" => doc
+            .get_stream(arr.get(1))
+            .and_then(|st| doc.get_int(st.dict.get("N")))
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+impl Resources for PageResources {
+    fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
+        let font_dict = self.doc.get_dict(self.entry("Font", name).as_ref())?;
+        let logf = self.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
+        match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref(), logf) {
+            Ok(font) => Some(font),
+            Err(e) => {
+                log(&self.logf, || format!("raster: font {name:?}: {e}"));
+                None
+            }
+        }
+    }
+
+    fn image(&self, name: &str, fill: Rgba8) -> Option<Arc<Pixmap>> {
+        let s = self.doc.get_stream(self.entry("XObject", name).as_ref())?;
+        if self
+            .doc
+            .get_name(s.dict.get("Subtype"))
+            .is_none_or(|n| n != "Image")
+        {
+            return None;
+        }
+        match decode_image_xobject(&self.doc, &s, fill, &self.logf) {
+            Ok(img) => Some(Arc::new(img)),
+            Err(e) => {
+                log(&self.logf, || format!("raster: image {name:?}: {e}"));
+                None
+            }
+        }
+    }
+
+    fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
+        match decode_inline_image(&self.doc, dict, data, fill, &self.logf) {
+            Ok(img) => Some(Arc::new(img)),
+            Err(e) => {
+                log(&self.logf, || format!("raster: inline image: {e}"));
+                None
+            }
+        }
+    }
+
+    fn form(&self, name: &str) -> Option<Form> {
+        self.doc.get_dict(self.dict.get("XObject"))?;
+        self.decode_form(
+            self.entry("XObject", name).as_ref(),
+            &format!("form {name}"),
+        )
+    }
+
+    fn shading(&self, name: &str) -> Option<Arc<dyn Shader>> {
+        self.doc.get_dict(self.dict.get("Shading"))?;
+        match new_shader(&self.doc, self.entry("Shading", name).as_ref()) {
+            Ok(shader) => Some(shader),
+            Err(e) => {
+                log(&self.logf, || format!("raster: shading {name:?}: {e}"));
+                None
+            }
+        }
+    }
+
+    /// Only shading patterns (`/PatternType 2`) are supported.
+    fn pattern(&self, name: &str) -> Option<(Arc<dyn Shader>, Matrix)> {
+        let dict = shading_dict(&self.doc, self.entry("Pattern", name).as_ref())?;
+        let pattern_type = self.doc.get_int(dict.get("PatternType")).unwrap_or(0);
+        if pattern_type != 2 {
+            log(&self.logf, || {
+                format!("raster: pattern {name:?}: unsupported /PatternType {pattern_type} (only shading patterns)")
+            });
+            return None;
+        }
+        match new_shader(&self.doc, dict.get("Shading")) {
+            Ok(shader) => Some((shader, form_matrix(&self.doc, dict.get("Matrix")))),
+            Err(e) => {
+                log(&self.logf, || format!("raster: pattern {name:?}: {e}"));
+                None
+            }
+        }
+    }
+
+    fn ext_gstate(&self, name: &str) -> Option<ExtGStateParams> {
+        let doc = &self.doc;
+        let gs = doc.get_dict(self.entry("ExtGState", name).as_ref())?;
+        // An alpha out of [0, 1] is clamped; NaN stays.
+        let alpha = |key: &str| {
+            let a = doc.resolve_opt(gs.get(key)).as_ref().and_then(number)?;
+            Some(a.clamp(0.0, 1.0))
+        };
+        // `/BM` is a name, or an array whose first name is used.
+        let blend_mode = match doc.resolve_opt(gs.get("BM")) {
+            Some(Object::Name(n)) => Some(n.to_string()),
+            Some(Object::Array(a)) => a
+                .iter()
+                .find_map(|e| doc.get_name(Some(e)))
+                .map(|n| n.to_string()),
+            _ => None,
+        };
+        let mut p = ExtGStateParams {
+            fill_alpha: alpha("ca"),
+            stroke_alpha: alpha("CA"),
+            blend_mode: blend_mode.filter(|n| !n.is_empty()),
+            ..Default::default()
+        };
+        if let Some(value) = gs.get("SMask") {
+            self.resolve_soft_mask(value, &mut p);
+        }
+        Some(p)
+    }
+
+    /// The tint transform of a Separation or DeviceN space.
+    fn color_space(&self, name: &str) -> Option<Arc<TintTransform>> {
+        let doc = &self.doc;
+        let arr = doc
+            .get_array(self.entry("ColorSpace", name).as_ref())
+            .filter(|a| a.len() >= 4)?;
+        let family = doc.get_name(arr.first())?;
+        if family != "Separation" && family != "DeviceN" {
+            return None;
+        }
+        let alternate_comps = color_space_components(doc, &arr[2]);
+        if alternate_comps == 0 {
+            return None;
+        }
+        match Function::parse(doc, &arr[3]) {
+            Ok(f) => Some(Arc::new(TintTransform {
+                eval: Box::new(move |t| f.eval(t)),
+                alternate_comps,
+            })),
+            Err(e) => {
+                log(&self.logf, || {
+                    format!("raster: {family} color space {name:?} tint /Function: {e}")
+                });
+                None
+            }
+        }
+    }
+}

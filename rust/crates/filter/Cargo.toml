@@ -8,3 +8,6 @@ description = "PDF stream filters."
 
 [dependencies]
 miniz_oxide = "0.8"
+
+[lints]
+workspace = true

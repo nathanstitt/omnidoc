@@ -11,3 +11,6 @@ omnidoc-render = { path = "../render" }
 omnidoc-raster = { path = "../raster" }
 omnidoc-odr = { path = "../odr" }
 png = "0.18"
+
+[lints]
+workspace = true
