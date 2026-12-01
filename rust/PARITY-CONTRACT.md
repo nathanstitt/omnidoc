@@ -35,6 +35,19 @@ rasterizer, shaper or font parser.
 - Timing and the order of work between threads.
 - Order of map iteration in an output, only where Go did not sort it.
 
+## Accepted Go defects
+
+The Rust result is the contract for these. Each is a dated owner decision.
+
+- 2026-12-01: a miter join above the miter limit is a bevel. (Go drew the full tip at ratio 4.12
+  with limit 4.)
+- 2026-12-01: a negative dash offset shifts the pattern as the SVG specification says.
+- 2026-12-01: a truncated deflate stream gives all the complete symbols. (Go `compress/flate`
+  drops a last match that ends on the last bit of the data; the Rust output is the Go output and
+  then 258 bytes at most.)
+
+The harness has one named rule for each, and the report gives the count.
+
 ## Unacceptable differences
 
 - An op that is missing, added, reordered or of a different kind.
@@ -82,6 +95,7 @@ rasterizer, shaper or font parser.
 
 ## Changes
 
+- 2026-12-01: the owner accepted the Rust result for three Go defects (see "Accepted Go defects").
 - 2026-12-01: added the library-function unit (filters).
 - 2026-12-01: first draft. Rasterizer selected by benchmark: `vello_cpu`, single-threaded for each
   page.

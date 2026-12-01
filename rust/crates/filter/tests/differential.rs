@@ -79,7 +79,7 @@ fn differential() {
         let got = decode_with_limit(input, &stages, limit);
         let same = match (&got, go_kind) {
             (Ok(out), 0) if **out == *go_out => true,
-            // PENDING owner decision (PARITY-CONTRACT.md, "Open triage"). On a
+            // Accepted Go defect (PARITY-CONTRACT.md, 2026-12-01). On a
             // truncated deflate stream, Go `compress/flate` drops a last match
             // whose bits end exactly at the end of the data. The Rust decoder
             // emits it. The Rust output is the Go output and then the bytes
@@ -119,7 +119,9 @@ fn differential() {
         by_kind[0], by_kind[1], by_kind[2], by_kind[3], by_kind[4],
         differences.len()
     );
-    eprintln!("differential: {known_truncation} cases have the known truncated-match difference (pending decision)");
+    eprintln!(
+        "differential: {known_truncation} cases have the accepted truncated-match difference"
+    );
     for d in differences.iter().take(40) {
         eprintln!("  {d}");
     }
@@ -128,5 +130,7 @@ fn differential() {
         "{} of {total} cases differ from Go",
         differences.len()
     );
-    eprintln!("differential: {known_truncation} cases have the known truncated-match difference (pending decision)");
+    eprintln!(
+        "differential: {known_truncation} cases have the accepted truncated-match difference"
+    );
 }

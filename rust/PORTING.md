@@ -74,26 +74,19 @@ Go `pkg/internal/filter/portcases_test.go` records the cases that
 - Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
   only if that fails also. The zlib header test is the Go test (no preset dictionary).
 
-## Open triage (owner decision)
+## Go defects not reproduced (owner decision, 2026-12-01)
 
-The differential run found two cases where the Go render does not agree with the SVG
-specification and the Rust render does. The Rust behaviour comes from `kurbo`; it is not a change
-made for the port. Until the owner decides, these pages stay above the raster limit.
+The differential runs found three cases where the Go result does not agree with the
+specification or the data, and the Rust result does. The owner accepted the Rust result for each;
+the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxide`.
 
-| Pages | Go | Rust | Specification |
-| --- | --- | --- | --- |
-| `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip | Bevel | Miter ratio is 4.12, the default limit is 4: bevel |
-| `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts in the gap | Offset −15 on `10 20` starts 15 into the gap |
+| Cases | Go | Rust |
+| --- | --- | --- |
+| `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip at ratio 4.12 with limit 4 | Bevel |
+| `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
+| Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops a last match whose bits end exactly at the end of the data | Emits the match (258 bytes at most) |
 
-Options: (1) keep the Rust result and record a dated contract change; (2) reproduce the Go result
-in `RasterDevice::stroke`.
-
-Filter: on a truncated deflate stream, Go `compress/flate` drops a last match whose bits end
-exactly at the end of the data (verified with the Go standard library alone and with an
-independent bit-level decode). `miniz_oxide` emits the match, so the Rust output is the Go output
-and then 258 bytes at most that the stream does encode. 16 of the 8372 recorded cases. The
-differential test counts them as a named class. Options: (1) keep the Rust result; (2) write a
-deflate decoder that reproduces the Go result.
+## Raster pages above 1 %
 
 The other 19 pages above 1 %, by cause. Four pairs were compared by eye; the others are assigned
 by fixture type and are not all examined.
