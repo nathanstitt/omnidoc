@@ -9,4 +9,5 @@ description = "Font programs and PDF fonts: outlines, metrics, encodings."
 [dependencies]
 omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
+omnidoc-content = { path = "../content" }
 skrifa = { version = "0.50", features = ["type1"] }

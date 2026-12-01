@@ -16,7 +16,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 | `pkg/pdf` (all files) | `crates/pdf` | Ported |
-| `pkg/internal/font/program.go` | `crates/font` `Program` | Ported |
+| `pkg/internal/font` `program.go`, `font.go`, `simple.go`, `type0.go`, `encoding.go`, `tounicode.go`, `errors.go`, `standard/` | `crates/font` | Ported |
+| `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | — | Not ported |
+| `pkg/internal/content/font.go` | `crates/content` | Ported (the rest of `content` is not) |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
@@ -163,10 +165,22 @@ is not in the file fails, and so does an entry that is no longer above it.
 `skrifa` 0.50 (with the `type1` feature) replaces the Go `textlayout` library. It reads SFNT,
 Type 1 and standalone CFF.
 
-Ported: the glyph program layer (`program.go`) as `crates/font` `Program`, with `glyph_names.rs`
-(a port of `glyphsnames.GlyphToRune`; its table is generated from the Go table, MIT) and `glyf.rs`.
-Not ported: the PDF font types (`simple.go`, `type0.go`, `font.go`, `encoding.go`,
-`tounicode.go`), `Face` (`family.go`, `sfnt.go`, `standard/`), WOFF, colour glyphs and bitmaps.
+Ported:
+
+- The glyph program layer (`program.go`) as `Program`, with `glyph_names.rs` (a port of
+  `glyphsnames.GlyphToRune`; its table is generated from the Go table, MIT) and `glyf.rs`.
+- The PDF font types (`font.go`, `simple.go`, `type0.go`) as `omnidoc_font::new`, with
+  `encoding.rs` (tables generated from the Go maps), `tounicode.rs`, `sfnt.rs` (the table code
+  of `sfnt.go` and `sfntbuild.go`) and `standard.rs` (the bundled substitutes).
+- `content.Glyph` and `content.GlyphSource`, in the new crate `crates/content`.
+
+Not ported: `Face` (`family.go`, `LoadSFNT`, `notdef.go`, `bullet.go`), WOFF and WOFF2, colour
+glyphs (`colr*.go`) and bitmaps (`bitmap.go`). A provider face that is WOFF does not parse yet
+(`PORT-TODO` in `pdf_font.rs`).
+
+The bundled fonts are read from `pkg/internal/font/standard/fonts` with `include_bytes!`; they
+move to the Rust tree at cut-over. The Go fonts (Greek and Cyrillic fallback) came from the Go
+module `golang.org/x/image`; their files are now in `crates/font/assets/gofont`.
 
 Go records, for 20 fixture fonts, what the Go layer gives; `tests/programs.rs` compares
 `Program`. Result: 55 667 glyphs; names, advances, metrics and character maps are equal; 48 295
@@ -189,9 +203,23 @@ Where `skrifa` and the Go library differ, `Program` reproduces Go:
   font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
   nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
 
-Pending owner decision: the Go charstring interpreter cannot load 22 glyphs of the 8 bundled
-Type 1 fonts (`hyphen.alt`, `tie`, `undertie`); they have no outline and advance 0 in Go.
-`Program` draws them. The test counts them as a named class.
+PDF fonts: Go makes the glyph source of each font in the page resources of 48 fixture PDFs (54
+fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs` compares
+55 918 glyphs: code, width, character, the space flag and the outline. 0 differences.
+
+Pending owner decision 1: the Go Type 1 charstring parser has no `div` operator, so it cannot
+load a glyph that uses it: 22 glyphs of the 8 bundled Type 1 fonts (`hyphen.alt`,
+`hyphendbl.alt`, `tie`, `undertie`, `undertieinverted`) have no outline and advance 0 in Go.
+`Program` draws them. One visible effect: in a bundled font with no `/Encoding`, code 0 goes
+through the Type 1 character map entry for U+0000, which is the last glyph with no character
+(`hyphendbl.alt`). Go shows nothing for code 0 there; Rust shows that glyph. The tests count the
+class (22 glyphs in `programs`, code 0 of 17 fonts in `pdf_fonts`).
+
+Pending owner decision 2: damaged font programs. `skrifa` and the Go library are different
+parsers and do not accept the same damaged fonts. `tests/damaged_programs.rs` measures 900
+damaged variants of 6 fonts: the two agree on 745 (619 parse, 126 do not); only Go parses 52
+(48 of them Type 1), only Rust parses 103. Rust does not panic on any. The contract line "an
+input that Go accepts and Rust rejects, and the reverse" cannot hold for damaged font programs.
 
 Not covered by the recording: a symbol character map (the PDF simple-font path looks up
 U+F000 + code), a font collection, and a font with bitmap or SVG glyphs and outlines (the Go

@@ -102,6 +102,15 @@ impl Program {
         if !matches {
             return Err(UnsupportedFontProgram);
         }
+        if kind == ProgramKind::TrueType {
+            // The Go font library rejects an SFNT with no `maxp`, `cmap` or
+            // `head` table. (It also rejects some malformed optional
+            // tables; that is not reproduced.)
+            let sfnt = FontRef::from_index(&data, 0).map_err(|_| UnsupportedFontProgram)?;
+            if sfnt.maxp().is_err() || sfnt.cmap().is_err() || sfnt.head().is_err() {
+                return Err(UnsupportedFontProgram);
+            }
+        }
         let num_glyphs = font.num_glyphs();
         let upm = match kind {
             // CFF charstrings are in a 1000-unit space.

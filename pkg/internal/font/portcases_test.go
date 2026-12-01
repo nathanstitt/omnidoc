@@ -178,3 +178,95 @@ func TestRecordFontPrograms(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestRecordDamagedFontPrograms records if the Go font library parses damaged
+// variants of the fixture fonts (font-damaged.bin). The Rust port reads fonts
+// with another library, so the two do not accept the same damaged fonts; the
+// Rust test `damaged_programs` reports how often they agree.
+func TestRecordDamagedFontPrograms(t *testing.T) {
+	dir := os.Getenv("OMNIDOC_RECORD_DIR")
+	if dir == "" {
+		t.Skip("set OMNIDOC_RECORD_DIR to record damaged font programs for the Rust port")
+	}
+	type fixture struct {
+		name string
+		kind progKind
+		data []byte
+	}
+	fixtures := []fixture{
+		{"gen-Roboto.ttf", progTrueType, gen.RobotoTTF()},
+		{"gen-SourceSans.otf", progTrueType, gen.SourceSansOTF()},
+		{"gen-SourceSans.cff", progCFF, gen.SourceSansCFF()},
+		{"gen-TeXGyreTermes.pfb", progType1, gen.TeXGyreTermesPFB()},
+	}
+	for _, name := range []string{"Inconsolata-Regular.ttf", "NotoSansHebrew-Regular.ttf"} {
+		data, err := os.ReadFile(filepath.Join("standard", "fonts", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixtures = append(fixtures, fixture{name, progTrueType, data})
+	}
+	f, err := os.Create(filepath.Join(dir, "font-damaged.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	w := bufio.NewWriterSize(f, 1<<20)
+	put := func(v any) { _ = binary.Write(w, binary.LittleEndian, v) }
+	_, _ = w.WriteString("OFDV1\x00")
+	put(uint32(len(fixtures)))
+	// A small deterministic generator, the same in the Rust test.
+	state := uint64(20261201)
+	next := func(n int) int {
+		state = state*6364136223846793005 + 1442695040888963407
+		return int((state >> 33) % uint64(n))
+	}
+	const variants = 150
+	parsed := 0
+	for _, fx := range fixtures {
+		put(uint32(len(fx.name)))
+		_, _ = w.WriteString(fx.name)
+		put(uint8(fx.kind))
+		put(uint32(len(fx.data)))
+		_, _ = w.Write(fx.data)
+		put(uint32(variants))
+		for i := 0; i < variants; i++ {
+			data := append([]byte(nil), fx.data...)
+			// A third of the variants damage the first 512 bytes, where the
+			// headers and the table directory are.
+			at := next(len(data))
+			if i%3 == 0 {
+				at = next(min(512, len(data)))
+			}
+			switch i % 5 {
+			case 0:
+				data = data[:at]
+			case 1, 2:
+				data[at] ^= byte(1 << next(8))
+			default:
+				for k := 0; k < 4 && at+k < len(data); k++ {
+					data[at+k] = byte(next(256))
+				}
+			}
+			ok := func() (ok bool) {
+				defer func() {
+					if recover() != nil {
+						ok = false
+					}
+				}()
+				_, err := parseProgram(data, fx.kind)
+				return err == nil
+			}()
+			if ok {
+				parsed++
+				put(uint8(1))
+			} else {
+				put(uint8(0))
+			}
+		}
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("recorded %d fonts x %d damaged variants; Go parses %d", len(fixtures), variants, parsed)
+}

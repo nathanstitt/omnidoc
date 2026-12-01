@@ -1,0 +1,147 @@
+//! SFNT container helpers. Port of the table code of Go `sfnt.go` and
+//! `sfntbuild.go`.
+
+use std::collections::BTreeMap;
+
+pub(crate) const SIG_TRUETYPE: u32 = 0x0001_0000;
+pub(crate) const SIG_TRUE: u32 = 0x7472_7565; // "true"
+pub(crate) const SIG_OTTO: u32 = 0x4F54_544F;
+pub(crate) const SIG_TTCF: u32 = 0x7474_6366;
+pub(crate) const SIG_WOFF: u32 = 0x774F_4646;
+pub(crate) const SIG_WOFF2: u32 = 0x774F_4632;
+
+/// The tables of an SFNT by tag, in tag order.
+pub type SfntTables<'a> = BTreeMap<[u8; 4], &'a [u8]>;
+
+pub(crate) fn signature(data: &[u8]) -> Option<u32> {
+    data.first_chunk::<4>().map(|b| u32::from_be_bytes(*b))
+}
+
+fn be16(data: &[u8], at: usize) -> usize {
+    usize::from(u16::from_be_bytes([data[at], data[at + 1]]))
+}
+
+fn be32(data: &[u8], at: usize) -> u32 {
+    u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
+}
+
+/// The tables of a single-face SFNT, by tag, and the flavor. `None` if the
+/// directory is truncated or a table is out of range.
+pub fn parse_sfnt_tables(data: &[u8]) -> Option<(SfntTables<'_>, u32)> {
+    if data.len() < 12 {
+        return None;
+    }
+    let mut tables = BTreeMap::new();
+    for i in 0..be16(data, 4) {
+        let rec = 12 + 16 * i;
+        if rec + 16 > data.len() {
+            return None;
+        }
+        let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
+        let (off, len) = (be32(data, rec + 8) as usize, be32(data, rec + 12) as usize);
+        tables.insert(tag, data.get(off..off.checked_add(len)?)?);
+    }
+    Some((tables, be32(data, 0)))
+}
+
+/// Reports whether the table directory has the tag.
+pub(crate) fn sfnt_has_table(data: &[u8], tag: &[u8; 4]) -> bool {
+    if data.len() < 12 {
+        return false;
+    }
+    (0..be16(data, 4))
+        .map(|i| 12 + 16 * i)
+        .take_while(|&off| off + 4 <= data.len())
+        .any(|off| data[off..off + 4] == *tag)
+}
+
+/// Builds an SFNT from tables. The tables are in tag order, each padded to 4
+/// bytes, with checksums in the directory.
+pub fn build_sfnt(flavor: u32, tables: &SfntTables<'_>) -> Vec<u8> {
+    let n = tables.len();
+    let exp = if n == 0 { 0 } else { n.ilog2() };
+    let search_range = (1u32 << exp) * 16;
+    let mut offset = 12 + 16 * n;
+    let mut offsets = Vec::with_capacity(n);
+    for data in tables.values() {
+        offsets.push(offset);
+        offset = (offset + data.len() + 3) & !3;
+    }
+    let mut buf = vec![0u8; offset];
+    buf[0..4].copy_from_slice(&flavor.to_be_bytes());
+    buf[4..6].copy_from_slice(&(n as u16).to_be_bytes());
+    buf[6..8].copy_from_slice(&(search_range as u16).to_be_bytes());
+    buf[8..10].copy_from_slice(&(exp as u16).to_be_bytes());
+    buf[10..12].copy_from_slice(
+        &((n * 16) as u16)
+            .wrapping_sub(search_range as u16)
+            .to_be_bytes(),
+    );
+    for (i, ((tag, data), &off)) in tables.iter().zip(&offsets).enumerate() {
+        let rec = 12 + 16 * i;
+        buf[rec..rec + 4].copy_from_slice(tag);
+        buf[rec + 4..rec + 8].copy_from_slice(&table_checksum(data).to_be_bytes());
+        buf[rec + 8..rec + 12].copy_from_slice(&(off as u32).to_be_bytes());
+        buf[rec + 12..rec + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+        buf[off..off + data.len()].copy_from_slice(data);
+    }
+    buf
+}
+
+fn table_checksum(b: &[u8]) -> u32 {
+    b.chunks(4).fold(0u32, |sum, chunk| {
+        let mut word = [0u8; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        sum.wrapping_add(u32::from_be_bytes(word))
+    })
+}
+
+/// A character map that maps no character: version 0, one subtable (3, 1),
+/// format 4 with the one end segment.
+const EMPTY_CMAP: [u8; 36] = [
+    0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 4, 0, 24, 0, 0, 0, 2, 0, 2, 0, 0, 0, 0, 0xFF, 0xFF, 0,
+    0, 0xFF, 0xFF, 0, 1, 0, 0,
+];
+
+/// An SFNT that has a `cmap` table. A TrueType program in a PDF often has
+/// none (PDF does not require it for a CIDFontType2 font, and subsetters
+/// drop it), and the font parser rejects such a font. Data that has a
+/// `cmap`, or is not a single-face SFNT, comes back unchanged; if not, the
+/// SFNT is built again with an empty map, so that each character lookup
+/// misses and glyph selection uses names, `CIDToGIDMap` or raw codes.
+pub(crate) fn with_cmap(data: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    use std::borrow::Cow;
+    if data.len() < 4 || sfnt_has_table(data, b"cmap") {
+        return Cow::Borrowed(data);
+    }
+    if !matches!(signature(data), Some(SIG_TRUETYPE | SIG_TRUE | SIG_OTTO)) {
+        return Cow::Borrowed(data);
+    }
+    let Some((mut tables, flavor)) = parse_sfnt_tables(data) else {
+        return Cow::Borrowed(data);
+    };
+    tables.insert(*b"cmap", &EMPTY_CMAP);
+    Cow::Owned(build_sfnt(flavor, &tables))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_and_parse_round_trip() {
+        let mut tables: BTreeMap<[u8; 4], &[u8]> = BTreeMap::new();
+        tables.insert(*b"head", &[1, 2, 3, 4, 5]);
+        tables.insert(*b"abcd", &[9]);
+        let sfnt = build_sfnt(SIG_TRUETYPE, &tables);
+        assert_eq!(sfnt.len() % 4, 0);
+        let (parsed, flavor) = parse_sfnt_tables(&sfnt).unwrap();
+        assert_eq!(flavor, SIG_TRUETYPE);
+        assert_eq!(parsed, tables);
+        assert!(sfnt_has_table(&sfnt, b"head") && !sfnt_has_table(&sfnt, b"cmap"));
+        let with = with_cmap(&sfnt);
+        assert!(sfnt_has_table(&with, b"cmap") && sfnt_has_table(&with, b"head"));
+        assert!(matches!(with_cmap(&with), std::borrow::Cow::Borrowed(_)));
+        assert!(parse_sfnt_tables(&sfnt[..20]).is_none());
+    }
+}

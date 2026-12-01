@@ -330,6 +330,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-content"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-render",
+]
+
+[[package]]
 name = "omnidoc-filter"
 version = "0.0.0"
 dependencies = [
@@ -340,6 +347,7 @@ dependencies = [
 name = "omnidoc-font"
 version = "0.0.0"
 dependencies = [
+ "omnidoc-content",
  "omnidoc-pdf",
  "omnidoc-render",
  "skrifa 0.50.0",
