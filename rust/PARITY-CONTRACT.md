@@ -50,6 +50,17 @@ rasterizer, shaper or font parser.
 - Timing and the order of work between threads.
 - Order of map iteration in an output, only where Go did not sort it.
 
+## Performance before exact parity (owner decision, 2026-12-01)
+
+The dashboard on the embedded target (`PORTING.md`, "HTML render speed") must render faster. The
+owner accepts a slight variation in rendering where it gives performance. Rules for such a
+change:
+
+- It is measured: the notes give the time before and after.
+- It is listed in `PORTING.md` with what varies, and the differential harness has a named rule
+  for it with a count.
+- A change that gives speed and no variation needs no rule.
+
 ## Accepted Go defects
 
 The Rust result is the contract for these. Each is a dated owner decision.
@@ -67,6 +78,9 @@ The Rust result is the contract for these. Each is a dated owner decision.
 - 2026-12-01: a Type 1 glyph whose charstring uses `div` is drawn. (The Go parser has no `div`
   operator; such a glyph has no outline and advance 0 in Go. In a bundled font with no
   `/Encoding`, code 0 then shows `hyphendbl.alt`, where Go shows nothing.)
+
+- 2026-12-01: a byte order mark at the start of an HTML document is dropped. (In Go it is a text
+  node under `<html>`.)
 
 The harness has one named rule for each, and the report gives the count.
 
@@ -110,6 +124,7 @@ The harness has one named rule for each, and the report gives the count.
   Faces: 999 font files (972 damaged WOFF files), 100 bundled lookups; 514 faces, 837 184 values.
   CSS: 283 sheets, 4604 literals, 85 171 property values in 3 forms, 525 documents (8572 element
   styles); 276 020 values.
+  HTML: 1319 documents (committed).
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding
@@ -131,6 +146,7 @@ The harness has one named rule for each, and the report gives the count.
 
 ## Changes
 
+- 2026-12-01: the owner accepted slight variation in rendering where it gives performance.
 - 2026-12-01: the owner delegated three decisions ("use best judgement, more tolerance is fine"):
   the Type 1 `div` glyphs (Rust result), damaged font programs (exception), JPEG samples (±2).
 - 2026-12-01: the owner accepted a separate tolerance for glyph outlines (0.5 font unit).

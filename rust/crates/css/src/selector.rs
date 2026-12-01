@@ -76,7 +76,7 @@ impl Selector {
     /// Reports whether the selector matches the element. Each earlier part
     /// must match an ancestor, in order; each takes the nearest ancestor
     /// that matches.
-    pub fn matches(&self, n: &dyn Node) -> bool {
+    pub fn matches<'a, N: Node<'a>>(&self, n: N) -> bool {
         let Some((subject, ancestors)) = self.parts.split_last() else {
             return false;
         };
@@ -98,7 +98,7 @@ impl Selector {
 }
 
 impl SimpleSelector {
-    fn matches(&self, n: &dyn Node) -> bool {
+    fn matches<'a, N: Node<'a>>(&self, n: N) -> bool {
         // HTML tags are lowercase already. SVG names are as written, and no
         // two SVG names differ only in case.
         if !self.tag.is_empty() && !equal_fold(&self.tag, n.tag()) {
@@ -115,7 +115,7 @@ impl SimpleSelector {
     }
 }
 
-fn structural_pos(n: &dyn Node, of_type: bool, from_end: bool) -> Option<i64> {
+fn structural_pos<'a, N: Node<'a>>(n: N, of_type: bool, from_end: bool) -> Option<i64> {
     let si = n.sibling_index().filter(|si| si.pos >= 1)?;
     Some(match (of_type, from_end) {
         (true, true) => si.type_last,
@@ -128,7 +128,7 @@ fn structural_pos(n: &dyn Node, of_type: bool, from_end: bool) -> Option<i64> {
 /// A pseudo-class in a static render with no history: `:link` is a link with
 /// an `href`; `:visited` and the dynamic classes (`:hover`, `:focus`) match
 /// nothing, so their rules do not apply.
-fn match_pseudo_class(p: &str, n: &dyn Node) -> bool {
+fn match_pseudo_class<'a, N: Node<'a>>(p: &str, n: N) -> bool {
     let first = |of_type| structural_pos(n, of_type, false) == Some(1);
     let last = |of_type| structural_pos(n, of_type, true) == Some(1);
     match p {
@@ -350,20 +350,20 @@ mod tests {
         href: Option<&'static str>,
     }
 
-    impl Node for El {
-        fn tag(&self) -> &str {
+    impl<'a> Node<'a> for &'a El {
+        fn tag(&self) -> &'a str {
             self.tag
         }
-        fn id(&self) -> &str {
+        fn id(&self) -> &'a str {
             self.id
         }
-        fn classes(&self) -> &[String] {
+        fn classes(&self) -> &'a [String] {
             &self.classes
         }
-        fn parent(&self) -> Option<&dyn Node> {
-            self.parent.as_deref().map(|p| p as &dyn Node)
+        fn parent(&self) -> Option<&'a El> {
+            self.parent.as_deref()
         }
-        fn attr(&self, key: &str) -> Option<&str> {
+        fn attr(&self, key: &str) -> Option<&'a str> {
             (key == "href").then_some(self.href).flatten()
         }
         fn sibling_index(&self) -> Option<SiblingIndex> {

@@ -1,20 +1,22 @@
 //! The view of a DOM element that the cascade needs. Port of Go `dom.go`.
 
-/// A read-only DOM element. The HTML and SVG crates implement it; this crate
-/// does not depend on them.
-pub trait Node {
+/// A read-only DOM element: a handle that is cheap to copy, with text that
+/// lives as long as the document (`'a`). The HTML and SVG crates implement
+/// it; this crate does not depend on them. The cascade is generic over the
+/// type, so that selector matching has no dynamic calls.
+pub trait Node<'a>: Copy {
     /// The element name as the host format gives it: lowercase for HTML, as
     /// written for SVG (`linearGradient`). Selectors compare it with no
     /// regard to case.
-    fn tag(&self) -> &str;
+    fn tag(&self) -> &'a str;
     /// The `id` attribute; empty if there is none.
-    fn id(&self) -> &str;
+    fn id(&self) -> &'a str;
     /// The class list.
-    fn classes(&self) -> &[String];
+    fn classes(&self) -> &'a [String];
     /// The parent; `None` at the root.
-    fn parent(&self) -> Option<&dyn Node>;
+    fn parent(&self) -> Option<Self>;
     /// The value of an attribute.
-    fn attr(&self, key: &str) -> Option<&str>;
+    fn attr(&self, key: &str) -> Option<&'a str>;
     /// The positions of the element for the structural pseudo-classes
     /// (`:first-child`, `:nth-child()`), from 1, among the element children
     /// of the parent: from the first sibling, from the last sibling, and the

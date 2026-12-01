@@ -12,6 +12,7 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
 | `hayro-jbig2` 0.4 | Apache-2.0 OR MIT | `raster` | JBIG2 images. Replaces the vendored Go decoder; equal on the fixtures |
 | `zune-jpeg` 0.5 | MIT OR Apache-2.0 OR Zlib | `raster` | JPEG images. Chroma interpolation differs from Go `image/jpeg` |
+| `html5ever` 0.40 | MIT OR Apache-2.0 | `html` | HTML tokenizer and tree builder. Replaces `x/net/html`. Its dependencies (`markup5ever`, `tendril`, `string_cache`, `web_atoms`, `phf`, `parking_lot`) are MIT or Apache-2.0 |
 | `png` 0.18 | MIT OR Apache-2.0 | `font`; `raster-bench` (scaffolding) | PNG strikes of colour fonts; reads the Go renders |
 | `brotli-decompressor` 5 | BSD-3-Clause OR MIT (used as MIT) | `font` | WOFF2. Replaces `andybalholm/brotli`. It brings `alloc-no-stdlib` and `alloc-stdlib`, which are **BSD-3-Clause only**: permissive, with an attribution clause. Not yet accepted by the owner |
 

@@ -17,7 +17,7 @@ fn decl(property: &str, value: impl Into<String>) -> Declaration {
 }
 
 /// The declarations that the attributes of an element give.
-pub(crate) fn presentational_hints(n: &dyn Node) -> Vec<Declaration> {
+pub(crate) fn presentational_hints<'a, N: Node<'a>>(n: N) -> Vec<Declaration> {
     let mut ds = Vec::new();
     let tag = n.tag();
     let color = |ds: &mut Vec<Declaration>, property: &str, attr: &str| {
@@ -118,11 +118,11 @@ pub(crate) fn presentational_hints(n: &dyn Node) -> Vec<Declaration> {
 }
 
 /// Reports whether the element has `dir="auto"`, which is not supported.
-pub(crate) fn dir_auto_requested(n: &dyn Node) -> bool {
+pub(crate) fn dir_auto_requested<'a, N: Node<'a>>(n: N) -> bool {
     n.attr("dir").is_some_and(|v| equal_fold(v.trim(), "auto"))
 }
 
-fn append_align(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
+fn append_align<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     let Some(align) = n.attr("align").map(|v| to_lower(v.trim())) else {
         return;
     };
@@ -141,7 +141,7 @@ fn append_align(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
 }
 
 /// `valign` of a cell, or of its row, row group or table.
-fn append_valign(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
+fn append_valign<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     if !matches!(tag, "td" | "th") {
         return;
     }
@@ -158,7 +158,7 @@ fn append_valign(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
 }
 
 /// `cellspacing`, `cellpadding` and `border` of a table.
-fn append_table_chrome(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
+fn append_table_chrome<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     match tag {
         "table" => {
             if let Some(px) = n.attr("cellspacing").and_then(legacy_number) {
@@ -192,7 +192,7 @@ fn append_table_chrome(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
 }
 
 /// `type`, `start` and `value` of lists and list items.
-fn append_list_hints(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
+fn append_list_hints<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     let int = |attr: &str| n.attr(attr).and_then(|v| atoi(v.trim()));
     let list_type = |list_tag: &str| n.attr("type").and_then(|v| legacy_list_type(v, list_tag));
     match tag {
@@ -221,7 +221,7 @@ fn append_list_hints(ds: &mut Vec<Declaration>, n: &dyn Node, tag: &str) {
 
 /// The attribute of the nearest ancestor that has one of the tags and has
 /// the attribute.
-fn ancestor_attr<'a>(n: &'a dyn Node, key: &str, tags: &[&str]) -> Option<&'a str> {
+fn ancestor_attr<'a, N: Node<'a>>(n: N, key: &str, tags: &[&str]) -> Option<&'a str> {
     let mut cur = n.parent();
     while let Some(p) = cur {
         if tags.contains(&p.tag()) {

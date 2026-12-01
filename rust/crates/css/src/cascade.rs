@@ -99,12 +99,12 @@ impl Resolver {
     }
 
     /// The style of the root element.
-    pub fn compute_root(&self, n: &dyn Node) -> ComputedStyle {
+    pub fn compute_root<'a, N: Node<'a>>(&self, n: N) -> ComputedStyle {
         self.compute(n, &ComputedStyle::initial())
     }
 
     /// The style of an element whose parent has the style `parent`.
-    pub fn compute(&self, n: &dyn Node, parent: &ComputedStyle) -> ComputedStyle {
+    pub fn compute<'a, N: Node<'a>>(&self, n: N, parent: &ComputedStyle) -> ComputedStyle {
         let mut cs = ComputedStyle::inherit_from(parent);
 
         // The declarations of each rule that matches, in source order.
@@ -301,20 +301,20 @@ mod tests {
         parent: Option<&'static El>,
     }
 
-    impl Node for El {
-        fn tag(&self) -> &str {
+    impl<'a> Node<'a> for &'a El {
+        fn tag(&self) -> &'a str {
             self.tag
         }
-        fn id(&self) -> &str {
+        fn id(&self) -> &'a str {
             self.id
         }
-        fn classes(&self) -> &[String] {
+        fn classes(&self) -> &'a [String] {
             &self.classes
         }
-        fn parent(&self) -> Option<&dyn Node> {
-            self.parent.map(|p| p as &dyn Node)
+        fn parent(&self) -> Option<&'a El> {
+            self.parent
         }
-        fn attr(&self, key: &str) -> Option<&str> {
+        fn attr(&self, key: &str) -> Option<&'a str> {
             self.attrs.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
         }
     }

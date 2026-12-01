@@ -22,6 +22,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `andybalholm/brotli`, `compress/zlib`, `image/png` (in fonts) | `brotli-decompressor` 5, `miniz_oxide`, `png` | Replaced |
 | `pkg/internal/content` (all files) | `crates/content` | Ported |
 | `pkg/internal/css` (all files) | `crates/css` | Ported. One module for each Go file; `color.rs` has `color.go`, `colorspace.go`, `colormix.go`; `page.rs` has `pagesize.go`; `apply.rs` has `applyDeclaration` and `shorthand.go`; `style.rs` has `ComputedStyle` |
+| `pkg/internal/html` (all files) | `crates/html` | Ported. `ua.go` is `ua.css` and `ua_stylesheet()` |
+| `golang.org/x/net/html` | `html5ever` 0.40 | Replaced |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -47,6 +49,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go`, `pageres_test.go` | `crates/raster/tests/pages.rs` (differential, end to end, on the same fixtures) and the unit tests of `image.rs`, `shading.rs`, `mesh.rs` |
 | `font/family_test.go`, `sfnt_test.go`, `collection_test.go`, `woff1_test.go`, `woff2_test.go`, `woff2glyf_test.go`, `colr_test.go`, `bitmap_test.go`, `bullet_test.go`, `notdef_test.go`, `face_embed_test.go`, `vmetrics_test.go` | `crates/font/tests/faces.rs` (differential, on the same fixtures) and the unit tests of `face.rs`, `woff.rs`, `colr.rs`, `bitmap.rs`, `bullet.rs` |
 | `css/*_test.go` | `crates/css/tests/differential.rs` uses each string literal of these tests as input (and those of the layout and HTML tests); the unit tests of each module have the cases that state the rules |
+| `html/html_test.go`, `dom_test.go`, `foreign_test.go`, `nesting_test.go`, `ua_test.go` | `crates/html/src/lib.rs` tests (same subjects) and `tests/differential.rs` (1319 committed documents) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -335,6 +338,41 @@ and parses the `style` attribute and each matched value again for each element. 
 tag, id and class, and parsed declarations kept with the rule, are the first candidates. They
 do not change the output.
 
+## HTML leaf
+
+`crates/html` parses HTML with `html5ever` and gives the DOM that the cascade and box generation
+read. Go `TestRecordHTML` records the DOM of 1319 documents (the showcase, each string literal of
+the Go tests that has a tag, and documents with nesting near the limit): each element with its
+attributes, sibling positions and inline `<svg>` markup, each text node, the `<style>` sheets and
+the `<link>` references. `tests/differential.rs` compares them: **0 differences** (3 documents
+are under the byte order mark rule). The recording (1.7 MB) is committed, so the test needs no Go.
+The markup of an inline `<svg>` has the same bytes as in Go.
+
+Design differences from Go:
+
+- One arena of nodes; an element is a handle (`ElementRef`, two words, `Copy`). Go has a tree of
+  pointers.
+- `css::Node` is generic (`trait Node<'a>: Copy`), so that selector matching has no dynamic call
+  and a handle can be the node. In Go it is an interface.
+- The sibling positions of an element are computed one time at parse. Go counts the siblings at
+  each call (quadratic for a parent with many children). The values are equal.
+- The nesting count is made on the tokens that go to the tree builder, in one pass. Go makes a
+  separate tokenizer pass before the parse. In foreign content the two tokenizers do not treat
+  the same elements as raw text, so the count can differ there.
+- `ParseError::TooManyOpenElements` is the Go parser error at 512 open elements (`<span/>` 511
+  times). In Go it is an error with no type.
+- Attributes are in key order. Go has a map.
+
+Accepted Go defect (owner delegation, 2026-12-01): a byte order mark at the start of a document
+is text in Go (a text node under `<html>`). Rust drops it, as the HTML standard says.
+
+Not the same as Go: bytes that are not UTF-8 become U+FFFD (Go keeps the bytes).
+
+Measured on the showcase (1902 elements, M-series, best of 30): parse 1.63 ms (Go 1.73 ms);
+cascade 1.72 ms (Go 2.29 ms). These two steps are about 0.1 % of the frame time that the
+dashboard project gives (layout 0.57 s and raster 3.9 s on the board), so they are not where
+the speed work is.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -368,13 +406,14 @@ do not change the output.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 199 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 206 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
   truncated-match class. The cases include the Go traps for this package: wraparound and negative
   predictor parameters, an empty and a nil-stage chain, and each error sentinel.
 - CSS (unit 3): 276 020 values compared with the Go engine, 0 differences.
+- HTML (unit 3): 1319 documents compared with the Go parser, 0 differences.
 - PDF end to end (unit 1): 53 PDF pages through the full Rust pipeline (parser, fonts,
   interpreter, page resources, images, shadings) against the Go recording: 17 823 Device calls,
   0 differences. JBIG2 and CCITT images are equal; the one JPEG image is equal in luma (mean

@@ -124,20 +124,20 @@ struct El {
     sibling: SiblingIndex,
 }
 
-impl Node for El {
-    fn tag(&self) -> &str {
+impl<'a> Node<'a> for &'a El {
+    fn tag(&self) -> &'a str {
         &self.tag
     }
-    fn id(&self) -> &str {
+    fn id(&self) -> &'a str {
         &self.id
     }
-    fn classes(&self) -> &[String] {
+    fn classes(&self) -> &'a [String] {
         &self.classes
     }
-    fn parent(&self) -> Option<&dyn Node> {
-        self.parent.as_deref().map(|p| p as &dyn Node)
+    fn parent(&self) -> Option<&'a El> {
+        self.parent.as_deref()
     }
-    fn attr(&self, key: &str) -> Option<&str> {
+    fn attr(&self, key: &str) -> Option<&'a str> {
         self.attrs
             .iter()
             .find(|(k, _)| k == key)
