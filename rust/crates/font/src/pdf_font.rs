@@ -204,10 +204,11 @@ fn parse_provider_program(data: &[u8]) -> Result<Program, FontError> {
         Some(SIG_TRUETYPE | SIG_TRUE | SIG_OTTO | SIG_TTCF) => {
             Ok(Program::parse(data, ProgramKind::TrueType)?)
         }
-        // PORT-TODO: Go decodes WOFF and WOFF2 here (`LoadSFNT`). The WOFF
-        // decoders are not ported yet, so such a provider face does not
-        // parse, and the bundled substitute is used.
-        Some(SIG_WOFF | SIG_WOFF2) => Err(FontError::UnsupportedFontProgram),
+        // A provider can give a WOFF or WOFF2 file.
+        Some(SIG_WOFF | SIG_WOFF2) => match crate::Face::load_sfnt(data) {
+            Ok(face) => Ok(face.program().clone()),
+            Err(_) => Err(FontError::UnsupportedFontProgram),
+        },
         Some(_) if data[0] == 0x01 => Ok(Program::parse(data, ProgramKind::Cff)?),
         _ => Ok(Program::parse(data, ProgramKind::Type1)?),
     }

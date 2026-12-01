@@ -6,16 +6,17 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | Crate | Licence | Used by | Reason |
 | --- | --- | --- | --- |
 | `vello_cpu` 0.4 | Apache-2.0 OR MIT | `raster` | Rasterizer. Selected by benchmark over `tiny-skia` (see `PORTING.md`). Features: `std`, `u8_pipeline` only |
-| `miniz_oxide` 0.8 | MIT OR Zlib OR Apache-2.0 | `filter` | Inflate. The core API with one non-wrapping buffer gives the Go result on corrupt streams |
+| `miniz_oxide` 0.8 | MIT OR Zlib OR Apache-2.0 | `filter`, `font` | Inflate (and WOFF 1 tables). The core API with one non-wrapping buffer gives the Go result on corrupt streams |
 | `md-5` 0.11, `sha2` 0.11, `aes` 0.9 | MIT OR Apache-2.0 | `pdf` | The Standard security handler. RC4 and CBC are written in `crypt.rs` |
 | `libm` 0.2 | MIT | `function` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
 | `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
 | `hayro-jbig2` 0.4 | Apache-2.0 OR MIT | `raster` | JBIG2 images. Replaces the vendored Go decoder; equal on the fixtures |
 | `zune-jpeg` 0.5 | MIT OR Apache-2.0 OR Zlib | `raster` | JPEG images. Chroma interpolation differs from Go `image/jpeg` |
-| `png` 0.18 | MIT OR Apache-2.0 | `raster-bench` (scaffolding) | Reads the Go renders |
+| `png` 0.18 | MIT OR Apache-2.0 | `font`; `raster-bench` (scaffolding) | PNG strikes of colour fonts; reads the Go renders |
+| `brotli-decompressor` 5 | BSD-3-Clause OR MIT (used as MIT) | `font` | WOFF2. Replaces `andybalholm/brotli`. It brings `alloc-no-stdlib` and `alloc-stdlib`, which are **BSD-3-Clause only**: permissive, with an attribution clause. Not yet accepted by the owner |
 
 Planned, not added yet: `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
-`brotli-decompressor`, `wuff`, `image-webp`, `moxcms`, `rayon`, `clap`.
+`wuff`, `image-webp`, `moxcms`, `rayon`, `clap`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
 Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower

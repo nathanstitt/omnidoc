@@ -18,7 +18,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
 | `pkg/pdf` (all files) | `crates/pdf` | Ported |
 | `pkg/internal/font` `program.go`, `font.go`, `simple.go`, `type0.go`, `encoding.go`, `tounicode.go`, `errors.go`, `standard/` | `crates/font` | Ported |
-| `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | — | Not ported |
+| `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | `crates/font` `face.rs`, `bullet.rs`, `woff.rs`, `colr.rs`, `bitmap.rs` | Ported |
+| `andybalholm/brotli`, `compress/zlib`, `image/png` (in fonts) | `brotli-decompressor` 5, `miniz_oxide`, `png` | Replaced |
 | `pkg/internal/content` (all files) | `crates/content` | Ported |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
@@ -41,7 +42,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
 | `content/interp_test.go`, `sink_test.go` | `crates/content/tests/interp.rs` (differential: 90 content streams) and `tests/resources.rs` (the tests of tint transforms, images, shadings, patterns, soft masks, the operator limit and the sinks) |
 | `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go`, `pageres_test.go` | `crates/raster/tests/pages.rs` (differential, end to end, on the same fixtures) and the unit tests of `image.rs`, `shading.rs`, `mesh.rs` |
-| `filter/jbig2decode_test.go` | Not ported: its code is not ported |
+| `font/family_test.go`, `sfnt_test.go`, `collection_test.go`, `woff1_test.go`, `woff2_test.go`, `woff2glyf_test.go`, `colr_test.go`, `bitmap_test.go`, `bullet_test.go`, `notdef_test.go`, `face_embed_test.go`, `vmetrics_test.go` | `crates/font/tests/faces.rs` (differential, on the same fixtures) and the unit tests of `face.rs`, `woff.rs`, `colr.rs`, `bitmap.rs`, `bullet.rs` |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -201,9 +202,29 @@ Ported:
   of `sfnt.go` and `sfntbuild.go`) and `standard.rs` (the bundled substitutes).
 - `content.Glyph` and `content.GlyphSource`, in the new crate `crates/content`.
 
-Not ported: `Face` (`family.go`, `LoadSFNT`, `notdef.go`, `bullet.go`), WOFF and WOFF2, colour
-glyphs (`colr*.go`) and bitmaps (`bitmap.go`). A provider face that is WOFF does not parse yet
-(`PORT-TODO` in `pdf_font.rs`).
+`Face` (`face.rs`): `load_standard`, `load_script_fallback`, `load_sfnt` (SFNT, collection, WOFF,
+WOFF2), the three-step glyph lookup, synthetic bullets, the `.notdef` box, the family name (the
+entry selection of the Go library is ported and reads the `name` table directly), colour layers
+(COLR version 0 and the supported part of version 1) and colour bitmaps (`sbix`, `CBLC`/`CBDT`).
+
+Go `TestRecordFaces` records 999 font files (27 fixture fonts and 972 damaged WOFF and WOFF2
+files), 76 `LoadStandard` lookups and 24 `LoadScriptFallback` lookups; `tests/faces.rs` compares
+514 faces and 837 184 values: 0 differences. A decoded WOFF or WOFF2 file has the same bytes as
+in Go. Colour layers of each glyph of the COLRv1 fixture and bitmaps of each glyph of the CBDT
+fixture (3 sizes) are equal. Of the 972 damaged files the two agree on 965; the container
+decoders agree on all of them, and the 7 others are damaged font programs (the accepted
+exception; in one, Go panics when a glyph is read). 48 glyphs are under the Type 1 `div` rule.
+
+Differences from Go in `Face`:
+
+- `Face::is_open_type` replaces `OpenTypeFont()`; the shaper leaf will take the font from
+  `Face::program().font()`.
+- A COLR glyph that refers to itself stops after 64 levels. Go has no limit and overflows its
+  stack.
+- A PaintColrLayers record at the last byte of the table gives no layers. Go panics.
+- `ColorBitmap::img` is straight RGBA at 8 bits; Go keeps the decoded `image.Image`.
+- The program bytes of a face are copied two times at load (`Program` and `skrifa`); a
+  follow-up for the memory of the embedded target.
 
 The bundled fonts are read from `pkg/internal/font/standard/fonts` with `include_bytes!`; they
 move to the Rust tree at cut-over. The Go fonts (Greek and Cyrillic fallback) came from the Go
@@ -284,7 +305,7 @@ library tries the bitmap tables first).
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 130 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 145 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

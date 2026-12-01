@@ -44,6 +44,29 @@ pub fn parse_sfnt_tables(data: &[u8]) -> Option<(SfntTables<'_>, u32)> {
     Some((tables, be32(data, 0)))
 }
 
+/// The tables of the first face of an SFNT or a collection. A collection
+/// header that cannot be read is treated as a single-face SFNT, as in Go.
+pub(crate) fn first_face_tables(data: &[u8]) -> Option<SfntTables<'_>> {
+    let mut dir = 0;
+    if data.len() >= 16 && signature(data) == Some(SIG_TTCF) && be32(data, 8) != 0 {
+        let off = be32(data, 12) as usize;
+        if off + 12 <= data.len() && off + 12 + 16 * be16(data, off + 4) <= data.len() {
+            dir = off;
+        }
+    }
+    let mut tables = BTreeMap::new();
+    for i in 0..be16(data.get(dir..)?, 4) {
+        let rec = dir + 12 + 16 * i;
+        if rec + 16 > data.len() {
+            return None;
+        }
+        let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
+        let (off, len) = (be32(data, rec + 8) as usize, be32(data, rec + 12) as usize);
+        tables.insert(tag, data.get(off..off.checked_add(len)?)?);
+    }
+    Some(tables)
+}
+
 /// Reports whether the table directory has the tag.
 pub(crate) fn sfnt_has_table(data: &[u8], tag: &[u8; 4]) -> bool {
     if data.len() < 12 {
