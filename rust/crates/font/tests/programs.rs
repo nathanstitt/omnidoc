@@ -219,6 +219,7 @@ fn programs() {
         let (mut names, mut advances, mut outline) = (0u32, 0u32, [0u32; 3]);
         let mut notes: Vec<String> = Vec::new();
         let mut max_near = 0.0f64;
+        let (mut structure, mut max_units) = (0u32, 0.0f64);
         let mut first_bad: Option<String> = None;
         for gid in 0..n {
             let go_name = String::from_utf8_lossy(r.bytes()).into_owned();
@@ -259,13 +260,38 @@ fn programs() {
                 }
             }
             if c == 2 && first_bad.is_none() {
+                // The first index where the two paths differ, with context.
+                let at = rust_path
+                    .iter()
+                    .zip(&go_path)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(0);
+                let lo = at.saturating_sub(2);
                 first_bad = Some(format!(
-                    "gid {gid} {go_name:?}: go {} segs {:?}..., rust {} segs {:?}...",
+                    "gid {gid} {go_name:?}: go {} segs, rust {} segs, first difference at {at}: go {:?} | rust {:?}",
                     go_path.len(),
-                    &go_path[..go_path.len().min(4)],
                     rust_path.len(),
-                    &rust_path[..rust_path.len().min(4)]
+                    &go_path[lo..go_path.len().min(at + 3)],
+                    &rust_path[lo..rust_path.len().min(at + 3)]
                 ));
+            }
+            if c == 2 {
+                let structural = rust_path.len() != go_path.len()
+                    || rust_path
+                        .iter()
+                        .zip(&go_path)
+                        .any(|(a, b)| std::mem::discriminant(a) != std::mem::discriminant(b));
+                if structural {
+                    structure += 1;
+                } else {
+                    let d = rust_path
+                        .iter()
+                        .zip(&go_path)
+                        .flat_map(|(a, b)| coords(a).into_iter().zip(coords(b)))
+                        .map(|(p, q)| (p - q).abs())
+                        .fold(0.0, f64::max);
+                    max_units = max_units.max(d * upm);
+                }
             }
         }
         let mut chars = (0u32, 0u32);
@@ -290,6 +316,9 @@ fn programs() {
             chars.0,
             chars.1,
         );
+        if outline[2] > 0 {
+            eprintln!("    of the different outlines: {structure} differ in structure; the others by {max_units:.3} font units at most");
+        }
         if max_near > 0.0 {
             eprintln!("    largest coordinate difference of a near outline: {max_near:e} em");
         }

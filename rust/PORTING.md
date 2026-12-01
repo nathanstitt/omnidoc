@@ -185,12 +185,20 @@ Go defects seen (not decided):
 - Type 1: 2 to 5 glyphs in each bundled font have no outline and advance 0 in Go (`hyphen.alt`,
   `tie`, `undertie`); the Go charstring interpreter fails on them. `skrifa` draws them.
 
-Open:
+TrueType (`glyf`) outlines: 469 of 34 000 glyphs differ, for three causes that are all in the
+Go library code (`truetype/rd_outlines.go`):
 
-- TrueType: 469 of 34 000 glyphs differ. One cause is seen: `skrifa` rounds the points of a
-  scaled composite component to integer units; Go keeps the fraction (Roboto gid 361: 1165
-  against 1164.6 units). That is in the accepted glyph outline tolerance. Some glyphs differ in
-  the number of segments (DejaVu `u`: 21 against 20); not examined.
+- A contour whose last point is on the curve always ends with a line to its first point, also
+  when the two points are equal (a zero-length line). `skrifa` does not emit that line.
+- A contour whose first point is off the curve starts, in Go, at the first on-curve point that
+  follows; `skrifa` starts at the last point, as FreeType does. The shape is the same, but the
+  segments are rotated, so the op stream differs in structure (134 glyphs).
+- `skrifa` rounds the points of a scaled composite component to integer units; Go keeps the
+  fraction (0.495 font unit at most in the fixtures; in the accepted tolerance).
+
+Plan: for `glyf` outlines the port reads the raw contour points from `read-fonts` and runs a port
+of the Go segment builder and composite assembly, so that these three differences do not occur.
+CFF and Type 1 outlines come from `skrifa` with the two closing-line rules.
 
 ## Follow-ups (after parity)
 
