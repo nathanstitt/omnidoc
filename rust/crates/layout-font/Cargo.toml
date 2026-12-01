@@ -1,0 +1,17 @@
+[package]
+name = "omnidoc-layout-font"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Font faces for reflow text: @font-face, a font directory, system fonts, bundled substitutes."
+
+[dependencies]
+omnidoc-css = { path = "../css" }
+omnidoc-font = { path = "../font" }
+omnidoc-resource = { path = "../resource" }
+omnidoc-gostd = { path = "../gostd" }
+fontdb = { version = "0.23", default-features = false, features = ["fs", "fontconfig"] }
+
+[lints]
+workspace = true

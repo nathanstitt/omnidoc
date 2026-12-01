@@ -26,6 +26,10 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `golang.org/x/net/html` | `html5ever` 0.40 | Replaced |
 | `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
+| `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported. The loader has no context parameter yet |
+| `pkg/resource` `http.go` (`HTTPLoader`) | — | Not ported: it needs an HTTP client crate (a decision for the CLI leaf) |
+| `pkg/internal/layout/font` | `crates/layout-font` | Ported |
+| `adrg/sysfont` | `fontdb` 0.23 | Replaced |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -53,6 +57,9 @@ that `crates/pdf/src/differential.rs` compares.
 | `css/*_test.go` | `crates/css/tests/differential.rs` uses each string literal of these tests as input (and those of the layout and HTML tests); the unit tests of each module have the cases that state the rules |
 | `html/html_test.go`, `dom_test.go`, `foreign_test.go`, `nesting_test.go`, `ua_test.go` | `crates/html/src/lib.rs` tests (same subjects) and `tests/differential.rs` (1319 committed documents) |
 | `filtereffects/parse_test.go`, `layout/borderradius_test.go` | unit tests of `crates/filtereffects` and `crates/layout/src/radii.rs`; `tests/differential.rs` of each (committed recordings: 1960 filter values, 400 geometry cases) |
+| `resource/loader_test.go`, data URL tests of `http_test.go` | `crates/resource` unit tests and `tests/differential.rs` (373 committed URLs) |
+| `resource/http_test.go` (fetch tests) | Not ported: their code is not ported |
+| `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -394,6 +401,30 @@ Design differences from Go:
 - `filtereffects::Function` is an enum; the length resolver is `&dyn Fn(&str) -> Option<f64>`.
 - `append_rounded_rect` takes the point transform as a closure, as Go does.
 
+## Resource loader and face cache
+
+`crates/resource`: the loader trait, `MapLoader`, `DirLoader`, and `data:` URLs. Go
+`TestRecordDataURLs` records `LoadDataURL` on 373 URLs; 0 differences. Go parses a data URL with
+`net/url` first, so the data stops at the first `?` or `#` and a control character makes the
+URL invalid; the port keeps that (a follow-up: an SVG data URL with a `#` colour that is not
+escaped is cut).
+
+`crates/layout-font`: `FaceCache` (`@font-face` rules, a provider, bundled substitutes, the
+fallback for one character), `DiskFontProvider`, `OsFontProvider`. There is no recording: the
+Go tests of the package are ported as unit tests with the same fixture fonts.
+
+Differences from Go:
+
+- `ResourceLoader::load` has no context. Cancellation will come with the pipeline that needs it.
+- `DirLoader` cleans paths with `/` only (Unix). Go uses the separator of the platform.
+- A directory is read in name order (Go `os.ReadDir` gives that order).
+- `OsFontProvider` uses `fontdb`: the family name must be equal (no case), and the weight and
+  style select the face. Go `sysfont` matches by similarity and can give another family, which
+  the family check then rejects. So the two can find different files for a name that is not
+  installed exactly. The first lookup reads the system font list (1.2 s on this machine); the
+  embedded target has no need for it.
+- A face is `Arc<Face>`; a miss is kept in the cache as in Go.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -427,7 +458,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 213 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 227 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

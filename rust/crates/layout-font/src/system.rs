@@ -1,0 +1,328 @@
+//! Font providers: a directory of font files, and the fonts of the
+//! operating system. Port of Go `system.go` and `osfont.go`.
+
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use omnidoc_font::{Face, Provider};
+use omnidoc_gostd::to_lower;
+
+use crate::Logf;
+
+/// Gives font files for the `local()` sources of `@font-face` rules. A
+/// provider that can also find a family by name and style gives itself in
+/// [`SystemFontProvider::as_provider`].
+pub trait SystemFontProvider: Send + Sync {
+    /// The bytes of the font with a name (a `local()` name).
+    fn load_local(&self, name: &str) -> Option<Vec<u8>>;
+
+    /// The family lookup of the provider, if it has one.
+    fn as_provider(&self) -> Option<&dyn Provider> {
+        None
+    }
+}
+
+/// The font file extensions, in the order in which a name is tried.
+pub(crate) const FONT_EXTS: [&str; 4] = [".ttf", ".otf", ".woff2", ".woff"];
+
+/// The extension of a file name, with its point, in lowercase.
+pub(crate) fn extension(name: &str) -> String {
+    name.rfind('.')
+        .map_or(String::new(), |i| to_lower(&name[i..]))
+}
+
+/// Font files in one directory, by file name with no extension and no
+/// regard to case: `Open Sans.ttf` is the family `Open Sans`, and
+/// `Open Sans-Bold.ttf` is its bold face.
+#[derive(Debug, Clone, Default)]
+pub struct DiskFontProvider {
+    pub dir: PathBuf,
+}
+
+/// The file names to try for a family and style, the best first. The
+/// regular face is the last.
+fn style_candidates(family: &str, bold: bool, italic: bool) -> Vec<String> {
+    let f = family.trim();
+    let suffixes: &[&str] = match (bold, italic) {
+        (true, true) => &["-BoldItalic", "-BoldOblique", "-Bold", "-Italic", ""],
+        (true, false) => &["-Bold", ""],
+        (false, true) => &["-Italic", "-Oblique", ""],
+        (false, false) => &[""],
+    };
+    suffixes.iter().map(|s| format!("{f}{s}")).collect()
+}
+
+impl Provider for DiskFontProvider {
+    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+        style_candidates(family, bold, italic)
+            .iter()
+            .find_map(|name| self.load_local(name))
+    }
+}
+
+impl SystemFontProvider for DiskFontProvider {
+    fn load_local(&self, name: &str) -> Option<Vec<u8>> {
+        if self.dir.as_os_str().is_empty() || name.is_empty() {
+            return None;
+        }
+        let want = to_lower(name.trim());
+        // The lowercase name with each extension, then each file of the
+        // directory with no regard to case.
+        if let Some(data) = FONT_EXTS
+            .iter()
+            .find_map(|ext| std::fs::read(self.dir.join(format!("{want}{ext}"))).ok())
+        {
+            return Some(data);
+        }
+        let mut names: Vec<String> = std::fs::read_dir(&self.dir)
+            .ok()?
+            .filter_map(|e| e.ok())
+            .filter(|e| !e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        names
+            .iter()
+            .filter(|n| to_lower(n.rfind('.').map_or(n.as_str(), |i| &n[..i])) == want)
+            .find_map(|n| std::fs::read(self.dir.join(n)).ok())
+    }
+
+    fn as_provider(&self) -> Option<&dyn Provider> {
+        Some(self)
+    }
+}
+
+/// The fonts that are installed on the system. The font list is made at
+/// the first lookup.
+#[derive(Default)]
+pub struct OsFontProvider {
+    db: OnceLock<fontdb::Database>,
+    logf: Option<Logf>,
+}
+
+impl OsFontProvider {
+    pub fn new() -> OsFontProvider {
+        OsFontProvider::default()
+    }
+
+    pub fn with_logf(logf: Logf) -> OsFontProvider {
+        OsFontProvider {
+            db: OnceLock::new(),
+            logf: Some(logf),
+        }
+    }
+
+    fn log(&self, message: impl FnOnce() -> String) {
+        if let Some(logf) = &self.logf {
+            logf(&message());
+        }
+    }
+
+    /// Reports whether a font file is the family that was requested. A
+    /// file whose name cannot be read is accepted.
+    fn declares_family(&self, data: &[u8], family: &str, filename: &str) -> bool {
+        let Some(declared) = Face::load_sfnt(data).ok().and_then(|f| f.family_name()) else {
+            return true;
+        };
+        if family_matches(&declared, family) {
+            return true;
+        }
+        self.log(|| format!("osfont: {family:?} resolved to {declared:?} ({filename}); rejecting mismatch, falling back"));
+        false
+    }
+}
+
+impl Provider for OsFontProvider {
+    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+        let db = self.db.get_or_init(|| {
+            let mut db = fontdb::Database::new();
+            db.load_system_fonts();
+            db
+        });
+        // A family name has no case.
+        let wanted = to_lower(family.trim());
+        let name = db
+            .faces()
+            .flat_map(|f| &f.families)
+            .map(|(n, _)| n)
+            .find(|n| to_lower(n) == wanted)?;
+        let id = db.query(&fontdb::Query {
+            families: &[fontdb::Family::Name(name)],
+            weight: if bold {
+                fontdb::Weight::BOLD
+            } else {
+                fontdb::Weight::NORMAL
+            },
+            stretch: fontdb::Stretch::Normal,
+            style: if italic {
+                fontdb::Style::Italic
+            } else {
+                fontdb::Style::Normal
+            },
+        })?;
+        let (source, _) = db.face_source(id)?;
+        let fontdb::Source::File(path) = source else {
+            return None;
+        };
+        let filename = path.to_string_lossy().into_owned();
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) => {
+                self.log(|| format!("osfont: read {filename:?} for {family:?}: {e}"));
+                return None;
+            }
+        };
+        self.declares_family(&data, family, &filename)
+            .then_some(data)
+    }
+}
+
+impl SystemFontProvider for OsFontProvider {
+    /// A `local()` name is a full font name; that lookup is not supported.
+    fn load_local(&self, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn as_provider(&self) -> Option<&dyn Provider> {
+        Some(self)
+    }
+}
+
+/// The words of a style in a family name, the longer before the shorter
+/// that it starts with.
+const STYLE_WORDS: [&str; 34] = [
+    "ultracondensed",
+    "extracondensed",
+    "semicondensed",
+    "condensed",
+    "ultraexpanded",
+    "extraexpanded",
+    "semiexpanded",
+    "expanded",
+    "extralight",
+    "ultralight",
+    "semilight",
+    "light",
+    "extrabold",
+    "ultrabold",
+    "semibold",
+    "demibold",
+    "bold",
+    "extrablack",
+    "ultrablack",
+    "black",
+    "heavy",
+    "medium",
+    "regular",
+    "normal",
+    "book",
+    "roman",
+    "thin",
+    "hairline",
+    "italic",
+    "oblique",
+    "slanted",
+    "display",
+    "text",
+    "caption",
+];
+
+/// A name with no case, space, `-` or `_`.
+fn normalize_family_name(s: &str) -> String {
+    to_lower(s.trim())
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '-' | '_'))
+        .collect()
+}
+
+/// Reports whether the family that a font file declares is the family
+/// that was requested: the same name, or the name and style words after it
+/// (`Barlow Condensed SemiBold` for `Barlow Condensed`).
+pub(crate) fn family_matches(declared: &str, want: &str) -> bool {
+    let (d, w) = (normalize_family_name(declared), normalize_family_name(want));
+    if d.is_empty() || w.is_empty() {
+        return false;
+    }
+    let Some(mut rest) = d.strip_prefix(w.as_str()) else {
+        return false;
+    };
+    while !rest.is_empty() {
+        match STYLE_WORDS.iter().find_map(|word| rest.strip_prefix(word)) {
+            Some(after) => rest = after,
+            None => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Go TestFamilyMatches, TestNormalizeFamilyName.
+    #[test]
+    fn family_names() {
+        assert_eq!(
+            normalize_family_name("  Open-Sans_Condensed "),
+            "opensanscondensed"
+        );
+        assert!(family_matches("Arial", "arial"));
+        assert!(family_matches(
+            "Barlow Condensed SemiBold",
+            "Barlow Condensed"
+        ));
+        assert!(family_matches("Noto Sans Bold Italic", "Noto Sans"));
+        assert!(!family_matches("Arial Unicode MS", "Arial"));
+        assert!(!family_matches("Helvetica", "Arial"));
+        assert!(!family_matches("", "Arial") && !family_matches("Arial", ""));
+    }
+
+    // Go TestDiskFontProvider*.
+    #[test]
+    fn disk_provider() {
+        assert_eq!(
+            style_candidates(" A ", true, true),
+            ["A-BoldItalic", "A-BoldOblique", "A-Bold", "A-Italic", "A"]
+        );
+        assert_eq!(
+            style_candidates("A", false, true),
+            ["A-Italic", "A-Oblique", "A"]
+        );
+        let fonts = PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../testdata/fonts"
+        ));
+        let disk = DiskFontProvider { dir: fonts };
+        assert!(disk.load_local("WebFont").is_some());
+        assert!(disk.load_local("nope").is_none() && disk.load_local("").is_none());
+        // No bold file: the regular face is the answer.
+        assert_eq!(
+            disk.load_styled("webfont", true, false),
+            disk.load_local("webfont")
+        );
+        assert!(DiskFontProvider::default().load_local("webfont").is_none());
+        assert_eq!(extension("A.TTF"), ".ttf");
+    }
+
+    // Go TestOSFontProviderMissReturnsFalse.
+    #[test]
+    fn os_provider_miss() {
+        let os = OsFontProvider::new();
+        assert!(os
+            .load_styled("No Such Family 4f1c9", false, false)
+            .is_none());
+        assert!(os.load_local("Arial").is_none());
+        // Go TestOSFontProviderResolvesInstalledFont: a family that is
+        // installed gives a file that declares that family. Which families
+        // are installed depends on the system.
+        for family in ["Helvetica", "DejaVu Sans", "Arial", "Liberation Sans"] {
+            if let Some(data) = os.load_styled(&family.to_uppercase(), false, false) {
+                let declared = Face::load_sfnt(&data).ok().and_then(|f| f.family_name());
+                assert!(
+                    declared.is_none_or(|d| family_matches(&d, family)),
+                    "{family}"
+                );
+            }
+        }
+    }
+}
