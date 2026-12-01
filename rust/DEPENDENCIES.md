@@ -9,13 +9,14 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `miniz_oxide` 0.8 | MIT OR Zlib OR Apache-2.0 | `filter` | Inflate. The core API with one non-wrapping buffer gives the Go result on corrupt streams |
 | `md-5` 0.11, `sha2` 0.11, `aes` 0.9 | MIT OR Apache-2.0 | `pdf` | The Standard security handler. RC4 and CBC are written in `crypt.rs` |
 | `libm` 0.2 | MIT | `function` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
+| `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` (survey only, so far) | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
 | `png` 0.18 | MIT OR Apache-2.0 | `raster-bench` (scaffolding) | Reads the Go renders |
 
-Planned, not added yet: `hayro-jbig2` (replaces the vendored Go JBIG2 decoder), `skrifa` and
-`read-fonts`, `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
+Planned, not added yet: `hayro-jbig2` (replaces the vendored Go JBIG2 decoder), `harfrust`, `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
 `brotli-decompressor`, `wuff`, `image-webp`, `zune-jpeg`, `moxcms`, `rayon`, `clap`.
 
-Rejected: `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower
+Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
+Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower
 and coarser antialiasing than `vello_cpu` on the recorded corpus); `hayro-ccitt` and `weezl` (the
 Go CCITT and LZW decoders are project code, and a direct port gives the Go result on damaged
 streams); `flate2` (its streaming decoder accepts a match distance before the start of the

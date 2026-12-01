@@ -156,6 +156,35 @@ The pages above the limit, with their causes, are in `crates/raster-bench/allow-
 `raster-bench --limit 1 --allow` on the PDF, DOCX and SVG recordings: a page above the limit that
 is not in the file fails, and so does an entry that is no longer above it.
 
+## Font leaf: survey of the replaced library (in progress, 2026-12-01)
+
+`skrifa` 0.50 (with the `type1` feature) replaces the Go `textlayout` library. It reads SFNT,
+Type 1 (PFB and PFA) and standalone CFF, so `hayro-font` is not necessary. Go records, for 20
+fixture fonts, the values that the Go glyph program layer gives; `crates/font/tests/programs.rs`
+compares. The survey reports and does not fail yet. No font code is ported.
+
+Agree for all 20 fonts: units per em, glyph count, glyph names (a name that `skrifa` synthesizes
+is "no name", as in Go), and the character map of the SFNT fonts.
+
+To reproduce in the port:
+
+- Go ends a contour with a line back to its start if the contour is not there already; `skrifa`
+  leaves that to the close. With that rule, the TrueType outlines agree to 2e-16 em.
+- Go gives no character map for a standalone CFF font. `skrifa` makes one from the glyph names.
+
+Open, not examined to the end:
+
+- TrueType: 469 of 34 000 glyphs differ in structure or by up to 0.5 font unit. One cause is
+  seen: `skrifa` rounds the points of a scaled composite component to integer units; Go keeps the
+  fraction (Roboto gid 361: 1165 against 1164.6 units).
+- Type 1 and CFF: about half of the outlines have one segment more in Go. The closing-line rule
+  of the Go library is different for charstrings; not found yet.
+- Type 1: 2 to 5 glyphs in each font have advance 0 in Go and a real advance in `skrifa`
+  (`hyphen.alt`, `tie`).
+- Type 1: the character map differs for 160 of 518 characters (Go maps `$` to glyph 317 and the
+  digits to glyphs 993 to 1002; `skrifa` maps them to glyphs 33 and 44 to 53). The Go `Face` has
+  its own name-based lookup above this layer, so the effect on rendering is not known yet.
+
 ## Follow-ups (after parity)
 
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
