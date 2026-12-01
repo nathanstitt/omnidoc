@@ -51,6 +51,28 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
 
+## Open triage (owner decision)
+
+The differential run found two cases where the Go render does not agree with the SVG
+specification and the Rust render does. The Rust behaviour comes from `kurbo`; it is not a change
+made for the port. Until the owner decides, these pages stay above the raster limit.
+
+| Pages | Go | Rust | Specification |
+| --- | --- | --- | --- |
+| `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip | Bevel | Miter ratio is 4.12, the default limit is 4: bevel |
+| `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts in the gap | Offset −15 on `10 20` starts 15 into the gap |
+
+Options: (1) keep the Rust result and record a dated contract change; (2) reproduce the Go result
+in `RasterDevice::stroke`.
+
+The other 19 pages above 1 %, by cause. Four pairs were compared by eye; the others are assigned
+by fixture type and are not all examined.
+
+- Dense text (5 PDF pages) and dense small shapes (4 pattern pages, 3 marker pages): antialiasing.
+- Dashes on a circle (6 pages): the dashes drift by about 1 px along the arc. `kurbo` and
+  `rasterx` measure the length of a cubic differently.
+- `stroke-control-points-clamping-1`: not examined.
+
 ## Follow-ups (after parity)
 
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
