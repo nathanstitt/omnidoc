@@ -1,0 +1,419 @@
+//! Laid-out pages: the positioned items that a layout engine (HTML, DOCX)
+//! gives to the painter. Port of Go `pkg/internal/layout`.
+//!
+//! Coordinates are in points, y down, from the top-left corner of the page.
+
+mod radii;
+
+use std::sync::Arc;
+
+use omnidoc_filtereffects::Function;
+use omnidoc_font::Face;
+use omnidoc_render::{Device, Matrix, Path, Pixmap, Rgba8};
+
+pub use radii::{append_rounded_rect, CornerRadii};
+
+/// The pages of a document.
+#[derive(Clone, Default)]
+pub struct Pages {
+    pub pages: Vec<Page>,
+    /// The colour behind each page (the canvas); alpha 0 for none.
+    pub canvas_background: Rgba8,
+}
+
+#[derive(Clone, Default)]
+pub struct Page {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderStyle {
+    #[default]
+    None,
+    Solid,
+    Dashed,
+    Dotted,
+    Double,
+    Outset,
+    Inset,
+    Ridge,
+    Groove,
+}
+
+/// CSS `object-fit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ObjectFit {
+    #[default]
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EdgeSide {
+    #[default]
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// One drawing primitive of a page, in paint order.
+///
+/// A push and its pop are in the same page: pagination splits fragments,
+/// and each page flattens its own fragments. So a box that is split by a
+/// page break has one pair on each page.
+#[derive(Clone)]
+pub enum Item {
+    /// One positioned glyph.
+    Glyph(GlyphItem),
+    /// A filled rectangle: an underline, a border.
+    Rule(RuleItem),
+    /// A filled rectangle behind content. It is painted as a rule.
+    Background(RuleItem),
+    /// One styled border edge.
+    Border(BorderItem),
+    /// A raster image in a content box (`<img>`).
+    Image(ImageItem),
+    /// A CSS background image: positioned, tiled and clipped.
+    BackgroundImage(Box<BackgroundImageItem>),
+    /// Starts a clip to a rectangle (`overflow` that is not `visible`); the
+    /// colour of the rule is not used. Items are clipped until the
+    /// [`Item::ClipPop`].
+    ClipPush(RuleItem),
+    ClipPop,
+    /// A vector scene (SVG) in a content box.
+    Vector(VectorItem),
+    /// Starts a CSS `transform`: the matrix, with its origin applied, in
+    /// page space. A transform is a paint effect; the box keeps its space
+    /// in the layout.
+    TransformPush(Matrix),
+    TransformPop,
+    /// Starts an isolated group for a CSS `filter` box. The items up to the
+    /// [`Item::FilterPop`] are composited into the group; the pop runs the
+    /// filter chain on the pixels of the group.
+    FilterPush(FilterItem),
+    FilterPop,
+    /// One CSS `box-shadow`. An outer shadow is before the background of
+    /// its box; an inset shadow is between the background and the border.
+    Shadow(ShadowItem),
+}
+
+/// One `box-shadow`. The rectangle is the shape of the shadow: the border
+/// box for an outer shadow, the padding box for an inset shadow.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ShadowItem {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    pub offset_x: f64,
+    pub offset_y: f64,
+    /// Not negative.
+    pub blur: f64,
+    /// A negative spread makes the shadow smaller.
+    pub spread: f64,
+    pub color: Rgba8,
+    pub inset: bool,
+}
+
+/// The standard deviation of the Gaussian blur of a `box-shadow` with the
+/// given blur radius (CSS Backgrounds 3: half the radius).
+pub fn shadow_sigma(blur_pt: f64) -> f64 {
+    blur_pt / 2.0
+}
+
+/// A CSS filter chain and the border box of its element.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FilterItem {
+    pub funcs: Vec<Function>,
+    /// The resolved colour of each `drop-shadow()` of `funcs`, in order.
+    pub shadow_colors: Vec<Rgba8>,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+}
+
+impl FilterItem {
+    /// Reports whether a function of the chain reads pixels around each
+    /// pixel. Such a chain is an approximation at a page break.
+    pub fn is_spatial(&self) -> bool {
+        self.funcs.iter().any(Function::is_spatial)
+    }
+}
+
+/// The characters of one glyph, for a PDF text layer and text extraction.
+/// A glyph has one character in the common case; that needs no allocation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Runes {
+    #[default]
+    None,
+    One(char),
+    Many(Box<[char]>),
+}
+
+impl Runes {
+    pub fn as_slice(&self) -> &[char] {
+        match self {
+            Runes::None => &[],
+            Runes::One(c) => std::slice::from_ref(c),
+            Runes::Many(cs) => cs,
+        }
+    }
+}
+
+impl FromIterator<char> for Runes {
+    fn from_iter<I: IntoIterator<Item = char>>(iter: I) -> Runes {
+        let mut iter = iter.into_iter();
+        match (iter.next(), iter.next()) {
+            (None, _) => Runes::None,
+            (Some(c), None) => Runes::One(c),
+            (Some(a), Some(b)) => Runes::Many([a, b].into_iter().chain(iter).collect()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct GlyphItem {
+    /// The outline in em units, y up; `None` for whitespace.
+    pub outline: Option<Arc<Path>>,
+    /// The pen origin on the baseline.
+    pub x_pt: f64,
+    pub y_pt: f64,
+    /// The em size in points.
+    pub size_pt: f64,
+    pub color: Rgba8,
+    /// The face and the glyph, for a backend that writes text (PDF) and
+    /// for colour glyphs. `None` for a synthetic outline.
+    pub face: Option<Arc<Face>>,
+    pub gid: u16,
+    pub runes: Runes,
+    /// A rotation about the pen origin, in radians (vertical writing).
+    pub rotate: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RuleItem {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    pub color: Rgba8,
+    pub radii: CornerRadii,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BorderItem {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    pub color: Rgba8,
+    pub style: BorderStyle,
+    pub side: EdgeSide,
+    /// Set for a box with rounded corners: the edge is one part of a ring.
+    pub ring: Option<Box<BorderRing>>,
+}
+
+/// The border of a box with rounded corners: the outer and inner outlines,
+/// and the four border widths.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BorderRing {
+    pub outer: CornerRadii,
+    pub inner: CornerRadii,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
+#[derive(Clone)]
+pub struct ImageItem {
+    pub img: Arc<Pixmap>,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    pub fit: ObjectFit,
+    /// `object-position` as fractions.
+    pub pos_x: f64,
+    pub pos_y: f64,
+}
+
+/// CSS `background-size`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BgSizeKind {
+    #[default]
+    Auto,
+    Cover,
+    Contain,
+    Explicit,
+}
+
+/// A CSS background image. One of `img`, `scene` and `gradient` is set.
+#[derive(Clone, Default)]
+pub struct BackgroundImageItem {
+    pub img: Option<Arc<Pixmap>>,
+    /// A vector image (SVG), with its size.
+    pub scene: Option<Arc<dyn VectorScene>>,
+    pub scene_w: f64,
+    pub scene_h: f64,
+    pub gradient: Option<Box<BackgroundGradient>>,
+    /// The size of the source in pixels; above 0.
+    pub intrinsic_w: f64,
+    pub intrinsic_h: f64,
+    /// The positioning area (`background-origin`).
+    pub origin_x: f64,
+    pub origin_y: f64,
+    pub origin_w: f64,
+    pub origin_h: f64,
+    /// The painting area (`background-clip`).
+    pub clip_x: f64,
+    pub clip_y: f64,
+    pub clip_w: f64,
+    pub clip_h: f64,
+    pub size_kind: BgSizeKind,
+    /// For [`BgSizeKind::Explicit`]: pixels for each axis; 0 or less is
+    /// `auto`.
+    pub size_w: f64,
+    pub size_h: f64,
+    /// The position: a fraction of the free space if `pos_*_is_pct`, else
+    /// pixels.
+    pub pos_x_frac: f64,
+    pub pos_y_frac: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
+    pub pos_x_is_pct: bool,
+    pub pos_y_is_pct: bool,
+    pub repeat_x: bool,
+    pub repeat_y: bool,
+}
+
+impl BackgroundImageItem {
+    /// The size of one tile. (0, 0) if the source has no size.
+    pub fn tile_size(&self) -> (f64, f64) {
+        let (iw, ih) = (self.intrinsic_w, self.intrinsic_h);
+        if iw <= 0.0 || ih <= 0.0 {
+            return (0.0, 0.0);
+        }
+        let scaled = |s: f64| (iw * s, ih * s);
+        match self.size_kind {
+            BgSizeKind::Cover => scaled((self.origin_w / iw).max(self.origin_h / ih)),
+            BgSizeKind::Contain => scaled((self.origin_w / iw).min(self.origin_h / ih)),
+            // An axis that is `auto` keeps the ratio of the source.
+            BgSizeKind::Explicit => match (self.size_w, self.size_h) {
+                (w, h) if w <= 0.0 && h <= 0.0 => (iw, ih),
+                (w, h) if w <= 0.0 => (h * (iw / ih), h),
+                (w, h) if h <= 0.0 => (w, w * (ih / iw)),
+                (w, h) => (w, h),
+            },
+            BgSizeKind::Auto => (iw, ih),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    Radial,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GradientStop {
+    /// A fraction of the gradient line.
+    pub pos: f64,
+    pub color: Rgba8,
+}
+
+/// A CSS gradient with its geometry resolved for one tile, in tile space.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BackgroundGradient {
+    pub kind: GradientKind,
+    /// Linear: the gradient line.
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+    /// Radial: the centre and the radii.
+    pub cx: f64,
+    pub cy: f64,
+    pub rx: f64,
+    pub ry: f64,
+    pub stops: Vec<GradientStop>,
+    pub repeating: bool,
+}
+
+impl BackgroundGradient {
+    /// Changes the geometry so that the fractions `lo` and `hi` of the old
+    /// gradient line are 0 and 1 of the new one: for a repeating gradient
+    /// whose stops do not cover 0 to 1. For a radial gradient the radii
+    /// are scaled by `hi`.
+    pub fn reparameterize(&mut self, lo: f64, hi: f64) {
+        match self.kind {
+            GradientKind::Radial => {
+                if hi != 0.0 {
+                    self.rx *= hi;
+                    self.ry *= hi;
+                }
+            }
+            GradientKind::Linear => {
+                let (dx, dy) = (self.x1 - self.x0, self.y1 - self.y0);
+                let (x0, y0) = (self.x0 + dx * lo, self.y0 + dy * lo);
+                (self.x1, self.y1) = (self.x0 + dx * hi, self.y0 + dy * hi);
+                (self.x0, self.y0) = (x0, y0);
+            }
+        }
+    }
+}
+
+/// A vector image that can draw itself on a device.
+pub trait VectorScene: Send + Sync {
+    /// Draws the scene with `ctm` from scene units to device pixels.
+    fn draw_vector(&self, dev: &mut dyn Device, ctm: Matrix);
+}
+
+#[derive(Clone)]
+pub struct VectorItem {
+    pub scene: Arc<dyn VectorScene>,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runes() {
+        assert_eq!("".chars().collect::<Runes>(), Runes::None);
+        assert_eq!("a".chars().collect::<Runes>(), Runes::One('a'));
+        assert_eq!("ffi".chars().collect::<Runes>().as_slice(), ['f', 'f', 'i']);
+        // An item is small: a page has thousands. (The Go struct has each
+        // payload in each item.)
+        assert!(
+            std::mem::size_of::<Item>() <= 112,
+            "{}",
+            std::mem::size_of::<Item>()
+        );
+    }
+
+    #[test]
+    fn filters_and_shadows() {
+        let mut f = FilterItem {
+            funcs: vec![Function::Sepia(1.0)],
+            ..Default::default()
+        };
+        assert!(!f.is_spatial());
+        f.funcs.push(Function::Blur(2.0));
+        assert!(f.is_spatial());
+        assert_eq!(shadow_sigma(8.0), 4.0);
+    }
+}

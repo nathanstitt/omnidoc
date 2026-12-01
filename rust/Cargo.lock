@@ -475,6 +475,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-filtereffects"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-gostd",
+]
+
+[[package]]
 name = "omnidoc-font"
 version = "0.0.0"
 dependencies = [
@@ -510,6 +517,15 @@ dependencies = [
  "html5ever",
  "omnidoc-css",
  "omnidoc-gostd",
+]
+
+[[package]]
+name = "omnidoc-layout"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-filtereffects",
+ "omnidoc-font",
+ "omnidoc-render",
 ]
 
 [[package]]

@@ -125,6 +125,7 @@ The harness has one named rule for each, and the report gives the count.
   CSS: 283 sheets, 4604 literals, 85 171 property values in 3 forms, 525 documents (8572 element
   styles); 276 020 values.
   HTML: 1319 documents (committed).
+  Filter grammar: 1960 values (committed). Layout geometry: 400 cases (committed).
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

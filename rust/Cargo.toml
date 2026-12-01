@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gostd", "crates/css", "crates/html", "crates/render", "crates/raster", "crates/filter", "crates/pdf", "crates/function", "crates/content", "crates/font", "crates/odr", "crates/raster-bench"]
+members = ["crates/gostd", "crates/css", "crates/filtereffects", "crates/html", "crates/layout", "crates/render", "crates/raster", "crates/filter", "crates/pdf", "crates/function", "crates/content", "crates/font", "crates/odr", "crates/raster-bench"]
 
 [workspace.package]
 edition = "2021"

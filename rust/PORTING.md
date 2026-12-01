@@ -24,6 +24,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/css` (all files) | `crates/css` | Ported. One module for each Go file; `color.rs` has `color.go`, `colorspace.go`, `colormix.go`; `page.rs` has `pagesize.go`; `apply.rs` has `applyDeclaration` and `shorthand.go`; `style.rs` has `ComputedStyle` |
 | `pkg/internal/html` (all files) | `crates/html` | Ported. `ua.go` is `ua.css` and `ua_stylesheet()` |
 | `golang.org/x/net/html` | `html5ever` 0.40 | Replaced |
+| `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
+| `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -50,6 +52,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `font/family_test.go`, `sfnt_test.go`, `collection_test.go`, `woff1_test.go`, `woff2_test.go`, `woff2glyf_test.go`, `colr_test.go`, `bitmap_test.go`, `bullet_test.go`, `notdef_test.go`, `face_embed_test.go`, `vmetrics_test.go` | `crates/font/tests/faces.rs` (differential, on the same fixtures) and the unit tests of `face.rs`, `woff.rs`, `colr.rs`, `bitmap.rs`, `bullet.rs` |
 | `css/*_test.go` | `crates/css/tests/differential.rs` uses each string literal of these tests as input (and those of the layout and HTML tests); the unit tests of each module have the cases that state the rules |
 | `html/html_test.go`, `dom_test.go`, `foreign_test.go`, `nesting_test.go`, `ua_test.go` | `crates/html/src/lib.rs` tests (same subjects) and `tests/differential.rs` (1319 committed documents) |
+| `filtereffects/parse_test.go`, `layout/borderradius_test.go` | unit tests of `crates/filtereffects` and `crates/layout/src/radii.rs`; `tests/differential.rs` of each (committed recordings: 1960 filter values, 400 geometry cases) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -373,6 +376,24 @@ cascade 1.72 ms (Go 2.29 ms). These two steps are about 0.1 % of the frame time 
 dashboard project gives (layout 0.57 s and raster 3.9 s on the board), so they are not where
 the speed work is.
 
+## Layout core and filter grammar
+
+`crates/filtereffects` is the CSS `filter` function list grammar; `crates/layout` has the pages
+and items that a layout engine gives to the painter, the corner radii and the rounded rectangle.
+Recordings (committed): 1960 filter values and 400 generated geometry cases; 0 differences, and
+the corrected radii have equal bits.
+
+Design differences from Go:
+
+- `layout::Item` is an enum. The Go `Item` is a struct with a kind and each payload, 784 bytes
+  for each item; the Rust `Item` is 112 bytes. A page has thousands of items, so this is less
+  memory to write and to read on the embedded target, with no change of output.
+- `GlyphItem::runes` is `Runes`: one character needs no allocation. Go has a slice for each
+  glyph.
+- `GlyphItem::outline` and `face` are `Arc`; images are `Arc<Pixmap>` (Go `image.Image`).
+- `filtereffects::Function` is an enum; the length resolver is `&dyn Fn(&str) -> Option<f64>`.
+- `append_rounded_rect` takes the point transform as a closure, as Go does.
+
 ## Follow-ups (after parity)
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
@@ -406,7 +427,7 @@ the speed work is.
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 206 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 214 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
