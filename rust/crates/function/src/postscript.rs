@@ -117,7 +117,7 @@ fn tokenize(data: &[u8]) -> Vec<Word> {
                     .count();
                 let word = String::from_utf8_lossy(&data[i..i + len]);
                 i += len;
-                words.push(match parse_float(&word) {
+                words.push(match omnidoc_gostd::parse_float(&word) {
                     Some(v) => Word::Number(v),
                     None => Word::Operator(word.into()),
                 });
@@ -125,134 +125,6 @@ fn tokenize(data: &[u8]) -> Vec<Word> {
         }
     }
     words
-}
-
-/// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.
-///
-/// The Go syntax has forms that `f64::from_str` does not have (underscores
-/// between digits, hexadecimal floats with a `p` exponent) and the reverse (a
-/// sign on `nan`). A value that overflows is a range error in Go, so such a
-/// word is an operator.
-fn parse_float(word: &str) -> Option<f64> {
-    let (negative, body) = match word.as_bytes().first()? {
-        b'+' => (false, &word[1..]),
-        b'-' => (true, &word[1..]),
-        _ => (false, word),
-    };
-    let signed = |v: f64| if negative { -v } else { v };
-    if body.eq_ignore_ascii_case("inf") || body.eq_ignore_ascii_case("infinity") {
-        return Some(signed(f64::INFINITY));
-    }
-    if word.eq_ignore_ascii_case("nan") {
-        return Some(f64::NAN);
-    }
-    // The prefix needs one byte after it (Go: `i+2 < len(s)`).
-    let hex =
-        body.len() > 2 && body.as_bytes()[0] == b'0' && matches!(body.as_bytes()[1], b'x' | b'X');
-    if !underscores_ok(body, hex) {
-        return None;
-    }
-    let digits: String = body.chars().filter(|&c| c != '_').collect();
-    let value = if hex {
-        parse_hex_float(&digits[2..])?
-    } else {
-        parse_decimal_float(&digits)?
-    };
-    value.is_finite().then(|| signed(value))
-}
-
-/// Go `underscoreOK`: an underscore must be between two digits (the base
-/// prefix counts as a digit).
-fn underscores_ok(body: &str, hex: bool) -> bool {
-    let bytes = body.as_bytes();
-    let has_prefix = bytes.len() >= 2
-        && bytes[0] == b'0'
-        && matches!(bytes[1].to_ascii_lowercase(), b'b' | b'o' | b'x');
-    let (mut last_digit, mut last_underscore) = (has_prefix, false);
-    for &c in &bytes[if has_prefix { 2 } else { 0 }..] {
-        if c.is_ascii_digit() || (hex && c.is_ascii_hexdigit()) {
-            (last_digit, last_underscore) = (true, false);
-        } else if c == b'_' {
-            if !last_digit {
-                return false;
-            }
-            (last_digit, last_underscore) = (false, true);
-        } else {
-            if last_underscore {
-                return false;
-            }
-            (last_digit, last_underscore) = (false, false);
-        }
-    }
-    !last_underscore
-}
-
-/// A decimal float with no sign: digits with one optional point, then an
-/// optional exponent. `f64::from_str` has the same grammar and is correctly
-/// rounded, as Go is.
-fn parse_decimal_float(s: &str) -> Option<f64> {
-    let (mantissa, exponent) = match s.find(['e', 'E']) {
-        Some(i) => (&s[..i], Some(&s[i + 1..])),
-        None => (s, None),
-    };
-    let mantissa_ok = mantissa.bytes().all(|c| c.is_ascii_digit() || c == b'.')
-        && mantissa.bytes().filter(|&c| c == b'.').count() <= 1
-        && mantissa.bytes().any(|c| c.is_ascii_digit());
-    let exponent_ok = exponent.is_none_or(|e| {
-        let e = e.strip_prefix(['+', '-']).unwrap_or(e);
-        !e.is_empty() && e.bytes().all(|c| c.is_ascii_digit())
-    });
-    if !(mantissa_ok && exponent_ok) {
-        return None;
-    }
-    s.parse().ok()
-}
-
-/// A hexadecimal float after its `0x`: hex digits with one optional point,
-/// then the binary exponent `p[+-]digits`, which is not optional.
-///
-/// The mantissa keeps 64 bits; the value is exact for a mantissa of 53 bits
-/// or less, which is each value that a program has a reason to write.
-fn parse_hex_float(s: &str) -> Option<f64> {
-    let p = s.find(['p', 'P'])?;
-    let (mantissa, exponent) = (&s[..p], &s[p + 1..]);
-    let exponent: i32 = {
-        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
-            return None;
-        }
-        // An exponent too large for i32 is a value out of range in each case.
-        exponent
-            .strip_prefix('+')
-            .unwrap_or(exponent)
-            .parse()
-            .unwrap_or(if exponent.starts_with('-') {
-                i32::MIN / 2
-            } else {
-                i32::MAX / 2
-            })
-    };
-    let (mut value, mut scale, mut seen_point, mut any_digit) = (0u64, 0i32, false, false);
-    for c in mantissa.chars() {
-        match c.to_digit(16) {
-            Some(d) => {
-                any_digit = true;
-                if value >> 60 == 0 {
-                    value = value << 4 | u64::from(d);
-                    scale -= 4 * i32::from(seen_point);
-                } else {
-                    // No room: drop the digit and keep the magnitude.
-                    scale += 4 * i32::from(!seen_point);
-                }
-            }
-            None if c == '.' && !seen_point => seen_point = true,
-            None => return None,
-        }
-    }
-    if !any_digit {
-        return None;
-    }
-    Some(libm::scalbn(value as f64, exponent.saturating_add(scale)))
 }
 
 /// Parses the body of a block; the `{` is consumed already.
@@ -467,39 +339,6 @@ fn exec_op<'a>(op: &str, st: &mut Vec<f64>, procs: &mut Procs<'a>) -> Exec {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn words_that_are_numbers() {
-        for (word, want) in [
-            ("1", 1.0),
-            ("-2.5", -2.5),
-            (".5", 0.5),
-            ("5.", 5.0),
-            ("1e3", 1000.0),
-            ("+7", 7.0),
-            ("1_0", 10.0),
-            ("1_000.2_5", 1000.25),
-            ("1e1_0", 1e10),
-            ("0x1p3", 8.0),
-            ("0X1.8p1", 3.0),
-            ("-0x.8p0", -0.5),
-            ("0x_1p-1", 0.5),
-            ("0x10P0", 16.0),
-            ("1e-999", 0.0),
-        ] {
-            assert_eq!(parse_float(word), Some(want), "{word}");
-        }
-        assert_eq!(parse_float("Inf"), Some(f64::INFINITY));
-        assert_eq!(parse_float("-infinity"), Some(f64::NEG_INFINITY));
-        assert!(parse_float("NaN").unwrap().is_nan());
-        for word in [
-            "add", "1e999", "-1e999", "+nan", "-NaN", "", "--1", "1..2", "_1", "1_", "1__0",
-            "1_.5", "1._5", "0x10", "0x", "0xp1", "0x1p", "0b1", "1e", "e1", ".", "+", "1e+",
-            "0x1p1_", "infinit",
-        ] {
-            assert_eq!(parse_float(word), None, "{word}");
-        }
-    }
 
     fn run(program: &str, input: &[f64]) -> Option<Vec<f64>> {
         let words = tokenize(program.as_bytes());

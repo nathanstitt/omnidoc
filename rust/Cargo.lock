@@ -434,7 +434,15 @@ name = "omnidoc-function"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "omnidoc-gostd",
  "omnidoc-pdf",
+]
+
+[[package]]
+name = "omnidoc-gostd"
+version = "0.0.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
