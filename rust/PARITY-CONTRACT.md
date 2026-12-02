@@ -47,6 +47,9 @@ rasterizer, shaper or font parser.
   decision, 2026-12-01).
 - Byte encoding of PNG, zip and deflate streams. Compare the decoded content.
 - Wording of log and error messages.
+- An SVG document that is not well-formed XML (owner decision, 2026-12-01): the XML reader is
+  `quick-xml`, not a port of `encoding/xml`. Rust can reject it, or keep other elements than Go.
+  Rust must not panic; the harness reports the counts.
 - Timing and the order of work between threads.
 - Order of map iteration in an output, only where Go did not sort it.
 
@@ -136,6 +139,8 @@ The harness has one named rule for each, and the report gives the count.
   fragments, 25 636 items.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
   SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
+  SVG document tree: 906 documents, 9751 elements (committed); 544 damaged documents (result
+  class and no panic; the count with the tree of Go is reported).
   CSS pagination: 1010 layouts, 3581 pages, 1 197 583 items; rule: margin box order (Go map
   iteration), 1372 pages.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
@@ -159,6 +164,8 @@ The harness has one named rule for each, and the report gives the count.
 
 ## Changes
 
+- 2026-12-01: the owner selected a Rust XML crate for SVG; a malformed document can be
+  rejected.
 - 2026-12-01: the owner accepted slight variation in rendering where it gives performance.
 - 2026-12-01: the owner delegated three decisions ("use best judgement, more tolerance is fine"):
   the Type 1 `div` glyphs (Rust result), damaged font programs (exception), JPEG samples (±2).

@@ -9,6 +9,8 @@ description = "SVG documents: parse to a scene. Port in progress."
 [dependencies]
 omnidoc-render = { path = "../render" }
 omnidoc-gostd = { path = "../gostd" }
+omnidoc-css = { path = "../css" }
+quick-xml = { version = "0.42", features = ["escape-html"] }
 libm = "0.2"
 
 [lints]

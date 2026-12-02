@@ -17,9 +17,10 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `harfrust` 0.16 | MIT | `inline` | OpenType shaping (Arabic and its relatives). Replaces the Go HarfBuzz port. It uses the `read-fonts` version of `skrifa` |
 | `unicode-bidi` 0.3 | MIT OR Apache-2.0 | `inline` | Bidirectional levels (UAX #9) |
 | `png` 0.18 | MIT OR Apache-2.0 | `font`; `raster-bench` (scaffolding) | PNG strikes of colour fonts; reads the Go renders |
+| `quick-xml` 0.42 (feature `escape-html`) | MIT | `svg` | XML tokenizer with namespaces. Replaces `encoding/xml`. A stream reader with no recursion: `roxmltree` 0.20 overflows the stack on a deeply nested document. It brings `memchr` |
 | `brotli-decompressor` 5 | BSD-3-Clause OR MIT (used as MIT) | `font` | WOFF2. Replaces `andybalholm/brotli`. It brings `alloc-no-stdlib` and `alloc-stdlib`, which are **BSD-3-Clause only**: permissive, with an attribution clause. Not yet accepted by the owner |
 
-Planned, not added yet: `unicode-bidi`, `html5ever`, `comrak`, `quick-xml`, `roxmltree`, `zip`,
+Planned, not added yet: `unicode-bidi`, `html5ever`, `comrak`, `zip`,
 `wuff`, `image-webp`, `moxcms`, `rayon`, `clap`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads

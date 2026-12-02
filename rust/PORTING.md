@@ -41,7 +41,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
 | `pkg/internal/svg` `length.go`, `transform.go`, `viewbox.go`, `arc.go`, `pathdata.go`, `shapes.go` | `crates/svg` `geom.rs`, `arc.rs`, `pathdata.rs`, `shapes.rs` | Ported |
-| `pkg/internal/svg`, the other 22 files (document, cascade, style, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
+| `pkg/internal/svg` `xml.go`, `cssnode.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
+| `encoding/xml` (SVG) | `quick-xml` | Replaced |
+| `pkg/internal/svg`, the other 19 files (cascade, style, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -78,6 +80,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
 | `layout/paint` tests | `crates/layout-paint/tests/paint.rs` (the Device calls of 166 pages) and the unit tests of the crate |
 | `svg` tests of numbers, transforms, path data and shapes | `crates/svg/tests/geometry.rs`: 2550 recorded cases (committed) |
+| `svg` tests of the XML tree and the index (`xml_test.go`, `index_test.go`, `cssnode_test.go`) | `crates/svg/tests/tree.rs`: 906 documents and 544 damaged documents (committed), and the unit tests of `doc.rs` and `index.rs` |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -640,6 +643,39 @@ Go `TestRecordGeometry` records 2550 cases: the attribute values of the 867 resv
   calculation). The two paths have the same vertices; the extra segment is a continuation, so
   markers do not move.
 
+## SVG document tree
+
+`crates/svg/src/doc.rs` (Go `xml.go`, `cssnode.go`) and `index.rs` (Go `index.go`): the element
+tree, the selector view of an element, the id tables and the author stylesheets.
+
+- The XML reader is `quick-xml` (owner decision, 2026-12-01: "use a rust xml, its fine if
+  malformed input is rejected"). `roxmltree` was tried first: its parser recurses for each
+  nested element, and a document with 3000 nested elements overflowed the stack.
+- The structure of the Go reader stays, because a stream reader gives it at no cost: an error
+  before the root is an error; an error after the root gives the elements that were read, with
+  a log message; the tree is cut at depth 1024; a reference that is not known stays as written.
+- The elements are in one `Vec` in document order; a parent, a child and an id table entry are
+  indices (`ElId`). Go has pointers.
+- Not ported yet: `cssNode.hostParent` (the parent chain into the host HTML document). It comes
+  with the HTML integration.
+
+Go `TestRecordTrees` records the tree and the index of each document. `tests/tree.rs`:
+
+- Documents that are XML (the 867 resvg files and 39 edge cases): **906 documents, 9751
+  elements, 0 differences**. The dump has each element, attribute, class, text run, id table
+  entry, stylesheet (rule and declaration counts) and warning key, and the log count.
+- Damaged documents (22 written cases; cuts and byte changes of each tenth resvg file): 544.
+  532 have the result class of Go, 474 have the tree of Go, 0 are read by Go and rejected by
+  Rust. In 12, Go gives an error and Rust gives a tree or the "not SVG" class. No panic.
+
+Differences from Go on input that is not XML (not in the differential rule above):
+
+- The two tokenizers stop at different places, so the elements that stay can differ.
+- The HTML entity names are the HTML 5 set; Go has the HTML 4 set.
+- A document with an `encoding` declaration that is not UTF-8 is read as UTF-8. Go rejects it.
+- The text after the end of the root element is not read. In Go, a second root element
+  replaces the first.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -736,7 +772,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 265 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 274 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
