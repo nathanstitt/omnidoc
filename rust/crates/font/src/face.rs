@@ -435,6 +435,16 @@ fn mac_roman(b: u8) -> char {
     }
 }
 
+impl omnidoc_render::GlyphFace for Face {
+    fn outline(&self, gid: u16) -> Option<Path> {
+        Face::outline(self, u32::from(gid))
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -40,6 +40,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
+| `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -72,6 +73,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
 | `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
 | `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
+| `layout/paint` tests | `crates/layout-paint/tests/paint.rs` (the Device calls of 166 pages) and the unit tests of the crate |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -617,6 +619,38 @@ Design differences from Go: an input is a `&Buffer`, not a pointer that can be n
 gives an empty buffer); `crop` gives a copy where Go gives the input itself; `blend` takes a
 `BlendMode`, and `blend_mode_from_css` maps the CSS names.
 
+## Paint (items to Device calls)
+
+`crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
+colour layers with gradients, colour bitmaps), rules, borders of each style and rounded
+borders, images with `object-fit`, background images and gradients in tiles, clips, transforms,
+box shadows (sharp, or blurred on a surface) and CSS filters (on a surface, with the SVG filter
+primitives). With this crate the HTML pipeline is complete from the document to the raster
+backend, but for SVG content.
+
+Go `TestRecordPaintOps` (in `pkg/omnidoc`, with the Device recorder) lays out and paints the
+documents of the layout recorder (each fourth) and 47 documents for the paint code (border
+styles, radii, shadows, filters, gradients, background images, object-fit, transforms, form
+controls). The Rust test does the whole pipeline on a recording Device and compares the ops:
+**161 documents, 166 pages, 2814 Device calls, 0 differences**, with a coordinate tolerance of
+1e-6. An image that comes from a rasterized surface (a blurred shadow, a filter) is compared
+with a mean difference of 1.0 at most; the largest that was measured is 0.5 (the two
+rasterizers do not give the same edge pixels for text). Not compared: 3 documents with SVG
+content, and the documents with two or more page margin boxes (Go paints them in the order of a
+map iteration, so the op order of Go is not stable).
+
+The test was checked with two changed constants (the dash length, the margin of the shadow
+surface): each gives differences.
+
+Design differences from Go:
+
+- `Face` implements `render::GlyphFace`, so a glyph goes to `Device::draw_glyph` with its face.
+- The region device (`WriteBounds`, Go `raster.NewRegion`) is not ported, so a blurred shadow
+  has no check that its surface is in the region.
+- `odr::Recorder` has an `offscreen` hook: the test renders a surface with the raster backend,
+  as the Go recorder does with the Go rasterizer. The recorder writes straight alpha for a
+  premultiplied image, as the Go recorder does.
+
 ## Follow-ups (after parity)
 
 - Pagination: give each part of a split block its own background layers; paginate a relatively
@@ -656,7 +690,7 @@ gives an empty buffer); `crop` gives a copy where Go gives the input itself; `bl
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 253 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 264 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

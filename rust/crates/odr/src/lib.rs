@@ -479,7 +479,13 @@ pub struct Recorder {
     /// The masks that this device made, with their ids.
     masks: Vec<(GroupMask, i32)>,
     next_mask: std::rc::Rc<std::cell::Cell<i32>>,
+    /// Renders an offscreen surface for [`Device::render_offscreen`]. With
+    /// `None` the result is a transparent image.
+    pub offscreen: Option<OffscreenFn>,
 }
+
+/// Renders what `paint` paints on a transparent surface of a size.
+pub type OffscreenFn = fn((u32, u32), &mut dyn FnMut(&mut dyn Device)) -> Option<Pixmap>;
 
 impl Recorder {
     pub fn new(width: u32, height: u32) -> Self {
@@ -488,6 +494,7 @@ impl Recorder {
             ops: Vec::new(),
             masks: Vec::new(),
             next_mask: Default::default(),
+            offscreen: None,
         }
     }
 
@@ -514,6 +521,7 @@ impl Recorder {
             ops: Vec::new(),
             masks: self.masks.clone(),
             next_mask: self.next_mask.clone(),
+            offscreen: self.offscreen,
         }
     }
 }
@@ -532,8 +540,21 @@ impl Device for Recorder {
     }
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, blend: BlendMode) {
+        // The Go recorder writes straight alpha (`recStraight`).
+        let mut pix = img.clone();
+        if pix.alpha == AlphaKind::Premultiplied {
+            for px in pix.data.chunks_exact_mut(4) {
+                let a = u32::from(px[3]);
+                for c in &mut px[..3] {
+                    *c = (u32::from(*c) * 65535)
+                        .checked_div(a)
+                        .map_or(0, |v| (v >> 8).min(255) as u8);
+                }
+            }
+            pix.alpha = AlphaKind::Straight;
+        }
         self.ops.push(Op::Image {
-            pix: img.clone(),
+            pix,
             ctm,
             alpha,
             blend,
@@ -648,7 +669,10 @@ impl Device for Recorder {
             size,
             body: child.ops,
         });
-        Some(Pixmap::new(size.0, size.1, AlphaKind::Premultiplied))
+        match self.offscreen {
+            Some(render) => render(size, paint),
+            None => Some(Pixmap::new(size.0, size.1, AlphaKind::Premultiplied)),
+        }
     }
 }
 

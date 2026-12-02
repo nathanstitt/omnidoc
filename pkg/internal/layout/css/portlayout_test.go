@@ -9,6 +9,7 @@ package css
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -340,6 +341,16 @@ func TestRecordPagedLayouts(t *testing.T) {
 	}
 	docs := append([]string{string(showcase)}, portHTMLLiterals(t)...)
 	docs = append(docs, portPagedDocs()...)
+	// The sources, for the paint recorder (pkg/omnidoc TestRecordPaintOps).
+	var srcs bytes.Buffer
+	_ = binary.Write(&srcs, binary.LittleEndian, uint32(len(docs)))
+	for _, src := range docs {
+		_ = binary.Write(&srcs, binary.LittleEndian, uint32(len(src)))
+		srcs.WriteString(src)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "html-docs.bin"), srcs.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	faces := layoutfont.NewFaceCache()
 	put(uint32(len(docs)))
 	pageCount, items := 0, 0

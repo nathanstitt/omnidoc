@@ -613,6 +613,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-layout-paint"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-css",
+ "omnidoc-filtereffects",
+ "omnidoc-font",
+ "omnidoc-html",
+ "omnidoc-layout",
+ "omnidoc-layout-css",
+ "omnidoc-layout-font",
+ "omnidoc-odr",
+ "omnidoc-raster",
+ "omnidoc-render",
+ "omnidoc-resource",
+ "omnidoc-svg-filter",
+]
+
+[[package]]
 name = "omnidoc-odr"
 version = "0.0.0"
 dependencies = [
