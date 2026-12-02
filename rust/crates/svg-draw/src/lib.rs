@@ -1,7 +1,4 @@
 //! Draws an SVG scene on a `Device`. Port of Go `pkg/internal/svg/draw`.
-//!
-//! Not ported yet: text (`text.go`). A `text` element draws nothing, and
-//! it is not in the bounding box of a group.
 
 mod clip;
 mod filter;
@@ -23,7 +20,7 @@ use omnidoc_svg::scene::{GradientPaint, Group, Node, PatternPaint, Scene, Shape}
 const MAX_PATTERN_NESTING_DEPTH: usize = 4;
 /// The largest depth of transparency groups. A deeper group is drawn with
 /// no isolation.
-const MAX_GROUP_NESTING_DEPTH: usize = 16;
+pub(crate) const MAX_GROUP_NESTING_DEPTH: usize = 16;
 /// The largest number of shapes and pattern cells of one draw.
 pub(crate) const MAX_DRAW_CALLS: usize = 200_000;
 /// The largest number of cells of one pattern fill.
@@ -37,6 +34,8 @@ pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct Renderer {
     scene: Scene,
     logf: Logf,
+    /// The fonts of the text, made at the first text.
+    faces: std::sync::OnceLock<omnidoc_layout_font::FaceCache>,
 }
 
 /// The state of one draw: the messages that were logged (each one time),
@@ -56,20 +55,24 @@ pub(crate) struct Warn {
     pub(crate) filter_depth: Cell<usize>,
     pattern_depth: Cell<usize>,
     pub(crate) draw_calls: Cell<usize>,
-    group_depth: Cell<usize>,
+    pub(crate) group_depth: Cell<usize>,
 }
 
-fn clamp01(v: f64) -> f64 {
+pub(crate) fn clamp01(v: f64) -> f64 {
     v.clamp(0.0, 1.0)
 }
 
-fn scale_alpha(a: u8, factor: f64) -> u8 {
+pub(crate) fn scale_alpha(a: u8, factor: f64) -> u8 {
     (f64::from(a) * factor).round() as u8
 }
 
 impl Renderer {
     pub fn new(scene: Scene, logf: Logf) -> Renderer {
-        Renderer { scene, logf }
+        Renderer {
+            scene,
+            logf,
+            faces: std::sync::OnceLock::new(),
+        }
     }
 
     pub fn scene(&self) -> &Scene {
@@ -93,7 +96,14 @@ impl Renderer {
         });
     }
 
-    fn log_group_depth_cap_once(&self, warned: &Warn) {
+    pub(crate) fn log_stroke_gradient_once(&self, warned: &Warn) {
+        self.log_once(&warned.stroke_gradient, || {
+            "svg: gradient strokes not yet supported; using the fallback color (or no stroke)"
+                .to_string()
+        });
+    }
+
+    pub(crate) fn log_group_depth_cap_once(&self, warned: &Warn) {
         self.log_once(&warned.group_depth_cap, || {
             format!("svg: transparency group nesting exceeded {MAX_GROUP_NESTING_DEPTH} levels; deeper groups painted without isolation, opacity, clip, or mask")
         });
@@ -362,10 +372,7 @@ impl Renderer {
         warned: &Warn,
     ) {
         if s.stroke_gradient.is_some() || s.stroke_pattern.is_some() {
-            self.log_once(&warned.stroke_gradient, || {
-                "svg: gradient strokes not yet supported; using the fallback color (or no stroke)"
-                    .to_string()
-            });
+            self.log_stroke_gradient_once(warned);
         }
         let Some(mut sp) = s.style.stroke_paint() else {
             return;

@@ -6,9 +6,6 @@
 //!     OMNIDOC_RECORD_DIR=/abs/dir cargo test -p omnidoc-svg-draw --test ops -- --nocapture
 //!
 //! With no `OMNIDOC_RECORD_DIR` the test does nothing.
-//!
-//! Text is not ported yet: a document whose scene has a text is counted
-//! and not compared.
 
 use std::sync::Arc;
 
@@ -172,10 +169,7 @@ fn ops() {
         let want = omnidoc_odr::parse(&odr).unwrap_or_else(|e| panic!("{name}: {e}"));
         let src = std::fs::read(path).unwrap();
         let scene = Scene::parse(&src, &|_| {}).unwrap_or_else(|e| panic!("{name}: {e}"));
-        if group_has_text(&scene.root) {
-            with_text += 1;
-            continue;
-        }
+        with_text += usize::from(group_has_text(&scene.root));
         let verbose = only.is_some();
         let logf = move |m: &str| {
             if verbose {
@@ -213,7 +207,7 @@ fn ops() {
         }
     }
     eprintln!(
-        "ops: {} resvg files and {} generated documents, {compared} compared ({ops} ops), {} differences; not compared: {with_text} with text, {no_recording} with no recording",
+        "ops: {} resvg files and {} generated documents, {compared} compared ({ops} ops), {} differences; {with_text} with text; {no_recording} with no recording",
         files.len(),
         generated.len(),
         differences.len()
@@ -229,5 +223,5 @@ fn ops() {
         "{} pages differ from Go",
         differences.len()
     );
-    assert!(only.is_some() || (compared >= 400 && generated.len() >= 19));
+    assert!(only.is_some() || (compared >= 400 && generated.len() >= 26));
 }

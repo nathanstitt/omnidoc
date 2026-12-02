@@ -113,9 +113,8 @@ The harness has one named rule for each, and the report gives the count.
 - **Unit 1, HTML paint:** 166 pages of 161 HTML documents (2814 Device calls) through the Rust
   parse, box generation, layout and paint against the Go pipeline. An image from a rasterized
   surface (blurred shadow, CSS filter): mean difference 1.0 at most.
-- **Unit 1, SVG draw (text not ported):** 663 pages (204 871 Device calls) of the resvg files
-  and of 19 generated documents. Rules: arc split, 4 pages; combined clip mask (pixels not
-  compared), 13 pages.
+- **Unit 1, SVG draw:** 893 pages (208 844 Device calls) of the resvg files and of 26 generated
+  documents. Rules: arc split, 4 pages; combined clip mask (pixels not compared), 14 pages.
 - **Unit 1, PDF end to end:** the 53 recorded PDF pages (17 823 Device calls) through the full
   Rust pipeline against the full Go pipeline.
 - **Unit 2:** `raster-bench` replays the Go op stream on the Rust backend and compares the page

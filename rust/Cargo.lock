@@ -711,7 +711,9 @@ name = "omnidoc-svg-draw"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "omnidoc-inline",
  "omnidoc-layout",
+ "omnidoc-layout-font",
  "omnidoc-layout-paint",
  "omnidoc-odr",
  "omnidoc-raster",
