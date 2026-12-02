@@ -15,6 +15,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	gcss "github.com/nathanstitt/omnidoc/pkg/internal/css"
@@ -234,6 +235,164 @@ func portFragments(put func(any), f *Fragment, count *int) {
 	for _, c := range f.Floats {
 		portFragments(put, c, count)
 	}
+}
+
+// portPagedDocs gives generated documents for pagination: @page rules
+// with sizes, margins, margin boxes, named pages, marks and bleed; forced
+// and avoided breaks; widows and orphans; tables with headers; floats and
+// positioned boxes; running elements and named strings.
+func portPagedDocs() []string {
+	para := strings.Repeat("The quick brown fox jumps over the lazy dog and runs far away. ", 9)
+	long := strings.Repeat("Pack my box with five dozen liquor jugs, then send it to the port. ", 30)
+	var rows strings.Builder
+	for i := 0; i < 14; i++ {
+		fmt.Fprintf(&rows, `<tr><td>row %d</td><td>%s</td><td style="background:#efe">c%d</td></tr>`, i, para[:60+i*17], i)
+	}
+	var items strings.Builder
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&items, `<div class="it" style="height:%dpx">item %d</div>`, 40+i*13, i)
+	}
+	var out []string
+	n := 0
+	for _, size := range []string{"300pt 400pt", "A5", "400pt 260pt landscape", ""} {
+		for _, margin := range []string{"30pt 40pt", "0", "50pt 20pt 60pt 35pt"} {
+			for _, extra := range []string{"", "marks:crop cross;bleed:6pt;", "marks:crop;", "bleed:4pt;"} {
+				n++
+				sizeDecl := ""
+				if size != "" {
+					sizeDecl = "size:" + size + ";"
+				}
+				widows := []int{2, 1, 4}[n%3]
+				orphans := []int{2, 3, 1}[(n/2)%3]
+				collapse := []string{"separate", "collapse"}[n%2]
+				inside := []string{"auto", "avoid"}[(n/3)%2]
+				h2break := []string{"page", "auto", "always", "avoid"}[n%4]
+				bodyDeco := []string{"", "border:3px solid #933;background:#fffbe6;", "background:#eef;"}[n%3]
+				fixed := []string{"bottom:4px;right:6px", "top:5px;left:5px", "bottom:10px;top:auto;left:0"}[n%3]
+				named := []string{"", "page:wide;", "page:narrow;"}[(n/2)%3]
+				rel := []string{"", "position:relative;top:6px;left:9px;"}[(n/5)%2]
+				filter := []string{"", "filter:blur(2px);", "filter:drop-shadow(2px 2px 2px #000);"}[(n/7)%3]
+				out = append(out, fmt.Sprintf(`<style>`+
+					`@page{%smargin:%s;%s@top-center{content:"Doc " counter(page) " / " counter(pages);font-size:9pt;color:#333}`+
+					`@bottom-right{content:string(chapter);text-align:right}@top-left{content:element(hdr)}`+
+					`@bottom-left-corner{content:"c"}@left-middle{content:string(chapter, first)}@bottom-center{content:counter(page, upper-roman)}}`+
+					`@page :first{margin-top:70pt;@top-center{content:"First"}}`+
+					`@page wide{size:520pt 300pt;margin:25pt;@top-right{content:"wide " string(chapter, start)}}`+
+					`@page narrow{size:240pt 380pt;margin:18pt}`+
+					`body{%s}p{widows:%d;orphans:%d;margin:8px 0}h2{string-set:chapter "Ch. " content();break-before:%s;break-after:avoid}`+
+					`table{border-collapse:%s;width:100%%;border:2px solid #333}td,th{border:1px solid #777;padding:3px}`+
+					`.keep{break-inside:%s;border:2px solid #06c;padding:5px;background:linear-gradient(#fff,#cde)}`+
+					`.flex{display:flex;flex-wrap:wrap;gap:6px;border:1px solid #999}.it{width:110px;background:#fdd;border:1px solid #c66}`+
+					`.grid{display:grid;grid-template-columns:1fr 1fr;gap:5px}`+
+					`.hdr{position:running(hdr);font-size:8pt;border-bottom:1px solid #000}.fx{position:fixed;%s;width:60px;background:#ff0}`+
+					`.fl{float:right;width:90px;height:150px;background:#cfc;margin:4px}.alt{%s}.long{%s%sbackground:#f7f7f7 linear-gradient(90deg,#fff,#eee);border:1px solid #aaa;padding:4px}`+
+					`</style><div class="hdr">Running <b>header</b></div><div class="fx">fixed</div>`+
+					`<h1>Title</h1><p>%s</p><div class="fl">float</div><p>%s</p>`+
+					`<h2>One</h2><div class="keep"><p>%s</p><p>%s</p></div><p class="long">%s</p>`+
+					`<h2>Two</h2><table><caption>Rows</caption><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead><tbody>%s</tbody></table>`+
+					`<div class="alt"><h2>Three</h2><p>%s</p><div class="flex">%s</div></div>`+
+					`<div style="break-before:page"><p>after a forced break</p><div class="grid">%s</div><p style="break-after:page">x</p><p>%s</p></div>`+
+					`<div><div><p>nested</p><p style="break-before:always">nested forced</p><p>%s</p></div></div>`+
+					`<div>%s<p>after loose text</p></div>%s<p>last</p>`,
+					sizeDecl, margin, extra, bodyDeco, widows, orphans, h2break, collapse, inside, fixed, named, rel, filter,
+					para, para, para, para, long, rows.String(), para, items.String(), items.String(), long, para, long, long))
+			}
+		}
+	}
+	return out
+}
+
+// portItems writes the items of a page.
+func portItems(put func(any), page *layout.Page) int {
+	put([2]float64{page.WidthPt, page.HeightPt})
+	put(uint32(len(page.Items)))
+	for k := range page.Items {
+		it := &page.Items[k]
+		n := portItemNumbers(it)
+		put(uint8(it.Kind))
+		put(uint32(len(n)))
+		put(n)
+	}
+	return len(page.Items)
+}
+
+// TestRecordPagedLayouts records the pages of each document in two modes:
+// LayoutPaged at 800 by 260 points (screen media), and LayoutPagedDoc with
+// the @page rules and a fallback page of 420 by 300 points (print media).
+func TestRecordPagedLayouts(t *testing.T) {
+	dir := os.Getenv("OMNIDOC_RECORD_DIR")
+	if dir == "" {
+		t.Skip("set OMNIDOC_RECORD_DIR to record paged layouts for the Rust port")
+	}
+	out, err := os.Create(filepath.Join(dir, "paged-cases.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	w := bufio.NewWriterSize(out, 1<<20)
+	put := func(v any) { _ = binary.Write(w, binary.LittleEndian, v) }
+	_, _ = w.WriteString("OPGV1\x00")
+
+	showcaseDir := filepath.Join("..", "..", "..", "..", "testdata", "htmldoc")
+	showcase, err := os.ReadFile(filepath.Join(showcaseDir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := append([]string{string(showcase)}, portHTMLLiterals(t)...)
+	docs = append(docs, portPagedDocs()...)
+	faces := layoutfont.NewFaceCache()
+	put(uint32(len(docs)))
+	pageCount, items := 0, 0
+	for i, src := range docs {
+		put(uint32(len(src)))
+		_, _ = w.WriteString(src)
+		var loader resource.ResourceLoader
+		if i == 0 {
+			loader = resource.DirLoader{Base: showcaseDir}
+		}
+		put(i == 0)
+		doc, err := html.Parse([]byte(src))
+		put(err == nil)
+		if err != nil {
+			continue
+		}
+		for mode := 0; mode < 2; mode++ {
+			media := gcss.MediaScreen
+			if mode == 1 {
+				media = gcss.MediaPrint
+			}
+			root, _, pageRules, running, err := BuildWithFontsPagesRunningMedia(context.Background(), doc, loader, media, nil)
+			if err != nil {
+				t.Fatalf("document %d: %v", i, err)
+			}
+			logs := 0
+			e := New(faces, loader, func(string, ...any) { logs++ })
+			e.SetAuthorSheets(doc.AuthorSheets)
+			var pages *layout.Pages
+			if mode == 0 {
+				pages, err = e.LayoutPaged(context.Background(), root, 800, 260)
+			} else {
+				pages, err = e.LayoutPagedDoc(context.Background(), root, PagedConfig{
+					Paged: true, FallbackW: 420, FallbackH: 300, Pages: pageRules, Running: running,
+				})
+			}
+			if err != nil {
+				t.Fatalf("document %d: %v", i, err)
+			}
+			c := pages.CanvasBackground
+			put([4]uint8{c.R, c.G, c.B, c.A})
+			put(uint32(logs))
+			put(uint32(len(pages.Pages)))
+			for k := range pages.Pages {
+				items += portItems(put, &pages.Pages[k])
+				pageCount++
+			}
+		}
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("recorded %d documents, %d pages, %d items", len(docs), pageCount, items)
 }
 
 func TestRecordLayouts(t *testing.T) {

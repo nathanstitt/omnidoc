@@ -6,8 +6,10 @@
 //! elements, form controls, backgrounds, shadows and filters, as one page
 //! ([`Engine`]); the paint order of the fragments ([`Frags`]).
 //!
-//! Not ported yet: SVG content, pagination
-//! and page margin boxes. The engine records each such part that a
+//! Pagination ([`Engine::layout_paged`], [`Engine::layout_paged_doc`]) with
+//! page margin boxes.
+//!
+//! Not ported yet: SVG content. The engine records each such part that a
 //! document uses in [`Engine::unported`].
 
 mod anon;
@@ -25,7 +27,10 @@ mod geom;
 mod grid;
 mod images;
 mod inline_layout;
+mod marginbox;
+mod paginate;
 mod replaced;
+mod split;
 mod table;
 
 pub use boxtree::{
@@ -40,3 +45,4 @@ pub use fragment::{
     LineFragment, PositionedInfo, ShadowSpec, VectorContent,
 };
 pub use geom::Rect;
+pub use paginate::PagedConfig;

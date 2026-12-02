@@ -6,6 +6,8 @@
 //! fragment after it is in the list of its parent, of its float context
 //! and of its stacking context.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use omnidoc_filtereffects::Function;
@@ -119,7 +121,10 @@ pub struct BackgroundImageContent {
 pub struct LineFragment {
     /// The page Y of the baseline. For a vertical line: the top of the line.
     pub baseline_y: f64,
-    pub glyphs: Vec<GlyphFragment>,
+    /// A copy of a line shares the glyphs with the line, as the slices of
+    /// Go do: the parts of a block that a page break splits, and the
+    /// block, have the same glyphs.
+    pub glyphs: Rc<RefCell<Vec<GlyphFragment>>>,
     pub vertical: bool,
 }
 
@@ -163,7 +168,10 @@ pub struct Fragment<'a> {
     pub image: Option<ImageContent>,
     pub vector: Option<VectorContent>,
     pub control: Option<Box<ControlContent>>,
-    pub bg_images: Vec<BackgroundImageContent>,
+    /// The background image layers. A copy of a fragment shares them with
+    /// the fragment, as the pointers of Go do: pagination moves the layers
+    /// of the two parts of a split block together.
+    pub bg_images: Vec<Rc<RefCell<BackgroundImageContent>>>,
     pub debug_tag: &'static str,
     pub radii: CornerRadii,
     pub node: Option<&'a BoxNode>,
@@ -323,6 +331,7 @@ impl Fragment<'_> {
         }
         let rounded = !self.radii.is_zero();
         for bg in &self.bg_images {
+            let bg = bg.borrow();
             if bg.img.is_none() && bg.scene.is_none() && bg.gradient.is_none() {
                 continue;
             }
@@ -380,7 +389,7 @@ impl Fragment<'_> {
     fn append_self_content(&self, dst: &mut Vec<Item>) {
         for line in &self.lines {
             append_inline_box_decorations(dst, line);
-            for g in &line.glyphs {
+            for g in line.glyphs.borrow().iter() {
                 if g.outline.is_none() && !has_color_ink(g.face.as_deref(), g.gid) {
                     continue;
                 }
@@ -468,7 +477,7 @@ fn append_deco_rules(
     if line.vertical {
         return;
     }
-    let glyphs = &line.glyphs;
+    let glyphs = line.glyphs.borrow();
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -512,7 +521,7 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
     if line.vertical {
         return;
     }
-    let glyphs = &line.glyphs;
+    let glyphs = line.glyphs.borrow();
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -570,7 +579,7 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
 
 /// Moves the items from `start`. A rule (an underline, the border of an
 /// inline box) and a transform do not move: Go has the same result.
-fn translate_items(items: &mut [Item], dx: f64, dy: f64) {
+pub(crate) fn translate_items(items: &mut [Item], dx: f64, dy: f64) {
     for item in items {
         let (x, y) = match item {
             Item::Background(r) | Item::ClipPush(r) => (&mut r.x_pt, &mut r.y_pt),
@@ -798,7 +807,7 @@ impl<'a> Frags<'a> {
         f.y += dy;
         for line in &mut f.lines {
             line.baseline_y += dy;
-            for g in &mut line.glyphs {
+            for g in line.glyphs.borrow_mut().iter_mut() {
                 g.x += dx;
             }
         }
@@ -818,7 +827,8 @@ impl<'a> Frags<'a> {
             f.clip_rect.x += dx;
             f.clip_rect.y += dy;
         }
-        for bg in &mut f.bg_images {
+        for bg in &f.bg_images {
+            let mut bg = bg.borrow_mut();
             bg.origin.x += dx;
             bg.origin.y += dy;
             bg.clip.x += dx;

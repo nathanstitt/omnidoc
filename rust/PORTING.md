@@ -37,7 +37,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
 | `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
 | `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
-| `pkg/internal/layout/css` SVG, pagination, margin boxes (11 files) | — | Not ported |
+| `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
+| `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -467,6 +468,16 @@ Design differences from Go:
 
 Quirks kept:
 
+- The two parts of a block that a page break splits share their background layers: each part
+  moves the layers when it moves to its page, so a background image or gradient of a split
+  block is displaced.
+- A relatively positioned block that is split is painted whole on the page of its top (the
+  stacking context has the fragment before the split), with the X of its glyphs moved by the
+  page margin and its Y not.
+- The other children of the root than the body are shared by the pages; each page moves them by
+  its margin again.
+- The header strips of a collapsed table that repeat on a later page are found by their
+  position in the header band; a strip of height 0 at the band edge repeats too.
 - Each implicit grid track has the first size of `grid-auto-rows` / `grid-auto-columns`. Go
   means to cycle through the list, and its index is always 0.
 - A grid container does not take its absolutely positioned children out of its items.
@@ -527,6 +538,24 @@ is not ported yet.
 The generated grid documents found one difference that the literals of the Go tests did not
 reach (the implicit track quirk below).
 
+Pagination: `Engine::layout_paged` (pages of one size) and `Engine::layout_paged_doc` (`@page`
+rules: sizes, margins, named pages, margin boxes with counters, named strings and running
+elements, marks and bleed). Blocks go to pages; a block that does not fit is split (lines with
+widows and orphans, block children, table rows with the header rows again, flex and grid
+bands); forced and avoided breaks; floats and positioned fragments go to the page of their
+position.
+
+Go `TestRecordPagedLayouts` records the pages of 520 documents (the 472 of the box tree test
+and 48 generated documents for pagination) in two modes: `LayoutPaged` at 800 by 260 points,
+and `LayoutPagedDoc` with the `@page` rules and print media. `tests/layouts.rs`
+(`paged_layouts`) compares the page count, each page size and each item: **1010 layouts, 3581
+pages, 1 197 583 items, 0 differences**. Named rule, 1372 pages: Go puts the margin boxes of a
+page in the order of a map iteration, so on a page where the item sequence differs the items
+must be equal as a set. Not compared: the 30 layouts with SVG content.
+
+The test was checked with changed constants (the default line height, the default widows, the
+gap of the crop marks): each gives differences.
+
 Design differences from Go:
 
 - The fragments are in an arena (`Frags`), and a fragment names another by its index. Go has
@@ -535,6 +564,14 @@ Design differences from Go:
 - `propagate_canvas_background` is a function for the caller (it changes the style of a box);
   in Go it is in `Layout`.
 - No cancellation and no panic recovery in `layout`.
+- A copy of a fragment (a part of a split block, the root and body of a page) shares its
+  children by index, and its background layers and glyph lists by `Rc<RefCell<…>>`, as the
+  shallow copies of Go share them by pointer. So `Engine` and `Frags` are not `Send`; the pages
+  that they give are.
+- The margin boxes of a page are in slot order (`BTreeMap`). In Go the order is that of a map
+  iteration.
+- The caller takes the canvas background (`propagate_canvas_background`) before a paged layout
+  too.
 - A flex container gives an item a definite height for one layout through
   `Engine::with_definite_height` (a map by box). Go changes the style of the box and puts it
   back.
@@ -558,6 +595,9 @@ Quirks kept:
 - A percentage `height` is a percentage of the width of the containing block.
 
 ## Follow-ups (after parity)
+
+- Pagination: give each part of a split block its own background layers; paginate a relatively
+  positioned block that is split; do not move the shared children of the root for each page.
 
 - Grid: cycle through the `grid-auto-rows` / `grid-auto-columns` list for implicit tracks; take
   absolutely positioned children out of the grid items.
@@ -593,7 +633,7 @@ Quirks kept:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 248 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 250 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

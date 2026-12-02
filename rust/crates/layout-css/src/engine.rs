@@ -37,6 +37,9 @@ pub struct Engine<'a> {
     /// A definite height that a flex or grid container gives to an item
     /// for one layout. (Go changes the style of the box and puts it back.)
     height_overrides: HashMap<*const BoxNode, f64>,
+    /// The style that page margin boxes start from: the font and colour of
+    /// the root box. `None` before a paged layout.
+    pub(crate) margin_base: Option<omnidoc_css::ComputedStyle>,
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
     pub frags: Frags<'a>,
@@ -134,6 +137,7 @@ impl<'a> Engine<'a> {
             measures: HashMap::new(),
             warned: HashSet::new(),
             height_overrides: HashMap::new(),
+            margin_base: None,
             root_font_size_pt: 0.0,
             frags: Frags::default(),
             unported: Vec::new(),
@@ -329,7 +333,7 @@ impl<'a> Engine<'a> {
         };
         (frag.filter, frag.filter_shadows) = self.filter_chain(b);
         frag.shadows = box_shadows(b);
-        frag.bg_images = self.resolve_background_images(
+        let layers = self.resolve_background_images(
             b,
             Rect {
                 x: border_x,
@@ -339,6 +343,10 @@ impl<'a> Engine<'a> {
             },
             &ed,
         );
+        frag.bg_images = layers
+            .into_iter()
+            .map(|l| std::rc::Rc::new(std::cell::RefCell::new(l)))
+            .collect();
         frag.collapsed = inner.collapsed_borders;
         for border in &mut frag.collapsed {
             border.y_pt += content_top_y + leading_gap;

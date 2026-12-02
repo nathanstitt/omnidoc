@@ -19,7 +19,7 @@ use std::sync::Arc;
 use omnidoc_css::Media;
 use omnidoc_html::Document;
 use omnidoc_layout::{CornerRadii, Item, RuleItem};
-use omnidoc_layout_css::{build, propagate_canvas_background, Engine, Frags};
+use omnidoc_layout_css::{build, propagate_canvas_background, Engine, Frags, PagedConfig};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
 use omnidoc_resource::DirLoader;
@@ -426,6 +426,245 @@ fn layouts() {
     assert!(
         differences.is_empty(),
         "{} documents differ from Go",
+        differences.len()
+    );
+}
+
+/// Reports whether the items of a page are the Go items in a different
+/// order.
+fn same_item_set(items: &[Item], go_items: &[(u8, Vec<f64>)]) -> bool {
+    let order = |a: &(u8, Vec<f64>), b: &(u8, Vec<f64>)| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.len().cmp(&b.1.len()))
+            .then_with(|| {
+                let differ =
+                    a.1.iter()
+                        .zip(&b.1)
+                        .find(|(x, y)| (*x - *y).abs() > TOLERANCE);
+                differ.map_or(std::cmp::Ordering::Equal, |(x, y)| x.total_cmp(y))
+            })
+    };
+    let mut rust: Vec<(u8, Vec<f64>)> = items.iter().map(item_numbers).collect();
+    let mut go = go_items.to_vec();
+    rust.sort_by(order);
+    go.sort_by(order);
+    rust.iter().zip(&go).all(|(a, b)| order(a, b).is_eq())
+}
+
+/// Reads the items of one page of a recording: its size and its items.
+fn read_page(r: &mut Reader) -> (f64, f64, Vec<(u8, Vec<f64>)>) {
+    let (w, h) = (r.f64(), r.f64());
+    let items = (0..r.u32())
+        .map(|_| {
+            let kind = r.u8();
+            let n = r.u32();
+            (kind, (0..n).map(|_| r.f64()).collect())
+        })
+        .collect();
+    (w, h, items)
+}
+
+/// Pagination against Go: `TestRecordPagedLayouts` records the pages of
+/// each document in two modes. Mode 0: `LayoutPaged` at 800 by 260 points,
+/// screen media. Mode 1: `LayoutPagedDoc` with the `@page` rules and a
+/// fallback page of 420 by 300 points, print media.
+///
+///     OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/internal/layout/css -run TestRecordPagedLayouts
+#[test]
+fn paged_layouts() {
+    let Some(dir) = std::env::var_os("OMNIDOC_RECORD_DIR") else {
+        eprintln!("paged_layouts: skipped (OMNIDOC_RECORD_DIR is not set)");
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("paged-cases.bin");
+    let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let mut r = Reader(&file);
+    assert_eq!(r.take(6), b"OPGV1\0");
+    let showcase = DirLoader {
+        base: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../testdata/htmldoc").into(),
+    };
+    let faces = Arc::new(FaceCache::new());
+    let only: Option<u32> = std::env::var("LAYOUT_DOC")
+        .ok()
+        .and_then(|v| v.parse().ok());
+
+    let documents = r.u32();
+    let (mut compared, mut pages_compared, mut items, mut margin_box_order) =
+        (0usize, 0usize, 0usize, 0usize);
+    let mut unported: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut differences = Vec::new();
+    for d in 0..documents {
+        let src = r.bytes();
+        let with_loader = r.u8() != 0;
+        if r.u8() == 0 {
+            continue;
+        }
+        for mode in 0..2 {
+            let go_canvas: [u8; 4] = r.take(4).try_into().unwrap();
+            let go_logs = r.u32();
+            let go_pages: Vec<_> = (0..r.u32()).map(|_| read_page(&mut r)).collect();
+            if only.is_some_and(|o| o != d) {
+                continue;
+            }
+            let doc = Document::parse(src).expect("Go parses the document");
+            let loader = with_loader.then_some(&showcase as &dyn omnidoc_resource::ResourceLoader);
+            let media = if mode == 0 {
+                Media::Screen
+            } else {
+                Media::Print
+            };
+            let mut tree = build(&doc, loader, media, None);
+            let canvas = propagate_canvas_background(&mut tree.root);
+            let logs = Arc::new(AtomicU32::new(0));
+            let counter = logs.clone();
+            let logf: omnidoc_layout_css::Logf = Arc::new(move |m: &str| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                if std::env::var_os("LAYOUT_DOC").is_some() {
+                    eprintln!("  log: {m}");
+                }
+            });
+            let mut engine = Engine::new(faces.clone(), loader, Some(logf));
+            let pages = if mode == 0 {
+                engine.layout_paged(&tree.root, 800.0, 260.0)
+            } else {
+                let cfg = PagedConfig {
+                    paged: true,
+                    fallback_w: 420.0,
+                    fallback_h: 300.0,
+                    explicit_size: false,
+                    pages: tree.pages.clone(),
+                    running: Some(&tree.running),
+                };
+                engine.layout_paged_doc(&tree.root, &cfg)
+            };
+            if !engine.unported.is_empty() {
+                for feature in &engine.unported {
+                    *unported.entry(feature).or_default() += 1;
+                }
+                continue;
+            }
+            compared += 1;
+            let name = format!("document {d} mode {mode}");
+            let mut differ = |what: String| {
+                if differences.len() < 40 {
+                    differences.push(format!("{name}: {what}"));
+                }
+            };
+            if go_canvas != [canvas.r, canvas.g, canvas.b, canvas.a] {
+                differ(format!(
+                    "canvas background: go {go_canvas:?}, rust {canvas:?}"
+                ));
+            }
+            if go_pages.len() != pages.pages.len() {
+                differ(format!(
+                    "page count: go {}, rust {}",
+                    go_pages.len(),
+                    pages.pages.len()
+                ));
+                continue;
+            }
+            let mut page_differs = false;
+            for (pi, (page, (go_w, go_h, go_items))) in
+                pages.pages.iter().zip(&go_pages).enumerate()
+            {
+                pages_compared += 1;
+                items += go_items.len();
+                if (page.width_pt - go_w).abs() > TOLERANCE
+                    || (page.height_pt - go_h).abs() > TOLERANCE
+                {
+                    differ(format!(
+                        "page {pi} size: go {go_w}x{go_h}, rust {}x{}",
+                        page.width_pt, page.height_pt
+                    ));
+                    page_differs = true;
+                    break;
+                }
+                let first = page
+                    .items
+                    .iter()
+                    .zip(go_items)
+                    .position(|(item, (go_kind, go_n))| {
+                        let (kind, n) = item_numbers(item);
+                        kind != *go_kind
+                            || n.len() != go_n.len()
+                            || n.iter().zip(go_n).any(|(a, b)| (a - b).abs() > TOLERANCE)
+                    });
+                // Named rule: Go puts the margin boxes of a page in the order
+                // of a map iteration. If the items differ in sequence, they
+                // must be equal as a set.
+                if first.is_some()
+                    && page.items.len() == go_items.len()
+                    && same_item_set(&page.items, go_items)
+                {
+                    margin_box_order += 1;
+                    continue;
+                }
+                if let Some(i) = first {
+                    let (kind, n) = item_numbers(&page.items[i]);
+                    let (go_kind, go_n) = &go_items[i];
+                    differ(format!(
+                        "page {pi} item {i} of {}: go {} {go_n:?}, rust {} {n:?}",
+                        go_items.len(),
+                        KINDS[usize::from(*go_kind)],
+                        KINDS[usize::from(kind)]
+                    ));
+                    if std::env::var_os("LAYOUT_DOC").is_some() {
+                        for j in i.saturating_sub(6)..(i + 4).min(go_items.len()) {
+                            eprintln!(
+                                "    go   {j}: {} {:.4?}",
+                                KINDS[usize::from(go_items[j].0)],
+                                &go_items[j].1[..go_items[j].1.len().min(5)]
+                            );
+                        }
+                        for (j, item) in page
+                            .items
+                            .iter()
+                            .enumerate()
+                            .take(i + 4)
+                            .skip(i.saturating_sub(6))
+                        {
+                            let (k, n) = item_numbers(item);
+                            eprintln!(
+                                "    rust {j}: {} {:.4?}",
+                                KINDS[usize::from(k)],
+                                &n[..n.len().min(5)]
+                            );
+                        }
+                    }
+                    page_differs = true;
+                    break;
+                }
+                if page.items.len() != go_items.len() {
+                    differ(format!(
+                        "page {pi} item count: go {}, rust {}",
+                        go_items.len(),
+                        page.items.len()
+                    ));
+                    page_differs = true;
+                    break;
+                }
+            }
+            let rust_logs = logs.load(Ordering::Relaxed);
+            if !page_differs && rust_logs != go_logs {
+                differ(format!("log count: go {go_logs}, rust {rust_logs}"));
+            }
+        }
+    }
+    assert!(
+        r.0.is_empty() || only.is_some(),
+        "{} bytes of the recording were not read",
+        r.0.len()
+    );
+    eprintln!(
+        "paged_layouts: {documents} documents, {compared} layouts compared ({pages_compared} pages, {items} items), {} differences; rule margin box order (Go map iteration): {margin_box_order} pages; not compared: {unported:?}",
+        differences.len()
+    );
+    for d in &differences {
+        eprintln!("  {d:.600}");
+    }
+    assert!(
+        differences.is_empty(),
+        "{} paged layouts differ from Go",
         differences.len()
     );
 }

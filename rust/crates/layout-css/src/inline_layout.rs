@@ -1,6 +1,8 @@
 //! Inline formatting contexts: runs, lines and their placement. Port of
 //! Go `inline.go` and `measure.go`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use omnidoc_css::{white_space_flags, ComputedStyle, Length, LengthUnit};
@@ -330,7 +332,7 @@ impl<'a> Engine<'a> {
             }
             lines.push(LineFragment {
                 baseline_y,
-                glyphs: emitted,
+                glyphs: Rc::new(RefCell::new(emitted)),
                 vertical: false,
             });
             pen_y += lh;
@@ -447,7 +449,7 @@ impl<'a> Engine<'a> {
         (
             vec![LineFragment {
                 baseline_y: content_top_y,
-                glyphs: emitted,
+                glyphs: Rc::new(RefCell::new(emitted)),
                 vertical: true,
             }],
             height,
