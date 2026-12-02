@@ -41,9 +41,10 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
 | `pkg/internal/svg` `length.go`, `transform.go`, `viewbox.go`, `arc.go`, `pathdata.go`, `shapes.go` | `crates/svg` `geom.rs`, `arc.rs`, `pathdata.rs`, `shapes.rs` | Ported |
-| `pkg/internal/svg` `xml.go`, `cssnode.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
+| `pkg/internal/svg` `xml.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
 | `encoding/xml` (SVG) | `quick-xml` | Replaced |
-| `pkg/internal/svg`, the other 19 files (cascade, style, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
+| `pkg/internal/svg` `cascade.go`, `hints.go`, `cssnode.go`, `style.go`, `color.go` | `crates/svg` `cascade.rs`, `style.rs` | Ported. `HostContext.Parent` (a `css.Node`) is a list of ancestors |
+| `pkg/internal/svg`, the other 15 files (scene builder, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -81,6 +82,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `layout/paint` tests | `crates/layout-paint/tests/paint.rs` (the Device calls of 166 pages) and the unit tests of the crate |
 | `svg` tests of numbers, transforms, path data and shapes | `crates/svg/tests/geometry.rs`: 2550 recorded cases (committed) |
 | `svg` tests of the XML tree and the index (`xml_test.go`, `index_test.go`, `cssnode_test.go`) | `crates/svg/tests/tree.rs`: 906 documents and 544 damaged documents (committed), and the unit tests of `doc.rs` and `index.rs` |
+| `svg` tests of the cascade and the style (`cascade_test.go`, `style_test.go`, `hints_test.go`) | `crates/svg/tests/styles.rs`: the style of 11 787 elements of 2333 documents, and the unit tests of `cascade.rs` |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -676,6 +678,34 @@ Differences from Go on input that is not XML (not in the differential rule above
 - The text after the end of the root element is not read. In Go, a second root element
   replaces the first.
 
+## SVG cascade and style
+
+`crates/svg/src/cascade.rs` (Go `cascade.go`, `hints.go`, `cssnode.go`) and `style.rs` (Go
+`style.go`, `color.go`).
+
+- `HostContext.Parent` is a Go `css.Node` of the host HTML tree. Here the host gives the
+  ancestors of the `<svg>` element as a list (`HostElement`: tag, id, classes, attributes,
+  sibling position), so the SVG crate does not depend on the type of the host tree. The
+  selector view `CssNode` is an enum: an SVG element or a host ancestor.
+- The Go fields with a closed set of strings (`maskType`, `overflow`, `textAnchor`,
+  `direction`, `unicodeBidi`, `writingMode`, `textOrientation`, the baselines, the decoration
+  lines) are enums with `as_str`.
+- `dashes` is `Arc<[f64]>` and a decoration has an `Arc<Style>`: a style is copied for each
+  element, as in Go, and the copies share these.
+- Go `Style.apply(nil, ctx)` is `Style::inherit`.
+
+Go `TestRecordStyles` records the style of each element, the style of each decoration line, and
+the style after `rebaseDecorations` and `resetBaselines`. The documents: the 867 resvg files;
+1442 generated documents (each property with each form of value, as a presentation attribute
+and in a `style` attribute, on a parent and a child); 16 documents for the cascade; 8 inline
+documents with the sheets and the ancestors of a host. `tests/styles.rs`: **2333 documents,
+11 787 elements, 0 differences**; the log counts agree. Floats are compared by their bits, with
+the 1e-12 tolerance as the fallback (not used in this run).
+
+Mutation check: 34 changes to `cascade.rs` and `style.rs`; 31 are detected, 1 does not
+compile, and 2 are equivalent (the `inline` key of the important sort, because an inline
+declaration has the highest specificity; the `trim` before the `%` test of an opacity).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -772,7 +802,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 274 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 278 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

@@ -1,5 +1,4 @@
-//! The element tree of an SVG document. Port of Go `xml.go` and
-//! `cssnode.go`.
+//! The element tree of an SVG document. Port of Go `xml.go`.
 //!
 //! The XML reader is `quick-xml` (owner decision, 2026-12-01: a Rust XML
 //! crate, and a malformed document can be rejected). Go used `encoding/xml`
@@ -274,11 +273,6 @@ impl Document {
     pub fn el(&self, id: ElId) -> &Element {
         &self.elements[id]
     }
-
-    /// The selector view of an element.
-    pub fn css_node(&self, id: ElId) -> CssNode<'_> {
-        CssNode { doc: self, id }
-    }
 }
 
 /// The attribute map of a start tag. A later attribute replaces an
@@ -364,44 +358,6 @@ fn attr_value(raw: &str) -> String {
 /// Go `strings.Fields`: the white space of Unicode divides the classes.
 fn split_classes(v: &str) -> Vec<String> {
     v.split_whitespace().map(str::to_string).collect()
-}
-
-/// An element as the selectors of `omnidoc-css` see it. The name and the
-/// attribute names are compared as written: SVG names have upper-case
-/// letters (`linearGradient`, `viewBox`).
-///
-/// Go continues the parent chain into the host HTML document for an inline
-/// `<svg>`. That part comes with the HTML integration.
-#[derive(Debug, Clone, Copy)]
-pub struct CssNode<'a> {
-    doc: &'a Document,
-    id: ElId,
-}
-
-impl<'a> omnidoc_css::Node<'a> for CssNode<'a> {
-    fn tag(&self) -> &'a str {
-        &self.doc.elements[self.id].local
-    }
-
-    fn id(&self) -> &'a str {
-        &self.doc.elements[self.id].id
-    }
-
-    fn classes(&self) -> &'a [String] {
-        &self.doc.elements[self.id].classes
-    }
-
-    fn parent(&self) -> Option<Self> {
-        let parent = self.doc.elements[self.id].parent?;
-        Some(CssNode {
-            doc: self.doc,
-            id: parent,
-        })
-    }
-
-    fn attr(&self, key: &str) -> Option<&'a str> {
-        self.doc.elements[self.id].attr(key)
-    }
 }
 
 #[cfg(test)]

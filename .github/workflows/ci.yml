@@ -170,6 +170,7 @@ jobs:
           go test ./pkg/internal/html -run TestRecordCSS -count=1
           go test ./pkg/internal/layout/inline -run TestRecordInline -count=1
           go test ./pkg/internal/layout/css -run 'TestRecordBoxTrees|TestRecordLayouts|TestRecordPagedLayouts' -count=1
+          go test ./pkg/internal/svg -run TestRecordStyles -count=1
           go test ./pkg/omnidoc -run TestRecordPaintOps -count=1
           go test ./pkg/omnidoc -run TestRecordDeviceOps -count=1
           go test ./pkg/omnidoc -run TestRecordContentOps -count=1
