@@ -7,7 +7,7 @@
 //! - `scene`: the scene (groups, shapes, text, paint servers, clip paths,
 //!   masks, markers, filters).
 //!
-//! Not ported yet: the draw of a scene to a `Device` (Go `svg/draw`).
+//! `omnidoc-svg-draw` draws a scene on a `Device`.
 
 pub mod cascade;
 pub mod doc;

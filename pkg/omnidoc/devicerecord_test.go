@@ -481,6 +481,21 @@ func TestRecordDeviceOps(t *testing.T) {
 			return doc
 		}})
 	}
+	// Generated SVG documents, for the Rust port of the SVG draw. The source
+	// of each is written next to its recording.
+	for name, src := range svgDrawDocs() {
+		name, src := "svgx-"+name, []byte(src)
+		inputs = append(inputs, recordInput{name, func(t *testing.T) *Document {
+			if err := os.WriteFile(filepath.Join(outDir, name+".svg"), src, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			doc, err := OpenSVGBytes(src)
+			if err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			return doc
+		}})
+	}
 	// From the file, not through a loopback server as the golden test does:
 	// the recorder must also run where local sockets are not permitted.
 	inputs = append(inputs, recordInput{"htmldoc", func(t *testing.T) *Document {

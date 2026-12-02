@@ -510,9 +510,28 @@ impl Recorder {
         (mask, id)
     }
 
-    fn mask_id(&self, mask: Option<&GroupMask>) -> i32 {
-        mask.and_then(|m| self.masks.iter().find(|(known, _)| Arc::ptr_eq(known, m)))
-            .map_or(-1, |(_, id)| *id)
+    /// The id of a mask; -1 for no mask. A mask that this recorder did not
+    /// make (a caller combined two masks) is recorded with its pixels, as
+    /// the Go recorder does.
+    fn mask_id(&mut self, mask: Option<&GroupMask>) -> i32 {
+        let Some(mask) = mask else {
+            return -1;
+        };
+        if let Some((_, id)) = self
+            .masks
+            .iter()
+            .find(|(known, _)| Arc::ptr_eq(known, mask))
+        {
+            return *id;
+        }
+        let id = self.next_mask.get();
+        self.next_mask.set(id + 1);
+        self.masks.push((mask.clone(), id));
+        self.ops.push(Op::DefineMask {
+            id,
+            mask: mask.clone(),
+        });
+        id
     }
 
     fn child(&self, size: (u32, u32)) -> Recorder {
@@ -933,7 +952,11 @@ pub fn compare_with(want: &[Op], got: &[Op], tol: f64, image_tol: f64) -> Result
                     .map_err(|e| format!("op {i}: in offscreen: {e}"))?;
             }
             (Op::DefineMask { id, mask }, Op::DefineMask { id: id2, mask: m2 }) => {
-                if id != id2 || mask != m2 {
+                // A mask with no pixels is from a `Recorder`, which has no
+                // rasterizer: its masks are placeholders, and a mask that a
+                // caller combines from them is empty. Only the id is
+                // compared then.
+                if id != id2 || (!m2.rect.is_empty() && mask != m2) {
                     return fail("defined mask differs".into());
                 }
             }

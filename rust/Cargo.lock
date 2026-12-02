@@ -707,6 +707,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-svg-draw"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "omnidoc-layout",
+ "omnidoc-layout-paint",
+ "omnidoc-odr",
+ "omnidoc-raster",
+ "omnidoc-render",
+ "omnidoc-svg",
+ "omnidoc-svg-filter",
+]
+
+[[package]]
 name = "omnidoc-svg-filter"
 version = "0.0.0"
 dependencies = [

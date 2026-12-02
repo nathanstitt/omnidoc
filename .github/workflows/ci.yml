@@ -160,7 +160,7 @@ jobs:
       - name: Record the Go results
         env:
           OMNIDOC_RECORD_DIR: ${{ runner.temp }}/omnidoc-record
-          OMNIDOC_RECORD_ONLY: core-,pdf-,docx-,svg-
+          OMNIDOC_RECORD_ONLY: core-,pdf-,docx-,svg-,svgx-
         run: |
           mkdir -p "$OMNIDOC_RECORD_DIR"
           go test ./pkg/internal/filter -run TestRecordFilterCases -count=1

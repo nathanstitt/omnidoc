@@ -1,0 +1,22 @@
+[package]
+name = "omnidoc-svg-draw"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Draws an SVG scene on a Device. Port in progress."
+
+[dependencies]
+omnidoc-svg = { path = "../svg" }
+omnidoc-render = { path = "../render" }
+omnidoc-layout = { path = "../layout" }
+omnidoc-svg-filter = { path = "../svg-filter" }
+libm = "0.2"
+
+[dev-dependencies]
+omnidoc-odr = { path = "../odr" }
+omnidoc-raster = { path = "../raster" }
+omnidoc-layout-paint = { path = "../layout-paint" }
+
+[lints]
+workspace = true

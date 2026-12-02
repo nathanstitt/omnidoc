@@ -45,7 +45,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `encoding/xml` (SVG) | `quick-xml` | Replaced |
 | `pkg/internal/svg` `cascade.go`, `hints.go`, `cssnode.go`, `style.go`, `color.go` | `crates/svg` `cascade.rs`, `style.rs` | Ported. `HostContext.Parent` (a `css.Node`) is a list of ancestors |
 | `pkg/internal/svg` `svg.go`, `paintserver.go`, `stops.go`, `gradient.go`, `pattern.go`, `clippath.go`, `mask.go`, `marker.go`, `use.go`, `filter.go`, `filterprims.go`, `filterfunc.go`, `dropshadow.go`, `text.go` | `crates/svg/src/scene` | Ported. The Go `Document` is `Scene` |
-| `pkg/internal/svg/draw` | — | Not ported |
+| `pkg/internal/svg/draw` `draw.go`, `clip.go`, `mask.go`, `marker.go`, `transformdevice.go`, `filter.go` | `crates/svg-draw` | Ported |
+| `pkg/internal/svg/draw/text.go` | — | Not ported: a text draws nothing |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -86,6 +87,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `svg` tests of the cascade and the style (`cascade_test.go`, `style_test.go`, `hints_test.go`) | `crates/svg/tests/styles.rs`: the style of 11 787 elements of 2333 documents, and the unit tests of `cascade.rs` |
 | `svg` tests of the scene (`svg_test.go`, `gradient_test.go`, `pattern_test.go`, `clippath_test.go`, `mask_test.go`, `marker_test.go`, `use_test.go`, `filter*_test.go`, `text_test.go`) | `crates/svg/tests/scene.rs`: the scene of 910 documents, and the unit tests of `scene/mod.rs` |
 | `render/vertex_test.go` | `crates/svg/tests/vertices.rs`: 114 path data strings and 11 built paths (417 vertices), 121 bisectors (committed) |
+| `svg/draw` tests (not text) | `crates/svg-draw/tests/ops.rs`: the Device calls of 663 pages; the unit tests of `clip.rs` |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -757,6 +759,42 @@ Mutation check: 82 changes to the scene code; 79 are detected (one by a stack ov
 pattern cycle guard), 3 are equivalent (`fragment_id` of `#`; a `use` in a clip path that names
 a `use`; the case of `currentcolor` in `drop-shadow()`).
 
+## SVG draw (text not ported)
+
+`crates/svg-draw` (Go `svg/draw`): `Renderer` draws a `Scene` on a `Device` and is a
+`layout::VectorScene`. Ported: groups, shapes, gradients, patterns, clip masks, masks, markers,
+the transform device, and filters (the element on an offscreen surface, the primitives of
+`svg-filter`, the result as an image).
+
+- Go copies a group or a shape to draw it with no filter, opacity, clip and mask. Here the
+  functions that draw the content have these as parameters; no node is copied.
+- The flags and the counts of one draw (`warnFlags`) are `Cell` fields, so the closures that
+  draw a filter source can share them.
+- Go `boundsFunc` is `Option<&dyn Fn() -> Option<Rect>>`. The box of a group is computed again
+  at each call, as in Go.
+- A mask that the draw combines from two clip masks is not a mask of the device. The Go
+  recorder writes its pixels (`DefineMask`); `odr::Recorder` now does the same, and
+  `compare_with` compares only the id of a mask with no pixels (a recorder has no rasterizer).
+- Text (`text.go`, 1750 lines) is not ported: `paint_text`, `text_clip_path` and
+  `text_user_bounds` do nothing.
+
+`tests/ops.rs` draws each document through `layout-paint::paint_page`, as the Go SVG frontend
+does, and compares the Device calls with the Go recording (`TestRecordDeviceOps`): the 867
+resvg files, and 19 generated documents (Go `svgDrawDocs`, recorded as `svgx-`) for the paths
+that the resvg files do not reach. **663 pages, 204 871 calls, 0 differences**; 223 pages with
+text are not compared.
+
+- An image from a filter is rasterized by the Rust backend: mean difference 1.0 at most.
+- Rule "arc split": 4 pages. Rule "combined clip mask" (the pixels are not compared): 13 pages.
+- The log counts are not compared: the Go recorder has no log count.
+
+Mutation check: 76 changes; 75 are detected, 1 is equivalent (the stroke scale of the
+transform device: the matrix from the device to a filter has the determinant 1).
+
+Trap: `TestRecordDeviceOps` writes `manifest.tsv` for the inputs of that run. A run with
+`OMNIDOC_RECORD_ONLY=svgx-` leaves a manifest with only those, and `raster/tests/pages.rs` then
+finds no PDF page. Record all the inputs (51 s).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -865,7 +903,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 282 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 285 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
