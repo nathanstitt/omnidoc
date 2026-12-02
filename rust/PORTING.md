@@ -41,6 +41,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
+| — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -674,6 +675,31 @@ Design differences from Go:
   - Owner, 2026-12-01: the dashboard will be written again in Rust after this port, so the
     Rust library API is its interface. No Go binding is necessary.
   - `usize` is 32 bits on the target: CI needs an armv7 `cargo check`.
+  - **Measured on the dashboard page (2026-12-01, host: Apple arm64, not the board).** Input: the
+    test page of the dashboard (`internal/view/testdata/dashboard.html` of that project, 54 kB,
+    Roboto by `@font-face`) with its 4 inline SVG elements removed, because SVG content is not
+    ported yet; 1920 by 480 pixels; median of 15 frames; each frame does all the work again.
+
+    | | parse + boxes + layout | paint + raster | frame |
+    | --- | --- | --- | --- |
+    | Go (`TestBenchHTMLFile`) | 5.56 ms | 84.0 ms | 89.7 ms |
+    | Rust (`html-bench`), as ported | 1.4 ms | 24.6 ms | 26.0 ms |
+    | Rust, with the shading change below | 1.5 ms | 9.9 ms | 11.2 ms |
+
+    The two renders agree: 0.39 % of the pixels differ by more than 4 in a channel (limit 1 %).
+    `html-bench --by-kind` gives the time of each kind of item: the 10 gradient backgrounds took
+    24.9 of 25.8 ms (2.9 million samples for each frame; two radial gradients cover the page),
+    the 229 glyphs 0.6 ms, the 5 shadows 0.7 ms.
+  - **Shading change (no change of output).** A shading surface is the bounds of its clip, not
+    the page; and the rows of a shading of 32 768 pixels or more are sampled on each core
+    (`Shader` is `Sync`). The PNG of the dashboard page is byte-equal before and after, and
+    `raster-bench` on the 984 recorded pages has the same result. On a batch of pages that are
+    rendered in parallel, a large shading starts more threads than cores for a short time.
+  - Not measured: the board (armv7, 3 cores, no NEON path in `fearless_simd`). The figures above
+    do not transfer to it.
+  - Next candidates, in the order of the profile: a cheaper evaluation of a radial or axial
+    gradient for each row (slight variation: needs the rule of the contract); SVG content, which
+    the page needs and which is not ported.
   - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
     the output can go in with the port; others wait for parity. Known candidates: fonts made
     again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap

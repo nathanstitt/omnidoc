@@ -335,6 +335,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "html-bench"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-css",
+ "omnidoc-html",
+ "omnidoc-layout",
+ "omnidoc-layout-css",
+ "omnidoc-layout-font",
+ "omnidoc-layout-paint",
+ "omnidoc-raster",
+ "omnidoc-render",
+ "omnidoc-resource",
+ "png",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
