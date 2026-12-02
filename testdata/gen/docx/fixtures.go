@@ -90,6 +90,14 @@ var Core = []CoreFixture{
 		Build: headerFooterDocx,
 	},
 	{
+		Name: "header-image",
+		Desc: "images in the default header and footer whose r:embed ids resolve through the " +
+			"header/footer part's own rels: the header's rId7 collides with the body image's rId7, " +
+			"and the footer's rId1 does not exist in the document rels",
+		Pages: 1,
+		Build: headerImageDocx,
+	},
+	{
 		Name:  "footnote",
 		Desc:  "a footnote reference (superscript marker) with a parsed note",
 		Pages: 1,
@@ -325,10 +333,14 @@ func imageDocx() []byte {
 		Bytes()
 }
 
-// tinyPNG builds a solid-color PNG of the given pixel size for image fixtures.
+// tinyPNG builds a solid blue PNG of the given pixel size for image fixtures.
 func tinyPNG(w, h int) []byte {
+	return solidPNG(w, h, color.RGBA{R: 0x33, G: 0x88, B: 0xCC, A: 0xFF})
+}
+
+// solidPNG builds a PNG of the given pixel size filled with one colour.
+func solidPNG(w, h int, fill color.RGBA) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	fill := color.RGBA{R: 0x33, G: 0x88, B: 0xCC, A: 0xFF}
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			img.Set(x, y, fill)
@@ -365,6 +377,57 @@ func headerFooterDocx() []byte {
 	return New().SetDocument(doc).
 		AddPart("header1.xml", ctHeader, hdr).
 		AddPart("footer1.xml", ctFooter, ftr).
+		AddRel("rId10", relHeader, "header1.xml", "").
+		AddRel("rId11", relFooter, "footer1.xml", "").
+		Bytes()
+}
+
+// Header-image fixture colours: one per part, so a test can tell which image
+// landed where (the old bug painted the body's image in the header).
+var (
+	HeaderImageBody   = color.RGBA{R: 0x33, G: 0x88, B: 0xCC, A: 0xFF} // blue
+	HeaderImageHeader = color.RGBA{R: 0xCC, G: 0x22, B: 0x22, A: 0xFF} // red
+	HeaderImageFooter = color.RGBA{R: 0x22, G: 0x99, B: 0x33, A: 0xFF} // green
+)
+
+// inlineDrawing is a wp:inline picture run referencing relID at cx x cy EMU.
+func inlineDrawing(relID string, cx, cy int) string {
+	return `<w:r><w:drawing>` +
+		`<wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">` +
+		`<wp:extent cx="` + itoa(cx) + `" cy="` + itoa(cy) + `"/>` +
+		`<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData>` +
+		`<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
+		`<pic:blipFill><a:blip r:embed="` + relID + `"/></pic:blipFill>` +
+		`</pic:pic></a:graphicData></a:graphic></wp:inline>` +
+		`</w:drawing></w:r>`
+}
+
+// headerImageDocx puts a logo-style image in the header (right-aligned, like a
+// letterhead) and one in the footer, each referenced through its part's own
+// relationships. The header reuses the body image's id rId7 for a different
+// image, and the footer's rId1 has no counterpart in the document rels, so a
+// renderer resolving them against the document rels paints the wrong image
+// in the header and nothing in the footer.
+func headerImageDocx() []byte {
+	const hfOpen = ` xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"` +
+		` xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`
+	doc := docOpenR +
+		para("", "", "Body text with its own image (rId7 in the document rels):") +
+		`<w:p>` + inlineDrawing("rId7", 914400, 457200) + `</w:p>` +
+		docCloseHF
+	hdr := `<?xml version="1.0"?><w:hdr` + hfOpen +
+		`<w:p><w:pPr><w:jc w:val="right"/></w:pPr>` + inlineDrawing("rId7", 1371600, 365760) + `</w:p></w:hdr>`
+	ftr := `<?xml version="1.0"?><w:ftr` + hfOpen +
+		`<w:p><w:pPr><w:jc w:val="center"/></w:pPr>` + inlineDrawing("rId1", 731520, 182880) + `</w:p></w:ftr>`
+	return New().SetDocument(doc).
+		AddMedia("media/image1.png", solidPNG(96, 48, HeaderImageBody)).
+		AddMedia("media/logo.png", solidPNG(150, 40, HeaderImageHeader)).
+		AddMedia("media/footer.png", solidPNG(80, 20, HeaderImageFooter)).
+		AddRel("rId7", relImage, "media/image1.png", "").
+		AddPart("header1.xml", ctHeader, hdr).
+		AddPart("footer1.xml", ctFooter, ftr).
+		AddPartRel("header1.xml", "rId7", relImage, "media/logo.png", "").
+		AddPartRel("footer1.xml", "rId1", relImage, "media/footer.png", "").
 		AddRel("rId10", relHeader, "header1.xml", "").
 		AddRel("rId11", relFooter, "footer1.xml", "").
 		Bytes()

@@ -7,6 +7,7 @@ import (
 	"github.com/nathanstitt/omnidoc/pkg/docx"
 	gcss "github.com/nathanstitt/omnidoc/pkg/internal/css"
 	lcssbox "github.com/nathanstitt/omnidoc/pkg/internal/layout/cssbox"
+	"github.com/nathanstitt/omnidoc/pkg/internal/style"
 )
 
 func TestMediaLoaderResolvesRelIDToBytes(t *testing.T) {
@@ -82,5 +83,63 @@ func TestDrawingBoxIgnoresParagraphIndent(t *testing.T) {
 	// (0.5in = 36pt) paragraph indent.
 	if img.Style.MarginLeft != (gcss.Length{}) {
 		t.Fatalf("image MarginLeft = %+v, want zero (initial); paragraph indent leaked", img.Style.MarginLeft)
+	}
+}
+
+// TestHeaderImageResolvesThroughPartRels pins that a header's drawing resolves
+// through the header part's own rels, not the document's: both define rId7, and
+// the header's must load the header's image. The header's src is re-keyed to the
+// media part name, which MediaLoader serves; an id the part does not define
+// becomes an empty src (a sized blank) instead of borrowing the body's image.
+func TestHeaderImageResolvesThroughPartRels(t *testing.T) {
+	drawing := func(id string) docx.Block {
+		return docx.Block{Paragraph: &docx.Paragraph{Content: []docx.ParaChild{
+			{Drawing: &docx.Drawing{RelID: id, WidthEMU: 914400, HeightEMU: 457200}},
+		}}}
+	}
+	hdr := &docx.HeaderFooter{
+		Blocks: []docx.Block{drawing("rId7"), drawing("rId9"),
+			{Paragraph: &docx.Paragraph{Content: []docx.ParaChild{{Hyperlink: linkWith("site")}}}}},
+		Rels: map[string]docx.Relationship{
+			"rId7": {ID: "rId7", Target: "word/media/logo.png"},
+			"rId5": {ID: "rId5", Target: "https://header.example/", External: true},
+		},
+	}
+	d := &docx.Document{
+		Section: docx.SectionProps{PageW: 12240, PageH: 15840, HeaderRefDefault: "rIdH"},
+		Rels: map[string]docx.Relationship{
+			"rId7": {ID: "rId7", Target: "word/media/image1.png"},
+			"rId9": {ID: "rId9", Target: "word/media/image1.png"},
+			"rId5": {ID: "rId5", Target: "https://body.example/", External: true},
+		},
+		Media: map[string][]byte{
+			"word/media/image1.png": []byte("BODY"),
+			"word/media/logo.png":   []byte("LOGO"),
+		},
+		Headers: map[string]*docx.HeaderFooter{"rIdH": hdr},
+	}
+	box := LowerRunning(d, style.NewResolver(d, nil))[RunningHeaderName]
+	if box == nil || len(box.Children) != 3 {
+		t.Fatalf("header box = %+v, want three paragraphs", box)
+	}
+	img := box.Children[0].Children[0]
+	if src := img.Replaced.Attrs["src"]; src != "word/media/logo.png" {
+		t.Fatalf("header image src = %q, want word/media/logo.png", src)
+	}
+	got, _, err := MediaLoader(d).Load(context.Background(), img.Replaced.Attrs["src"])
+	if err != nil || string(got) != "LOGO" {
+		t.Fatalf("Load(header src) = %q, %v; want LOGO", got, err)
+	}
+	if src := box.Children[1].Children[0].Replaced.Attrs["src"]; src != "" {
+		t.Errorf("dangling header image src = %q, want empty (not the body's rId9)", src)
+	}
+	// A hand-built link (RelID only, no pre-resolved Target) resolves through
+	// the header's rels too.
+	if href := box.Children[2].Children[0].Href; href != "https://header.example/" {
+		t.Errorf("header link href = %q, want https://header.example/", href)
+	}
+	// The body keeps its rel-id src (byte-identical for existing callers).
+	if _, _, err := MediaLoader(d).Load(context.Background(), "rId7"); err != nil {
+		t.Errorf("Load(rId7) for the body: %v", err)
 	}
 }

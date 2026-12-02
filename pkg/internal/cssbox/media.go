@@ -9,15 +9,20 @@ import (
 	"github.com/nathanstitt/omnidoc/pkg/resource"
 )
 
-// MediaLoader builds an in-memory ResourceLoader that resolves a drawing's
-// relationship id (the "src" set on the replaced image box) to the bytes of the
-// media part that relationship targets. A document with no media yields an empty
-// loader (every Load misses -> the engine paints a placeholder). Content type is
-// left "" so the engine sniffs the format from the bytes.
+// MediaLoader builds an in-memory ResourceLoader that resolves a drawing's "src"
+// (set on the replaced image box) to media bytes: a body drawing's src is its
+// relationship id in the document rels, a header/footer drawing's is the media
+// part name (partImageSrc), so every media part is also keyed by its name. A
+// document with no media yields an empty loader (every Load misses -> the engine
+// paints a placeholder). Content type is left "" so the engine sniffs the format
+// from the bytes.
 func MediaLoader(d *docx.Document) resource.MapLoader {
 	m := resource.MapLoader{}
 	if d == nil {
 		return m
+	}
+	for name, data := range d.Media {
+		m[name] = resource.Resource{Data: data}
 	}
 	for id, rel := range d.Rels {
 		if rel.External {

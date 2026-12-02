@@ -96,10 +96,10 @@ func LowerRunning(d *docx.Document, r *style.Resolver) map[string]*lcssbox.Box {
 		return out
 	}
 	if hf := headerFooterFor(d.Section.HeaderRefDefault, d.Headers); hf != nil {
-		out[RunningHeaderName] = runningBox(hf, r, d.Numbering)
+		out[RunningHeaderName] = runningBox(hf, d, r)
 	}
 	if hf := headerFooterFor(d.Section.FooterRefDefault, d.Footers); hf != nil {
-		out[RunningFooterName] = runningBox(hf, r, d.Numbering)
+		out[RunningFooterName] = runningBox(hf, d, r)
 	}
 	return out
 }
@@ -114,20 +114,45 @@ func headerFooterFor(refID string, m map[string]*docx.HeaderFooter) *docx.Header
 }
 
 // runningBox lowers a header/footer's blocks into a single block box (the running
-// element the margin box paints).
-func runningBox(hf *docx.HeaderFooter, r *style.Resolver, num *docx.Numbering) *lcssbox.Box {
+// element the margin box paints). Its links and images resolve through the part's
+// own rels, or the document's for a hand-built part with nil Rels (see
+// docx.HeaderFooter.Rels).
+func runningBox(hf *docx.HeaderFooter, d *docx.Document, r *style.Resolver) *lcssbox.Box {
 	box := &lcssbox.Box{
 		Kind: lcssbox.BoxBlock, Display: lcssbox.DisplayBlock, Formatting: lcssbox.BlockFC,
 		Style: gcss.InitialStyle(),
 	}
-	box.Children = lowerBlocks(hf.Blocks, r, num, nil, newListCounter())
+	rels := hf.Rels
+	if rels == nil {
+		rels = d.Rels
+	}
+	box.Children = lowerBlocks(hf.Blocks, r, d.Numbering, rels, newListCounter())
+	partImageSrc(box, rels)
 	return box
+}
+
+// partImageSrc re-keys every image under b from its relationship id to that
+// relationship's target. The document-wide MediaLoader keys body images by rel
+// id, but a header/footer's ids are scoped to its own part and routinely collide
+// with the body's (both start at rId1), so the bare id would load the wrong
+// image or none. The target is the media part name — unique in the package and
+// never a valid rel id (an xsd:ID cannot contain '/'), which MediaLoader also
+// serves — or an external URL, which misses like an external body image. An id
+// the part does not define leaves src empty: a sized blank, not some other
+// part's image.
+func partImageSrc(b *lcssbox.Box, rels map[string]docx.Relationship) {
+	if b.Replaced != nil && b.Replaced.Attrs["src"] != "" {
+		b.Replaced.Attrs["src"] = rels[b.Replaced.Attrs["src"]].Target
+	}
+	for _, c := range b.Children {
+		partImageSrc(c, rels)
+	}
 }
 
 // lowerBlocks lowers a sequence of DOCX blocks (paragraphs, list items, tables).
 // num is the document's numbering (may be nil); rels resolves hyperlink relationship
-// ids to their target URLs for the conversion path (may be nil — headers/footers pass
-// nil, so their links carry no Href); ctr threads list-counter state.
+// ids to their target URLs (the body passes the document rels, a header/footer its
+// own part's; may be nil); ctr threads list-counter state.
 func lowerBlocks(blocks []docx.Block, r *style.Resolver, num *docx.Numbering, rels map[string]docx.Relationship, ctr *listCounter) []*lcssbox.Box {
 	var out []*lcssbox.Box
 	for i := 0; i < len(blocks); {
