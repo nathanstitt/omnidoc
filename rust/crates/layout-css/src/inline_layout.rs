@@ -55,7 +55,7 @@ fn first_inline_line_height(b: &BoxNode) -> Option<(Length, f64)> {
     })
 }
 
-fn effective_direction(b: &BoxNode) -> &str {
+pub(crate) fn effective_direction(b: &BoxNode) -> &str {
     let own = Some(b.style.direction.as_str()).filter(|d| !d.is_empty());
     own.or_else(|| {
         first_in_subtree(b, &|c| {
@@ -435,8 +435,9 @@ impl<'a> Engine<'a> {
                 "css layout: a float intruding on a vertical writing-mode line is not avoided; the text overlaps it".into()
             });
         }
-        if !is_auto(s.height) && s.height.value > 0.0 && height > s.height.value {
-            let limit = s.height.value;
+        let own_height = self.height_of(b);
+        if !is_auto(own_height) && own_height.value > 0.0 && height > own_height.value {
+            let limit = own_height.value;
             self.warn_once("css-writing-mode-vertical-overflow", || {
                 format!(
                     "css layout: a vertical writing-mode run of {height:.0}pt overflows its {limit:.0}pt block extent; vertical line wrapping is not implemented"

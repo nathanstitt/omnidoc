@@ -244,7 +244,7 @@ pub(crate) fn clamp_auto_height(b: &BoxNode, mut content_h: f64, cb_width: f64, 
 
 /// The content height of a box with a `height` that is not `auto`. A
 /// percentage is of `cb_width`, as in Go.
-pub(crate) fn resolve_fixed_height(b: &BoxNode, cb_width: f64, ed: &Edges) -> f64 {
+pub(crate) fn resolve_fixed_height(b: &BoxNode, height: Length, cb_width: f64, ed: &Edges) -> f64 {
     let s = &*b.style;
     let fs = s.font_size_pt;
     let insets = if s.box_sizing == "border-box" {
@@ -252,7 +252,7 @@ pub(crate) fn resolve_fixed_height(b: &BoxNode, cb_width: f64, ed: &Edges) -> f6
     } else {
         0.0
     };
-    let mut h = len_or_zero(s.height, fs, cb_width) - insets;
+    let mut h = len_or_zero(height, fs, cb_width) - insets;
     if !is_auto(s.max_height) {
         let max_h = len_or_zero(s.max_height, fs, cb_width) - insets;
         if h > max_h {
@@ -270,7 +270,7 @@ pub(crate) fn resolve_fixed_height(b: &BoxNode, cb_width: f64, ed: &Edges) -> f6
 /// floats, before its layout.
 pub(crate) fn bfc_child_band_height(b: &BoxNode, cb_width: f64) -> f64 {
     if !is_height_auto(b) {
-        let h = resolve_fixed_height(b, cb_width, &used_edges(b, cb_width));
+        let h = resolve_fixed_height(b, b.style.height, cb_width, &used_edges(b, cb_width));
         if h > 0.0 {
             return h;
         }

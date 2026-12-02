@@ -130,8 +130,9 @@ impl<'a> Engine<'a> {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let spec_w = specified_len(b, s.width, "width", fs, Some(pct_basis));
-        let spec_h = specified_len(b, s.height, "height", fs, None);
-        if spec_h.is_none() && s.height.unit == LengthUnit::Percent {
+        let height = self.height_of(b);
+        let spec_h = specified_len(b, height, "height", fs, None);
+        if spec_h.is_none() && height.unit == LengthUnit::Percent {
             self.log(
                 "css layout: percentage height on replaced element has no basis; treating as auto",
             );

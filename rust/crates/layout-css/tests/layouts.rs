@@ -19,7 +19,7 @@ use std::sync::Arc;
 use omnidoc_css::Media;
 use omnidoc_html::Document;
 use omnidoc_layout::{CornerRadii, Item, RuleItem};
-use omnidoc_layout_css::{build, propagate_canvas_background, Engine};
+use omnidoc_layout_css::{build, propagate_canvas_background, Engine, Frags};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
 use omnidoc_resource::DirLoader;
@@ -222,6 +222,38 @@ fn item_numbers(item: &Item) -> (u8, Vec<f64>) {
     (kind, n)
 }
 
+/// The geometry and the list lengths of one fragment.
+type FragmentNumbers = ([f64; 4], [u32; 4]);
+
+/// Reads the Go dump of a fragment tree, in tree order.
+fn read_fragments(r: &mut Reader) -> Vec<FragmentNumbers> {
+    let mut out = Vec::new();
+    let mut pending = 1usize;
+    while pending > 0 {
+        pending -= 1;
+        let rect = [r.f64(), r.f64(), r.f64(), r.f64()];
+        let counts = [r.u32(), r.u32(), r.u32(), r.u32()];
+        pending += (counts[0] + counts[1]) as usize;
+        out.push((rect, counts));
+    }
+    out
+}
+
+fn fragment_numbers(frags: &Frags, id: usize, out: &mut Vec<FragmentNumbers>) {
+    let f = &frags.0[id];
+    let counts = [
+        f.children.len(),
+        f.floats.len(),
+        f.positioned.len(),
+        f.lines.len(),
+    ]
+    .map(|n| n as u32);
+    out.push(([f.x, f.y, f.w, f.h], counts));
+    for &c in f.children.iter().chain(&f.floats) {
+        fragment_numbers(frags, c, out);
+    }
+}
+
 const KINDS: [&str; 14] = [
     "glyph",
     "rule",
@@ -248,7 +280,7 @@ fn layouts() {
     let path = std::path::Path::new(&dir).join("layout-cases.bin");
     let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut r = Reader(&file);
-    assert_eq!(r.take(6), b"OLYV1\0");
+    assert_eq!(r.take(6), b"OLYV2\0");
     let showcase = DirLoader {
         base: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../testdata/htmldoc").into(),
     };
@@ -258,7 +290,7 @@ fn layouts() {
         .and_then(|v| v.parse().ok());
 
     let documents = r.u32();
-    let (mut compared, mut items) = (0usize, 0usize);
+    let (mut compared, mut items, mut fragments) = (0usize, 0usize, 0usize);
     let mut unported: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut differences = Vec::new();
     for d in 0..documents {
@@ -267,6 +299,7 @@ fn layouts() {
         if r.u8() == 0 {
             continue; // Go did not parse the document
         }
+        let go_fragments = read_fragments(&mut r);
         let (go_w, go_h) = (r.f64(), r.f64());
         let go_canvas: [u8; 4] = r.take(4).try_into().unwrap();
         let go_logs = r.u32();
@@ -294,7 +327,12 @@ fn layouts() {
             }
         });
         let mut engine = Engine::new(faces.clone(), loader, Some(logf));
-        let pages = engine.layout(&tree.root, 800.0);
+        let root = engine.layout_tree(&tree.root, 800.0);
+        let (root_y, root_h) = (engine.frags.0[root].y, engine.frags.0[root].h);
+        let pages = omnidoc_layout::Pages {
+            pages: vec![engine.frags.page(root, 800.0, root_y + root_h)],
+            ..Default::default()
+        };
         if !engine.unported.is_empty() {
             for feature in &engine.unported {
                 *unported.entry(feature).or_default() += 1;
@@ -303,6 +341,9 @@ fn layouts() {
         }
         compared += 1;
         items += go_items.len();
+        fragments += go_fragments.len();
+        let mut rust_fragments = Vec::new();
+        fragment_numbers(&engine.frags, root, &mut rust_fragments);
         let page = &pages.pages[0];
         let name = format!("document {d}");
         let mut differ = |what: String| {
@@ -310,6 +351,26 @@ fn layouts() {
                 differences.push(format!("{name}: {what}"));
             }
         };
+        let same = |a: &([f64; 4], [u32; 4]), b: &([f64; 4], [u32; 4])| {
+            a.1 == b.1
+                && a.0
+                    .iter()
+                    .zip(&b.0)
+                    .all(|(x, y)| (x - y).abs() <= TOLERANCE)
+        };
+        if let Some(i) = (0..go_fragments.len().max(rust_fragments.len())).find(|&i| {
+            match (go_fragments.get(i), rust_fragments.get(i)) {
+                (Some(a), Some(b)) => !same(a, b),
+                _ => true,
+            }
+        }) {
+            differ(format!(
+                "fragment {i}: go {:?}, rust {:?}",
+                go_fragments.get(i),
+                rust_fragments.get(i)
+            ));
+            continue;
+        }
         if (page.width_pt - go_w).abs() > TOLERANCE || (page.height_pt - go_h).abs() > TOLERANCE {
             differ(format!(
                 "page size: go {go_w}x{go_h}, rust {}x{}",
@@ -356,7 +417,7 @@ fn layouts() {
         r.0.len()
     );
     eprintln!(
-        "layouts: {documents} documents, {compared} compared ({items} items), {} differences; not compared: {unported:?}",
+        "layouts: {documents} documents, {compared} compared ({items} items, {fragments} fragments), {} differences; not compared: {unported:?}",
         differences.len()
     );
     for d in &differences {

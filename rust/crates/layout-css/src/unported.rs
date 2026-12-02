@@ -27,21 +27,6 @@ impl<'a> Engine<'a> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn layout_flex(
-        &mut self,
-        b: &'a BoxNode,
-        content_w: f64,
-        content_x: f64,
-        band: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
-    ) -> Interior {
-        self.mark_unported("flex");
-        self.layout_block_children(b, content_w, content_x, band, fc, pos_ctx, pos_cb)
-    }
-
     pub(crate) fn layout_grid(
         &mut self,
         b: &'a BoxNode,

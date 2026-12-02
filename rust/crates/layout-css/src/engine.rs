@@ -34,6 +34,9 @@ pub struct Engine<'a> {
     pub(crate) logf: Option<Logf>,
     pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
     warned: HashSet<&'static str>,
+    /// A definite height that a flex or grid container gives to an item
+    /// for one layout. (Go changes the style of the box and puts it back.)
+    height_overrides: HashMap<*const BoxNode, f64>,
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
     pub frags: Frags<'a>,
@@ -72,8 +75,8 @@ impl<'a> PosCbOwner<'a> {
 
 /// An absolutely positioned box, which is laid out after the flow.
 pub(crate) struct DeferredAbs<'a> {
-    node: &'a BoxNode,
-    cb: PosCbOwner<'a>,
+    pub node: &'a BoxNode,
+    pub cb: PosCbOwner<'a>,
 }
 
 /// A relatively positioned fragment on its way to the nearest stacking
@@ -130,6 +133,7 @@ impl<'a> Engine<'a> {
             logf,
             measures: HashMap::new(),
             warned: HashSet::new(),
+            height_overrides: HashMap::new(),
             root_font_size_pt: 0.0,
             frags: Frags::default(),
             unported: Vec::new(),
@@ -147,6 +151,38 @@ impl<'a> Engine<'a> {
         if self.warned.insert(key) {
             self.log(message());
         }
+    }
+
+    /// The `height` of a box: its style, or the height that its flex or
+    /// grid container gave it.
+    pub(crate) fn height_of(&self, b: &BoxNode) -> omnidoc_css::Length {
+        match self.height_overrides.get(&(b as *const BoxNode)) {
+            Some(h) => omnidoc_css::Length {
+                value: *h,
+                unit: omnidoc_css::LengthUnit::Px,
+            },
+            None => b.style.height,
+        }
+    }
+
+    /// Runs a layout with the height of a box set to `h` points.
+    pub(crate) fn with_definite_height<T>(
+        &mut self,
+        b: &BoxNode,
+        h: f64,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        if h < 0.0 {
+            return f(self);
+        }
+        let key = b as *const BoxNode;
+        let prev = self.height_overrides.insert(key, h);
+        let out = f(self);
+        match prev {
+            Some(p) => self.height_overrides.insert(key, p),
+            None => self.height_overrides.remove(&key),
+        };
+        out
     }
 
     pub(crate) fn mark_unported(&mut self, feature: &'static str) {
@@ -253,10 +289,11 @@ impl<'a> Engine<'a> {
             leading_gap = 0.0;
         }
         let mut content_h = inner.content_height + leading_gap;
-        let height_auto = is_height_auto(b);
+        let height = self.height_of(b);
+        let height_auto = is_anonymous(b) || is_auto(height);
         let mut margin_bottom = ed.mb;
         if !height_auto {
-            content_h = resolve_fixed_height(b, cb_width, &ed);
+            content_h = resolve_fixed_height(b, height, cb_width, &ed);
         } else if !new_bfc && ed.bb == 0.0 && ed.pb == 0.0 {
             margin_bottom = collapse_margins(ed.mb, inner.trailing_margin);
         } else {

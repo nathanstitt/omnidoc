@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -100,6 +101,52 @@ func portItemNumbers(it *layout.Item) []float64 {
 	return n
 }
 
+// portFlexDocs gives generated flex documents: each has borders and
+// backgrounds, so that the geometry shows in the items too.
+func portFlexDocs() []string {
+	const items = `<div class="i" style="width:120px">alpha beta</div>` +
+		`<div class="i" style="flex:1 1 60px;margin:4px">gamma<br>delta epsilon</div>` +
+		`<div class="i" style="flex:2 0 auto;align-self:%s;order:%d;min-width:30px;max-width:260px">zeta eta theta iota</div>` +
+		`<span>loose text</span>` +
+		`<div class="i" style="margin-left:auto;height:%s;font-size:20px">k</div>`
+	var out []string
+	n := 0
+	for _, dir := range []string{"row", "row-reverse", "column", "column-reverse"} {
+		for _, wrap := range []string{"nowrap", "wrap", "wrap-reverse"} {
+			for _, justify := range []string{"flex-start", "flex-end", "center", "space-between", "space-around", "space-evenly"} {
+				n++
+				align := []string{"stretch", "flex-start", "flex-end", "center", "baseline"}[n%5]
+				self := []string{"auto", "center", "flex-end", "stretch", "baseline"}[(n/5)%5]
+				content := []string{"normal", "center", "space-between", "flex-end", "space-around", "stretch"}[n%6]
+				width := []string{"700px", "300px", "auto", "150px"}[n%4]
+				height := []string{"auto", "220px", "90px"}[n%3]
+				gap := []string{"0", "6px 10px", "1em"}[(n/2)%3]
+				rtl := []string{"ltr", "rtl"}[(n/7)%2]
+				itemH := []string{"auto", "30px"}[(n/3)%2]
+				body := fmt.Sprintf(items, self, n%3-1, itemH)
+				out = append(out, fmt.Sprintf(`<style>.c{display:flex;flex-direction:%s;flex-wrap:%s;justify-content:%s;`+
+					`align-items:%s;align-content:%s;width:%s;height:%s;gap:%s;direction:%s;border:2px solid #333;padding:3px}`+
+					`.i{border:1px solid #06c;background:#def;padding:2px}</style><div class="c">%s</div><p>after</p>`,
+					dir, wrap, justify, align, content, width, height, gap, rtl, body))
+			}
+		}
+	}
+	return out
+}
+
+// portFragments writes the geometry of a fragment tree, in tree order.
+func portFragments(put func(any), f *Fragment, count *int) {
+	*count++
+	put([4]float64{f.X, f.Y, f.W, f.H})
+	put([4]uint32{uint32(len(f.Children)), uint32(len(f.Floats)), uint32(len(f.Positioned)), uint32(len(f.Lines))})
+	for _, c := range f.Children {
+		portFragments(put, c, count)
+	}
+	for _, c := range f.Floats {
+		portFragments(put, c, count)
+	}
+}
+
 func TestRecordLayouts(t *testing.T) {
 	dir := os.Getenv("OMNIDOC_RECORD_DIR")
 	if dir == "" {
@@ -116,7 +163,7 @@ func TestRecordLayouts(t *testing.T) {
 		put(uint32(len(s)))
 		_, _ = w.WriteString(s)
 	}
-	_, _ = w.WriteString("OLYV1\x00")
+	_, _ = w.WriteString("OLYV2\x00")
 
 	showcaseDir := filepath.Join("..", "..", "..", "..", "testdata", "htmldoc")
 	showcase, err := os.ReadFile(filepath.Join(showcaseDir, "index.html"))
@@ -124,9 +171,10 @@ func TestRecordLayouts(t *testing.T) {
 		t.Fatal(err)
 	}
 	docs := append([]string{string(showcase)}, portHTMLLiterals(t)...)
+	docs = append(docs, portFlexDocs()...)
 	faces := layoutfont.NewFaceCache()
 	put(uint32(len(docs)))
-	items := 0
+	items, fragments := 0, 0
 	for i, src := range docs {
 		str(src)
 		var loader resource.ResourceLoader
@@ -143,6 +191,16 @@ func TestRecordLayouts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("document %d: %v", i, err)
 		}
+		// The fragment tree, from a box tree and a layout of its own:
+		// Layout takes the canvas background out of the box tree.
+		treeRoot, _, _, _, err := BuildWithFontsPagesRunningMedia(context.Background(), doc, loader, gcss.MediaScreen, nil)
+		if err != nil {
+			t.Fatalf("document %d: %v", i, err)
+		}
+		propagateCanvasBackground(treeRoot)
+		tree := New(faces, loader, nil)
+		tree.SetAuthorSheets(doc.AuthorSheets)
+		portFragments(put, tree.layoutTree(context.Background(), treeRoot, 800), &fragments)
 		logs := 0
 		e := New(faces, loader, func(string, ...any) { logs++ })
 		e.SetAuthorSheets(doc.AuthorSheets)
@@ -168,5 +226,5 @@ func TestRecordLayouts(t *testing.T) {
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("recorded %d documents, %d items", len(docs), items)
+	t.Logf("recorded %d documents, %d items, %d fragments", len(docs), items, fragments)
 }
