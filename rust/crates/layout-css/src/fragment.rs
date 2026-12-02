@@ -874,7 +874,6 @@ impl<'a> Frags<'a> {
     }
 
     /// The offset of the first baseline in a fragment from its top.
-    #[allow(dead_code)] // for the table and flex layout, which are not ported yet
     pub(crate) fn first_baseline_offset(&self, id: FragId) -> Option<f64> {
         let f = &self.0[id];
         if let Some(line) = f.lines.first() {

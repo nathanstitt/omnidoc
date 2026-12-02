@@ -134,6 +134,45 @@ func portFlexDocs() []string {
 	return out
 }
 
+// portTableDocs gives generated table documents: border models, layout
+// algorithms, spans, captions, column and row groups, alignment.
+func portTableDocs() []string {
+	const rows = `<caption style="caption-side:%s">A caption of the table</caption>` +
+		`<colgroup style="background:#fee"><col style="width:%s"><col span="2" style="background:#efe"></colgroup>` +
+		`<thead style="background:#ddd"><tr><th>Head one</th><th colspan="2">Head two and three</th><th>H4</th></tr></thead>` +
+		`<tfoot><tr style="background:#eef"><td>foot</td><td>f2</td><td></td><td style="width:%s">f4</td></tr></tfoot>` +
+		`<tbody><tr><td rowspan="2" style="vertical-align:%s">tall cell with some words that wrap</td>` +
+		`<td style="border:3px %s #c00;font-size:20px">b</td><td>c<br>c2<br>c3</td><td style="vertical-align:%s">d</td></tr>` +
+		`<tr><td colspan="2" style="width:%s;padding:6px">wide cell</td><td rowspan="3">r3</td></tr>` +
+		`<tr><td></td><td style="border-style:hidden">x</td><td><div style="height:30px;background:#9cf">block</div></td></tr></tbody>` +
+		`<tr><td>loose row</td><td colspan="9">far</td></tr>`
+	var out []string
+	n := 0
+	for _, collapse := range []string{"separate", "collapse"} {
+		for _, algo := range []string{"auto", "fixed"} {
+			for _, width := range []string{"auto", "100%", "420px", "60%", "90px"} {
+				for _, dir := range []string{"ltr", "rtl"} {
+					n++
+					side := []string{"top", "bottom"}[n%2]
+					colW := []string{"auto", "80px", "25%"}[n%3]
+					footW := []string{"auto", "40px", "30%"}[(n/2)%3]
+					va1 := []string{"top", "middle", "bottom", "baseline"}[n%4]
+					va2 := []string{"baseline", "bottom", "middle", "top"}[(n/3)%4]
+					bs := []string{"solid", "double", "dashed", "dotted", "ridge"}[n%5]
+					wide := []string{"auto", "200px", "50%"}[(n/4)%3]
+					spacing := []string{"2px", "0", "6px 3px"}[n%3]
+					empty := []string{"show", "hide"}[(n/5)%2]
+					body := fmt.Sprintf(rows, side, colW, footW, va1, bs, va2, wide)
+					out = append(out, fmt.Sprintf(`<style>table{border-collapse:%s;table-layout:%s;width:%s;direction:%s;`+
+						`border-spacing:%s;empty-cells:%s;border:2px solid #333}td,th{border:1px solid #666;padding:2px}</style>`+
+						`<p>before</p><table>%s</table><p>after</p>`, collapse, algo, width, dir, spacing, empty, body))
+				}
+			}
+		}
+	}
+	return out
+}
+
 // portFragments writes the geometry of a fragment tree, in tree order.
 func portFragments(put func(any), f *Fragment, count *int) {
 	*count++
@@ -172,6 +211,7 @@ func TestRecordLayouts(t *testing.T) {
 	}
 	docs := append([]string{string(showcase)}, portHTMLLiterals(t)...)
 	docs = append(docs, portFlexDocs()...)
+	docs = append(docs, portTableDocs()...)
 	faces := layoutfont.NewFaceCache()
 	put(uint32(len(docs)))
 	items, fragments := 0, 0

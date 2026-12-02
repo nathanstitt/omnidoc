@@ -2,11 +2,11 @@
 //! `pkg/internal/layout/cssbox`, in progress.
 //!
 //! Ported: the box tree and box generation ([`build`]); the layout of
-//! block, inline and flex formatting contexts, floats, positioning, replaced
+//! block, inline, flex and table formatting contexts, floats, positioning, replaced
 //! elements, form controls, backgrounds, shadows and filters, as one page
 //! ([`Engine`]); the paint order of the fragments ([`Frags`]).
 //!
-//! Not ported yet: table and grid layout, SVG content, pagination
+//! Not ported yet: grid layout, SVG content, pagination
 //! and page margin boxes. The engine records each such part that a
 //! document uses in [`Engine::unported`].
 
@@ -25,6 +25,7 @@ mod geom;
 mod images;
 mod inline_layout;
 mod replaced;
+mod table;
 mod unported;
 
 pub use boxtree::{
