@@ -203,12 +203,29 @@ impl Engine<'_> {
         Some(bg)
     }
 
-    /// The image of a background reference. An SVG background is not
-    /// ported yet.
+    /// The image or the SVG scene of a background reference.
     fn background_source(&mut self, reference: &str) -> Option<BackgroundImageContent> {
-        if crate::replaced::looks_like_svg_ref(reference) {
-            self.mark_unported("svg");
-            return None;
+        let logf = self.logf.clone();
+        let parsed = self.svgs.get(reference, &|m: &str| {
+            if let Some(logf) = &logf {
+                logf(m);
+            }
+        });
+        if parsed.was_svg {
+            // A broken SVG: the background colour stays.
+            let scene = parsed
+                .scene
+                .filter(|s| s.width_pt > 0.0 && s.height_pt > 0.0)?;
+            let (iw, ih) =
+                crate::svg::svg_intrinsic(&scene).unwrap_or((scene.width_pt, scene.height_pt));
+            return Some(BackgroundImageContent {
+                scene: Some(crate::svg::new_svg_scene(&scene, &self.logf)),
+                scene_w: scene.width_pt,
+                scene_h: scene.height_pt,
+                intrinsic_w: iw,
+                intrinsic_h: ih,
+                ..Default::default()
+            });
         }
         let img = self.image(reference)?;
         let (w, h) = (f64::from(img.width), f64::from(img.height));

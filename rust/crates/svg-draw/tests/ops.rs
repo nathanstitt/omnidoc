@@ -183,7 +183,7 @@ fn ops() {
             width_pt: w_pt,
             height_pt: h_pt,
             items: vec![Item::Vector(VectorItem {
-                scene: Arc::new(Renderer::new(scene, Arc::new(logf))),
+                scene: Arc::new(Renderer::new(Arc::new(scene), Arc::new(logf))),
                 x_pt: 0.0,
                 y_pt: 0.0,
                 w_pt,

@@ -96,6 +96,7 @@ fn paint() {
         let mut tree = build(&doc, loader, Media::Print, None);
         propagate_canvas_background(&mut tree.root);
         let mut engine = Engine::new(faces.clone(), loader, None);
+        engine.set_author_sheets(tree.author_sheets.clone());
         let cfg = PagedConfig {
             paged: true,
             fallback_w: 420.0,

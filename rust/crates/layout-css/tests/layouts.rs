@@ -327,6 +327,7 @@ fn layouts() {
             }
         });
         let mut engine = Engine::new(faces.clone(), loader, Some(logf));
+        engine.set_author_sheets(tree.author_sheets.clone());
         let root = engine.layout_tree(&tree.root, 800.0);
         let (root_y, root_h) = (engine.frags.0[root].y, engine.frags.0[root].h);
         let pages = omnidoc_layout::Pages {
@@ -524,6 +525,7 @@ fn paged_layouts() {
                 }
             });
             let mut engine = Engine::new(faces.clone(), loader, Some(logf));
+            engine.set_author_sheets(tree.author_sheets.clone());
             let pages = if mode == 0 {
                 engine.layout_paged(&tree.root, 800.0, 260.0)
             } else {

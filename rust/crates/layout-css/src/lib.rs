@@ -9,8 +9,8 @@
 //! Pagination ([`Engine::layout_paged`], [`Engine::layout_paged_doc`]) with
 //! page margin boxes.
 //!
-//! Not ported yet: SVG content. The engine records each such part that a
-//! document uses in [`Engine::unported`].
+//! SVG content (an inline `<svg>`, an `<img>` of an SVG document, an SVG
+//! background) is parsed by `omnidoc-svg` and drawn by `omnidoc-svg-draw`.
 
 mod anon;
 mod background;
@@ -31,6 +31,7 @@ mod marginbox;
 mod paginate;
 mod replaced;
 mod split;
+mod svg;
 mod table;
 
 pub use boxtree::{

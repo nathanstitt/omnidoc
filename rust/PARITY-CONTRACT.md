@@ -110,7 +110,7 @@ The harness has one named rule for each, and the report gives the count.
   two streams op by op and reports pages compared and pages that differ.
 - **Unit 1, content interpreter:** 90 content streams, 18 053 Device calls, with resources for
   fonts, forms and ExtGState values.
-- **Unit 1, HTML paint:** 166 pages of 161 HTML documents (2814 Device calls) through the Rust
+- **Unit 1, HTML paint:** 175 pages of 169 HTML documents (3024 Device calls) through the Rust
   parse, box generation, layout and paint against the Go pipeline. An image from a rasterized
   surface (blurred shadow, CSS filter): mean difference 1.0 at most.
 - **Unit 1, SVG draw:** 893 pages (208 844 Device calls) of the resvg files and of 26 generated
@@ -137,8 +137,8 @@ The harness has one named rule for each, and the report gives the count.
   Data URLs: 373 URLs (committed).
   Inline text: 256 cases, 9536 glyphs, 13 998 checks.
   Box generation: 472 documents, 11 952 boxes.
-  CSS layout (block, inline, flex, grid, table, floats, positioning): 633 documents, 4338
-  fragments, 25 636 items.
+  CSS layout (block, inline, flex, grid, table, floats, positioning, SVG content): 647 documents,
+  4380 fragments, 25 656 items.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
   SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
   SVG document tree: 906 documents, 9751 elements (committed); 544 damaged documents (result
@@ -147,8 +147,8 @@ The harness has one named rule for each, and the report gives the count.
   Path vertices: 125 paths, 417 vertices, 121 bisectors (committed).
   SVG scene: 910 documents, 12 814 lines; floats within 1e-6, gradient samples within 1; rule:
   arc split, 5 lines.
-  CSS pagination: 1010 layouts, 3581 pages, 1 197 583 items; rule: margin box order (Go map
-  iteration), 1372 pages.
+  CSS pagination: 1038 layouts, 3609 pages, 1 197 623 items; rule: margin box order (Go map
+  iteration), 1341 pages in this recording.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

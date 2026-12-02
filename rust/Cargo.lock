@@ -613,6 +613,8 @@ dependencies = [
  "omnidoc-layout-font",
  "omnidoc-render",
  "omnidoc-resource",
+ "omnidoc-svg",
+ "omnidoc-svg-draw",
  "png",
  "zune-jpeg",
 ]

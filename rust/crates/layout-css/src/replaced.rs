@@ -6,19 +6,15 @@ use std::sync::Arc;
 use omnidoc_css::{Length, LengthUnit};
 use omnidoc_layout::ObjectFit;
 use omnidoc_render::Pixmap;
+use omnidoc_svg::cascade::HostContext;
+use omnidoc_svg::scene::Scene;
 
 use crate::boxtree::{BoxNode, ControlKind, INLINE_SVG_ATTR};
 use crate::control::{control_intrinsic_size, ControlContent};
 use crate::engine::{border_edges, BlockResult, Engine};
 use crate::fragment::{FragId, Fragment, ImageContent, VectorContent};
 use crate::geom::*;
-
-/// Reports whether a reference names an SVG document, by its text. (Go
-/// reads the first bytes of the resource.)
-pub(crate) fn looks_like_svg_ref(reference: &str) -> bool {
-    let path = reference.split(['?', '#']).next().unwrap_or_default();
-    reference.starts_with("data:image/svg") || path.to_ascii_lowercase().ends_with(".svg")
-}
+use crate::svg::{fit_scene_to, svg_intrinsic, SVG_DEFAULT_H, SVG_DEFAULT_W};
 
 /// An attribute that is a non-negative integer of pixels; 0 for other
 /// text (`50%`).
@@ -84,26 +80,67 @@ fn constrain_ratio(
 impl<'a> Engine<'a> {
     pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
         let logf = self.logf.clone();
-        self.images.get(reference, &|m| {
+        let image = self.images.get(reference, &|m| {
             if let Some(logf) = &logf {
                 logf(&m);
             }
-        })
+        });
+        if self.images.unported_format.get() && !self.unported.contains(&"image format") {
+            self.unported.push("image format");
+        }
+        image
     }
 
-    /// Reports whether a replaced box is an SVG: an inline `<svg>`, or an
-    /// `<img>` of an SVG document. SVG is not ported yet: the box is a
-    /// placeholder with its size.
-    fn is_svg(&mut self, b: &BoxNode) -> bool {
-        let Some(c) = b.replaced.as_deref() else {
-            return false;
-        };
-        let svg = c.attrs.contains_key(INLINE_SVG_ATTR)
-            || (c.tag == "img" && c.attrs.get("src").is_some_and(|s| looks_like_svg_ref(s)));
-        if svg {
-            self.mark_unported("svg");
+    /// The values of the host document that an inline `<svg>` gets: the
+    /// author sheets, the inherited colour and font, and the ancestors.
+    fn svg_host_context(&self, b: &BoxNode) -> HostContext {
+        HostContext {
+            sheets: self.author_sheets.clone(),
+            color: b.style.color,
+            font_size_pt: b.style.font_size_pt,
+            font_family: b.style.font_family.to_string(),
+            ancestors: b
+                .replaced
+                .as_ref()
+                .map_or(Vec::new(), |c| c.host_ancestors.clone()),
         }
-        svg
+    }
+
+    /// The SVG document of a replaced box: an inline `<svg>`, or an
+    /// `<img>` of an SVG document. The flag is true for SVG content, also
+    /// if it did not parse (the box is then a placeholder with its size).
+    fn replaced_svg(&mut self, b: &BoxNode) -> (Option<Arc<Scene>>, bool) {
+        let Some(c) = b.replaced.as_deref() else {
+            return (None, false);
+        };
+        let logf = self.logf.clone();
+        let log = |m: &str| {
+            if let Some(logf) = &logf {
+                logf(m);
+            }
+        };
+        if let Some(markup) = c.attrs.get(INLINE_SVG_ATTR) {
+            let host = self.svg_host_context(b);
+            // The parse depends on the host: its values are in the key.
+            let key = format!(
+                "{:?};{:?};{:016x};{}",
+                c.host_parent,
+                host.color,
+                host.font_size_pt.to_bits(),
+                host.font_family
+            );
+            let host = (!host.is_empty()).then_some(&host);
+            return (self.svgs.get_inline(markup, host, key, &log).scene, true);
+        }
+        let Some(src) = c
+            .attrs
+            .get("src")
+            .filter(|s| c.tag == "img" && !s.is_empty())
+        else {
+            return (None, false);
+        };
+        let parsed = self.svgs.get(src, &log);
+        (parsed.scene, parsed.was_svg)
     }
 
     fn control_face(&self, b: &BoxNode) -> Option<Arc<omnidoc_font::Face>> {
@@ -117,8 +154,13 @@ impl<'a> Engine<'a> {
     /// The intrinsic size of an image, in points (1 pixel is 1 point).
     fn intrinsic_size(&mut self, b: &BoxNode) -> Option<(f64, f64)> {
         let c = b.replaced.as_deref()?;
-        if self.is_svg(b) {
-            return None;
+        match self.replaced_svg(b) {
+            // SVG that did not parse: a placeholder with the specified size.
+            (None, true) => return None,
+            (Some(scene), _) => {
+                return Some(svg_intrinsic(&scene).unwrap_or((SVG_DEFAULT_W, SVG_DEFAULT_H)));
+            }
+            (None, false) => {}
         }
         let img = self.image(c.attrs.get("src").map_or("", String::as_str))?;
         (img.width > 0 && img.height > 0).then(|| (f64::from(img.width), f64::from(img.height)))
@@ -235,9 +277,9 @@ impl<'a> Engine<'a> {
                 w,
                 h,
             )));
-        } else if self.is_svg(b) {
+        } else if let (scene, true) = self.replaced_svg(b) {
             frag.vector = Some(VectorContent {
-                scene: None,
+                scene: scene.map(|scene| fit_scene_to(&scene, w, h, &self.logf)),
                 cx,
                 cy,
                 cw: w,

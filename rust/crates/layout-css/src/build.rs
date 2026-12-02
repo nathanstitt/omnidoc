@@ -225,6 +225,7 @@ impl Generator<'_> {
                     control,
                     text: control_text(e, control),
                     host_parent: None,
+                    host_ancestors: Vec::new(),
                 }));
                 return Some(b);
             }
@@ -234,15 +235,31 @@ impl Generator<'_> {
         if foreign.is_some() || tag == "img" {
             let mut attrs = attr_snapshot(e, &["src", "alt", "width", "height"]);
             let mut host_parent = None;
+            let mut host_ancestors = Vec::new();
             if let Some(source) = foreign {
                 attrs.insert(INLINE_SVG_ATTR.to_string(), source.to_string());
                 host_parent = e.parent().map(|p| p.index());
+                let mut cur = e.parent();
+                while let Some(p) = cur {
+                    host_ancestors.push(omnidoc_svg::cascade::HostElement {
+                        tag: p.tag().to_string(),
+                        id: p.id().to_string(),
+                        classes: p.classes().to_vec(),
+                        attrs: p
+                            .attrs()
+                            .map(|(k, v)| (k.to_string(), v.to_string()))
+                            .collect(),
+                        sibling: Some(p.sibling_index()),
+                    });
+                    cur = p.parent();
+                }
             }
             b.kind = BoxKind::Replaced;
             b.replaced = Some(Box::new(ReplacedContent {
                 tag: tag.to_string(),
                 attrs,
                 host_parent,
+                host_ancestors,
                 ..Default::default()
             }));
             return Some(b);

@@ -70,7 +70,7 @@ pub const PRESENTATION_ATTRS: [&str; 49] = [
 
 /// An ancestor of an inline `<svg>` in its host document, as a selector
 /// sees it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostElement {
     pub tag: String,
     pub id: String,

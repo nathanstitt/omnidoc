@@ -32,7 +32,7 @@ pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
 /// Draws one scene. It has no state that changes, so one renderer can
 /// draw on more than one thread.
 pub struct Renderer {
-    scene: Scene,
+    scene: Arc<Scene>,
     logf: Logf,
     /// The fonts of the text, made at the first text.
     faces: std::sync::OnceLock<omnidoc_layout_font::FaceCache>,
@@ -67,7 +67,7 @@ pub(crate) fn scale_alpha(a: u8, factor: f64) -> u8 {
 }
 
 impl Renderer {
-    pub fn new(scene: Scene, logf: Logf) -> Renderer {
+    pub fn new(scene: Arc<Scene>, logf: Logf) -> Renderer {
         Renderer {
             scene,
             logf,

@@ -143,6 +143,9 @@ pub struct ReplacedContent {
     /// For an inline `<svg>`: the index of its parent element in the HTML
     /// document, so that the page CSS can reach the SVG content.
     pub host_parent: Option<usize>,
+    /// For an inline `<svg>`: its ancestors in the HTML document, the
+    /// parent first, as the selectors of the page CSS see them.
+    pub host_ancestors: Vec<omnidoc_svg::cascade::HostElement>,
 }
 
 /// The marker of a list item.

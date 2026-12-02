@@ -23,8 +23,10 @@ import (
 	"image/draw"
 	"image/png"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	gcss "github.com/nathanstitt/omnidoc/pkg/internal/css"
@@ -115,7 +117,52 @@ func paintDocs() []string {
 		`<ul><li>disc</li><li style="list-style-type:square">square</li></ul><ol><li>one</li><li>two</li></ol>`+
 			`<table border="1" style="border-collapse:collapse"><tr><td style="border:3px double #c00">a</td><td>b</td></tr></table>`+
 			`<div style="overflow:hidden;width:60px;height:20px;border-radius:8px;background:#9c9">clipped long content here</div>`)
-	return out
+	return append(out, svgPaintDocs()...)
+}
+
+// svgPaintDocs are HTML documents with SVG content: an inline <svg> (the
+// page CSS and the inherited values reach it), an <img> of an SVG document,
+// and an SVG background.
+func svgPaintDocs() []string {
+	uri := func(svg string) string {
+		return "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg))
+	}
+	// For a style attribute: a declaration list is divided at each ";", so
+	// the URL has none.
+	plain := func(dataURL string) string {
+		raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(dataURL, "data:image/svg+xml;base64,"))
+		return "data:image/svg+xml," + url.PathEscape(string(raw))
+	}
+	ns := `xmlns="http://www.w3.org/2000/svg"`
+	sized := uri(`<svg ` + ns + ` width="40" height="20"><rect width="40" height="20" fill="teal"/><circle cx="10" cy="10" r="8" fill="gold"/></svg>`)
+	boxed := uri(`<svg ` + ns + ` viewBox="0 0 10 20"><rect width="10" height="20" fill="navy"/><rect width="5" height="5" fill="red"/></svg>`)
+	wide := uri(`<svg ` + ns + ` width="60" viewBox="0 0 30 10"><rect width="30" height="10" fill="green"/></svg>`)
+	bare := uri(`<svg ` + ns + `><rect width="300" height="150" fill="orange"/><circle cx="150" cy="75" r="50"/></svg>`)
+	tall := uri(`<svg ` + ns + ` height="30"><rect width="20" height="30" fill="purple"/></svg>`)
+	broken := uri(`<svg ` + ns + ` width="40" height="20"><rect`)
+	notSVG := uri(`<html/>`)
+	return []string{
+		`<style>#side .c{fill:red;stroke:blue} .icon rect{stroke-width:3} svg{color:orange} p svg circle{fill:currentColor} div > svg rect{opacity:.5} [data-k] .c{stroke-dasharray:2 1} li:nth-child(2) svg rect{fill:lime}</style>` +
+			`<div id="side" data-k="1" style="color:green;font-size:20px"><svg class="icon" width="100" height="60"><rect class="c" width="2em" height="20"/><circle cx="60" cy="30" r="10" fill="currentColor"/><text y="55">text</text></svg></div>` +
+			`<p style="color:purple;font-family:serif"><svg width="40" height="40"><circle cx="20" cy="20" r="15"/><text y="12" font-size="0.5em">s</text></svg></p>` +
+			`<ul><li><svg width="20" height="20"><rect width="20" height="20"/></svg></li><li><svg width="20" height="20"><rect width="20" height="20"/></svg></li></ul>`,
+		`<svg viewBox="0 0 10 20"><rect width="10" height="20" fill="navy"/></svg><svg width="60" viewBox="0 0 30 10"><rect width="30" height="10" fill="green"/></svg>` +
+			`<svg><rect width="300" height="150" fill="orange"/></svg><svg height="30"><rect width="20" height="30"/></svg><svg></svg>` +
+			`<svg width="40" height="20" style="width:90px;height:30px"><rect width="40" height="20" fill="teal"/></svg>` +
+			`<svg width="40" height="20" style="width:50%;border:2px solid red;padding:3px;background:#eee"><circle cx="20" cy="10" r="9"/></svg>` +
+			`<svg width="40" height="20" style="max-width:20px"><rect width="40" height="20"/></svg><div style="display:flex"><svg viewBox="0 0 4 4" style="flex:1"><rect width="4" height="4" fill="pink"/></svg><span>x</span></div>`,
+		fmt.Sprintf(`<img src="%s"><img src="%s"><img src="%s"><img src="%s"><img src="%s"><img src="%s" style="width:90px;height:30px"><img src="%s" width="25"><img src="%s" style="height:40px;object-fit:contain">`,
+			sized, boxed, wide, bare, tall, sized, boxed, sized),
+		fmt.Sprintf(`<img src="%s"><img src="%s" width="30" height="12" style="background:#fcc"><img src="%s" alt="not svg"><img src="%s" style="width:10px;height:10px;border:1px solid"><p>after</p>`,
+			broken, broken, notSVG, notSVG),
+		fmt.Sprintf(`<style>div{width:120px;height:60px;margin:4px;border:1px solid #333;background-color:#eef}</style>`+
+			`<div style="background-image:url(%s);background-repeat:no-repeat"></div><div style="background-image:url(%s);background-repeat:no-repeat;background-size:60px 50px;background-position:right bottom"></div>`+
+			`<div style="background-image:url(%s)"></div><div style="background-image:url(%s);background-repeat:no-repeat;background-size:contain"></div>`+
+			`<div style="background-image:url(%s);background-repeat:no-repeat;background-size:cover"></div><div style="background-image:url(%s);background-repeat:no-repeat"></div>`+
+			`<div style="background-image:url(%s);background-repeat:no-repeat"></div><div style="background-image:url(%s);background-repeat:no-repeat;background-position:center"></div>`,
+			plain(sized), plain(sized), plain(sized), plain(boxed), plain(wide), plain(bare), plain(broken), plain(tall)) +
+			`<span style="color:#c0c;font-size:30px"><svg width="20" height="20"><rect width="1em" height="20" fill="currentColor"/></svg></span>`,
+	}
 }
 
 func TestRecordPaintOps(t *testing.T) {

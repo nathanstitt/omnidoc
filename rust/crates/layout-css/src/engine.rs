@@ -31,6 +31,10 @@ pub(crate) struct MinMaxContent {
 pub struct Engine<'a> {
     pub(crate) faces: Arc<FaceCache>,
     pub(crate) images: ImageCache<'a>,
+    pub(crate) svgs: crate::svg::SvgCache<'a>,
+    /// The author stylesheets of the document: they reach the content of
+    /// an inline `<svg>`.
+    pub(crate) author_sheets: Vec<omnidoc_css::Stylesheet>,
     pub(crate) logf: Option<Logf>,
     pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
     warned: HashSet<&'static str>,
@@ -43,7 +47,8 @@ pub struct Engine<'a> {
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
     pub frags: Frags<'a>,
-    /// The features that the layout met and that are not ported yet.
+    /// The features that the layout met and that are not ported: an image
+    /// format (GIF, WebP, HEIF). The differential tests read it.
     pub unported: Vec<&'static str>,
 }
 
@@ -133,6 +138,8 @@ impl<'a> Engine<'a> {
         Engine {
             faces,
             images: ImageCache::new(loader),
+            svgs: crate::svg::SvgCache::new(loader),
+            author_sheets: Vec::new(),
             logf,
             measures: HashMap::new(),
             warned: HashSet::new(),
@@ -142,6 +149,11 @@ impl<'a> Engine<'a> {
             frags: Frags::default(),
             unported: Vec::new(),
         }
+    }
+
+    /// Gives the author stylesheets of the document (`BoxTree::author_sheets`).
+    pub fn set_author_sheets(&mut self, sheets: Vec<omnidoc_css::Stylesheet>) {
+        self.author_sheets = sheets;
     }
 
     pub(crate) fn log(&self, message: impl AsRef<str>) {
@@ -187,12 +199,6 @@ impl<'a> Engine<'a> {
             None => self.height_overrides.remove(&key),
         };
         out
-    }
-
-    pub(crate) fn mark_unported(&mut self, feature: &'static str) {
-        if !self.unported.contains(&feature) {
-            self.unported.push(feature);
-        }
     }
 
     /// Lays out a box tree as one page of the width of the viewport and

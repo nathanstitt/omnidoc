@@ -13,6 +13,8 @@ use omnidoc_resource::{load_data_url, ResourceLoader};
 pub(crate) struct ImageCache<'a> {
     loader: Option<&'a dyn ResourceLoader>,
     by_ref: HashMap<String, Option<Arc<Pixmap>>>,
+    /// An image had a format that is not ported (GIF, WebP, HEIF).
+    pub unported_format: std::cell::Cell<bool>,
 }
 
 impl<'a> ImageCache<'a> {
@@ -20,6 +22,7 @@ impl<'a> ImageCache<'a> {
         ImageCache {
             loader,
             by_ref: HashMap::new(),
+            unported_format: std::cell::Cell::new(false),
         }
     }
 
@@ -70,6 +73,9 @@ impl<'a> ImageCache<'a> {
         match decode_image_bytes(&resource.data, &content_type) {
             Ok(image) => Some(Arc::new(image)),
             Err(e) => {
+                if e.ends_with(NOT_PORTED) {
+                    self.unported_format.set(true);
+                }
                 log(format!(
                     "css layout: decode image {reference:?} ({}) failed: {e}",
                     resource.content_type
@@ -79,6 +85,8 @@ impl<'a> ImageCache<'a> {
         }
     }
 }
+
+const NOT_PORTED: &str = "is not ported yet";
 
 /// Decodes an image by its content type, or by its first bytes for a type
 /// that is not known.
@@ -90,12 +98,14 @@ pub(crate) fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixm
         _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
         _ if data.starts_with(b"\xff\xd8") => "image/jpeg",
         _ if data.starts_with(b"GIF8") => "image/gif",
+        _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => "image/webp",
+        _ if data.get(4..8) == Some(b"ftyp") => "image/heif",
         _ => return Err("image: unknown format".into()),
     };
     match format {
         "image/png" => decode_png(data),
         "image/jpeg" => decode_jpeg(data),
-        other => Err(format!("{other} is not ported yet")),
+        other => Err(format!("{other} {NOT_PORTED}")),
     }
 }
 

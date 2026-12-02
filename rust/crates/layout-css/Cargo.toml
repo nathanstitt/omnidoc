@@ -17,6 +17,8 @@ omnidoc-inline = { path = "../inline" }
 omnidoc-font = { path = "../font" }
 omnidoc-render = { path = "../render" }
 omnidoc-filtereffects = { path = "../filtereffects" }
+omnidoc-svg = { path = "../svg" }
+omnidoc-svg-draw = { path = "../svg-draw" }
 png = "0.18"
 zune-jpeg = "0.5"
 

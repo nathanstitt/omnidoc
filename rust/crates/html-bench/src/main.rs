@@ -75,6 +75,7 @@ fn main() -> Result<(), String> {
             None,
         ));
         let mut engine = Engine::new(faces, Some(&*loader), None);
+        engine.set_author_sheets(tree.author_sheets.clone());
         let cfg = PagedConfig {
             paged: true,
             fallback_w: f64::from(size.0),

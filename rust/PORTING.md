@@ -799,6 +799,30 @@ Trap: `TestRecordDeviceOps` writes `manifest.tsv` for the inputs of that run. A 
 `OMNIDOC_RECORD_ONLY=svgx-` leaves a manifest with only those, and `raster/tests/pages.rs` then
 finds no PDF page. Record all the inputs (54 s).
 
+## SVG in HTML layout
+
+`crates/layout-css/src/svg.rs` (Go `layout/css/svg.go`) and the SVG paths of `replaced.rs` and
+`background.rs`: an inline `<svg>`, an `<img>` of an SVG document, and an SVG background.
+
+- `ReplacedContent.host_ancestors` has the ancestors of an inline `<svg>` (tag, id, classes,
+  attributes, sibling position); the box builder fills it. Go keeps a `css.Node` of the parent.
+- `Engine::set_author_sheets` is Go `SetAuthorSheets`: the page CSS reaches the SVG content.
+- The key of the inline cache is the markup and the host values (parent index, colour, font
+  size, family). Go uses pointers in the key.
+- `svg_draw::Renderer` has an `Arc<Scene>`: one parsed document can be in more than one
+  fragment.
+- Go recovers from a panic of the SVG parser. The Rust parser has no panic path that is known;
+  there is no `catch_unwind`.
+- `Engine::unported` now has only "image format" (GIF, WebP, HEIF). The showcase document uses
+  these, so it is still not compared in the layout tests.
+
+The documents with SVG are now compared: layout 647 of 648 documents (was 633), paged layouts
+1038 of 1040, paint 169 documents with 175 pages and 3024 Device calls (5 new documents of Go
+`svgPaintDocs`: host CSS and inherited values, each form of intrinsic size, scaled and broken
+images, SVG backgrounds). 0 differences. Mutation check of the wiring: 18 changes; 15 detected,
+3 equivalent (the empty markup case; a scene size of 0, which `resolve_size` never gives; the
+intrinsic size of a background, which is the scene size when the attributes give none).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -877,6 +901,17 @@ SVG scene (Go quirks kept):
     | Rust (`html-bench`), as ported | 1.4 ms | 24.6 ms | 26.0 ms |
     | Rust, with the shading change below | 1.5 ms | 9.9 ms | 11.2 ms |
 
+    With SVG ported (2026-12-02), the full page with its 4 inline SVG elements (310 items), the
+    same method:
+
+    | | parse + boxes + layout | paint + raster | frame |
+    | --- | --- | --- | --- |
+    | Go | 6.29 ms | 94.7 ms | 101.0 ms |
+    | Rust | 2.8 ms | 11.8 ms | 14.6 ms |
+
+    The two renders of the full page agree: 0.47 % of the pixels differ by more than 4.
+
+    For the page with no SVG:
     The two renders agree: 0.39 % of the pixels differ by more than 4 in a channel (limit 1 %).
     `html-bench --by-kind` gives the time of each kind of item: the 10 gradient backgrounds took
     24.9 of 25.8 ms (2.9 million samples for each frame; two radial gradients cover the page),
