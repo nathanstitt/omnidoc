@@ -40,6 +40,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
+| `pkg/internal/svg` `length.go`, `transform.go`, `viewbox.go`, `arc.go`, `pathdata.go`, `shapes.go` | `crates/svg` `geom.rs`, `arc.rs`, `pathdata.rs`, `shapes.rs` | Ported |
+| `pkg/internal/svg`, the other 22 files (document, cascade, style, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -75,6 +77,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
 | `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
 | `layout/paint` tests | `crates/layout-paint/tests/paint.rs` (the Device calls of 166 pages) and the unit tests of the crate |
+| `svg` tests of numbers, transforms, path data and shapes | `crates/svg/tests/geometry.rs`: 2550 recorded cases (committed) |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -620,6 +623,23 @@ Design differences from Go: an input is a `&Buffer`, not a pointer that can be n
 gives an empty buffer); `crop` gives a copy where Go gives the input itself; `blend` takes a
 `BlendMode`, and `blend_mode_from_css` maps the CSS names.
 
+## SVG geometry (first part of the SVG port)
+
+`crates/svg` has the functions with no document: numbers, lengths, angles, `transform` lists,
+the viewBox matrix, path data with elliptical arcs, and the outlines of the basic shapes.
+
+Go `TestRecordGeometry` records 2550 cases: the attribute values of the 867 resvg test files
+(117 path data strings, 2051 shape elements, transforms, viewBoxes, lengths) and edge cases.
+`tests/geometry.rs`: **2550 cases, 0 differences**, with one named rule (4 cases).
+
+- Tolerance of path coordinates: 1e-6. The centre of an arc whose radii are too small is the
+  square root of a rounding residue, so the last bits decide 1e-8 of the result.
+- Rule "arc split": an arc of a quarter turn within rounding is one cubic or two, by the last
+  bit of its sweep. Go on arm64 fuses a multiply and an add, so Go on arm64 and Go on amd64 do
+  not agree on it; the port agrees with plain IEEE arithmetic (checked with a third
+  calculation). The two paths have the same vertices; the extra segment is a continuation, so
+  markers do not move.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -716,7 +736,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 264 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 265 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

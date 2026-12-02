@@ -135,6 +135,7 @@ The harness has one named rule for each, and the report gives the count.
   CSS layout (block, inline, flex, grid, table, floats, positioning): 633 documents, 4338
   fragments, 25 636 items.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
+  SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
   CSS pagination: 1010 layouts, 3581 pages, 1 197 583 items; rule: margin box order (Go map
   iteration), 1372 pages.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
