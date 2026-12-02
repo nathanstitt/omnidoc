@@ -1123,7 +1123,7 @@ document model consumed externally by tinycld/text):
   Letter defaults. `ErrInvalidDocument` hard-fails rather than dropping content. Adds
   `DefaultStyles()`/`AddImage` constructors, and the package doc declares the vocabulary plus an
   additive-only stability promise. The Parse∘Write ≡ id round-trip contract is pinned by a
-  15-fixture modelCore corpus, a 200-doc seeded randomized sweep, per-fixture determinism, and a
+  16-fixture modelCore corpus, a 200-doc seeded randomized sweep, per-fixture determinism, and a
   byte-level second-write fixed point over the gen corpus. The `model-specimen` core fixture
   renders the construct→Write→reopen path into a golden.
 

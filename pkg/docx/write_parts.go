@@ -159,17 +159,27 @@ func (dw *docWriter) commentsXML() ([]byte, error) {
 	return []byte(sb.String()), nil
 }
 
-// hdrFtrXML renders a header/footer part (root "hdr" or "ftr").
-func (dw *docWriter) hdrFtrXML(hf *HeaderFooter, root string) ([]byte, error) {
+// hdrFtrParts renders a header/footer part (root "hdr" or "ftr") named name,
+// plus its own relationships part when its drawings or hyperlinks use any:
+// their ids resolve against that part, not the main document's.
+func (dw *docWriter) hdrFtrParts(name string, hf *HeaderFooter, root string) ([]wpart, error) {
 	var sb strings.Builder
 	sb.WriteString(wPartOpen(root))
+	pw := dw
 	if hf != nil {
-		if err := dw.writeBlocks(&sb, hf.Blocks); err != nil {
+		pw = dw.partWriter(hf)
+		if err := pw.writeBlocks(&sb, hf.Blocks); err != nil {
 			return nil, err
 		}
+		dw.drawings = pw.drawings
 	}
 	sb.WriteString("</w:" + root + ">\n")
-	return []byte(sb.String()), nil
+	out := []wpart{{name, []byte(sb.String())}}
+	if hf != nil && len(pw.rels) > 0 {
+		dir, base := splitPart(name)
+		out = append(out, wpart{joinPart(dir, "_rels", base+".rels"), []byte(pw.relsXML(dir))})
+	}
+	return out, nil
 }
 
 // DefaultStyles returns the curated style table a constructed document should

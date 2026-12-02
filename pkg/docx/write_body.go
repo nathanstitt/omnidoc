@@ -494,7 +494,7 @@ func (dw *docWriter) writeDrawingRun(sb *strings.Builder, dr *Drawing) error {
 	if dr.RelID == "" {
 		return fmt.Errorf("docx: %w: drawing with no relationship id", ErrInvalidDocument)
 	}
-	rel, ok := dw.rels[dr.RelID]
+	rel, ok := dw.rel(dr.RelID)
 	if !ok {
 		return fmt.Errorf("docx: %w: drawing references unknown relationship %q", ErrInvalidDocument, dr.RelID)
 	}

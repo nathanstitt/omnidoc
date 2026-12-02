@@ -12,6 +12,15 @@ import (
 // block-level content (paragraphs, tables) rendered in the page margin band.
 type HeaderFooter struct {
 	Blocks []Block
+	// Rels maps a relationship id to its target for THIS part (its own
+	// _rels/headerN.xml.rels). OPC scopes relationship ids to their source part,
+	// so a header's drawings and hyperlinks resolve here, not through
+	// Document.Rels — the two sets routinely reuse the same ids (rId1, ...).
+	// A parsed part always carries it (empty when the part has none). A
+	// hand-built part may leave it nil: its ids then resolve through
+	// Document.Rels (e.g. an id from AddImage), and Write copies the ones it
+	// uses into the part's own relationships.
+	Rels map[string]Relationship
 }
 
 // parseHdrFtr parses a header/footer part. root is the expected root local name

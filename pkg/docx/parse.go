@@ -118,15 +118,14 @@ func parsePackage(ctx context.Context, pkg *pkgReader) (*Document, error) {
 	return doc, nil
 }
 
-// resolveHyperlinkTargets fills Hyperlink.Target from the document rels for
-// every external hyperlink in the body, notes, comments, and headers/footers.
+// resolveHyperlinkTargets fills Hyperlink.Target for every external hyperlink in
+// the body, notes, comments, and headers/footers. A header or footer resolves
+// through its own part's rels; everything else through the document rels.
 func resolveHyperlinkTargets(doc *Document) {
-	if len(doc.Rels) == 0 {
-		return
-	}
+	rels := doc.Rels
 	resolve := func(h *Hyperlink) {
 		if h.Target == "" && h.RelID != "" {
-			if rel, ok := doc.Rels[h.RelID]; ok && rel.External {
+			if rel, ok := rels[h.RelID]; ok && rel.External {
 				h.Target = rel.Target
 			}
 		}
@@ -169,11 +168,11 @@ func resolveHyperlinkTargets(doc *Document) {
 	for _, c := range doc.Comments {
 		walkBlocks(c.Body)
 	}
-	for _, hf := range doc.Headers {
-		walkBlocks(hf.Blocks)
-	}
-	for _, hf := range doc.Footers {
-		walkBlocks(hf.Blocks)
+	for _, m := range []map[string]*HeaderFooter{doc.Headers, doc.Footers} {
+		for _, hf := range m {
+			rels = hf.Rels // never nil once parsed
+			walkBlocks(hf.Blocks)
+		}
 	}
 }
 
@@ -217,8 +216,10 @@ func resolveByType(pkg *pkgReader, mainName, relType, fallback string) string {
 
 // resolveHeadersFooters parses every header/footer part referenced by the
 // document relationships, keyed by relationship id. Header and footer parts are
-// distinguished by relationship type. A malformed part is a hard error, matching
-// the other optional parts (styles/numbering/footnotes).
+// distinguished by relationship type. Each part also carries its own
+// relationships (HeaderFooter.Rels), since its images and links resolve there.
+// A malformed part is a hard error, matching the other optional parts
+// (styles/numbering/footnotes).
 func resolveHeadersFooters(ctx context.Context, pkg *pkgReader, rels map[string]Relationship) (headers, footers map[string]*HeaderFooter, err error) {
 	const hdrType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
 	const ftrType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
@@ -233,6 +234,7 @@ func resolveHeadersFooters(ctx context.Context, pkg *pkgReader, rels map[string]
 				if err != nil {
 					return nil, nil, err
 				}
+				hf.Rels = partRels(pkg, rel.Target)
 				if headers == nil {
 					headers = map[string]*HeaderFooter{}
 				}
@@ -244,6 +246,7 @@ func resolveHeadersFooters(ctx context.Context, pkg *pkgReader, rels map[string]
 				if err != nil {
 					return nil, nil, err
 				}
+				hf.Rels = partRels(pkg, rel.Target)
 				if footers == nil {
 					footers = map[string]*HeaderFooter{}
 				}
@@ -252,6 +255,16 @@ func resolveHeadersFooters(ctx context.Context, pkg *pkgReader, rels map[string]
 		}
 	}
 	return headers, footers, nil
+}
+
+// partRels returns a header/footer part's own relationships, non-nil even when
+// it has none: a nil HeaderFooter.Rels means a hand-built part that borrows the
+// document's.
+func partRels(pkg *pkgReader, partName string) map[string]Relationship {
+	if rels := pkg.allRels(partName); rels != nil {
+		return rels
+	}
+	return map[string]Relationship{}
 }
 
 // resolveStylesPart finds the styles part name via the main document's
