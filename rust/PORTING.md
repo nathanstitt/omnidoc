@@ -39,6 +39,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
 | `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
 | `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
+| `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -71,6 +72,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
 | `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
 | `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
+| `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
 | `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
@@ -594,6 +596,27 @@ Quirks kept:
 - A rounded box paints no inset shadow.
 - A percentage `height` is a percentage of the width of the containing block.
 
+## SVG filter primitives
+
+`crates/svg-filter`: the float pixel buffer, the colour spaces, Gaussian blur (three box blurs
+for each axis), colour matrix, flood, offset, crop, composite, merge and blend. The CSS
+`filter` property and `box-shadow` use them too, so they are ported before the SVG documents.
+
+Go `TestRecordFilterCases` records 1280 calls on generated buffers (transparent, opaque and
+partly transparent pixels; regions inside, outside and across the buffer; values out of range
+for the primitives that clamp). `tests/differential.rs`: **1280 cases, 0 differences**; the 5640
+8-bit channels of `to_rgba` are equal. The tolerance is 1e-5 for a float channel: on arm64 Go
+fuses a multiply and an add, so a `f32` colour matrix row differs in its last bits by platform.
+The blur has adds and one multiply only, and is bit-equal.
+
+One recorded case showed that fusion decides a result: a blend of a gray colour below 0 is 0/0
+with plain arithmetic and a number with fused arithmetic. No primitive gives a blend such
+values, so the recorder does not.
+
+Design differences from Go: an input is a `&Buffer`, not a pointer that can be nil (the caller
+gives an empty buffer); `crop` gives a copy where Go gives the input itself; `blend` takes a
+`BlendMode`, and `blend_mode_from_css` maps the CSS names.
+
 ## Follow-ups (after parity)
 
 - Pagination: give each part of a split block its own background layers; paginate a relatively
@@ -633,7 +656,7 @@ Quirks kept:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 250 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 253 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

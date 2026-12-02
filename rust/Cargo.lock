@@ -656,6 +656,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-svg-filter"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "omnidoc-render",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
