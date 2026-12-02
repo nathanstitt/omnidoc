@@ -695,8 +695,11 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "omnidoc-css",
+ "omnidoc-filtereffects",
  "omnidoc-gostd",
+ "omnidoc-raster",
  "omnidoc-render",
+ "omnidoc-svg-filter",
  "quick-xml",
 ]
 

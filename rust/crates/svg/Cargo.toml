@@ -10,6 +10,9 @@ description = "SVG documents: parse to a scene. Port in progress."
 omnidoc-render = { path = "../render" }
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-css = { path = "../css" }
+omnidoc-raster = { path = "../raster" }
+omnidoc-filtereffects = { path = "../filtereffects" }
+omnidoc-svg-filter = { path = "../svg-filter" }
 quick-xml = { version = "0.42", features = ["escape-html"] }
 libm = "0.2"
 

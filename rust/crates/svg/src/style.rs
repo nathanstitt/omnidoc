@@ -18,7 +18,7 @@ pub const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
 /// A font weight from this value is bold.
 const BOLD_WEIGHT_THRESHOLD: i32 = 600;
 /// The limit of `letter-spacing`, `word-spacing` and `baseline-shift`.
-const MAX_SPACING_PT: f64 = 1e6;
+pub(crate) const MAX_SPACING_PT: f64 = 1e6;
 /// `baseline-shift: sub` and `super`, as a fraction of the font size.
 const SUB_FRACTION: f64 = 0.2;
 const SUPER_FRACTION: f64 = 0.4;
@@ -428,12 +428,8 @@ impl Style {
                 None => unparseable(logf, "mask-type", val),
             }
         }
-        if let Some(val) = prop(attr, "overflow") {
-            let val = fold(val);
-            match Overflow::parse(&val) {
-                Some(v) => s.overflow = v,
-                None => unparseable(logf, "overflow", &val),
-            }
+        if let Some(v) = overflow_value(attr, logf) {
+            s.overflow = v;
         }
         apply_reference("marker-start", &mut s.marker_start_ref, attr);
         apply_reference("marker-mid", &mut s.marker_mid_ref, attr);
@@ -622,26 +618,44 @@ fn apply_paint(
     }
 }
 
-/// Divides `url(#id) fallback`. `val` starts with `url(`.
-fn parse_paint_server_ref(val: &str) -> Option<(&str, &str)> {
+/// Divides `url(#id) fallback` at the first `)`: the text in the brackets
+/// with no quotes, and the text after. The text in the brackets starts at
+/// byte 4, also if the value has white space before `url(` (as in Go; the
+/// id is then not usable).
+pub(crate) fn parse_paint_server_ref(val: &str) -> Option<(&str, &str)> {
     let end = val.find(')')?;
-    let id = val[4..end].trim().trim_matches(['"', '\'']);
+    let id = val.get(4..end).unwrap_or_default();
+    let id = id.trim().trim_matches(['"', '\'']);
     Some((id, val[end + 1..].trim()))
 }
 
-fn apply_opacity(name: &str, dst: &mut f64, attr: &Resolved, logf: Logf<'_>) {
+/// Reads an opacity: a number or a percentage, limited to 0..1. The result
+/// is true if `dst` was set.
+pub(crate) fn apply_opacity(name: &str, dst: &mut f64, attr: &Resolved, logf: Logf<'_>) -> bool {
     let Some(val) = prop(attr, name) else {
-        return;
+        return false;
     };
     let number = val.strip_suffix('%').unwrap_or(val).trim();
     let Some(mut v) = parse_number(number) else {
         unparseable(logf, name, val);
-        return;
+        return false;
     };
     if val.trim().ends_with('%') {
         v /= 100.0;
     }
     *dst = clamp(v, 0.0, 1.0);
+    true
+}
+
+/// The `overflow` of an element; `None` if it is absent, is `inherit`, or
+/// does not parse.
+pub(crate) fn overflow_value(attr: &Resolved, logf: Logf<'_>) -> Option<Overflow> {
+    let val = fold(prop(attr, "overflow")?);
+    let parsed = Overflow::parse(&val);
+    if parsed.is_none() {
+        unparseable(logf, "overflow", &val);
+    }
+    parsed
 }
 
 fn apply_rule(name: &str, dst: &mut FillRule, attr: &Resolved, logf: Logf<'_>) {
@@ -926,7 +940,7 @@ fn apply_spacing(name: &str, dst: &mut f64, size_pt: f64, attr: &Resolved, logf:
 }
 
 /// A length whose `em`, `ex` and `%` are relative to a font size.
-fn parse_font_rel_length(s: &str, size_pt: f64) -> Option<f64> {
+pub(crate) fn parse_font_rel_length(s: &str, size_pt: f64) -> Option<f64> {
     let s = &fold(s);
     if let (Some(v), unit) = split_length_unit(s) {
         match unit {

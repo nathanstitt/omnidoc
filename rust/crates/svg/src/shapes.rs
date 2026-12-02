@@ -28,10 +28,14 @@ pub fn shape_path<'a>(
         parse_length(v, 0.0).unwrap_or(f64::NAN)
     };
     // One radius that is absent is the other.
-    let radii = || match (attr("rx").is_some(), attr("ry").is_some()) {
-        (true, false) => (length("rx"), length("rx")),
-        (false, true) => (length("ry"), length("ry")),
-        _ => (length("rx"), length("ry")),
+    let radii = || {
+        // Each attribute is read one time: a read can log.
+        let (rx, ry) = (length("rx"), length("ry"));
+        match (attr("rx").is_some(), attr("ry").is_some()) {
+            (true, false) => (rx, rx),
+            (false, true) => (ry, ry),
+            _ => (rx, ry),
+        }
     };
     match local {
         "rect" => {
@@ -79,7 +83,8 @@ pub fn shape_path<'a>(
         }
         "circle" | "ellipse" => {
             let (rx, ry) = if local == "circle" {
-                (length("r"), length("r"))
+                let r = length("r");
+                (r, r)
             } else {
                 radii()
             };

@@ -44,7 +44,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/svg` `xml.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
 | `encoding/xml` (SVG) | `quick-xml` | Replaced |
 | `pkg/internal/svg` `cascade.go`, `hints.go`, `cssnode.go`, `style.go`, `color.go` | `crates/svg` `cascade.rs`, `style.rs` | Ported. `HostContext.Parent` (a `css.Node`) is a list of ancestors |
-| `pkg/internal/svg`, the other 15 files (scene builder, paint servers, text, …), and `pkg/internal/svg/draw` | — | Not ported |
+| `pkg/internal/svg` `svg.go`, `paintserver.go`, `stops.go`, `gradient.go`, `pattern.go`, `clippath.go`, `mask.go`, `marker.go`, `use.go`, `filter.go`, `filterprims.go`, `filterfunc.go`, `dropshadow.go`, `text.go` | `crates/svg/src/scene` | Ported. The Go `Document` is `Scene` |
+| `pkg/internal/svg/draw` | — | Not ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -83,6 +84,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `svg` tests of numbers, transforms, path data and shapes | `crates/svg/tests/geometry.rs`: 2550 recorded cases (committed) |
 | `svg` tests of the XML tree and the index (`xml_test.go`, `index_test.go`, `cssnode_test.go`) | `crates/svg/tests/tree.rs`: 906 documents and 544 damaged documents (committed), and the unit tests of `doc.rs` and `index.rs` |
 | `svg` tests of the cascade and the style (`cascade_test.go`, `style_test.go`, `hints_test.go`) | `crates/svg/tests/styles.rs`: the style of 11 787 elements of 2333 documents, and the unit tests of `cascade.rs` |
+| `svg` tests of the scene (`svg_test.go`, `gradient_test.go`, `pattern_test.go`, `clippath_test.go`, `mask_test.go`, `marker_test.go`, `use_test.go`, `filter*_test.go`, `text_test.go`) | `crates/svg/tests/scene.rs`: the scene of 910 documents, and the unit tests of `scene/mod.rs` |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -706,6 +708,41 @@ Mutation check: 34 changes to `cascade.rs` and `style.rs`; 31 are detected, 1 do
 compile, and 2 are equivalent (the `inline` key of the important sort, because an inline
 declaration has the highest specificity; the `trim` before the `%` test of an opacity).
 
+## SVG scene
+
+`crates/svg/src/scene` (Go `svg.go` and the 13 files of the scene builder): the scene of a
+document. `Scene::parse` and `Scene::parse_with_host` are Go `Parse` and `ParseWithHost`.
+
+- A clip path, a mask, a marker and a filter are built one time for each id and shared
+  (`Arc`), as the Go pointers. `render::Shader` is now `Send + Sync`, so a scene is `Send`.
+- The Go node interface is the enum `Node`. The units strings are the enum `Units`.
+- `FilterInput` is an enum. Its default is `Result(0)`: the zero value of the Go struct, which
+  an input that a primitive does not read has.
+- Go `resolveFilterRef` gives `(filter, ok)`; here `Option<Option<Arc<Filter>>>`: `None` is "the
+  element is not drawn".
+- The style of a text character is an `Arc<Style>` that the characters of a run share. Go
+  copies the struct for each character.
+- A gradient is a `raster::Shading`, as in Go (`raster.NewAxialShader`, `NewRadialShader`).
+
+Go `TestRecordScenes` records the scene of each document as text: each group, shape, text
+character, style, path, clip path, mask, marker, pattern tile and filter primitive; a gradient
+is its matrix and its colour at 36 points. The documents: the 867 resvg files; 33 generated
+documents for the paths that the resvg files do not reach (the size of the root, each kind of
+node, `href` chains and cycles, each limit); 8 inline documents with a host; 2 that are not
+SVG. `tests/scene.rs`: **910 documents, 12 814 lines, 0 differences**; the log counts agree.
+
+- Tolerance: 1e-6 for a float (path coordinates, as in "SVG geometry"; the values of a colour
+  matrix are `f32`), 1 for a channel of a gradient sample.
+- Rule "arc split" (see "SVG geometry"): 5 lines, the rounded corners of size 0.1 in bounding
+  box units.
+- The scene test found a difference in the ported shape code: a `circle` with a percentage
+  radius, and an `ellipse` with one radius, logged the percentage warning two times. Fixed
+  (`shapes.rs` reads each attribute one time, as Go).
+
+Mutation check: 82 changes to the scene code; 79 are detected (one by a stack overflow: the
+pattern cycle guard), 3 are equivalent (`fragment_id` of `#`; a `use` in a clip path that names
+a `use`; the case of `currentcolor` in `drop-shadow()`).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -739,6 +776,18 @@ Design differences from Go:
   premultiplied image, as the Go recorder does.
 
 ## Follow-ups (after parity)
+
+SVG scene (Go quirks kept):
+
+- A `use` that names a `use` draws nothing. Go marks the target as open before it builds it,
+  and the target finds its own mark and reports a cycle.
+- The stops of a gradient read presentation attributes only: a `style` attribute and a
+  stylesheet rule on a `stop` have no effect.
+- `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
+- The content of a mask inherits from the ancestors of the `mask` element, not from the
+  `mask` element.
+- A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
+- A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 
 - Pagination: give each part of a split block its own background layers; paginate a relatively
   positioned block that is split; do not move the shared children of the root for each page.
@@ -802,7 +851,7 @@ Design differences from Go:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 278 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 281 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

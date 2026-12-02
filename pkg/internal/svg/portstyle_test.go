@@ -45,6 +45,10 @@ func (n *portHostNode) Parent() css.Node {
 type portHost struct {
 	sheets    []string
 	ancestors []string
+	// The values that the <svg> inherits (the scene recorder).
+	color      color.RGBA
+	fontSizePt float64
+	fontFamily string
 }
 
 func (h *portHost) context() *HostContext {
