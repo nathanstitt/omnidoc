@@ -126,6 +126,20 @@ impl RasterDevice {
         blend: BlendMode,
         mask: Option<Mask>,
     ) {
+        self.draw_layer_at(pix, (0.0, 0.0), alpha, blend, mask);
+    }
+
+    /// Draws `pix` with its top-left pixel at a whole device pixel, one
+    /// image pixel for each device pixel.
+    fn draw_layer_at(
+        &mut self,
+        pix: vello_cpu::Pixmap,
+        origin: (f64, f64),
+        alpha: f32,
+        blend: BlendMode,
+        mask: Option<Mask>,
+    ) {
+        let (pw, ph) = (f64::from(pix.width()), f64::from(pix.height()));
         let img = Image {
             image: ImageSource::Pixmap(Arc::new(pix)),
             sampler: ImageSampler {
@@ -138,10 +152,11 @@ impl RasterDevice {
             self.ctx.set_mask(m);
         }
         self.ctx.set_paint(img);
-        self.ctx.reset_paint_transform();
+        self.ctx.set_paint_transform(Affine::translate(origin));
         self.ctx.set_blend_mode(blend_mode(blend));
         self.ctx
-            .fill_rect(&Rect::new(0.0, 0.0, f64::from(self.w), f64::from(self.h)));
+            .fill_rect(&Rect::new(origin.0, origin.1, origin.0 + pw, origin.1 + ph));
+        self.ctx.reset_paint_transform();
         self.ctx.reset_mask();
     }
 }
@@ -259,6 +274,9 @@ fn intersect(a: Option<Bounds>, b: Bounds) -> Bounds {
     }
 }
 
+/// A shading with this many pixels or more is sampled on each core.
+const PARALLEL_SHADING_SAMPLES: usize = 1 << 15;
+
 impl Device for RasterDevice {
     fn size(&self) -> (u32, u32) {
         (u32::from(self.w), u32::from(self.h))
@@ -350,27 +368,53 @@ impl Device for RasterDevice {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
-        let mut data = vec![0u8; w * h * 4];
-        for y in y0 as usize..y1 as usize {
-            for x in x0 as usize..x1 as usize {
-                let (ux, uy) = inv.apply(x as f64 + 0.5, y as f64 + 0.5);
-                let Some(c) = shader.color_at(ux, uy) else {
-                    continue;
-                };
-                let a = u32::from(c.a);
-                let i = (y * w + x) * 4;
-                data[i] = ((u32::from(c.r) * a + 127) / 255) as u8;
-                data[i + 1] = ((u32::from(c.g) * a + 127) / 255) as u8;
-                data[i + 2] = ((u32::from(c.b) * a + 127) / 255) as u8;
-                data[i + 3] = c.a;
+        // The surface is the bounds of the clip, not the page: a gradient
+        // in tiles gives many small shadings.
+        let (x0, y0, x1, y1) = (x0 as usize, y0 as usize, x1 as usize, y1 as usize);
+        let (bw, bh) = (x1 - x0, y1 - y0);
+        let mut data = vec![0u8; bw * bh * 4];
+        let sample_rows = |first_row: usize, rows: &mut [u8]| {
+            for (dy, row) in rows.chunks_exact_mut(bw * 4).enumerate() {
+                let y = first_row + dy;
+                for (dx, px) in row.chunks_exact_mut(4).enumerate() {
+                    let (ux, uy) = inv.apply((x0 + dx) as f64 + 0.5, y as f64 + 0.5);
+                    let Some(c) = shader.color_at(ux, uy) else {
+                        continue;
+                    };
+                    let a = u32::from(c.a);
+                    px[0] = ((u32::from(c.r) * a + 127) / 255) as u8;
+                    px[1] = ((u32::from(c.g) * a + 127) / 255) as u8;
+                    px[2] = ((u32::from(c.b) * a + 127) / 255) as u8;
+                    px[3] = c.a;
+                }
             }
+        };
+        // Each pixel is a function of its position only, so the rows of a
+        // large shading are sampled on each core. The result is the same.
+        let threads = if bw * bh >= PARALLEL_SHADING_SAMPLES {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(bh)
+        } else {
+            1
+        };
+        if threads <= 1 {
+            sample_rows(y0, &mut data);
+        } else {
+            let rows_each = bh.div_ceil(threads);
+            std::thread::scope(|scope| {
+                for (i, part) in data.chunks_mut(rows_each * bw * 4).enumerate() {
+                    let sample_rows = &sample_rows;
+                    scope.spawn(move || sample_rows(y0 + i * rows_each, part));
+                }
+            });
         }
         let meta = PixelMetadata {
             may_have_transparency: true,
             alpha_type: ImageAlphaType::AlphaPremultiplied,
         };
-        let pix = vello_cpu::Pixmap::from_parts(data, self.w, self.h, meta);
-        self.draw_layer(pix, 1.0, blend, None);
+        let pix = vello_cpu::Pixmap::from_parts(data, bw as u16, bh as u16, meta);
+        self.draw_layer_at(pix, (x0 as f64, y0 as f64), 1.0, blend, None);
     }
 
     fn push_clip(&mut self, path: &Path, rule: FillRule) {

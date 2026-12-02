@@ -249,7 +249,10 @@ pub trait GlyphFace {
 }
 
 /// Maps a point in shading (user) space to the color painted there.
-pub trait Shader {
+///
+/// A shader is `Sync`: a raster backend samples the rows of a large shading
+/// on more than one thread.
+pub trait Shader: Sync {
     /// The color at a point, or `None` if the point is outside the shading
     /// and the shading does not extend (the backdrop stays).
     fn color_at(&self, user_x: f64, user_y: f64) -> Option<Rgba8>;
