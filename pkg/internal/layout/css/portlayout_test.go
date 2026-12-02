@@ -173,6 +173,56 @@ func portTableDocs() []string {
 	return out
 }
 
+// portGridDocs gives generated grid documents: track lists, placement,
+// auto flow, spans, named areas, alignment, gaps.
+func portGridDocs() []string {
+	const items = `<div class="i" style="grid-column:%s">one</div>` +
+		`<div class="i" style="grid-row:span 2;font-size:22px">two two two</div>` +
+		`<div class="i" style="grid-area:%s">three<br>lines<br>here</div>` +
+		`<div class="i" style="justify-self:%s;align-self:%s">4</div>` +
+		`<div class="i" style="width:60px;height:%s">five</div>` +
+		`loose text <b>bold</b>` +
+		`<div class="i" style="grid-column:-2;grid-row:%s">six six</div>` +
+		`<div class="i">seven</div><div class="i" style="grid-column:span 3">eight is a long item with words</div>`
+	columns := []string{"100px 1fr 2fr", "repeat(3, 1fr)", "auto auto auto", "minmax(60px, 1fr) 120px auto 10%",
+		"repeat(auto-fill, 110px)", "none", "min-content max-content 1fr", "2fr minmax(0, 1fr)"}
+	var out []string
+	n := 0
+	for _, cols := range columns {
+		for _, flow := range []string{"row", "column", "row dense", "column dense"} {
+			for _, display := range []string{"grid", "inline-grid"} {
+				n++
+				rows := []string{"none", "40px auto", "repeat(2, minmax(30px, auto))", "1fr 2fr 1fr"}[n%4]
+				areas := []string{"none", `"a a b" "c d b"`, `"a b" "a c" ". c"`}[n%3]
+				autoRows := []string{"auto", "50px", "minmax(20px, auto) 35px"}[(n/2)%3]
+				autoCols := []string{"auto", "70px", "1fr"}[(n/3)%3]
+				justify := []string{"normal", "center", "space-between", "end", "stretch", "space-evenly"}[n%6]
+				alignC := []string{"normal", "end", "center", "stretch", "space-around"}[(n/2)%5]
+				justifyI := []string{"stretch", "start", "center", "end"}[n%4]
+				alignI := []string{"stretch", "center", "baseline", "end", "start"}[(n/3)%5]
+				width := []string{"auto", "640px", "300px"}[n%3]
+				height := []string{"auto", "400px", "150px"}[(n/4)%3]
+				gap := []string{"0", "8px", "4px 12px"}[(n/5)%3]
+				dir := []string{"ltr", "rtl"}[(n/7)%2]
+				col := []string{"auto", "2", "1 / 3", "span 2", "2 / span 2", "-1"}[n%6]
+				area := []string{"auto", "a", "c", "2 / 1 / 4 / 3", "b"}[n%5]
+				js := []string{"auto", "end", "center", "start"}[(n/2)%4]
+				as := []string{"auto", "start", "end", "center", "baseline"}[(n/3)%5]
+				itemH := []string{"auto", "30px"}[(n/2)%2]
+				row := []string{"auto", "1", "3", "span 2"}[(n/3)%4]
+				body := fmt.Sprintf(items, col, area, js, as, itemH, row)
+				out = append(out, fmt.Sprintf(`<style>.g{display:%s;grid-template-columns:%s;grid-template-rows:%s;`+
+					`grid-template-areas:%s;grid-auto-flow:%s;grid-auto-rows:%s;grid-auto-columns:%s;justify-content:%s;`+
+					`align-content:%s;justify-items:%s;align-items:%s;width:%s;height:%s;gap:%s;direction:%s;`+
+					`border:2px solid #333;padding:3px}.i{border:1px solid #06c;background:#def;padding:2px}</style>`+
+					`<p>before</p><div class="g">%s</div><p>after</p>`,
+					display, cols, rows, areas, flow, autoRows, autoCols, justify, alignC, justifyI, alignI, width, height, gap, dir, body))
+			}
+		}
+	}
+	return out
+}
+
 // portFragments writes the geometry of a fragment tree, in tree order.
 func portFragments(put func(any), f *Fragment, count *int) {
 	*count++
@@ -212,6 +262,7 @@ func TestRecordLayouts(t *testing.T) {
 	docs := append([]string{string(showcase)}, portHTMLLiterals(t)...)
 	docs = append(docs, portFlexDocs()...)
 	docs = append(docs, portTableDocs()...)
+	docs = append(docs, portGridDocs()...)
 	faces := layoutfont.NewFaceCache()
 	put(uint32(len(docs)))
 	items, fragments := 0, 0

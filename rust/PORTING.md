@@ -36,8 +36,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
 | `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
 | `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
-| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
-| `pkg/internal/layout/css` grid, SVG, pagination, margin boxes (14 files) | — | Not ported |
+| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
+| `pkg/internal/layout/css` SVG, pagination, margin boxes (11 files) | — | Not ported |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
@@ -467,6 +467,9 @@ Design differences from Go:
 
 Quirks kept:
 
+- Each implicit grid track has the first size of `grid-auto-rows` / `grid-auto-columns`. Go
+  means to cycle through the list, and its index is always 0.
+- A grid container does not take its absolutely positioned children out of its items.
 - The visual order is that of the Go library: runs where the level direction changes, in
   logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
   text) this is not the full rule L2 of UAX #9. A follow-up.
@@ -506,19 +509,23 @@ Design differences from Go:
 
 ## CSS layout engine (in progress)
 
-`Engine::layout` lays out a box tree as one page: block, inline, flex and table formatting contexts, margin
+`Engine::layout` lays out a box tree as one page: block, inline, flex, grid and table formatting contexts, margin
 collapse, floats, relative, absolute and fixed positioning with stacking contexts, replaced
 elements, form controls, background images and gradients, box shadows, filters and transforms.
 `Frags::append_items` gives the items in paint order.
 
 Go `TestRecordLayouts` records the layout at 800 points of the 472 documents of the box tree
-test, of 72 generated flex documents (direction, wrap, justify, alignment, gaps, sizes) and of
-40 generated table documents (border model, layout algorithm, width, direction, spans, caption,
-groups, alignment): the geometry of each fragment, and the items of the page.
-`tests/layouts.rs` compares each fragment (rectangle and list lengths) and each item (kind and
-numbers), with tolerance 1e-6, the page size, the canvas background and the count of log
-messages: **559 documents, 3308 fragments, 16 862 items, 0 differences**. Not compared, because
-they use a part that is not ported yet: SVG 15, grid 11 (a document can be in both counts).
+test and of generated documents: 72 flex (direction, wrap, justify, alignment, gaps, sizes), 40
+table (border model, layout algorithm, width, direction, spans, caption, groups, alignment) and
+64 grid (track lists, auto flow, placement, spans, named areas, alignment, gaps). The recording
+has the geometry of each fragment and the items of the page. `tests/layouts.rs` compares each
+fragment (rectangle and list lengths) and each item (kind and numbers), with tolerance 1e-6,
+the page size, the canvas background and the count of log messages: **633 documents, 4338
+fragments, 25 636 items, 0 differences**. Not compared: the 15 documents with SVG content, which
+is not ported yet.
+
+The generated grid documents found one difference that the literals of the Go tests did not
+reach (the implicit track quirk below).
 
 Design differences from Go:
 
@@ -552,6 +559,9 @@ Quirks kept:
 
 ## Follow-ups (after parity)
 
+- Grid: cycle through the `grid-auto-rows` / `grid-auto-columns` list for implicit tracks; take
+  absolutely positioned children out of the grid items.
+
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
   Linux (Buildroot), a static binary. It renders one 1920x480 HTML page for each frame. Figures
@@ -583,7 +593,7 @@ Quirks kept:
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 245 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 248 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

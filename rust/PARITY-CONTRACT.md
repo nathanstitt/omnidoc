@@ -129,8 +129,8 @@ The harness has one named rule for each, and the report gives the count.
   Data URLs: 373 URLs (committed).
   Inline text: 256 cases, 9536 glyphs, 13 998 checks.
   Box generation: 472 documents, 11 952 boxes.
-  CSS layout (block, inline, flex, table, floats, positioning): 559 documents, 3308 fragments,
-  16 862 items.
+  CSS layout (block, inline, flex, grid, table, floats, positioning): 633 documents, 4338
+  fragments, 25 636 items.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

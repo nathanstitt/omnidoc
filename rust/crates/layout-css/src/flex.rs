@@ -318,7 +318,12 @@ impl<'a> Engine<'a> {
     /// Lays out an item as a block in a containing block of width `w`, in
     /// its own float and positioned contexts. With `set_h`, the fragment
     /// gets that height.
-    fn layout_item_block(&mut self, it: &'a BoxNode, w: f64, set_h: Option<f64>) -> FragId {
+    pub(crate) fn layout_item_block(
+        &mut self,
+        it: &'a BoxNode,
+        w: f64,
+        set_h: Option<f64>,
+    ) -> FragId {
         let mut pos = PositionedContext::default();
         let mut fc = FloatContext::new(0.0, w);
         let res = self.layout_block(it, w, 0.0, 0.0, 0.0, &mut fc, &mut pos, PosCbOwner::PAGE);
