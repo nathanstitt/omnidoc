@@ -11,6 +11,7 @@ mod device;
 mod matrix;
 mod paint;
 mod path;
+mod vertex;
 
 pub use blend::{BlendMode, NonSeparableBlend, SeparableBlend};
 pub use color::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, Rgba8};
@@ -21,3 +22,4 @@ pub use device::{
 pub use matrix::Matrix;
 pub use paint::{FillPaint, FillRule, LineCap, LineJoin, StrokePaint};
 pub use path::{Path, Point, Rect, Segment};
+pub use vertex::{bisector, vertices, Vector, Vertex};

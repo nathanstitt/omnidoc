@@ -8,7 +8,7 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `vello_cpu` 0.4 | Apache-2.0 OR MIT | `raster` | Rasterizer. Selected by benchmark over `tiny-skia` (see `PORTING.md`). Features: `std`, `u8_pipeline` only |
 | `miniz_oxide` 0.8 | MIT OR Zlib OR Apache-2.0 | `filter`, `font` | Inflate (and WOFF 1 tables). The core API with one non-wrapping buffer gives the Go result on corrupt streams |
 | `md-5` 0.11, `sha2` 0.11, `aes` 0.9 | MIT OR Apache-2.0 | `pdf` | The Standard security handler. RC4 and CBC are written in `crypt.rs` |
-| `libm` 0.2 | MIT | `function` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
+| `libm` 0.2 | MIT | `function`, `svg`, `render` | `pow`, `sin`, `cos`, `atan2`, `log`, `scalbn` that give the same result on each platform (the platform C library does not) |
 | `skrifa` 0.50 (feature `type1`) | MIT OR Apache-2.0 | `font` | Reads SFNT, Type 1 and standalone CFF fonts: outlines, metrics, names, character maps. Replaces `textlayout` |
 | `hayro-jbig2` 0.4 | Apache-2.0 OR MIT | `raster` | JBIG2 images. Replaces the vendored Go decoder; equal on the fixtures |
 | `zune-jpeg` 0.5 | MIT OR Apache-2.0 OR Zlib | `raster` | JPEG images. Chroma interpolation differs from Go `image/jpeg` |

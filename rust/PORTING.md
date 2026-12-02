@@ -7,7 +7,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | Go | Rust | State |
 | --- | --- | --- |
 | `pkg/internal/render` `device.go`, `paint.go`, `color.go`, `matrix.go`, `path.go`, `blend.go` | `crates/render` | Ported |
-| `pkg/internal/render/vertex.go` | — | Not ported |
+| `pkg/internal/render/vertex.go` | `crates/render/src/vertex.rs` | Ported (the vertices and the tangents of a path, for SVG markers) |
 | `pkg/internal/raster` `device.go`, `stroke.go`, `blend.go`, `geom.go` | `crates/raster` (`RasterDevice`) | Ported on `vello_cpu` |
 | `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go`, `pkg/internal/pageres`, `filter/jbig2decode.go` | `crates/raster` `page.rs`, `image.rs`, `shading.rs`, `mesh.rs` | Ported. `NewRegion` (sub-region render) and cancellation by context are not |
 | vendored `filter/jbig2`, `image/jpeg` | `hayro-jbig2` 0.4, `zune-jpeg` 0.5 | Replaced |
@@ -85,6 +85,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `svg` tests of the XML tree and the index (`xml_test.go`, `index_test.go`, `cssnode_test.go`) | `crates/svg/tests/tree.rs`: 906 documents and 544 damaged documents (committed), and the unit tests of `doc.rs` and `index.rs` |
 | `svg` tests of the cascade and the style (`cascade_test.go`, `style_test.go`, `hints_test.go`) | `crates/svg/tests/styles.rs`: the style of 11 787 elements of 2333 documents, and the unit tests of `cascade.rs` |
 | `svg` tests of the scene (`svg_test.go`, `gradient_test.go`, `pattern_test.go`, `clippath_test.go`, `mask_test.go`, `marker_test.go`, `use_test.go`, `filter*_test.go`, `text_test.go`) | `crates/svg/tests/scene.rs`: the scene of 910 documents, and the unit tests of `scene/mod.rs` |
+| `render/vertex_test.go` | `crates/svg/tests/vertices.rs`: 114 path data strings and 11 built paths (417 vertices), 121 bisectors (committed) |
 | `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
 | `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
 | `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
@@ -708,6 +709,19 @@ Mutation check: 34 changes to `cascade.rs` and `style.rs`; 31 are detected, 1 do
 compile, and 2 are equivalent (the `inline` key of the important sort, because an inline
 declaration has the highest specificity; the `trim` before the `%` test of an opacity).
 
+## Path vertices
+
+`crates/render/src/vertex.rs` (Go `render/vertex.go`): the vertices of a path with the
+direction of the path at each, for SVG markers. `render` now depends on `libm` (`atan2`,
+`hypot`).
+
+Go `TestRecordVertices` (in `pkg/internal/svg`, which has the path data parser) records the
+vertices of the 86 path data strings of the resvg files, of 28 edge cases, and of 11 paths
+that are built from segments (a segment with no `MoveTo`; a run of arc cubics with no last
+cubic), and 121 bisectors. `crates/svg/tests/vertices.rs`: **417 vertices and 121 bisectors,
+0 differences**. A tangent is compared by its direction: with the "arc split" rule its length
+can differ. Mutation check: 13 changes, all detected.
+
 ## SVG scene
 
 `crates/svg/src/scene` (Go `svg.go` and the 13 files of the scene builder): the scene of a
@@ -851,7 +865,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 281 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 282 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

@@ -681,6 +681,9 @@ dependencies = [
 [[package]]
 name = "omnidoc-render"
 version = "0.0.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "omnidoc-resource"

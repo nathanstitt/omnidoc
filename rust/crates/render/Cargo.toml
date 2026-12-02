@@ -5,5 +5,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+libm = "0.2"
+
 [lints]
 workspace = true

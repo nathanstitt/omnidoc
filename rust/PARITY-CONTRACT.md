@@ -142,6 +142,7 @@ The harness has one named rule for each, and the report gives the count.
   SVG document tree: 906 documents, 9751 elements (committed); 544 damaged documents (result
   class and no panic; the count with the tree of Go is reported).
   SVG cascade and style: 2333 documents, 11 787 elements.
+  Path vertices: 125 paths, 417 vertices, 121 bisectors (committed).
   SVG scene: 910 documents, 12 814 lines; floats within 1e-6, gradient samples within 1; rule:
   arc split, 5 lines.
   CSS pagination: 1010 layouts, 3581 pages, 1 197 583 items; rule: margin box order (Go map
