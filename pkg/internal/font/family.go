@@ -323,6 +323,27 @@ func (f *Face) FamilyName() (string, bool) {
 	return "", false
 }
 
+// PostScriptName returns the face's PostScript name: name ID 6 of an sfnt, or
+// the /FontName of a CFF or Type1 program. It is "" when the program declares
+// none. A PDF writer names an embedded font after it (ISO 32000-2 §9.6.2).
+func (f *Face) PostScriptName() string {
+	switch p := f.prog.gp.(type) {
+	case ttProgram:
+		// Not p.f.PoscriptName(): textlayout v0.3.2 takes the address of its
+		// range variable under pre-1.22 loop semantics, so it returns the
+		// table's LAST record (a licence URL, a subfamily) instead of ID 6.
+		if e := p.f.Names.SelectEntry(truetype.NamePostscript); e != nil {
+			return strings.TrimSpace(e.String())
+		}
+		return ""
+	case *t1Program:
+		return p.f.PoscriptName()
+	case cffProgram:
+		return p.f.PoscriptName()
+	}
+	return ""
+}
+
 // UnitsPerEm returns the face's units-per-em (always > 0).
 func (f *Face) UnitsPerEm() float64 { return f.prog.upm }
 

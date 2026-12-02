@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"hash/fnv"
 	"sort"
+	"strings"
 
 	"github.com/nathanstitt/omnidoc/pkg/internal/font"
 )
@@ -22,21 +24,26 @@ type faceUse struct {
 	code  map[uint16]uint16 // gid -> emit code
 	order []uint16          // gids in first-use order (deterministic /Differences, /W)
 	next  int               // next Type1 code to assign
+	// cids maps GID to CID for a CID-keyed CFF program, whose glyphs a
+	// CIDFontType0 reaches through the charset; nil when CIDs are GIDs.
+	cids []uint16
 }
 
 // fontEmbedder collects the glyphs used per face during device painting and emits
-// each face as either a Type0/Identity-H CID font (TrueType, /FontFile2) or a
-// simple Type1 font (/FontFile), each with a ToUnicode CMap so text stays
-// searchable. Whole programs are embedded; the TrueType path additionally subsets
-// glyf (see subsetTrueType).
+// each face as either a Type0/Identity-H CID font (TrueType in /FontFile2, CFF
+// in /FontFile3) or a simple Type1 font (/FontFile), each named after
+// its PostScript name and carrying a ToUnicode CMap so text stays searchable.
+// Whole programs are embedded; the TrueType path additionally subsets glyf (see
+// subsetTrueType).
 type fontEmbedder struct {
 	uses  map[*font.Face]*faceUse
 	res   map[*font.Face]string // face -> resource name (/F0, /F1, ...)
 	order []*font.Face          // faces in first-use order (deterministic id/name)
+	tags  map[string]bool       // subset tags handed out, so no two subsets share one
 }
 
 func newFontEmbedder() *fontEmbedder {
-	return &fontEmbedder{uses: map[*font.Face]*faceUse{}, res: map[*font.Face]string{}}
+	return &fontEmbedder{uses: map[*font.Face]*faceUse{}, res: map[*font.Face]string{}, tags: map[string]bool{}}
 }
 
 // use records that gid (from face) was drawn for the given source runes and returns
@@ -47,13 +54,16 @@ func (fe *fontEmbedder) use(face *font.Face, gid uint16, runes []rune) (code uin
 	if face == nil {
 		return 0, false
 	}
-	_, kind := face.ProgramBytes()
+	data, kind := face.ProgramBytes()
 	if kind == font.ProgramKindUnknown {
 		return 0, false
 	}
 	fu := fe.uses[face]
 	if fu == nil {
 		fu = &faceUse{runes: map[uint16][]rune{}, code: map[uint16]uint16{}}
+		if kind == font.ProgramKindCFF {
+			fu.cids, _ = font.CFFGIDToCID(data)
+		}
 		fe.uses[face] = fu
 		fe.order = append(fe.order, face)
 	}
@@ -62,11 +72,20 @@ func (fe *fontEmbedder) use(face *font.Face, gid uint16, runes []rune) (code uin
 	}
 	switch kind {
 	case font.ProgramKindTrueType, font.ProgramKindCFF:
-		// Identity-H: the code is the GID itself.
-		fu.code[gid] = gid
+		// Identity-H: the code is the CID. That is the GID for TrueType (with an
+		// Identity CIDToGIDMap) and for a name-keyed CFF; a CID-keyed CFF reaches
+		// its glyphs through its charset, so the code is the glyph's CID there.
+		c := gid
+		if fu.cids != nil {
+			if int(gid) >= len(fu.cids) {
+				return 0, false
+			}
+			c = fu.cids[gid]
+		}
+		fu.code[gid] = c
 		fu.order = append(fu.order, gid)
 		fu.runes[gid] = append([]rune(nil), runes...)
-		return gid, true
+		return c, true
 	case font.ProgramKindType1:
 		if fu.next >= 256 {
 			return 0, false // simple-font code space exhausted; fall back to outlines
@@ -119,23 +138,53 @@ func (fe *fontEmbedder) emit(w *writer, face *font.Face) Ref {
 	}
 }
 
-// emitType0 embeds face as a Type0/Identity-H CIDFontType2 with a subsetted (or
-// whole) TrueType program and a ToUnicode CMap.
+// emitType0 embeds face as a Type0/Identity-H composite font with a ToUnicode
+// CMap. A TrueType program goes out as a CIDFontType2 with a glyf-subsetted
+// /FontFile2 and an Identity /CIDToGIDMap. A CFF-flavoured OpenType program goes
+// out as a CIDFontType0 whose /FontFile3 /Subtype /CIDFontType0C carries the
+// program's whole "CFF " table (ISO 32000-2 Table 124; there is no CFF
+// subsetter). Glyphs are then selected as §9.7.4.2 says: through the charset for
+// a CID-keyed program, by CID = GID for a name-keyed one.
+//
+// The bare table rather than /Subtype /OpenType, for two measured reasons. It is
+// about half the bytes (the layout and naming tables go; 82 of 146 KB for a
+// typical Latin face). And poppler, unlike Ghostscript and this package's
+// reader, does not map CIDs through the charset of an OpenType-wrapped CID-keyed
+// program, so CJK fonts drew the wrong glyphs there; with bare CFF, FreeType
+// does the mapping itself.
 func (fe *fontEmbedder) emitType0(w *writer, face *font.Face, fu *faceUse) Ref {
-	data, _ := face.ProgramBytes()
+	data, kind := face.ProgramBytes()
 	gids := append([]uint16(nil), fu.order...)
 	sort.Slice(gids, func(i, j int) bool { return gids[i] < gids[j] })
 
-	progBytes := data
-	if sub, err := subsetTrueType(data, gids); err == nil {
-		progBytes = sub
-	} // else: embed the whole program (graceful)
-	fontFile := w.addStream(Dict{"Length1": Int(int64(len(progBytes)))}, progBytes)
+	var (
+		fontFile Ref
+		fileKey  string
+		subtype  string
+		name     string
+	)
+	if kind == font.ProgramKindCFF {
+		cff := data
+		if tables, _, err := font.ParseSFNTTables(data); err == nil && tables["CFF "] != nil {
+			cff = tables["CFF "]
+		}
+		fontFile = w.addStream(Dict{"Subtype": Name("CIDFontType0C")}, cff)
+		fileKey, subtype = "FontFile3", "CIDFontType0"
+		name = fe.baseFont(face, nil)
+	} else {
+		progBytes, subset := data, []uint16(nil)
+		if sub, err := subsetTrueType(data, gids); err == nil {
+			progBytes, subset = sub, gids
+		} // else: embed the whole program (graceful)
+		fontFile = w.addStream(Dict{"Length1": Int(int64(len(progBytes)))}, progBytes)
+		fileKey, subtype = "FontFile2", "CIDFontType2"
+		name = fe.baseFont(face, subset)
+	}
 
 	descriptor := w.alloc()
 	w.put(descriptor, Dict{
 		"Type":        Name("FontDescriptor"),
-		"FontName":    Name("DTACUL+Embedded"),
+		"FontName":    Name(name),
 		"Flags":       Int(4), // Symbolic; conservative and always valid
 		"FontBBox":    Array{Int(-1000), Int(-1000), Int(2000), Int(2000)},
 		"ItalicAngle": Int(0),
@@ -143,19 +192,26 @@ func (fe *fontEmbedder) emitType0(w *writer, face *font.Face, fu *faceUse) Ref {
 		"Descent":     Int(-200),
 		"CapHeight":   Int(700),
 		"StemV":       Int(80),
-		"FontFile2":   fontFile,
+		fileKey:       fontFile,
 	})
 
-	cidFont := w.alloc()
-	w.put(cidFont, Dict{
+	cidDict := Dict{
 		"Type":           Name("Font"),
-		"Subtype":        Name("CIDFontType2"),
-		"BaseFont":       Name("DTACUL+Embedded"),
+		"Subtype":        Name(subtype),
+		"BaseFont":       Name(name),
 		"CIDSystemInfo":  Dict{"Registry": String("Adobe"), "Ordering": String("Identity"), "Supplement": Int(0)},
 		"FontDescriptor": descriptor,
-		"CIDToGIDMap":    Name("Identity"),
-		"W":              cidWidths(gids, face),
-	})
+		"W":              cidWidths(fu, face),
+	}
+	// Type0 BaseFont (Table 119): a CIDFontType0's name plus "-" and the CMap
+	// name; a CIDFontType2's name as is. /CIDToGIDMap exists only for Type 2.
+	topName := name + "-Identity-H"
+	if subtype == "CIDFontType2" {
+		cidDict["CIDToGIDMap"] = Name("Identity")
+		topName = name
+	}
+	cidFont := w.alloc()
+	w.put(cidFont, cidDict)
 
 	toUni := w.addStream(Dict{}, toUnicodeCMapHex(fu, true))
 
@@ -163,12 +219,61 @@ func (fe *fontEmbedder) emitType0(w *writer, face *font.Face, fu *faceUse) Ref {
 	w.put(font0, Dict{
 		"Type":            Name("Font"),
 		"Subtype":         Name("Type0"),
-		"BaseFont":        Name("DTACUL+Embedded"),
+		"BaseFont":        Name(topName),
 		"Encoding":        Name("Identity-H"),
 		"DescendantFonts": Array{font0Descendant(cidFont)},
 		"ToUnicode":       toUni,
 	})
 	return font0
+}
+
+// baseFont names an embedded font after its PostScript name (ISO 32000-2
+// §9.6.2), reduced to the characters a PostScript name may hold. A subset (gids
+// non-nil) gets a six-letter tag and "+" in front (§9.6.4): the tag is derived
+// from the name and the glyph set, so output stays deterministic, and is bumped
+// when it collides, so two subsets in one file never share a tag. A whole
+// program carries no tag, as the spec reserves it for subsets.
+func (fe *fontEmbedder) baseFont(face *font.Face, gids []uint16) string {
+	name := postScriptName(face.PostScriptName())
+	if gids == nil {
+		return name
+	}
+	h := fnv.New64a()
+	h.Write([]byte(name))
+	for _, g := range gids {
+		h.Write([]byte{byte(g >> 8), byte(g)})
+	}
+	sum := h.Sum64()
+	for {
+		var tag [6]byte
+		v := sum
+		for i := range tag {
+			tag[i] = 'A' + byte(v%26)
+			v /= 26
+		}
+		if !fe.tags[string(tag[:])] {
+			fe.tags[string(tag[:])] = true
+			return string(tag[:]) + "+" + name
+		}
+		sum = sum*31 + 1
+	}
+}
+
+// postScriptName keeps the printable ASCII a PostScript name may contain (no
+// whitespace or PDF delimiters), capped at the 63 characters PostScript allows,
+// and falls back to "Embedded" for a font that declares no usable name.
+func postScriptName(s string) string {
+	var b []byte
+	for i := 0; i < len(s) && len(b) < 63; i++ {
+		c := s[i]
+		if c > 0x20 && c < 0x7f && !strings.ContainsRune("()<>[]{}/%", rune(c)) {
+			b = append(b, c)
+		}
+	}
+	if len(b) == 0 {
+		return "Embedded"
+	}
+	return string(b)
 }
 
 // font0Descendant wraps the descendant CIDFont ref; kept as a helper so the intent
@@ -223,10 +328,11 @@ func (fe *fontEmbedder) emitType1(w *writer, face *font.Face, fu *faceUse) Ref {
 		widths = append(widths, Int(int64(adv+0.5)))
 	}
 
+	name := fe.baseFont(face, nil) // the whole program is embedded
 	descriptor := w.alloc()
 	w.put(descriptor, Dict{
 		"Type":        Name("FontDescriptor"),
-		"FontName":    Name("DTACUL+Embedded"),
+		"FontName":    Name(name),
 		"Flags":       Int(4), // Symbolic
 		"FontBBox":    Array{Int(-1000), Int(-1000), Int(2000), Int(2000)},
 		"ItalicAngle": Int(0),
@@ -243,7 +349,7 @@ func (fe *fontEmbedder) emitType1(w *writer, face *font.Face, fu *faceUse) Ref {
 	w.put(fontRef, Dict{
 		"Type":           Name("Font"),
 		"Subtype":        Name("Type1"),
-		"BaseFont":       Name("DTACUL+Embedded"),
+		"BaseFont":       Name(name),
 		"FirstChar":      Int(int64(firstChar)),
 		"LastChar":       Int(int64(lastChar)),
 		"Widths":         Array(widths),
@@ -254,13 +360,15 @@ func (fe *fontEmbedder) emitType1(w *writer, face *font.Face, fu *faceUse) Ref {
 	return fontRef
 }
 
-// cidWidths builds a /W array mapping each GID (==CID under Identity) to its advance
-// in 1000-unit glyph space, in ascending GID order.
-func cidWidths(gids []uint16, face *font.Face) Array {
+// cidWidths builds a /W array mapping each used CID (the emit code) to its
+// glyph's advance in 1000-unit glyph space, in ascending CID order.
+func cidWidths(fu *faceUse, face *font.Face) Array {
+	gids := append([]uint16(nil), fu.order...)
+	sort.Slice(gids, func(i, j int) bool { return fu.code[gids[i]] < fu.code[gids[j]] })
 	var w Array
 	for _, g := range gids {
 		adv := face.GlyphAdvance(g) * 1000
-		w = append(w, Int(int64(g)), Array{Int(int64(adv + 0.5))})
+		w = append(w, Int(int64(fu.code[g])), Array{Int(int64(adv + 0.5))})
 	}
 	return w
 }

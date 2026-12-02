@@ -51,7 +51,9 @@ What is *not* done yet, and the known approximations, live in the per-subsystem 
   `/BBox` clip.
 - **Fonts** (`github.com/benoitkugler/textlayout`): embedded TrueType (FontFile2), CFF/Type1C
   (FontFile3), classic Type1 (FontFile, eexec), Type0/CIDFont (Identity-H/V), and symbolic subset
-  TrueType. An embedded sfnt with no `cmap` table (PDF does not require one for CIDFontType2) loads
+  TrueType. A CIDFontType0 over a **CID-keyed** CFF program selects glyphs through the program's
+  charset (ISO 32000-2 §9.7.4.2), bare or OpenType-wrapped; a name-keyed one keeps CID = GID.
+  An embedded sfnt with no `cmap` table (PDF does not require one for CIDFontType2) loads
   with an empty `cmap` added, so glyphs come from `/CIDToGIDMap`, glyph names, or raw codes; web
   fonts without a `cmap` are still rejected, as browsers do. **A malformed font program cannot take the process down**: the upstream parser indexes
   its tables without checking, so a self-inconsistent cmap subtable slices at a negative bound and
@@ -785,8 +787,16 @@ bullet's design rationale is in its PR:
 **HTML/DOCX → PDF writer** (`pkg/internal/pdfwrite`, `WritePDF`):
 
 - A second `render.Device` that emits a real PDF with **selectable/searchable text**. TrueType goes
-  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`; the bundled substitutes
-  go out as simple `/Type1` with `/FontFile`. Every face carries `/ToUnicode`. Bands assemble
+  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`; CFF-flavoured OpenType
+  (an `.otf` web font or provider face) as a CIDFontType0 whose `/FontFile3 /Subtype /CIDFontType0C`
+  is the face's whole `CFF ` table (no CFF subsetter yet), with CIDs taken through the charset of a
+  CID-keyed program; the bundled substitutes go out as simple `/Type1` with `/FontFile`. Every face
+  carries `/ToUnicode`, and is **named after its PostScript name** (`TheSansOsF-Bold`,
+  `ABCDEF+Roboto-Regular`): a subset gets a six-letter tag derived from name and glyph set and
+  unique within the file, a whole program none (ISO 32000-2 §9.6.4), and a CIDFontType0's Type0
+  name carries the `-Identity-H` suffix of Table 119. The bare CFF rather than `/OpenType` halves
+  the bytes (82 of 146 KB for a Latin face), and poppler draws a CID-keyed program right only bare:
+  it does not apply the charset of an OpenType-wrapped one, Ghostscript does. Bands assemble
   concurrently, output is deterministic, and `@media print` is captured (`pkg/internal/css/media.go`). The
   raster corpus stays byte-identical, since the new `DrawGlyph` seam rasterizes via the outline.
 - **`/ExtGState` resource emission**: a partially-transparent fill, stroke, glyph, or image now
