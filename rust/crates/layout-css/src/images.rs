@@ -90,21 +90,24 @@ const NOT_PORTED: &str = "is not ported yet";
 
 /// Decodes an image by its content type, or by its first bytes for a type
 /// that is not known.
-pub(crate) fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, String> {
+pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, String> {
     let format = match content_type {
         "image/png" | "image/jpeg" | "image/gif" | "image/heic" | "image/heif" | "image/webp" => {
             content_type
         }
+        // The magic strings of the Go decoders (`image.RegisterFormat`).
         _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
         _ if data.starts_with(b"\xff\xd8") => "image/jpeg",
-        _ if data.starts_with(b"GIF8") => "image/gif",
-        _ if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") => "image/webp",
+        _ if data.starts_with(b"GIF8") && data.get(5) == Some(&b'a') => "image/gif",
+        _ if data.starts_with(b"RIFF") && data.get(8..15) == Some(b"WEBPVP8") => "image/webp",
         _ if data.get(4..8) == Some(b"ftyp") => "image/heif",
         _ => return Err("image: unknown format".into()),
     };
     match format {
         "image/png" => decode_png(data),
         "image/jpeg" => decode_jpeg(data),
+        "image/gif" => decode_gif(data),
+        "image/webp" => decode_webp(data),
         other => Err(format!("{other} {NOT_PORTED}")),
     }
 }
@@ -151,4 +154,133 @@ fn decode_jpeg(data: &[u8]) -> Result<Pixmap, String> {
         alpha: AlphaKind::Straight,
         data: pixels,
     })
+}
+
+/// The first frame of a GIF, in the rectangle of the frame (as Go
+/// `gif.Decode`). A transparent pixel is (0, 0, 0, 0).
+fn decode_gif(data: &[u8]) -> Result<Pixmap, String> {
+    let mut options = gif::DecodeOptions::new();
+    options.set_color_output(gif::ColorOutput::RGBA);
+    let mut decoder = options
+        .read_info(std::io::Cursor::new(data))
+        .map_err(|e| format!("gif: {e}"))?;
+    let frame = decoder
+        .read_next_frame()
+        .map_err(|e| format!("gif: {e}"))?
+        .ok_or("gif: no frame")?;
+    let mut pixels = frame.buffer.to_vec();
+    for p in pixels.chunks_exact_mut(4) {
+        if p[3] == 0 {
+            p.fill(0);
+        }
+    }
+    Ok(Pixmap {
+        width: u32::from(frame.width),
+        height: u32::from(frame.height),
+        alpha: AlphaKind::Straight,
+        data: pixels,
+    })
+}
+
+/// Go `color.YCbCr.RGBA`, as 8 bits.
+fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
+    let yy1 = i32::from(y) * 0x10101;
+    let (cb1, cr1) = (i32::from(cb) - 128, i32::from(cr) - 128);
+    let channel = |v: i32| -> u8 {
+        let v = if (v as u32) & 0xff00_0000 == 0 {
+            v >> 8
+        } else {
+            !(v >> 31) & 0xffff
+        };
+        (v >> 8) as u8
+    };
+    [
+        channel(yy1 + 91881 * cr1),
+        channel(yy1 - 22554 * cb1 - 46802 * cr1),
+        channel(yy1 + 116130 * cb1),
+    ]
+}
+
+/// The payload of the first chunk with this name in a RIFF file.
+fn riff_chunk<'d>(data: &'d [u8], name: &[u8; 4]) -> Option<&'d [u8]> {
+    let mut at = 12;
+    while at + 8 <= data.len() {
+        let len = u32::from_le_bytes(data[at + 4..at + 8].try_into().ok()?) as usize;
+        let payload = data.get(at + 8..(at + 8).checked_add(len)?)?;
+        if &data[at..at + 4] == name {
+            return Some(payload);
+        }
+        at = at + 8 + len + (len & 1);
+    }
+    None
+}
+
+/// A still WebP image. An animated one is an error, as in Go.
+///
+/// A lossy image is `YCbCr` in Go: its colours are converted here with the
+/// Go formula and the nearest chroma sample, from the planes of the VP8
+/// decoder. The alpha plane and a lossless image are exact in both.
+fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
+    const VP8X_ANIMATION: u8 = 1 << 1;
+    if data.get(12..16) == Some(b"VP8X") && data.get(20).is_some_and(|f| f & VP8X_ANIMATION != 0) {
+        return Err("webp: animated images are not supported".into());
+    }
+    let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(data))
+        .map_err(|e| format!("webp: {e}"))?;
+    let (width, height) = decoder.dimensions();
+    let has_alpha = decoder.has_alpha();
+    let lossy = decoder.is_lossy();
+    decoder.set_lossy_upsampling(image_webp::UpsamplingMethod::Simple);
+    let mut buf = vec![0; decoder.output_buffer_size().ok_or("webp: too large")?];
+    decoder
+        .read_image(&mut buf)
+        .map_err(|e| format!("webp: {e}"))?;
+    let bpp = if has_alpha { 4 } else { 3 };
+    let mut pixels: Vec<u8> = buf
+        .chunks_exact(bpp)
+        .flat_map(|p| [p[0], p[1], p[2], if has_alpha { p[3] } else { 255 }])
+        .collect();
+    if lossy {
+        let chunk = riff_chunk(data, b"VP8 ").ok_or("webp: no VP8 chunk")?;
+        let frame = image_webp::vp8::Vp8Decoder::decode_frame(std::io::Cursor::new(chunk))
+            .map_err(|e| format!("webp: {e}"))?;
+        let (w, h) = (usize::from(frame.width), usize::from(frame.height));
+        if (w, h) != (width as usize, height as usize) {
+            return Err("webp: frame size differs from the image size".into());
+        }
+        let stride = w.div_ceil(16) * 16;
+        let chroma_stride = stride / 2;
+        for y in 0..h {
+            for x in 0..w {
+                let c = (y / 2) * chroma_stride + x / 2;
+                let rgb = ycbcr_to_rgb(frame.ybuf[y * stride + x], frame.ubuf[c], frame.vbuf[c]);
+                pixels[(y * w + x) * 4..][..3].copy_from_slice(&rgb);
+            }
+        }
+    }
+    Ok(Pixmap {
+        width,
+        height,
+        alpha: AlphaKind::Straight,
+        data: pixels,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Go `color.YCbCr.RGBA` on a grid of values, recorded by Go
+    // `TestRecordImages` (pkg/internal/layout/css/portimage_test.go).
+    #[test]
+    fn ycbcr_like_go() {
+        let data = include_bytes!("../tests/data/ycbcr-cases.bin");
+        let n = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let cases = &data[4..];
+        assert_eq!(cases.len(), n * 6);
+        for c in cases.chunks_exact(6) {
+            assert_eq!(ycbcr_to_rgb(c[0], c[1], c[2]), [c[3], c[4], c[5]], "{c:?}");
+        }
+        assert!(n > 5000);
+    }
 }

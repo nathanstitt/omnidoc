@@ -141,6 +141,7 @@ The harness has one named rule for each, and the report gives the count.
   4380 fragments, 25 656 items.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
   SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
+  GIF and WebP images: 28 inputs and 78 damaged inputs; 5070 YCbCr conversions (committed).
   SVG document tree: 906 documents, 9751 elements (committed); 544 damaged documents (result
   class and no panic; the count with the tree of Go is reported).
   SVG cascade and style: 2333 documents, 11 787 elements.

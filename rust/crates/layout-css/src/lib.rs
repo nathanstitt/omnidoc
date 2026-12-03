@@ -46,4 +46,5 @@ pub use fragment::{
     LineFragment, PositionedInfo, ShadowSpec, VectorContent,
 };
 pub use geom::Rect;
+pub use images::decode_image_bytes;
 pub use paginate::PagedConfig;

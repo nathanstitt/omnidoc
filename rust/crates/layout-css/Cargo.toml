@@ -21,6 +21,8 @@ omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
 png = "0.18"
 zune-jpeg = "0.5"
+gif = "0.14"
+image-webp = "0.2"
 
 [dev-dependencies]
 omnidoc-layout-font = { path = "../layout-font" }

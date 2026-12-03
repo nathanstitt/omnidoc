@@ -823,6 +823,26 @@ images, SVG backgrounds). 0 differences. Mutation check of the wiring: 18 change
 3 equivalent (the empty markup case; a scene size of 0, which `resolve_size` never gives; the
 intrinsic size of a background, which is the scene size when the attributes give none).
 
+## GIF and WebP images
+
+`crates/layout-css/src/images.rs`: GIF with the `gif` crate (the first frame, in the rectangle
+of the frame, as Go `gif.Decode`), WebP with `image-webp`. Go returns a lossy WebP image as
+`YCbCr`; the port takes the Y, U and V planes from `image_webp::vp8::Vp8Decoder` and converts
+them with the formula of Go `color.YCbCr.RGBA` and the nearest chroma sample, so the pixels are
+the Go pixels (no JPEG-type tolerance). The format sniff uses the magic strings of the Go
+decoders. HEIF is not ported yet.
+
+Go `TestRecordImages` records `decodeImageBytes` on the GIF and WebP fixtures, generated images
+(palettes, a transparent entry with a colour, frames not at the origin, lossless WebP), PNG and
+JPEG with no content type, and damaged variants; and Go `color.YCbCr.RGBA` on a grid of 5070
+values (`tests/data/ycbcr-cases.bin`, a unit test). `tests/images.rs`: **28 inputs, 0
+differences**; 78 damaged inputs: 75 with the result and the pixels of Go, no panic. Mutation
+check: 9 changes, 8 detected, 1 equivalent (the version byte of the GIF sniff: the `gif` crate
+rejects the file).
+
+`rust/scripts/record.sh` records all the Go results in one directory (CI uses it). CI recorded
+the Device calls in the top directory, but the tests and `raster-bench` read `<dir>/odr`; fixed.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -942,7 +962,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 285 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 287 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
