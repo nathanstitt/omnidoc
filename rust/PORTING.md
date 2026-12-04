@@ -68,6 +68,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
+| `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -1469,6 +1470,7 @@ on a PDF gives `ErrorKind::NotPorted`.
   `image_dir` / `image_ref` (`images.rs`: each `data:` image to a file named by the start of its
   SHA-256). The extension comes from the media type before `;`; Go `mime.ParseMediaType` also
   rejects some parameter lists (a repeated name), and then gives `.img`.
+- HTML (`html.rs`): spans are attributes of the cell, so no occupancy grid is made.
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1481,16 +1483,20 @@ on a PDF gives `ErrorKind::NotPorted`.
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
 with bundled fonts (51 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
 files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
-recorders without their `fixed/` cases). It records the output and the log lines of each writer:
-CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, and Markdown with an image directory
-(with the name, size and hash of each file). `tests/write.rs`: **258 cases (85 with CSV
-output, 3 fixed, 26 XML error texts by rule), 0 differ**.
+recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
+`<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
+writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML fragment, and
+an HTML fragment and Markdown with an image directory (with the name, size and hash of each
+file). `tests/write.rs`: **260 cases (86 with CSV output, 3 fixed, 26 XML error texts by
+rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
 `display: inline`; a replaced box that is not an image has no children and no alt text).
 Markdown 58, 55 detected; the 3 others: the cache of exported images (the same file is written
 again with the same name), the `/` trimmed from `image_ref` (`path.join` removes it), and a
 marker of only `.` or `)` (no input gives one: string `list-style-type` is not supported).
+HTML 39, 37 detected; the 2 others cannot occur in this writer: an empty `src` from the image
+hook (only the EPUB writer gives one) and a list with no item (a list container has one).
 
 ## Paint (items to Device calls)
 

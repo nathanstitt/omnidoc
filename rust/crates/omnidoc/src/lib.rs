@@ -21,7 +21,7 @@ pub use document::{Document, Logf, OpenOptions, PageResult, RasterOptions};
 pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
 pub use omnidoc_render::{Pixmap, Rgba8};
-pub use write::{CsvOptions, MarkdownOptions};
+pub use write::{CsvOptions, HtmlWriteOptions, MarkdownOptions};
 
 /// The internals that the differential tests against Go compare: the HTML
 /// of the text, CSV and TSV frontends, the image headers and the gzip

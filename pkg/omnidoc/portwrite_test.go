@@ -29,6 +29,9 @@ type portWriteCase struct {
 	format Format
 	sheets []string
 	data   []byte
+	// goData, if set, is what Go opens in place of data: the same document
+	// written so that Go does not meet one of its defects.
+	goData []byte
 }
 
 // portWriteHTML are crafted HTML documents for the writers.
@@ -83,6 +86,8 @@ func portWriteHTML() map[string]string {
 		"md-pre-newlines":   "<pre>\n\n\nx\n\n</pre><p>after</p>",
 		"md-quote-li":       `<blockquote><li>quoted item</li></blockquote>`,
 		"md-caption-only":   `<table><caption>only</caption></table>`,
+		"html-attr-escape":  `<p><img src="a.png?x=1&amp;y=&quot;2&quot;" alt="&lt;b&gt; &amp; &quot;q&quot;"> <a href="u?a=1&amp;b=&quot;">l</a> 1 &lt; 2 &amp; 3</p>`,
+		"html-late-thead":   `<table><tbody><tr><td>b</td></tr></tbody><thead><tr><td>h</td></tr></thead></table>`,
 		"th-bold-row":       `<table><tr><td style="font-weight:bold">x</td><td><b>y</b></td></tr></table>`,
 	}
 }
@@ -90,7 +95,7 @@ func portWriteHTML() map[string]string {
 func portWriteCases(t *testing.T) []portWriteCase {
 	var cases []portWriteCase
 	add := func(name string, format Format, data []byte, sheets ...string) {
-		cases = append(cases, portWriteCase{name, format, sheets, data})
+		cases = append(cases, portWriteCase{name: name, format: format, sheets: sheets, data: data})
 	}
 	crafted := portWriteHTML()
 	names := make([]string, 0, len(crafted))
@@ -146,6 +151,8 @@ func portWriteCases(t *testing.T) []portWriteCase {
 	for _, c := range portDocxCorpus(t) {
 		if !skip(c.name) {
 			add("docx/"+c.name, FormatDOCX, c.data)
+			// Go reads a bare <w:vMerge/> as a new merge (portdocx_test.go).
+			cases[len(cases)-1].goData = portDocxGoInput(c.data)
 		}
 	}
 	for _, c := range append(portRTFCrafted(t), portRTFWritten(t)...) {
@@ -249,6 +256,22 @@ var portWriters = []struct {
 		}
 		return ""
 	}},
+	{"html", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		return d.WriteHTML(context.Background(), out, HTMLWriteOptions{Logf: logf})
+	}, nil},
+	{"html-frag", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		return d.WriteHTML(context.Background(), out, HTMLWriteOptions{Logf: logf, Fragment: true})
+	}, nil},
+	{"html-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		dir, err := os.MkdirTemp("", "portimg")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		err = d.WriteHTML(context.Background(), out, HTMLWriteOptions{Logf: logf, Fragment: true, ImageDir: dir, ImageRef: "pics"})
+		out.WriteString(portImageFiles(dir))
+		return err
+	}, nil},
 	{"md-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		dir, err := os.MkdirTemp("", "portimg")
 		if err != nil {
@@ -296,7 +319,11 @@ func TestRecordWriters(t *testing.T) {
 			bytesOut([]byte("fixed\n"))
 			continue
 		}
-		doc, err := OpenBytesAs(c.format, c.data, opts...)
+		in := c.data
+		if c.goData != nil {
+			in = c.goData
+		}
+		doc, err := OpenBytesAs(c.format, in, opts...)
 		if err != nil {
 			fmt.Fprintf(&tr, "open: %v\n", err)
 		} else {

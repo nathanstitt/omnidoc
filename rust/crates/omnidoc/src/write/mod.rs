@@ -3,8 +3,10 @@
 
 pub(crate) mod boxwalk;
 mod csv;
+mod html;
 mod images;
 mod markdown;
 
 pub use csv::CsvOptions;
+pub use html::HtmlWriteOptions;
 pub use markdown::MarkdownOptions;

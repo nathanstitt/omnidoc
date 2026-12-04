@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use omnidoc::{CsvOptions, Document, Format, MarkdownOptions, OpenOptions};
+use omnidoc::{CsvOptions, Document, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions};
 use omnidoc_gostd::quote;
 use sha2::{Digest, Sha256};
 
@@ -76,7 +76,40 @@ fn md_img(d: &Document, out: &mut Vec<u8>, logf: omnidoc::Logf) -> Result<(), om
     r
 }
 
-const WRITERS: [(&str, WriteFn); 6] = [
+fn html(logf: omnidoc::Logf, fragment: bool) -> HtmlWriteOptions {
+    HtmlWriteOptions {
+        fragment,
+        logf: Some(logf),
+        ..Default::default()
+    }
+}
+
+/// A fresh image directory.
+fn image_dir() -> std::path::PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    std::env::temp_dir().join(format!(
+        "portimg-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
+fn html_img(d: &Document, out: &mut Vec<u8>, logf: omnidoc::Logf) -> Result<(), omnidoc::Error> {
+    let dir = image_dir();
+    let r = d.write_html(
+        out,
+        &HtmlWriteOptions {
+            image_dir: dir.to_string_lossy().into_owned(),
+            image_ref: "pics".into(),
+            ..html(logf, true)
+        },
+    );
+    out.extend_from_slice(image_files(&dir).as_bytes());
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+const WRITERS: [(&str, WriteFn); 9] = [
     ("csv", |d, out, logf| {
         d.write_csv(out, &CsvOptions { logf: Some(logf) })
     }),
@@ -94,6 +127,11 @@ const WRITERS: [(&str, WriteFn); 6] = [
         )
     }),
     ("text", |d, out, logf| d.write_text(out, &md(logf))),
+    ("html", |d, out, logf| d.write_html(out, &html(logf, false))),
+    ("html-frag", |d, out, logf| {
+        d.write_html(out, &html(logf, true))
+    }),
+    ("html-img", html_img),
     ("md-img", md_img),
 ];
 fn transcript(format: Format, data: &[u8], sheets: &[String]) -> String {
@@ -142,6 +180,9 @@ md log "markdown table: no header row; promoting first row to GFM header"
 md60 "|  |\n| --- |\n| y |\n"
 md60 log "markdown table: no header row; promoting first row to GFM header"
 text " \ny\n"
+html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n</body>\n</html>\n"
+html-frag "<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n"
+html-img "<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n"
 md-img "|  |\n| --- |\n| y |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -156,6 +197,9 @@ tsv log "csvwrite: dropped 1 non-table block(s); CSV carries tables only"
 md "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](data:,x)\n"
 md60 "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\"
 text "Cap b\n\nH_1    wide header\na|b c\n\na_b [c]\n"
+html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"></p>\n</body>\n</html>\n"
+html-frag "<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"></p>\n"
+html-img "<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"pics/2d711642b726.img\" alt=\"a_b [c]\"></p>\nfile 2d711642b726.img 1 2d711642\n"
 md-img "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](imgs/2d711642b726.img)\nfile 2d711642b726.img 1 2d711642\n"
 "#,
         ),
@@ -167,6 +211,9 @@ tsv "h\np\n"
 md "| h |\n| --- |\n| ![p](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==) |\n"
 md60 "| h |\n| --- |\n| ![p](data:image/png;base64,iVBORw0KGgoAAAANS"
 text "h\np\n"
+html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\n</body>\n</html>\n"
+html-frag "<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\n"
+html-img "<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"pics/6b7fa434f92a.png\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
