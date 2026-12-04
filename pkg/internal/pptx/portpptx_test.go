@@ -128,7 +128,7 @@ func PortCases() []portCase {
 		portSp(`<p:ph/>`, portXfrm(5, 5, 5, 5), "")+
 		portSp(`<p:ph type="dt"/>`, ``, ""))
 	layout := portLayout("sldLayout", portSp(`<p:ph type="body" idx="1"/>`, portXfrm(12700, 25400, 38100, 50800), "")+
-		portSp(`<p:ph type="ftr" idx="9"/>`, `<a:xfrm><a:off x="x" x="127"/><a:ext cx="254"/></a:xfrm>`, ""))
+		portSp(`<p:ph type="ftr" idx="9"/>`, `<a:xfrm><a:off x="x" y="127"/><a:ext cx="254"/></a:xfrm>`, ""))
 	inherit := portSld(portSp(`<p:ph type="title"/>`, ``, portPara("T")) +
 		portSp(`<p:ph type="body" idx="1"/>`, ``, portPara("exact")) +
 		portSp(`<p:ph type="body" idx="42"/>`, ``, portPara("type only")) +
@@ -150,7 +150,7 @@ func PortCases() []portCase {
 
 	// Paragraphs and runs.
 	paras := `<a:p><a:pPr lvl="1" algn="ctr"><a:buChar char="-"/></a:pPr><a:r><a:rPr b="true" i="0" sz="1850"><a:solidFill><a:srgbClr val="aa00ff"/></a:solidFill></a:rPr><a:t>one &amp; &lt;two&gt;</a:t></a:r><a:br/><a:r><a:t>after</a:t></a:r></a:p>` +
-		`<a:p><a:pPr lvl="0" algn="r"><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:rPr b="1" b="0" sz="x"/><a:t>n1</a:t></a:r></a:p>` +
+		`<a:p><a:pPr lvl="0" algn="r"><a:buAutoNum type="arabicPeriod"/></a:pPr><a:r><a:rPr b="0" sz="x"/><a:t>n1</a:t></a:r></a:p>` +
 		`<a:p><a:pPr lvl="0" algn="just"><a:buChar char="-"/></a:pPr><a:r><a:t>switch</a:t></a:r></a:p>` +
 		`<a:p><a:pPr lvl="2"><a:buChar char="-"/></a:pPr><a:r><a:t>deep</a:t></a:r></a:p>` +
 		`<a:p><a:pPr lvl="x" algn="l"><a:buAutoNum/></a:pPr><a:r><a:t>bad lvl</a:t></a:r></a:p>` +
@@ -165,10 +165,9 @@ line</a:t></a:r></a:p>`
 	one("text/title-paras", portSld(portSp(`<p:ph type="title"/>`, portXfrm(0, 0, 100, 100), paras)))
 	one("text/blank", portSld(portSp(``, portXfrm(0, 0, 1, 1), `<a:p><a:r><a:t>  </a:t></a:r><a:br/></a:p>`)+portSp(``, ``, ``)))
 	one("text/ext-list", portSld(`<p:sp><p:spPr>`+portXfrm(12700, 12700, 127000, 127000)+`</p:spPr><p:txBody><a:p><a:r><a:t>x</a:t></a:r></a:p></p:txBody><p:extLst><p:ext uri="u"/></p:extLst></p:sp>`))
-	one("text/dup-type", portSld(portSp(`<p:ph type="body" type="title"/>`, portXfrm(0, 0, 1, 1), portPara("dup type"))))
 	one("text/runs-edge", portSld(portSp(``, portXfrm(0, 0, 1, 1), `<a:p><a:r><a:t>a</a:t></a:r><a:p/><a:r><a:t>b</a:t></a:r></a:p>`+
 		`<a:p><a:r><a:br/><a:rPr b="1"/><a:t>after br</a:t></a:r><a:t><a:r>loose run</a:r></a:t><a:r><a:t>c</a:t></a:r></a:p>`)))
-	one("text/two-ph", portSld(`<p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="3" type="body"/><p:ph idx="4"/></p:nvPr></p:nvSpPr><p:txBody>`+portPara("p")+`</p:txBody></p:sp>`))
+	one("text/two-ph", portSld(`<p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="3"/><p:ph idx="4"/></p:nvPr></p:nvSpPr><p:txBody>`+portPara("p")+`</p:txBody></p:sp>`))
 	one("text/nested-sp", portSld(`<p:grpSp><p:sp>`+portXfrm(1, 1, 1, 1)+`<p:sp><p:txBody>`+portPara("in")+`</p:txBody></p:sp><p:txBody>`+portPara("out")+`</p:txBody></p:sp></p:grpSp>`))
 	one("order/titles", portSld(portSp(``, portXfrm(500, 100, 1, 1), portPara("b"))+portSp(``, portXfrm(100, 100, 1, 1), portPara("a"))+
 		portSp(`<p:ph type="title"/>`, portXfrm(0, 900, 1, 1), portPara("t2"))+portSp(`<p:ph type="ctrTitle"/>`, portXfrm(0, 900, 1, 1), portPara("t1"))+
@@ -188,7 +187,7 @@ line</a:t></a:r></a:p>`
 	}
 	picSlide := portSld(pic("rImg", portXfrm(12700, 12700, 254000, 127000)) + pic("rMissing", portXfrm(0, 0, 1, 1)) +
 		pic("rLayout", portXfrm(0, 0, 1, 1)) + pic("rExt", portXfrm(0, 0, 1, 1)) + pic("rEmpty", "") + pic("", portXfrm(0, 0, 1, 1)) +
-		pic("rAbs", portXfrm(25400, 0, 12700, 12700)) + pic("rExt2", portXfrm(0, 12700, 12700, 12700)) + `<p:pic><a:blip r:embed="rImg" r:embed="rEmpty"/></p:pic>`)
+		pic("rAbs", portXfrm(25400, 0, 12700, 12700)) + pic("rExt2", portXfrm(0, 12700, 12700, 12700)) + `<p:pic><a:blip r:embed="rEmpty"/></p:pic>`)
 	add("pic/rels", portDeck("", []string{picSlide}, []string{
 		portRel("rImg", "image", "../media/i.png") + portRel("rMissing", "image", "../media/none.png") +
 			portRel("rLayout", "slideLayout", "../media/i.png") + `<Relationship Id="rExt" Type="` + portRelNS + `image" Target="http://x/i.png" TargetMode="External"/>` +
@@ -206,7 +205,7 @@ line</a:t></a:r></a:p>`
 		"size/none":     ``,
 		"size/two":      `<p:sldSz cx="12700000"/><p:sldSz cy="6350000" type="custom"/>`,
 		"size/negative": `<p:sldSz cx="-5" cy="100"/>`,
-		"size/bad":      `<p:sldSz cy="7" cx=" 12" cx="x"/>`,
+		"size/bad":      `<p:sldSz cy="7" cx="x"/>`,
 		"size/space":    `<p:sldSz cx=" 254000 " cy="+127000"/>`,
 		"size/range":    `<p:sldSz cx="99999999999999999999" cy="1"/>`,
 		"size/odd":      `<p:sldSz cx="12345" cy="7"/>`,

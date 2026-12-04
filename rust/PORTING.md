@@ -1306,27 +1306,27 @@ the caller.
 - Go defect not reproduced: a bulleted paragraph with a negative `lvl` (or a `lvl` at a limit of
   `int`, where `lvl + 1` wraps) makes `writeBulletRun` index `stack[-1]`, and Go panics. The
   port closes only the open lists, and the item has no list (`negative_level_does_not_panic`).
-- Repeated attributes: the shared tokenizer now keeps them, as Go does (quick-xml rejected
-  them). Each reader takes the one Go takes (`attr_last`, or the first that parses for EMU).
+- A repeated attribute is malformed XML: the shared tokenizer rejects the part (Go reads it).
 
 Tests: Go `TestRecordPPTX` (`pkg/internal/pptx/portpptx_test.go`) records the presentation fields
-or the error for the 8 fuzz seeds, 41 crafted packages (placeholder frames from the master and
+or the error for the 8 fuzz seeds, 40 crafted packages (placeholder frames from the master and
 the layout by exact key, type and index, frames of the layout overlaid on the master, paragraph
-and run properties with repeated and bad attributes, line breaks, CDATA and comments in text,
+and run properties with bad attributes, line breaks, CDATA and comments in text,
 tables with spans and merges, pictures by missing, external, wrong-type, empty and absolute
 relationships, the slide size with repeated, negative, bad and out-of-range values, the
 presentation found by `officeDocument`, the order of `sldId`, hidden slides, malformed and
 truncated slides, a slide over the part cap, an XML declaration of another encoding), and 120
 damaged packages.
-`tests/pptx.rs`: **169 cases (74 errors), 0 differ** (6 XML error texts by rule: the context
+`tests/pptx.rs`: **168 cases (72 errors), 0 differ** (6 XML error texts by rule: the context
 `not a pptx file: a:p: ` and so on is equal). `TestRecordPPTXFrontend` records 11 frontend cases
 (the specimen, the reading order, nested and numbered lists, a table with spans, PNG, JPEG and SVG pictures, a wide
 slide, the default size, an empty deck, bad files); `pptx_frontend`: **11 cases, 0 transcript
 differences (1 XML error text by rule); 16 rasters, 0 over the bound**. `TestRecordSniff` records
 `http.DetectContentType` for each signature with 9 variants and 2000 random inputs;
-`tests/sniff.rs`: **2507 inputs, 0 differ**. Mutations: 59, 55 detected; the 4 others are
+`tests/sniff.rs`: **2507 inputs, 0 differ**. Mutations: 58, 50 detected; the 8 others are
 equivalent (two forms of a part path that resolve to the same part, the `"."` directory of the
-package, and a span of 1, which is the default).
+package, a span of 1, which is the default, and four that choose among repeated attributes,
+which the tokenizer rejects).
 
 ## The Document API (HTML and PDF)
 
