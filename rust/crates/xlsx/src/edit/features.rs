@@ -57,15 +57,6 @@ pub(crate) const WORKBOOK_ORDER: &[&str] = &[
     "extLst",
 ];
 
-/// Go `path.Dir`.
-pub(crate) fn path_dir(p: &str) -> String {
-    let dir = match p.rfind('/') {
-        Some(i) => &p[..=i],
-        None => "",
-    };
-    path_clean(dir)
-}
-
 /// Go `path.Base`.
 pub(crate) fn path_base(p: &str) -> &str {
     if p.is_empty() {
@@ -81,19 +72,7 @@ pub(crate) fn path_base(p: &str) -> &str {
     }
 }
 
-/// Go `path.Clean`.
-pub(crate) fn path_clean(p: &str) -> String {
-    String::from_utf8(crate::package::path_clean(p.as_bytes())).expect("clean of UTF-8")
-}
-
-/// Go `path.Join`: the elements that are not empty, joined and cleaned.
-pub(crate) fn path_join(elems: &[&str]) -> String {
-    let parts: Vec<&str> = elems.iter().copied().filter(|e| !e.is_empty()).collect();
-    if parts.is_empty() {
-        return String::new();
-    }
-    path_clean(&parts.join("/"))
-}
+pub(crate) use omnidoc_gostd::path::{clean as path_clean, dir as path_dir, join as path_join};
 
 /// Go `sheetRelsName`: the rels part of a part.
 pub(crate) fn sheet_rels_name(sheet_part: &str) -> String {

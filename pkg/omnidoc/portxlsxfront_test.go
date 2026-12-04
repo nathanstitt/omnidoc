@@ -136,14 +136,31 @@ func TestRecordXLSXFrontend(t *testing.T) {
 	if dir == "" {
 		t.Skip("set OMNIDOC_RECORD_DIR to record the XLSX frontend")
 	}
-	recordWorkbookFrontend(t, filepath.Join(dir, "xlsx-frontend.bin"), FormatXLSX, xlsxFrontCases(t),
-		func(data []byte) (*xlsx.Workbook, error) { return xlsx.OpenBytes(t.Context(), data) })
+	recordFrontend(t, filepath.Join(dir, "xlsx-frontend.bin"), FormatXLSX, xlsxFrontCases(t), workbookHTML(func(data []byte) (*xlsx.Workbook, error) {
+		return xlsx.OpenBytes(t.Context(), data)
+	}))
 }
 
-// recordWorkbookFrontend records each case of a workbook frontend: the HTML
-// of the workbook (when read reads it), the open error or the pages, and
-// two rasters of the first page.
-func recordWorkbookFrontend(t *testing.T, path string, format Format, cases []xlsxFrontCase, read func([]byte) (*xlsx.Workbook, error)) {
+// workbookHTML is the HTML of a workbook frontend before the HTML pipeline,
+// or false on an error.
+func workbookHTML(read func([]byte) (*xlsx.Workbook, error)) func([]byte, []string) (string, bool) {
+	return func(data []byte, names []string) (string, bool) {
+		wb, err := read(data)
+		if err != nil {
+			return "", false
+		}
+		sheets, err := selectSheets(wb, names)
+		if err != nil {
+			return "", false
+		}
+		return workbookToHTML(sheets), true
+	}
+}
+
+// recordFrontend records each case of a frontend: the HTML that htmlOf
+// gives (when it gives one), the open error or the pages, and two rasters
+// of the first page.
+func recordFrontend(t *testing.T, path string, format Format, cases []xlsxFrontCase, htmlOf func(data []byte, sheets []string) (string, bool)) {
 	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
@@ -163,16 +180,8 @@ func recordWorkbookFrontend(t *testing.T, path string, format Format, cases []xl
 		if len(c.sheets) > 0 {
 			opts = append(opts, WithSheets(c.sheets...))
 		}
-		wb, err := read(c.data)
-		if err == nil {
-			cfg := defaultOpenConfig()
-			for _, o := range opts {
-				o(&cfg)
-			}
-			sheets, err := selectSheets(wb, cfg.sheets)
-			if err == nil {
-				fmt.Fprintf(&tr, "html %q\n", workbookToHTML(sheets))
-			}
+		if html, ok := htmlOf(c.data, c.sheets); ok {
+			fmt.Fprintf(&tr, "html %q\n", html)
 		}
 		doc, err := OpenBytesAs(format, c.data, append(opts, WithLogf(func(string, ...any) {}))...)
 		var images []*image.RGBA

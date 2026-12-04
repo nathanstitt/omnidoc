@@ -26,6 +26,8 @@ omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-xls = { path = "../xls" }
+omnidoc-xml = { path = "../xml" }
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-case"] }
 comrak = { version = "1.3", default-features = false }
 
 [dev-dependencies]

@@ -51,6 +51,7 @@ func TestRecordXLSFrontend(t *testing.T) {
 	if dir == "" {
 		t.Skip("set OMNIDOC_RECORD_DIR to record the XLS frontend")
 	}
-	recordWorkbookFrontend(t, filepath.Join(dir, "xls-frontend.bin"), FormatXLS, xlsFrontCases(t),
-		func(data []byte) (*xlsx.Workbook, error) { return xls.OpenBytes(t.Context(), data) })
+	recordFrontend(t, filepath.Join(dir, "xls-frontend.bin"), FormatXLS, xlsFrontCases(t), workbookHTML(func(data []byte) (*xlsx.Workbook, error) {
+		return xls.OpenBytes(t.Context(), data)
+	}))
 }

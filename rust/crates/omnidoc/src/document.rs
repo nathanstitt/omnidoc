@@ -619,6 +619,19 @@ fn open_detected(
             };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
+        Format::Epub => {
+            // The resources of a book are in its container, so the loader
+            // of the directory is not used; a loader of the caller wins.
+            let book = crate::epub::Book::open_bytes(&data)
+                .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+            let html = crate::epub::book_to_html(&book);
+            let opts = if opts.loader.is_none() {
+                opts.resource_loader(Arc::new(crate::epub::EpubLoader(Arc::new(book))))
+            } else {
+                opts
+            };
+            html_document(&html, opts).map(|d| d.with_format(format))
+        }
         Format::Png | Format::Jpeg | Format::Heic | Format::WebP => {
             let (format, w, h, html) = frontends::image_html(&data)?;
             let opts = opts.with_page_size_first(f64::from(w), f64::from(h));

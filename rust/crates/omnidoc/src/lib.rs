@@ -3,6 +3,7 @@
 
 mod detect;
 mod document;
+mod epub;
 mod error;
 mod format;
 mod frontends;
@@ -22,6 +23,7 @@ pub use omnidoc_render::{Pixmap, Rgba8};
 /// reader.
 #[doc(hidden)]
 pub mod differential {
+    pub use crate::epub::{book_to_html, epub_html, Book};
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
     pub use crate::markdown::to_html as markdown_to_html;
     pub use crate::xlsx::{workbook_html, xls_workbook_html};

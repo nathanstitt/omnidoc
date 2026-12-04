@@ -59,6 +59,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
+| `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
+| Go `path` (`Clean`, `Join`, `Dir`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
@@ -112,6 +114,7 @@ that `crates/pdf/src/differential.rs` compares.
 | lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
 | `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
 | `xls/xls_test.go`, `golden_test.go`, `fuzz_test.go`; `omnidoc/xls_frontend_test.go` | `crates/xls/tests/reader.rs` (the samples and crafted streams for the same subjects, with seeded mutations); `crates/omnidoc/tests/xlsx.rs` (`xls_frontend`) |
+| `internal/epub/fuzz_test.go`, `zipbomb_test.go`; `omnidoc/epub_golden_test.go`, `epub_cover_test.go` | `crates/omnidoc/tests/epub.rs` (the fuzz seeds, the budget with the bomb book, the cover books and the specimen are in the recordings) |
 | `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs` (`crates/xml`), `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
@@ -1243,6 +1246,36 @@ the `bad` test in `string_body` (`chars` gives "" at the end of the data), a sho
 not move to the end (each caller checks `bad`, or the string is "" both ways), the `0x7F` test of
 the tab colour (index 0x7F has no RGB), and the display table (the formats that only the full
 table has show as General either way).
+
+## EPUB
+
+`crates/omnidoc/src/epub.rs` is Go `pkg/internal/epub` and `epub_frontend.go`: `Book::open_bytes`
+reads the container (each part capped, and the total), `container.xml`, the package document and
+the spine; `book_to_html` is the merged document with the cover section; `EpubLoader` gives the
+parts to the HTML pipeline unless the caller gives a loader.
+
+- Chapter markup, stylesheet references and style blocks are bytes: Go keeps the bytes of a part
+  as they are, so a chapter that is not UTF-8 goes to the HTML parser unchanged.
+- The tag scan is Go `regexp` through `regex::bytes`: `[^>]` and `.` match any byte (Go matches
+  an invalid byte as U+FFFD), `\s` is written as the Go set `[\t\n\f\r ]`, `\b` is ASCII, and
+  `(?i)` folds as Go does (`<lin\u{212A}` is a link, `\u{17F}tyle` a style).
+- `omnidoc_xml::unmarshal::root` reads a root element as `xml.Unmarshal` does: the tokens before
+  it are skipped, a DOCTYPE is ignored, the bytes after the root are not read, and an `<?xml?>`
+  declaration of another version or encoding is an error. Its error texts are not the Go texts
+  (the rule of the XLSX reader: equal up to `malformed package document: `).
+
+Tests: Go `TestRecordEPUB` (`pkg/internal/epub/portepub_test.go`) records the book fields or the
+error, and `Resource` on a list of references, for the 13 fuzz seeds, 41 crafted books (both cover
+conventions and their precedence, a cover in the spine or in a chapter, repeated ids, `linear`,
+two `metadata` and `spine` elements, a DOCTYPE with bytes after the root, a declared encoding
+and version, entities, nested titles, `/` part names, two root files, the tag scan in upper
+case, with Unicode case folding, with bytes that are not UTF-8, without an end tag), the total
+budget at 7 values (with the exact limit), and 80 damaged containers. `tests/epub.rs`: **141 cases (84 errors), 0
+differ** (2 XML error texts by rule). `TestRecordEPUBFrontend` records 12 frontend cases (the
+specimen, encrypted, the cover conventions with PNG and SVG covers, a cover shown by a chapter,
+an escaped title, no title, bad files); `epub_frontend`: **12 cases, 0 transcript differences; 18
+rasters, 0 over the bound**. Mutations: 42, 40 detected; the 2 others are equivalent (the `"."`
+content directory, and the `cover_in_spine` guard before the chapter scan).
 
 ## The Document API (HTML and PDF)
 

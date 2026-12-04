@@ -146,51 +146,7 @@ pub(crate) fn clean_part(name: &[u8]) -> Vec<u8> {
 
 /// Go `path.Clean` on bytes.
 pub(crate) fn path_clean(p: &[u8]) -> Vec<u8> {
-    if p.is_empty() {
-        return b".".to_vec();
-    }
-    let rooted = p[0] == b'/';
-    let mut out: Vec<u8> = Vec::with_capacity(p.len());
-    if rooted {
-        out.push(b'/');
-    }
-    // The length of the part of `out` that `..` cannot remove.
-    let dotdot_floor = out.len();
-    let mut dotdot = dotdot_floor;
-    let mut r = usize::from(rooted);
-    let n = p.len();
-    while r < n {
-        if p[r] == b'/' || (p[r] == b'.' && (r + 1 == n || p[r + 1] == b'/')) {
-            r += 1;
-        } else if p[r] == b'.' && p[r + 1] == b'.' && (r + 2 == n || p[r + 2] == b'/') {
-            r += 2;
-            if out.len() > dotdot {
-                let mut w = out.len() - 1;
-                while w > dotdot && out[w] != b'/' {
-                    w -= 1;
-                }
-                out.truncate(w);
-            } else if !rooted {
-                if !out.is_empty() {
-                    out.push(b'/');
-                }
-                out.extend_from_slice(b"..");
-                dotdot = out.len();
-            }
-        } else {
-            if (rooted && out.len() != 1) || (!rooted && !out.is_empty()) {
-                out.push(b'/');
-            }
-            while r < n && p[r] != b'/' {
-                out.push(p[r]);
-                r += 1;
-            }
-        }
-    }
-    if out.is_empty() {
-        return b".".to_vec();
-    }
-    out
+    omnidoc_gostd::path::clean_bytes(p)
 }
 
 #[cfg(test)]
