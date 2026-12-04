@@ -142,7 +142,7 @@ pub(crate) fn parse_auto_filter(root: &Element, dxfs: &[Arc<Style>]) -> Option<A
     Some(af)
 }
 
-fn parse_filter_column(el: &Element, dxfs: &[Arc<Style>]) -> FilterColumn {
+pub(crate) fn parse_filter_column(el: &Element, dxfs: &[Arc<Style>]) -> FilterColumn {
     let mut fc = FilterColumn {
         raw: el.to_bytes(),
         col_id: atoi_attr(el, "colId", "0"),

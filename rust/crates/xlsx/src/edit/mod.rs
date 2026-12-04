@@ -3,6 +3,7 @@
 //! parts through the XML tree, so the parts and the XML that the editor
 //! does not know stay as they were.
 
+mod features;
 mod sheet;
 mod styles;
 
@@ -695,9 +696,14 @@ fn blank_workbook() -> Vec<u8> {
 /// error: the DOCTYPE refusal has the `xmlpart: ` prefix already, and a
 /// tokenizer error gets it.
 fn part_error(name: &str, e: &crate::dom::XmlError) -> Error {
+    Error::Other(format!("xlsx: part {name}: {}", part_error_text(e)))
+}
+
+/// The text of a Go `xmlpart.Parse` error.
+pub(crate) fn part_error_text(e: &crate::dom::XmlError) -> String {
     if e.0.starts_with("xmlpart: ") {
-        Error::Other(format!("xlsx: part {name}: {}", e.0))
+        e.0.clone()
     } else {
-        Error::Other(format!("xlsx: part {name}: xmlpart: {}", e.0))
+        format!("xmlpart: {}", e.0)
     }
 }

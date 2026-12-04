@@ -313,6 +313,64 @@ impl File {
     }
 }
 
+impl File {
+    /// Go `dxfIDFor`: the index of an equal differential format in `dxfs`,
+    /// or of the one added.
+    pub(super) fn dxf_id(&mut self, st: &Style) -> Result<i64, Error> {
+        let root = self.styles_root()?;
+        let dxfs = root.ensure_child_in_order("dxfs", STYLE_SHEET_ORDER);
+        Ok(dedupe_append(dxfs, "dxf", build_dxf(st)))
+    }
+}
+
+/// Go `buildDxfNode`: only the facets that the style declares.
+fn build_dxf(st: &Style) -> Element {
+    let mut dxf = Element::new("dxf");
+    let font = &st.font;
+    if *font != Font::default() {
+        let fe = dxf.create_element("font");
+        if font.bold {
+            fe.create_element("b");
+        }
+        if font.italic {
+            fe.create_element("i");
+        }
+        if font.strike {
+            fe.create_element("strike");
+        }
+        if !font.underline.is_empty() {
+            fe.create_element("u").create_attr("val", &font.underline);
+        }
+        if !color_empty(&font.color) {
+            build_color_attrs(fe.create_element("color"), &font.color);
+        }
+        if font.size != 0.0 {
+            fe.create_element("sz")
+                .create_attr("val", &numfmt::general(font.size));
+        }
+        if !font.name.is_empty() {
+            fe.create_element("name").create_attr("val", &font.name);
+        }
+    }
+    let fill = &st.fill;
+    if !fill.pattern.is_empty() || !color_empty(&fill.fg) || !color_empty(&fill.bg) {
+        let pf = dxf.create_element("fill").create_element("patternFill");
+        if !fill.pattern.is_empty() {
+            pf.create_attr("patternType", &fill.pattern);
+        }
+        if !color_empty(&fill.fg) {
+            build_color_attrs(pf.create_element("fgColor"), &fill.fg);
+        }
+        if !color_empty(&fill.bg) {
+            build_color_attrs(pf.create_element("bgColor"), &fill.bg);
+        }
+    }
+    if st.border != Border::default() {
+        dxf.add_child(build_border(&st.border));
+    }
+    dxf
+}
+
 impl SheetEdit<'_> {
     /// Go `styleAt`: the resolved style of an xf (with the edits).
     fn style_at(&mut self, xf: i64) -> Style {

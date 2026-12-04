@@ -16,9 +16,13 @@ mod common;
 
 use common::*;
 use omnidoc_gostd::parse_float;
+use std::sync::Arc;
+
 use omnidoc_xlsx::{
-    parse_range, AlignmentPatch, BorderPatch, CellData, Color, DateTime, Edge, EdgePatch, File,
-    FillPatch, FontPatch, Protection, Range, Style, StylePatch, Value, Visibility, Workbook,
+    parse_range, AlignmentPatch, AutoFilter, BorderPatch, CellData, CfRule, Color, ColorFilter,
+    Comment, ConditionalFormatting, CustomFilter, CustomFilters, DateGroupItem, DateTime,
+    DynamicFilter, Edge, EdgePatch, File, FillPatch, FilterColumn, FontPatch, Hyperlink,
+    IconFilter, Protection, Range, Style, StylePatch, Top10Filter, Value, Visibility, Workbook,
 };
 
 fn int(s: &str) -> i64 {
@@ -233,6 +237,209 @@ fn saved(f: &File) -> String {
     b
 }
 
+/// Go `editFilterColumn`.
+fn filter_column(a: &[&str]) -> FilterColumn {
+    let mut fc = FilterColumn {
+        col_id: int(a[0]),
+        hidden_button: a[1] == "1",
+        ..Default::default()
+    };
+    let opt = |v: &str| (!v.is_empty()).then(|| float(v));
+    match a[2] {
+        "filters" | "multi" => {
+            if !a[3].is_empty() {
+                fc.values = a[3].split('~').map(String::from).collect();
+            }
+            fc.blank = a[4] == "1";
+            if !a[5].is_empty() {
+                for g in a[5].split(';') {
+                    let p: Vec<&str> = g.split(',').collect();
+                    fc.date_groups.push(DateGroupItem {
+                        year: int(p[0]),
+                        month: int(p[1]),
+                        day: int(p[2]),
+                        hour: int(p[3]),
+                        minute: int(p[4]),
+                        second: int(p[5]),
+                        grouping: p[6].into(),
+                    });
+                }
+            }
+            if a[2] == "multi" {
+                fc.top10 = Some(Top10Filter {
+                    val: 10.0,
+                    ..Default::default()
+                });
+            }
+        }
+        "custom" => {
+            let mut c = CustomFilters {
+                and: a[3] == "1",
+                filters: Vec::new(),
+            };
+            if !a[4].is_empty() {
+                for x in a[4].split('~') {
+                    let (op, v) = x.split_once(':').unwrap_or((x, ""));
+                    c.filters.push(CustomFilter {
+                        operator: op.into(),
+                        val: v.into(),
+                    });
+                }
+            }
+            fc.custom = Some(c);
+        }
+        "top10" => {
+            fc.top10 = Some(Top10Filter {
+                bottom: a[3] == "1",
+                percent: a[4] == "1",
+                val: float(a[5]),
+                filter_val: opt(a[6]),
+            })
+        }
+        "dynamic" => {
+            fc.dynamic = Some(DynamicFilter {
+                filter_type: a[3].into(),
+                val: opt(a[4]),
+                max_val: opt(a[5]),
+            })
+        }
+        "color" => {
+            fc.color = Some(ColorFilter {
+                font_color: a[3] == "1",
+                style: (!a[4].is_empty()).then(|| Arc::new(style_spec(a[4]))),
+            })
+        }
+        "icon" => {
+            fc.icon = Some(IconFilter {
+                icon_set: a[3].into(),
+                icon_id: (!a[4].is_empty()).then(|| int(a[4])),
+            })
+        }
+        _ => {}
+    }
+    if a.len() > 7 && !a[7].is_empty() {
+        fc.raw = a[7].as_bytes().to_vec();
+    }
+    fc
+}
+
+fn style_opt(s: Option<&Arc<Style>>) -> String {
+    s.map_or("-".into(), |s| style(s))
+}
+
+fn notes(cs: &[Comment]) -> String {
+    cs.iter()
+        .map(|c| format!(" [{},{} {} {}]", c.row, c.col, hx(&c.author), hx(&c.text)))
+        .collect()
+}
+
+fn links(hs: &[Hyperlink]) -> String {
+    hs.iter()
+        .map(|h| {
+            format!(
+                " [{} {} {} {} {}]",
+                hx(&h.r#ref),
+                hx(&h.url),
+                hx(&h.location),
+                hx(&h.display),
+                hx(&h.tooltip)
+            )
+        })
+        .collect()
+}
+
+fn cfs(cfs: &[ConditionalFormatting]) -> String {
+    let mut b = String::new();
+    for cf in cfs {
+        let ranges: Vec<String> = cf.ranges.iter().map(|r| hx(r)).collect();
+        b.push_str(&format!(" {{cf {}", ranges.join(",")));
+        for r in &cf.rules {
+            let fs: Vec<String> = r.formulas.iter().map(|f| hx(f)).collect();
+            b.push_str(&format!(
+                " (rule {} {} {} {} {} {} [{}] {})",
+                hx(&r.rule_type),
+                hx(&r.operator),
+                hx(&r.text),
+                r.priority,
+                r.stop_if_true,
+                style_opt(r.style.as_ref()),
+                fs.join(","),
+                hb(&r.raw)
+            ));
+        }
+        b.push('}');
+    }
+    b
+}
+
+fn auto_filter(af: Option<&AutoFilter>) -> String {
+    let Some(af) = af else {
+        return "none".into();
+    };
+    let mut b = format!("af {}", hx(&af.r#ref));
+    for e in &af.extra {
+        b.push_str(&format!(" (x {})", hb(e)));
+    }
+    for fc in &af.columns {
+        let vals: Vec<String> = fc.values.iter().map(|v| hx(v)).collect();
+        b.push_str(&format!(
+            " (fc {} {} [{}] {} {}",
+            fc.col_id,
+            fc.hidden_button,
+            vals.join(","),
+            fc.blank,
+            hb(&fc.raw)
+        ));
+        for g in &fc.date_groups {
+            b.push_str(&format!(
+                " dg {} {} {} {} {} {} {}",
+                g.year,
+                g.month,
+                g.day,
+                g.hour,
+                g.minute,
+                g.second,
+                hx(&g.grouping)
+            ));
+        }
+        if let Some(c) = &fc.custom {
+            b.push_str(&format!(" custom {}", c.and));
+            for f in &c.filters {
+                b.push_str(&format!(" {}={}", hx(&f.operator), hx(&f.val)));
+            }
+        }
+        if let Some(t) = &fc.top10 {
+            b.push_str(&format!(
+                " top10 {} {} {} {}",
+                t.bottom,
+                t.percent,
+                common::f(t.val),
+                opt_f(t.filter_val)
+            ));
+        }
+        if let Some(d) = &fc.dynamic {
+            b.push_str(&format!(
+                " dyn {} {} {}",
+                hx(&d.filter_type),
+                opt_f(d.val),
+                opt_f(d.max_val)
+            ));
+        }
+        if let Some(c) = &fc.color {
+            b.push_str(&format!(
+                " color {} {}",
+                c.font_color,
+                style_opt(c.style.as_ref())
+            ));
+        }
+        if let Some(ic) = &fc.icon {
+            b.push_str(&format!(" icon {} {}", hx(&ic.icon_set), opt_i(ic.icon_id)));
+        }
+        b.push(')');
+    }
+    b
+}
+
 /// Go `editParts`.
 fn parts(f: &File, sub: &str) -> String {
     let data = match f.save() {
@@ -252,7 +459,16 @@ fn parts(f: &File, sub: &str) -> String {
 }
 
 /// Go `editRun`.
-fn run(f: &mut File, cur: &mut String, op: &[&str]) -> String {
+/// Go `editState`.
+#[derive(Default)]
+struct State {
+    cur: String,
+    cfs: Vec<ConditionalFormatting>,
+    af: Option<AutoFilter>,
+    links: Vec<Hyperlink>,
+}
+
+fn run(f: &mut File, st: &mut State, op: &[&str]) -> String {
     let a = &op[1..];
     let i = |k: usize| int(a[k]);
     let fl = |k: usize| float(a[k]);
@@ -262,12 +478,12 @@ fn run(f: &mut File, cur: &mut String, op: &[&str]) -> String {
         "date1904" => return f.date1904().to_string(),
         "font" => return font(&f.default_font()),
         "sheet" => {
-            *cur = a[0].to_string();
+            st.cur = a[0].to_string();
             return res(f.sheet(a[0]).map(|_| ()));
         }
         "add" => {
             return res(f.add_sheet(a[0]).map(|s| {
-                *cur = s.name().to_string();
+                st.cur = s.name().to_string();
             }));
         }
         "delete" => return res(f.delete_sheet(a[0])),
@@ -276,7 +492,22 @@ fn run(f: &mut File, cur: &mut String, op: &[&str]) -> String {
         "parts" => return parts(f, a[0]),
         _ => {}
     }
-    let mut s = match f.sheet(cur) {
+    if let "hl.copy" | "cf.copy" | "af.copy" = op[0] {
+        if let Err(e) = f.sheet(&st.cur) {
+            return format!("no sheet err {}", hx(&e.to_string()));
+        }
+        let mut o = match f.sheet(a[0]) {
+            Ok(o) => o,
+            Err(e) => return res(Err(e)),
+        };
+        match op[0] {
+            "hl.copy" => st.links = o.hyperlinks(),
+            "cf.copy" => st.cfs = o.conditional_formats(),
+            _ => st.af = o.auto_filter(),
+        }
+        return "-".into();
+    }
+    let mut s = match f.sheet(&st.cur) {
         Ok(s) => s,
         Err(e) => return format!("no sheet err {}", hx(&e.to_string())),
     };
@@ -284,7 +515,7 @@ fn run(f: &mut File, cur: &mut String, op: &[&str]) -> String {
         "setname" => {
             let r = s.set_name(a[0]);
             if r.is_ok() {
-                *cur = a[0].to_string();
+                st.cur = a[0].to_string();
             }
             return res(r);
         }
@@ -361,6 +592,81 @@ fn run(f: &mut File, cur: &mut String, op: &[&str]) -> String {
         "patchrow" => return res(s.patch_row_style(i(0), &patch(a[1]))),
         "setrowstyle" => return res(s.set_row_style(i(0), &style_spec(a[1]))),
         "clrrowstyle" => s.clear_row_style(i(0)),
+        "comments" => return notes(&s.comments()),
+        "setcomment" => {
+            return res(s.set_comment(Comment {
+                row: i(0),
+                col: i(1),
+                author: a[2].into(),
+                text: a[3].into(),
+            }))
+        }
+        "rmcomment" => return res(s.remove_comment(i(0), i(1))),
+        "links" => return links(&s.hyperlinks()),
+        "hl.add" => st.links.push(Hyperlink {
+            r#ref: a[0].into(),
+            url: a[1].into(),
+            location: a[2].into(),
+            display: a[3].into(),
+            tooltip: a[4].into(),
+        }),
+        "hl.set" => {
+            let links = std::mem::take(&mut st.links);
+            return res(s.set_hyperlinks(&links));
+        }
+        "cfs" => return cfs(&s.conditional_formats()),
+        "cf.block" => st.cfs.push(ConditionalFormatting {
+            ranges: if a[0].is_empty() {
+                Vec::new()
+            } else {
+                a[0].split(' ').map(String::from).collect()
+            },
+            rules: Vec::new(),
+        }),
+        "cf.rule" => {
+            let rule = CfRule {
+                rule_type: a[0].into(),
+                operator: a[1].into(),
+                text: a[2].into(),
+                stop_if_true: bo(3),
+                formulas: if a[4].is_empty() {
+                    Vec::new()
+                } else {
+                    a[4].split('~').map(String::from).collect()
+                },
+                style: (!a[5].is_empty()).then(|| Arc::new(style_spec(a[5]))),
+                raw: a[6].as_bytes().to_vec(),
+                priority: 0,
+            };
+            st.cfs.last_mut().expect("a block").rules.push(rule);
+        }
+        "cf.set" => {
+            let cfs = std::mem::take(&mut st.cfs);
+            return res(s.set_conditional_formats(&cfs));
+        }
+        "af" => return auto_filter(s.auto_filter().as_ref()),
+        "af.new" => {
+            st.af = Some(AutoFilter {
+                r#ref: a[0].into(),
+                ..Default::default()
+            })
+        }
+        "af.col" => st
+            .af
+            .as_mut()
+            .expect("af.new")
+            .columns
+            .push(filter_column(a)),
+        "af.extra" => st
+            .af
+            .as_mut()
+            .expect("af.new")
+            .extra
+            .push(a[0].as_bytes().to_vec()),
+        "af.set" => {
+            let af = st.af.take();
+            return res(s.set_auto_filter(af.as_ref()));
+        }
         other => panic!("op {other}"),
     }
     "-".into()
@@ -424,10 +730,10 @@ fn edits() {
             }
         };
         if let Some(mut f) = file {
-            let mut cur = String::new();
+            let mut st = State::default();
             for line in script.lines() {
                 let op: Vec<&str> = line.split('|').collect();
-                got.push_str(&format!("{line} => {}\n", run(&mut f, &mut cur, &op)));
+                got.push_str(&format!("{line} => {}\n", run(&mut f, &mut st, &op)));
                 ops += 1;
             }
         }

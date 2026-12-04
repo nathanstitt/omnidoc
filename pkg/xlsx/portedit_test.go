@@ -299,7 +299,16 @@ func editErr(err error) string {
 }
 
 // editRun runs one operation; a Go panic is recorded as "panic".
-func editRun(f *File, cur *string, op []string) (out string) {
+// editState is the state of a script: the current sheet and the values
+// that the "cf.", "af." and "hl." operations build.
+type editState struct {
+	cur   string
+	cfs   []ConditionalFormatting
+	af    *AutoFilter
+	links []Hyperlink
+}
+
+func editRun(f *File, st *editState, op []string) (out string) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = "panic"
@@ -317,13 +326,13 @@ func editRun(f *File, cur *string, op []string) (out string) {
 	case "font":
 		return portFont(f.DefaultFont())
 	case "sheet":
-		*cur = a[0]
+		st.cur = a[0]
 		_, err := f.Sheet(a[0])
 		return editErr(err)
 	case "add":
 		s, err := f.AddSheet(a[0])
 		if err == nil {
-			*cur = s.Name()
+			st.cur = s.Name()
 		}
 		return editErr(err)
 	case "delete":
@@ -335,7 +344,7 @@ func editRun(f *File, cur *string, op []string) (out string) {
 	case "parts":
 		return editParts(f, a[0])
 	}
-	s, err := f.Sheet(*cur)
+	s, err := f.Sheet(st.cur)
 	if err != nil {
 		return "no sheet " + editErr(err)
 	}
@@ -343,7 +352,7 @@ func editRun(f *File, cur *string, op []string) (out string) {
 	case "setname":
 		err := s.SetName(a[0])
 		if err == nil {
-			*cur = a[0]
+			st.cur = a[0]
 		}
 		return editErr(err)
 	case "vis":
@@ -450,10 +459,224 @@ func editRun(f *File, cur *string, op []string) (out string) {
 		return editErr(s.SetRowStyle(i(0), editStyle(a[1])))
 	case "clrrowstyle":
 		s.ClearRowStyle(i(0))
+	case "comments":
+		return editNotes(s.Comments())
+	case "setcomment":
+		return editErr(s.SetComment(Comment{Row: i(0), Col: i(1), Author: a[2], Text: a[3]}))
+	case "rmcomment":
+		return editErr(s.RemoveComment(i(0), i(1)))
+	case "links":
+		return editLinks(s.Hyperlinks())
+	case "hl.add":
+		st.links = append(st.links, Hyperlink{Ref: a[0], URL: a[1], Location: a[2], Display: a[3], Tooltip: a[4]})
+	case "hl.copy":
+		o, err := f.Sheet(a[0])
+		if err != nil {
+			return editErr(err)
+		}
+		st.links = o.Hyperlinks()
+	case "hl.set":
+		links := st.links
+		st.links = nil
+		return editErr(s.SetHyperlinks(links))
+	case "cfs":
+		return editCFs(s.ConditionalFormats())
+	case "cf.block":
+		var ranges []string
+		if a[0] != "" {
+			ranges = strings.Split(a[0], " ")
+		}
+		st.cfs = append(st.cfs, ConditionalFormatting{Ranges: ranges})
+	case "cf.rule":
+		r := CFRule{Type: a[0], Operator: a[1], Text: a[2], StopIfTrue: bo(3), Raw: []byte(a[6])}
+		if a[6] == "" {
+			r.Raw = nil
+		}
+		if a[4] != "" {
+			r.Formulas = strings.Split(a[4], "~")
+		}
+		if a[5] != "" {
+			sty := editStyle(a[5])
+			r.Style = &sty
+		}
+		last := &st.cfs[len(st.cfs)-1]
+		last.Rules = append(last.Rules, r)
+	case "cf.copy":
+		o, err := f.Sheet(a[0])
+		if err != nil {
+			return editErr(err)
+		}
+		st.cfs = o.ConditionalFormats()
+	case "cf.set":
+		cfs := st.cfs
+		st.cfs = nil
+		return editErr(s.SetConditionalFormats(cfs))
+	case "af":
+		return editAF(s.AutoFilter())
+	case "af.new":
+		st.af = &AutoFilter{Ref: a[0]}
+	case "af.col":
+		st.af.Columns = append(st.af.Columns, editFilterColumn(a))
+	case "af.extra":
+		st.af.Extra = append(st.af.Extra, []byte(a[0]))
+	case "af.copy":
+		o, err := f.Sheet(a[0])
+		if err != nil {
+			return editErr(err)
+		}
+		st.af = o.AutoFilter()
+	case "af.set":
+		af := st.af
+		st.af = nil
+		return editErr(s.SetAutoFilter(af))
 	default:
 		panic("op " + op[0])
 	}
 	return "-"
+}
+
+// editFilterColumn parses colId|hidden|kind|a|b|c|d|raw.
+func editFilterColumn(a []string) FilterColumn {
+	fc := FilterColumn{ColID: editAtoi(a[0]), HiddenButton: a[1] == "1"}
+	opt := func(v string) *float64 {
+		if v == "" {
+			return nil
+		}
+		f := editFloat(v)
+		return &f
+	}
+	switch a[2] {
+	case "filters", "multi":
+		if a[3] != "" {
+			fc.Values = strings.Split(a[3], "~")
+		}
+		fc.Blank = a[4] == "1"
+		if a[5] != "" {
+			for _, g := range strings.Split(a[5], ";") {
+				p := strings.Split(g, ",")
+				fc.DateGroups = append(fc.DateGroups, DateGroupItem{Year: editAtoi(p[0]), Month: editAtoi(p[1]), Day: editAtoi(p[2]),
+					Hour: editAtoi(p[3]), Minute: editAtoi(p[4]), Second: editAtoi(p[5]), Grouping: p[6]})
+			}
+		}
+		if a[2] == "multi" {
+			fc.Top10 = &Top10Filter{Val: 10}
+		}
+	case "custom":
+		c := &CustomFilters{And: a[3] == "1"}
+		if a[4] != "" {
+			for _, x := range strings.Split(a[4], "~") {
+				op, v, _ := strings.Cut(x, ":")
+				c.Filters = append(c.Filters, CustomFilter{Operator: op, Val: v})
+			}
+		}
+		fc.Custom = c
+	case "top10":
+		fc.Top10 = &Top10Filter{Bottom: a[3] == "1", Percent: a[4] == "1", Val: editFloat(a[5]), FilterVal: opt(a[6])}
+	case "dynamic":
+		fc.Dynamic = &DynamicFilter{Type: a[3], Val: opt(a[4]), MaxVal: opt(a[5])}
+	case "color":
+		c := &ColorFilter{FontColor: a[3] == "1"}
+		if a[4] != "" {
+			sty := editStyle(a[4])
+			c.Style = &sty
+		}
+		fc.Color = c
+	case "icon":
+		ic := &IconFilter{IconSet: a[3]}
+		if a[4] != "" {
+			n := editAtoi(a[4])
+			ic.IconID = &n
+		}
+		fc.Icon = ic
+	}
+	if len(a) > 7 && a[7] != "" {
+		fc.Raw = []byte(a[7])
+	}
+	return fc
+}
+
+func editStylePtr(s *Style) string {
+	if s == nil {
+		return "-"
+	}
+	return portStyle(s)
+}
+
+func editNotes(cs []Comment) string {
+	var b strings.Builder
+	for _, c := range cs {
+		fmt.Fprintf(&b, " [%d,%d %s %s]", c.Row, c.Col, portHex(c.Author), portHex(c.Text))
+	}
+	return b.String()
+}
+
+func editLinks(hs []Hyperlink) string {
+	var b strings.Builder
+	for _, h := range hs {
+		fmt.Fprintf(&b, " [%s %s %s %s %s]", portHex(h.Ref), portHex(h.URL), portHex(h.Location), portHex(h.Display), portHex(h.Tooltip))
+	}
+	return b.String()
+}
+
+func editCFs(cfs []ConditionalFormatting) string {
+	var b strings.Builder
+	for _, cf := range cfs {
+		var ranges []string
+		for _, r := range cf.Ranges {
+			ranges = append(ranges, portHex(r))
+		}
+		fmt.Fprintf(&b, " {cf %s", strings.Join(ranges, ","))
+		for _, r := range cf.Rules {
+			var fs []string
+			for _, f := range r.Formulas {
+				fs = append(fs, portHex(f))
+			}
+			fmt.Fprintf(&b, " (rule %s %s %s %d %t %s [%s] %s)", portHex(r.Type), portHex(r.Operator), portHex(r.Text), r.Priority, r.StopIfTrue, editStylePtr(r.Style), strings.Join(fs, ","), portHex(string(r.Raw)))
+		}
+		b.WriteString("}")
+	}
+	return b.String()
+}
+
+func editAF(af *AutoFilter) string {
+	if af == nil {
+		return "none"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "af %s", portHex(af.Ref))
+	for _, e := range af.Extra {
+		fmt.Fprintf(&b, " (x %s)", portHex(string(e)))
+	}
+	for _, fc := range af.Columns {
+		var vals []string
+		for _, v := range fc.Values {
+			vals = append(vals, portHex(v))
+		}
+		fmt.Fprintf(&b, " (fc %d %t [%s] %t %s", fc.ColID, fc.HiddenButton, strings.Join(vals, ","), fc.Blank, portHex(string(fc.Raw)))
+		for _, g := range fc.DateGroups {
+			fmt.Fprintf(&b, " dg %d %d %d %d %d %d %s", g.Year, g.Month, g.Day, g.Hour, g.Minute, g.Second, portHex(g.Grouping))
+		}
+		if c := fc.Custom; c != nil {
+			fmt.Fprintf(&b, " custom %t", c.And)
+			for _, f := range c.Filters {
+				fmt.Fprintf(&b, " %s=%s", portHex(f.Operator), portHex(f.Val))
+			}
+		}
+		if t := fc.Top10; t != nil {
+			fmt.Fprintf(&b, " top10 %t %t %s %s", t.Bottom, t.Percent, portF(t.Val), portFloatPtr(t.FilterVal))
+		}
+		if d := fc.Dynamic; d != nil {
+			fmt.Fprintf(&b, " dyn %s %s %s", portHex(d.Type), portFloatPtr(d.Val), portFloatPtr(d.MaxVal))
+		}
+		if c := fc.Color; c != nil {
+			fmt.Fprintf(&b, " color %t %s", c.FontColor, editStylePtr(c.Style))
+		}
+		if ic := fc.Icon; ic != nil {
+			fmt.Fprintf(&b, " icon %s %s", portHex(ic.IconSet), portIntPtr(ic.IconID))
+		}
+		b.WriteString(")")
+	}
+	return b.String()
 }
 
 // editSaved is the saved package: each part in the order of the archive,
@@ -574,6 +797,47 @@ func editTargeted() []editCase {
 		"delete|B\nparts|workbook.xml")
 	add("defined-rename-other", editPkg(editSheets("", "", "")+`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="2">A!A1,C!A1,A!B1:A!C2</definedName><definedName name="_xlnm.Print_Area" localSheetId="0">A!A1:A!C2,(A!A1),-A!A1</definedName></definedNames>`, []string{view, view, view}, ""),
 		"sheet|A\nsetname|Z Z\nparts|workbook.xml")
+	// Feature writers.
+	one := editSheets("")
+	hlRel := `http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink`
+	cmRel := `http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments`
+	relsOf := func(rels string) [2]string {
+		return [2]string{"xl/worksheets/_rels/sheet1.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + rels + `</Relationships>`}
+	}
+	add("hl-same-after-rel", editPkg(one, []string{`<sheetData/>`}, ""),
+		"sheet|A\nhl.add|A1|http://x.com/a b|||\nhl.set\nsetcomment|1|1|Ann|n\nhl.add|A1|http://x.com/a b|||\nhl.set\nparts|rels")
+	for _, c := range [][2]string{
+		{"hl-strict", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://purl.oclc.org/ooxml/officeDocument/relationships">`},
+		{"hl-not-strict", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" x="http://purl.oclc.org/ooxml/officeDocument/relationships">`},
+	} {
+		add(c[0], editRawSheet(c[1]+`<sheetData/></worksheet>`, ""), "sheet|S\nhl.add|A1|http://a|||\nhl.set\nparts|rels\nparts|sheet1")
+	}
+	add("hl-url-limits", editPkg(one, []string{`<sheetData/>`}, ""),
+		"sheet|A\nhl.add|A1|http://a\x7fb\x01c|||\nhl.set\nparts|rels\n"+
+			"hl.add|A1|http://"+strings.Repeat("a", 2072)+"|||\nhl.set\n"+
+			"hl.add|A1|http://"+strings.Repeat("a", 2073)+"|||\nhl.set\n"+
+			"hl.add|A1|http://"+strings.Repeat("é", 2072)+"|||\nhl.set\n"+
+			"hl.add|A1|http://"+strings.Repeat("é", 2073)+"|||\nhl.set\nlinks")
+	add("hl-dup-rel-ids", editPkg(one, []string{`<hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks><sheetData/>`}, "",
+		relsOf(`<Relationship Id="rId1" Type="`+hlRel+`" Target="http://first" TargetMode="External"/><Relationship Id="rId1" Type="`+hlRel+`" Target="http://second" TargetMode="External"/>`)),
+		"sheet|A\nlinks")
+	add("hl-orphan-rels", editPkg(one, []string{`<sheetData/>`}, "",
+		relsOf(`<Relationship Id="rId1" Type="`+hlRel+`" Target="http://first" TargetMode="External"/>`)),
+		"sheet|A\nlinks\nhl.set\nparts|rels")
+	add("cm-two-rels", editPkg(one, []string{`<sheetData/>`}, "",
+		relsOf(`<Relationship Id="rId1" Type="`+cmRel+`" Target="../c1.xml"/><Relationship Id="rId2" Type="`+cmRel+`" Target="../c2.xml"/>`),
+		[2]string{"xl/c1.xml", `<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>a</author></authors><commentList><comment ref="A1" authorId="0"><text><t>one</t></text></comment></commentList></comments>`},
+		[2]string{"xl/c2.xml", `<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>b</author></authors><commentList><comment ref="B2" authorId="0"><text><t>two</t></text></comment></commentList></comments>`}),
+		"sheet|A\ncomments")
+	add("cm-vml-default", portZip(
+		[2]string{"[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="VML" ContentType="x/vml"/></Types>`},
+		[2]string{"_rels/.rels", portRootRels},
+		[2]string{"xl/workbook.xml", portWbOpen + `<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`},
+		[2]string{"xl/_rels/workbook.xml.rels", portWbRels},
+		[2]string{"xl/worksheets/sheet1.xml", portWsOpen + `<sheetData/></worksheet>`},
+	), "sheet|S\nsetcomment|1|1|a|b\nparts|Content")
+	add("af-spaced-name", editPkg(one+`<definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1"> A!$A$1:$C$5 </definedName></definedNames>`, []string{`<sheetData/>`}, ""),
+		"sheet|A\naf.new|A1:C5\naf.set\nparts|workbook.xml")
 	add("dup-parts", portZip(
 		[2]string{"[Content_Types].xml", portCT},
 		[2]string{"_rels/.rels", portRootRels},
@@ -699,7 +963,7 @@ func editProbe(names []string) string {
 	var b strings.Builder
 	b.WriteString("names\ndate1904\nfont\n")
 	for _, n := range names {
-		fmt.Fprintf(&b, "sheet|%s\nvis\ntab\nfrozen\ngrid\ndrh\ndcw\nmerges\ndim\ncells\n", n)
+		fmt.Fprintf(&b, "sheet|%s\nvis\ntab\nfrozen\ngrid\ndrh\ndcw\nmerges\ndim\ncells\ncomments\nlinks\ncfs\naf\n", n)
 		for _, k := range []string{"1", "2", "3", "4", "8"} {
 			fmt.Fprintf(&b, "rowh|%s\nrowhid|%s\ncolw|%s\ncolhid|%s\nrowstyle|%s\ncellstyle|%s|1\ncellstyle|1|%s\n", k, k, k, k, k, k, k)
 		}
@@ -874,6 +1138,129 @@ sheet|Nope
 vis
 `
 
+// editFeat changes the notes, hyperlinks, conditional formats and auto
+// filter of the current sheet.
+const editFeat = `
+comments
+setcomment|1|1|Ann|hello & <x> "q"
+setcomment|2|3|B"ob|two
+setcomment|1|1|Ann|replaced
+setcomment|4|1|Ann|
+setcomment|0|1|Ann|bad
+comments
+parts|omments
+parts|vml
+rmcomment|9|9
+rmcomment|2|3
+comments
+rmcomment|1|1
+rmcomment|4|1
+comments
+parts|omments
+setcomment|1|1|A"nn|back
+links
+hl.add|A1|http://x.com/a b"c|||
+hl.add|$B$2:C3||Sheet1!A1|show|tip
+hl.add|D4|https://y.org/%41|#frag|||
+hl.set
+links
+parts|rels
+parts|sheet
+hl.set
+links
+hl.add|A1|http://x.com/a%20b%22c|||
+hl.set
+hl.add|A1|http://x.com/a b"c|||
+hl.set
+hl.add|ZZ|http://x.com|||
+hl.set
+hl.add|A1||||
+hl.set
+cfs
+cf.block|A1:A10 C1:C3
+cf.rule|cellIs|greaterThan||0|5||
+cf.rule|containsText|containsText|abc|1|NOT(ISERROR(SEARCH("abc",A1)))|bold=1;color=ff0000;pattern=solid;bg=ffff00|
+cf.rule|expression|||0|$A1>2|top=thin/00ff00;italic=1|
+cf.rule|expression|||0|$B1>2|left=thin/00ff00|
+cf.block|
+cf.rule||||0|||<cfRule type="dataBar" priority="9"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule>
+cf.rule||||0||u=single|<cfRule type="top10" rank="3" dxfId="0" priority="1"/>
+cf.set
+cfs
+parts|styles
+cf.block|B1
+cf.rule|cellIs|equal||0|1|bold=1;color=ff0000;pattern=solid;bg=ffff00|
+cf.set
+cfs
+cf.set
+cfs
+cf.block|B1
+cf.rule||||0|||<cfRule><unclosed></cfRule>
+cf.set
+cfs
+cf.set
+af
+af.new|$A$1:$D$20
+af.col|0|0|filters|a~b~|1|2024,3,0,0,0,0,;2023,0,0,0,0,0,year;2022,1,1,0,5,6,
+af.col|1|1|custom|1|greaterThan:5~:x
+af.col|2|0|top10|1|1|10.5|3
+af.col|3|0|dynamic|aboveAverage|12.5|
+af.extra|<sortState ref="A2:D20"><sortCondition ref="A2:A20"/></sortState>
+af.set
+af
+parts|workbook.xml
+af.new|A1:D20
+af.col|0|0|filters|a~b~|1|2024,3,0,0,0,0,;2023,0,0,0,0,0,year;2022,1,1,0,5,6,
+af.col|1|1|custom|1|equal:5~lessThan:x
+af.col|2|0|top10|1|1|10.5|3
+af.col|3|0|dynamic|aboveAverage|12.5|
+af.extra|<sortState ref="A2:D20"><sortCondition ref="A2:A20"/></sortState>
+af.set
+af.new|A1:C5
+af.col|0|0|color|1|pattern=solid;fg=ff0000
+af.col|1|0|icon|3Arrows|2
+af.col|2|0|icon|3Flags|
+af.set
+af
+af.new|A1:C5
+af.col|3|0|filters|x|||
+af.set
+af.new|A1:C5
+af.col|1|0|filters|x|||
+af.col|1|0|filters|y|||
+af.set
+af.new|A1:C5
+af.col|0|0|multi|x|||
+af.set
+af.new|A1:C5
+af.col|0|0|custom|0|
+af.set
+af.new|A1:C5
+af.col|0|0|custom|0|a:1~b:2~c:3
+af.set
+af.new|bad
+af.set
+af.new|A1:C5
+af.col|0|0|filters|||||<filterColumn colId="7" x="1"><filters><filter val="q"/></filters></filterColumn>
+af.col|1|0|filters|q||||<filterColumn colId="7" x="1"><filters><filter val="q"/></filters></filterColumn>
+af.set
+af
+af.set
+af
+parts|workbook.xml
+af.set
+`
+
+// editRound reads the notes, links, formats and filter of each sheet and
+// writes them back.
+func editRound(names []string) string {
+	var b strings.Builder
+	for _, n := range names {
+		fmt.Fprintf(&b, "sheet|%s\ncf.copy|%s\ncf.set\nhl.copy|%s\nhl.set\naf.copy|%s\naf.set\ncfs\nlinks\naf\n", n, n, n, n)
+	}
+	return b.String()
+}
+
 // editHideAll hides each sheet in turn (the last one is refused).
 func editHideAll(names []string) string {
 	var b strings.Builder
@@ -960,11 +1347,14 @@ func editCases(t *testing.T) []editCase {
 		add("change/"+bk.name, bk.data, "sheet|"+first+"\n"+editChange+"save\n"+editProbe(f.SheetNames()))
 		add("book/"+bk.name, bk.data, editBook+"save")
 		add("hide/"+bk.name, bk.data, editHideAll(names)+"save")
+		add("feat/"+bk.name, bk.data, "sheet|"+first+"\n"+editFeat+"save")
+		add("round/"+bk.name, bk.data, editRound(names)+"save")
 	}
 	cases = append(cases, editTargeted()...)
 	add("new/probe", nil, editProbe([]string{"Sheet1"})+"save")
 	add("new/change", nil, "sheet|Sheet1\n"+editChange+"save")
 	add("new/book", nil, editBook+"save")
+	add("new/feat", nil, "sheet|Sheet1\n"+editFeat+"save")
 
 	defined := genxlsx.New().
 		AddSheet("Data", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).
@@ -1032,9 +1422,9 @@ func TestRecordXLSXEdit(t *testing.T) {
 		}
 		portWriteRecord(&buf, []byte(script.String()))
 		if f != nil {
-			cur := ""
+			st := &editState{}
 			for _, op := range c.ops {
-				fmt.Fprintf(&tr, "%s => %s\n", strings.Join(op, "|"), editRun(f, &cur, op))
+				fmt.Fprintf(&tr, "%s => %s\n", strings.Join(op, "|"), editRun(f, st, op))
 				ops++
 			}
 		}

@@ -55,7 +55,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
-| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported. `pivots*.go` and the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` are not ported yet |
+| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`). `pivots*.go` is not ported yet |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
@@ -1118,7 +1118,10 @@ Mutation check: 18 changes over `xlsx.rs`, all detected.
 `crates/xlsx/src/edit/` is the editor of `omnidoc-xlsx`: `File::edit` (Go `Edit`) and
 `File::new` (Go `New`), `File::save`, the sheet list (`add_sheet`, `delete_sheet`,
 `move_sheet`, `sheet_names`), and `SheetEdit` from `File::sheet` for the values, formulas,
-rows, columns, merges, views and styles of a sheet. A part that the editor does not change is
+rows, columns, merges, views and styles of a sheet, and its notes (`comments`, `set_comment`,
+`remove_comment`), links (`hyperlinks`, `set_hyperlinks`), conditional formats
+(`conditional_formats`, `set_conditional_formats`) and auto filter (`auto_filter`,
+`set_auto_filter`, with the `_xlnm._FilterDatabase` name). A part that the editor does not change is
 copied raw; a changed part is written from its tree (`dom.rs`, the `etree` rules of Go:
 escapes, empty elements, attribute order, `SetText`). The XLSX writer of tinycld will use this
 API.
@@ -1131,6 +1134,11 @@ Intended divergences:
   and an error from a change (rule "Go panic").
 - `set_date` takes a UTC time (`DateTime`); Go converts any zone to UTC first.
 - No cancellation (Go `Save` takes a context), the same state as the other leaves.
+- Go `reflect.DeepEqual` tells a nil slice from an empty one, so a typed filter column or rule
+  that was read and changed from nil to empty (or back) does not match its raw form in Go. A
+  Rust `Vec` has one empty value; the harness never makes this difference.
+- A raw rule, filter column or filter extra with no root element: Go panics (a nil pointer);
+  Rust gives the error `xmlpart: the fragment has no root element`.
 - The zip bytes differ (another deflate encoder); the part names, their order and their
   content are the same.
 
@@ -1145,14 +1153,24 @@ packages with no styles, shared strings, column ranges, views, the 1904 date sys
 fact, a broad change script, sheet operations, hiding every sheet, defined names through
 rename, move and delete, and 16 small cases with snapshots of the parts after each step. Each
 operation records its result or error text; each save records each part (name and content)
-and the reader dump of the saved package. `tests/edit.rs`: **185 cases, 12 278 operations,
-0 differ** (240 Go panics and 38 XML error texts by rule).
+and the reader dump of the saved package. Each workbook also gets a feature script (notes,
+links, conditional formats, auto filters, with the error paths: a bad reference, no URL or
+location, the 2079-character URL limit in characters, a bad or repeated column, two filter
+kinds, a custom filter of 0 or 3 comparisons, a damaged raw fragment) and a round trip that reads
+each feature of each sheet and writes it back; 9 more small cases cover strict relationships,
+repeated relationship ids, two comments relationships, an `VML` content type in capitals, link
+relationships with no `hyperlinks` element and a `_FilterDatabase` name with spaces.
+`tests/edit.rs`: **269 cases, 17 606 operations, 0 differ** (293 Go panics and 101 XML error
+texts by rule).
 
 Mutation check: 61 changes over `edit/`; 57 detected. The 4 that stay cannot change a result:
 the second `invalidate_calc` (the first removed every entry), `>` to `>=` in
 `insert_col_sorted` (a range that starts at the column covers it), `select_tab` on a sheet with
 no view (nothing to change), and `c0 < 0` in `cells` (`parse_ref` gives both values or
-neither).
+neither). 38 changes over the feature writers (`features.rs`, the dxf builder); 35 detected.
+The 3 that stay cannot change a result: `path_dir` and `rel_path` on a path that starts with
+`/` or a target that is a directory (part names are never like that), and `&quot;` in a note
+(`set_part` parses the bytes, so the writer escapes the quote again).
 
 ## The Document API (HTML and PDF)
 
