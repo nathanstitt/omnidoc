@@ -780,6 +780,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-zip"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "omnidoc-gostd",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -192,9 +192,27 @@ pub fn equal_fold(a: &str, b: &str) -> bool {
 /// unassigned and private-use code points that Rust can tell apart, which
 /// is the same set for the text omnidoc quotes.
 pub fn quote(s: &str) -> String {
+    quote_bytes(s.as_bytes())
+}
+
+/// Go `strconv.Quote` of a Go string, which can hold bytes that are not
+/// UTF-8: each such byte is written as `\xNN`.
+pub fn quote_bytes(s: &[u8]) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');
+    for chunk in s.utf8_chunks() {
+        quote_chars(&mut out, chunk.valid());
+        for b in chunk.invalid() {
+            let _ = write!(out, "\\x{b:02x}");
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn quote_chars(out: &mut String, s: &str) {
+    use std::fmt::Write;
     for c in s.chars() {
         match c {
             '\x07' => out.push_str("\\a"),
@@ -219,8 +237,6 @@ pub fn quote(s: &str) -> String {
             c => out.push(c),
         }
     }
-    out.push('"');
-    out
 }
 
 fn is_print(c: char) -> bool {
@@ -244,6 +260,10 @@ mod tests {
         assert_eq!(quote("\x05Summary\n"), r#""\x05Summary\n""#);
         assert_eq!(quote("Ünïcode \u{fffd}"), "\"Ünïcode \u{fffd}\"");
         assert_eq!(quote("\u{200b}\u{e000}"), r#""\u200b\ue000""#);
+        assert_eq!(
+            quote_bytes(b"a\xf1l\x8c\xbc\xc3\xbc"),
+            r#""a\xf1l\x8c\xbcü""#
+        );
     }
 
     #[test]

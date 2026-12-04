@@ -49,6 +49,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/hevc` | `crates/hevc` | Ported (serial decode of WPP and tiles) |
 | `pkg/heif` | `crates/heif` | Ported (serial decode of grid tiles) |
 | `pkg/internal/cfb` | `crates/cfb` | Ported |
+| Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -910,6 +911,34 @@ equivalent (the cycle check stops the walk first).
 `omnidoc_gostd::quote` escapes the characters that Rust can tell are not printable; Go
 `unicode.IsPrint` uses the Unicode tables, so a rare format character can be quoted differently.
 
+## ZIP archives
+
+`crates/zip` is a port of the reading part of Go `archive/zip` that omnidoc uses: `NewReader`,
+the file list, and `File.Open` read to the end with a limit (`io.ReadAll(io.LimitReader(rc,
+n))`, the pattern of each OOXML and EPUB reader). No zip crate is used, so a damaged archive
+gives the Go result: the end record search in two blocks, the 16-bit record count, the
+prefix (base offset) rule, ZIP64 records and extras, data descriptors with and without a
+signature, the checksum rules, and `io.SectionReader` bounds (a size that overflows runs to
+the end of the data). Inflate is `miniz_oxide` into one non-wrapping buffer, as in `filter`.
+
+- Names and the comment are bytes, as in Go (a name need not be UTF-8).
+- The modification time is not read: no caller uses it.
+- A corrupt deflate stream gives "flate: corrupt input" without the offset of Go.
+- `read_partial` gives the bytes before an error. Go gives the bytes of each completed `Read`,
+  so on an error the Rust bytes can be more. Only the format sniff reads them (64 bytes of an
+  EPUB `mimetype`, which is stored).
+
+Go `TestRecordZip` (`pkg/omnidoc/portzip_test.go`) records a text transcript (the comment, each
+entry, and each read with the limits 2^26, 64 and 1) of the DOCX and XLSX samples, archives from
+the Go writer (a prefix, a counted prefix), 33 hand-written archives (stored, deflated, wrong
+sizes and checksums, data descriptors, unknown methods, ZIP64, comments, trailing data, wrong
+counts and offsets) and 12 damaged variants of each. `crates/zip/tests/zip.rs`: **579 inputs (289
+opened), 0 differences**.
+
+Mutation check: 18 changes, 15 detected, 1 anchor not found. Not detected (equivalent): the
+`len == size` stop of the first block (the second block gives the same error), and the
+comment length check (the signature search already keeps the comment inside the block).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1029,7 +1058,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 290 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 294 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
