@@ -5,6 +5,9 @@
 
 pub mod crc32;
 pub mod inflate;
+mod writer;
+
+pub use writer::{dos_time, Writer};
 
 use inflate::End;
 
@@ -27,6 +30,9 @@ pub enum Error {
     NegativeOffset,
     /// A corrupt deflate stream (Go `flate.CorruptInputError`).
     Corrupt,
+    /// An archive to write that needs ZIP64 (an offset or a size over 4
+    /// GiB, or more than 65535 entries).
+    TooLarge,
 }
 
 impl std::fmt::Display for Error {
@@ -40,6 +46,7 @@ impl std::fmt::Display for Error {
             Error::InvalidComment => "zip: invalid comment length",
             Error::NegativeOffset => "bytes.Reader.ReadAt: negative offset",
             Error::Corrupt => "flate: corrupt input",
+            Error::TooLarge => "zip: the archive needs ZIP64, which the writer does not write",
         })
     }
 }
@@ -67,6 +74,9 @@ pub struct File {
     pub method: u16,
     pub flags: u16,
     pub crc32: u32,
+    /// The MS-DOS modification time and date.
+    pub modified_time: u16,
+    pub modified_date: u16,
     pub compressed_size: u64,
     pub uncompressed_size: u64,
     header_offset: i64,
@@ -148,7 +158,8 @@ fn read_directory_header(r: &mut Seq) -> Result<File, Error> {
     b.take(4); // creator and reader versions
     let flags = b.u16();
     let method = b.u16();
-    b.take(4); // modified time and date
+    let modified_time = b.u16();
+    let modified_date = b.u16();
     let crc32 = b.u32();
     let compressed = b.u32();
     let uncompressed = b.u32();
@@ -163,6 +174,8 @@ fn read_directory_header(r: &mut Seq) -> Result<File, Error> {
         method,
         flags,
         crc32,
+        modified_time,
+        modified_date,
         compressed_size: u64::from(compressed),
         uncompressed_size: u64::from(uncompressed),
         header_offset: 0,
@@ -336,78 +349,114 @@ impl<'a> Archive<'a> {
 
     /// Go `File.Open` then `io.ReadAll(io.LimitReader(rc, limit))`.
     pub fn read(&self, f: &File, limit: u64) -> Result<Vec<u8>, Error> {
-        self.read_partial(f, limit).map_err(|(_, e)| e)
+        read_partial(self.data, f, limit).map_err(|(_, e)| e)
     }
 
     /// As `read`, and on an error the bytes read before it. (Go gives the
     /// bytes of each completed `Read`; the bytes here can be more.)
     pub fn read_partial(&self, f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, Error)> {
-        let body = self.find_body_offset(f).map_err(|e| (Vec::new(), e))?;
-        if f.name.ends_with(b"/") {
-            return if f.uncompressed_size != 0 {
-                Err((Vec::new(), Error::Format))
-            } else {
-                Ok(Vec::new())
-            };
-        }
-        if f.method != 0 && f.method != 8 {
-            return Err((Vec::new(), Error::Algorithm));
-        }
-        let start = f.header_offset.wrapping_add(body);
-        let size = f.compressed_size as i64;
-        let body_data = section(self.data, start, size).map_err(|e| (Vec::new(), e))?;
-        let u = f.uncompressed_size;
-        // Go stops reading at the limit, or one byte past the declared size.
-        let want = limit.min(u.saturating_add(1));
-        let (out, end) = if f.method == 0 {
-            let n = (body_data.len() as u64).min(want) as usize;
-            (body_data[..n].to_vec(), End::Stream { consumed: n })
-        } else {
-            inflate::inflate(body_data, want)
-        };
-        let got = out.len() as u64;
-        if got > u {
-            return Err((Vec::new(), Error::Format));
-        }
-        if got == limit {
-            return Ok(out);
-        }
-        match end {
-            End::Corrupt => return Err((out, Error::Corrupt)),
-            End::Truncated => return Err((out, Error::UnexpectedEof)),
-            End::Stream { .. } | End::Full => {}
-        }
-        if got != u {
-            return Err((out, Error::UnexpectedEof));
-        }
-        let sum = crc32::checksum(&out);
-        if f.flags & 0x8 != 0 {
-            let desc = section(
-                self.data,
-                start.wrapping_add(size),
-                DATA_DESCRIPTOR_LEN as i64,
-            );
-            match desc.and_then(|d| read_data_descriptor(d, f)) {
-                Err(e) => return Err((out, e)),
-                Ok(()) if sum != f.crc32 => return Err((out, Error::Checksum)),
-                Ok(()) => {}
-            }
-        } else if f.crc32 != 0 && sum != f.crc32 {
-            return Err((out, Error::Checksum));
-        }
-        Ok(out)
+        read_partial(self.data, f, limit)
     }
 
-    fn find_body_offset(&self, f: &File) -> Result<i64, Error> {
-        let mut b = Buf(read_at(self.data, f.header_offset, FILE_HEADER_LEN)?);
-        if b.u32() != FILE_HEADER_SIGNATURE {
-            return Err(Error::Format);
-        }
-        b.take(22);
-        let name_len = i64::from(b.u16());
-        let extra_len = i64::from(b.u16());
-        Ok(FILE_HEADER_LEN as i64 + name_len + extra_len)
+    /// Go `File.OpenRaw`: the stored bytes of an entry, not decompressed.
+    pub fn raw(&self, f: &File) -> Result<&'a [u8], Error> {
+        raw(self.data, f)
     }
+}
+
+/// An archive that owns its bytes (for an editor that keeps its input).
+pub struct OwnedArchive {
+    data: Vec<u8>,
+    pub files: Vec<File>,
+}
+
+impl OwnedArchive {
+    /// Go `zip.NewReader` over bytes that the archive keeps.
+    pub fn new(data: Vec<u8>) -> Result<OwnedArchive, Error> {
+        let files = Archive::new(&data)?.files;
+        Ok(OwnedArchive { data, files })
+    }
+
+    pub fn read(&self, f: &File, limit: u64) -> Result<Vec<u8>, Error> {
+        read_partial(&self.data, f, limit).map_err(|(_, e)| e)
+    }
+
+    pub fn raw(&self, f: &File) -> Result<&[u8], Error> {
+        raw(&self.data, f)
+    }
+}
+
+fn raw<'d>(data: &'d [u8], f: &File) -> Result<&'d [u8], Error> {
+    let body = find_body_offset(data, f)?;
+    section(
+        data,
+        f.header_offset.wrapping_add(body),
+        f.compressed_size as i64,
+    )
+}
+
+fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, Error)> {
+    let body = find_body_offset(data, f).map_err(|e| (Vec::new(), e))?;
+    if f.name.ends_with(b"/") {
+        return if f.uncompressed_size != 0 {
+            Err((Vec::new(), Error::Format))
+        } else {
+            Ok(Vec::new())
+        };
+    }
+    if f.method != 0 && f.method != 8 {
+        return Err((Vec::new(), Error::Algorithm));
+    }
+    let start = f.header_offset.wrapping_add(body);
+    let size = f.compressed_size as i64;
+    let body_data = section(data, start, size).map_err(|e| (Vec::new(), e))?;
+    let u = f.uncompressed_size;
+    // Go stops reading at the limit, or one byte past the declared size.
+    let want = limit.min(u.saturating_add(1));
+    let (out, end) = if f.method == 0 {
+        let n = (body_data.len() as u64).min(want) as usize;
+        (body_data[..n].to_vec(), End::Stream { consumed: n })
+    } else {
+        inflate::inflate(body_data, want)
+    };
+    let got = out.len() as u64;
+    if got > u {
+        return Err((Vec::new(), Error::Format));
+    }
+    if got == limit {
+        return Ok(out);
+    }
+    match end {
+        End::Corrupt => return Err((out, Error::Corrupt)),
+        End::Truncated => return Err((out, Error::UnexpectedEof)),
+        End::Stream { .. } | End::Full => {}
+    }
+    if got != u {
+        return Err((out, Error::UnexpectedEof));
+    }
+    let sum = crc32::checksum(&out);
+    if f.flags & 0x8 != 0 {
+        let desc = section(data, start.wrapping_add(size), DATA_DESCRIPTOR_LEN as i64);
+        match desc.and_then(|d| read_data_descriptor(d, f)) {
+            Err(e) => return Err((out, e)),
+            Ok(()) if sum != f.crc32 => return Err((out, Error::Checksum)),
+            Ok(()) => {}
+        }
+    } else if f.crc32 != 0 && sum != f.crc32 {
+        return Err((out, Error::Checksum));
+    }
+    Ok(out)
+}
+
+fn find_body_offset(data: &[u8], f: &File) -> Result<i64, Error> {
+    let mut b = Buf(read_at(data, f.header_offset, FILE_HEADER_LEN)?);
+    if b.u32() != FILE_HEADER_SIGNATURE {
+        return Err(Error::Format);
+    }
+    b.take(22);
+    let name_len = i64::from(b.u16());
+    let extra_len = i64::from(b.u16());
+    Ok(FILE_HEADER_LEN as i64 + name_len + extra_len)
 }
 
 /// Go `io.NewSectionReader(r, off, n)` read to the end. A size that

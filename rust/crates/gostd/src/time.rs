@@ -125,7 +125,11 @@ impl Time {
     /// Go `Add(time.Duration(secs) * time.Second)`: the product wraps, and
     /// the sum stops at the limits of the time.
     pub fn add_seconds(&self, secs: i64) -> Time {
-        let d = secs.wrapping_mul(1_000_000_000);
+        self.add(secs.wrapping_mul(1_000_000_000))
+    }
+
+    /// Go `Add(d)` of a duration in nanoseconds.
+    pub fn add(&self, d: i64) -> Time {
         let mut dsec = d / 1_000_000_000;
         let mut nsec = self.nsec + (d % 1_000_000_000) as i32;
         if nsec >= 1_000_000_000 {
@@ -144,6 +148,28 @@ impl Time {
             -i64::MAX
         };
         Time { ext, nsec }
+    }
+
+    /// The nanoseconds in the second (Go `Nanosecond`).
+    pub fn nanosecond(&self) -> u32 {
+        self.nsec as u32
+    }
+
+    /// Go `Sub`: `self - u` in nanoseconds; the limits of a duration when
+    /// it does not fit.
+    pub fn sub(&self, u: &Time) -> i64 {
+        let d = self
+            .ext
+            .wrapping_sub(u.ext)
+            .wrapping_mul(1_000_000_000)
+            .wrapping_add(i64::from(self.nsec - u.nsec));
+        if u.add(d) == *self {
+            d
+        } else if (self.ext, self.nsec) < (u.ext, u.nsec) {
+            i64::MIN
+        } else {
+            i64::MAX
+        }
     }
 
     /// Go `Format("2006-01-02")`.

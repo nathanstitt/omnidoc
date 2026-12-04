@@ -54,7 +54,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
-| `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it). The editor (`edit*.go`, `pivots*.go`) is not ported yet |
+| `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
+| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported. `pivots*.go` and the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` are not ported yet |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
@@ -108,6 +109,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
 | lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
 | `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
+| `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs`, `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
@@ -933,7 +935,10 @@ signature, the checksum rules, and `io.SectionReader` bounds (a size that overfl
 the end of the data). Inflate is `miniz_oxide` into one non-wrapping buffer, as in `filter`.
 
 - Names and the comment are bytes, as in Go (a name need not be UTF-8).
-- The modification time is not read: no caller uses it.
+- The modification time is read (the XLSX editor keeps it on a part it writes again).
+- `Writer` is the part of Go `zip.Writer` that the XLSX editor uses: `CreateHeader` with deflate
+  (`miniz_oxide` level 6, so the compressed bytes differ from Go; the contract compares the
+  content), `Copy` of a raw entry, and the UTF-8 flag of Go. It does not write ZIP64.
 - A corrupt deflate stream gives "flate: corrupt input" without the offset of Go.
 - `read_partial` gives the bytes before an error. Go gives the bytes of each completed `Read`,
   so on an error the Rust bytes can be more. Only the format sniff reads them (64 bytes of an
@@ -1107,6 +1112,47 @@ empty, spaced) and crafted workbooks (styles, overlapping merges, escaping, empt
 duplicate names, damaged packages). `tests/xlsx.rs`: **32 cases, 0 transcript differences;
 52 rasters, 0 over the bound** (3, and 6 under 4096 pixels; worst 4.12, a small raster).
 Mutation check: 18 changes over `xlsx.rs`, all detected.
+
+## XLSX editor
+
+`crates/xlsx/src/edit/` is the editor of `omnidoc-xlsx`: `File::edit` (Go `Edit`) and
+`File::new` (Go `New`), `File::save`, the sheet list (`add_sheet`, `delete_sheet`,
+`move_sheet`, `sheet_names`), and `SheetEdit` from `File::sheet` for the values, formulas,
+rows, columns, merges, views and styles of a sheet. A part that the editor does not change is
+copied raw; a changed part is written from its tree (`dom.rs`, the `etree` rules of Go:
+escapes, empty elements, attribute order, `SetText`). The XLSX writer of tinycld will use this
+API.
+
+Intended divergences:
+
+- `SheetEdit` borrows the `File` (`&mut`), so one sheet is open at a time. A Go handle stays
+  valid after other edits; in Rust, call `File::sheet` again.
+- A part with no root element: Go panics (a nil pointer); Rust gives the zero value of a read
+  and an error from a change (rule "Go panic").
+- `set_date` takes a UTC time (`DateTime`); Go converts any zone to UTC first.
+- No cancellation (Go `Save` takes a context), the same state as the other leaves.
+- The zip bytes differ (another deflate encoder); the part names, their order and their
+  content are the same.
+
+Quirks kept: a duplicate zip name keeps the first entry; a leading byte order mark of a part
+is written back (Go `etree` keeps it as text); an empty `definedNames` is removed with no
+change to the dirty state; Excel's default row height is 12.75 pt for Arial 10, else 15 pt.
+
+Tests: Go `TestRecordXLSXEdit` (`pkg/xlsx/portedit_test.go`) runs scripts of edit operations
+on 40 workbooks (the samples, the generator fixtures, the fixtures of the Go tests, crafted
+packages with no styles, shared strings, column ranges, views, the 1904 date system, no
+`sheetData`, parts with no root, damaged parts and a DOCTYPE) and on `New`: a probe of every
+fact, a broad change script, sheet operations, hiding every sheet, defined names through
+rename, move and delete, and 16 small cases with snapshots of the parts after each step. Each
+operation records its result or error text; each save records each part (name and content)
+and the reader dump of the saved package. `tests/edit.rs`: **185 cases, 12 278 operations,
+0 differ** (240 Go panics and 38 XML error texts by rule).
+
+Mutation check: 61 changes over `edit/`; 57 detected. The 4 that stay cannot change a result:
+the second `invalidate_calc` (the first removed every entry), `>` to `>=` in
+`insert_col_sorted` (a range that starts at the column covers it), `select_tab` on a sheet with
+no view (nothing to change), and `c0 < 0` in `cells` (`parse_ref` gives both values or
+neither).
 
 ## The Document API (HTML and PDF)
 

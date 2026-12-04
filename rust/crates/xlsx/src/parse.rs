@@ -157,7 +157,7 @@ fn part_of_type(pkg: &Package<'_>, wb_part: &str, rel_type: &str) -> Option<Vec<
 
 /// The shared strings: each `si` is a plain `t` or the `t` of its rich
 /// runs, joined. A part that does not parse gives no strings.
-fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
+pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
     let Some(data) = data else {
         return Vec::new();
     };

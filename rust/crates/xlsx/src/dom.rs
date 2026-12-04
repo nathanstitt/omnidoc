@@ -352,6 +352,176 @@ impl Element {
         text
     }
 
+    /// etree `SelectAttr(key) != nil`.
+    pub fn has_attr(&self, key: &str) -> bool {
+        self.attr(key).is_some()
+    }
+
+    /// etree `CreateAttr`: set the attribute with the same prefix and key,
+    /// or append it.
+    pub fn create_attr(&mut self, key: &str, value: &str) {
+        let (space, key) = key.split_once(':').unwrap_or(("", key));
+        match self
+            .attrs
+            .iter_mut()
+            .find(|a| a.space == space && a.key == key)
+        {
+            Some(a) => a.value = value.to_string(),
+            None => self.attrs.push(Attr {
+                space: space.to_string(),
+                key: key.to_string(),
+                value: value.to_string(),
+            }),
+        }
+    }
+
+    /// etree `RemoveAttr`: the first attribute with exactly this prefix
+    /// and key.
+    pub fn remove_attr(&mut self, key: &str) {
+        let (space, key) = key.split_once(':').unwrap_or(("", key));
+        if let Some(i) = self
+            .attrs
+            .iter()
+            .position(|a| a.space == space && a.key == key)
+        {
+            self.attrs.remove(i);
+        }
+    }
+
+    /// etree `SetText`: the character data before the first other token
+    /// becomes `text` (none when `text` is empty).
+    pub fn set_text(&mut self, text: &str) {
+        let end = self
+            .children
+            .iter()
+            .position(|n| !matches!(n, Node::Text { .. }))
+            .unwrap_or(self.children.len());
+        self.children.drain(..end);
+        if !text.is_empty() {
+            self.children.insert(
+                0,
+                Node::Text {
+                    data: text.to_string(),
+                    cdata: false,
+                },
+            );
+        }
+    }
+
+    /// etree `CreateElement`: a new last child.
+    pub fn create_element(&mut self, tag: &str) -> &mut Element {
+        self.add_child(Element::new(tag))
+    }
+
+    /// etree `AddChild` of an element; the added child.
+    pub fn add_child(&mut self, el: Element) -> &mut Element {
+        self.children.push(Node::Element(el));
+        match self.children.last_mut() {
+            Some(Node::Element(e)) => e,
+            _ => unreachable!(),
+        }
+    }
+
+    /// etree `InsertChildAt` of an element (at the end when `index` is past
+    /// it); the inserted child.
+    pub fn insert_child_at(&mut self, index: usize, el: Element) -> &mut Element {
+        let index = index.min(self.children.len());
+        self.children.insert(index, Node::Element(el));
+        self.element_at_mut(index)
+    }
+
+    /// The token indices of the child elements with the local name.
+    pub fn indices_named(&self, local: &str) -> Vec<usize> {
+        self.children
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| matches!(n, Node::Element(e) if e.tag == local))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The token indices of the child elements.
+    pub fn element_indices(&self) -> Vec<usize> {
+        self.children
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| matches!(n, Node::Element(_)))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The token index of the first child element with the local name.
+    pub fn index_of(&self, local: &str) -> Option<usize> {
+        self.children
+            .iter()
+            .position(|n| matches!(n, Node::Element(e) if e.tag == local))
+    }
+
+    /// The child element at a token index.
+    pub fn element_at(&self, index: usize) -> &Element {
+        match &self.children[index] {
+            Node::Element(e) => e,
+            _ => panic!("token {index} is not an element"),
+        }
+    }
+
+    pub fn element_at_mut(&mut self, index: usize) -> &mut Element {
+        match &mut self.children[index] {
+            Node::Element(e) => e,
+            _ => panic!("token {index} is not an element"),
+        }
+    }
+
+    /// The first child element with the local name.
+    pub fn child_mut(&mut self, local: &str) -> Option<&mut Element> {
+        let i = self.index_of(local)?;
+        Some(self.element_at_mut(i))
+    }
+
+    /// The child elements, for mutation.
+    pub fn elements_mut(&mut self) -> impl Iterator<Item = &mut Element> {
+        self.children.iter_mut().filter_map(|n| match n {
+            Node::Element(e) => Some(e),
+            _ => None,
+        })
+    }
+
+    /// Removes the first child element with the local name.
+    pub fn remove_child_named(&mut self, local: &str) -> Option<Element> {
+        let i = self.index_of(local)?;
+        match self.children.remove(i) {
+            Node::Element(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    /// Removes the child token at an index.
+    pub fn remove_at(&mut self, index: usize) -> Node {
+        self.children.remove(index)
+    }
+
+    /// Go `xmlpart.EnsureChildInOrder`: the child with the local name,
+    /// created at its place in the schema sequence `order` when absent (an
+    /// unknown name is appended).
+    pub fn ensure_child_in_order(&mut self, name: &str, order: &[&str]) -> &mut Element {
+        if let Some(i) = self.index_of(name) {
+            return self.element_at_mut(i);
+        }
+        let rank = |n: &str| order.iter().position(|o| *o == n);
+        let el = Element::new(name);
+        let Some(mine) = rank(name) else {
+            return self.add_child(el);
+        };
+        let before = self.children.iter().position(|n| match n {
+            Node::Element(e) => rank(&e.tag).is_some_and(|r| r > mine),
+            _ => false,
+        });
+        match before {
+            Some(i) => self.insert_child_at(i, el),
+            None => self.add_child(el),
+        }
+    }
+
     /// etree `WriteToBytes` of a document with this element as its root.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
@@ -448,6 +618,14 @@ impl Part {
     /// refused.
     pub fn parse(data: &[u8]) -> Result<Part, XmlError> {
         let mut top: Vec<Node> = Vec::new();
+        // encoding/xml gives a leading byte order mark as character data,
+        // which etree keeps and writes back; quick-xml skips it.
+        if data.starts_with(b"\xEF\xBB\xBF") {
+            top.push(Node::Text {
+                data: "\u{FEFF}".into(),
+                cdata: false,
+            });
+        }
         let mut stack: Vec<Element> = Vec::new();
         for token in Tokenizer::new(data) {
             let node = match token? {
@@ -490,12 +668,46 @@ impl Part {
         Ok(Part { nodes: top })
     }
 
+    /// etree `WriteToBytes`.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = String::new();
+        for n in &self.nodes {
+            n.write(&mut out);
+        }
+        out.into_bytes()
+    }
+
+    pub fn root_mut(&mut self) -> Option<&mut Element> {
+        self.nodes.iter_mut().find_map(|n| match n {
+            Node::Element(e) => Some(e),
+            _ => None,
+        })
+    }
+
     pub fn root(&self) -> Option<&Element> {
         self.nodes.iter().find_map(|n| match n {
             Node::Element(e) => Some(e),
             _ => None,
         })
     }
+}
+
+/// Go `xmlpart.Equal`: the same prefixed name, the same attributes in any
+/// order, the same text, and equal child elements in order.
+pub fn equal(a: &Element, b: &Element) -> bool {
+    if a.space != b.space || a.tag != b.tag || a.attrs.len() != b.attrs.len() {
+        return false;
+    }
+    let key = |x: &Attr| format!("{}:{}={}", x.space, x.key, x.value);
+    let mut ak: Vec<String> = a.attrs.iter().map(key).collect();
+    let mut bk: Vec<String> = b.attrs.iter().map(key).collect();
+    ak.sort();
+    bk.sort();
+    if ak != bk || a.text() != b.text() {
+        return false;
+    }
+    let (ac, bc): (Vec<&Element>, Vec<&Element>) = (a.elements().collect(), b.elements().collect());
+    ac.len() == bc.len() && ac.iter().zip(&bc).all(|(x, y)| equal(x, y))
 }
 
 /// The namespace URI that `prefix` is bound to on the path `ancestors`

@@ -1,0 +1,1047 @@
+package xlsx
+
+// Differential cases for the Rust XLSX editor (rust/crates/xlsx,
+// tests/edit.rs). Each case opens a workbook with Edit (or New), runs a
+// script of edit operations, and records the result of each operation, the
+// parts of the saved package, and the reader dump of the saved package.
+//
+//	OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/xlsx -run TestRecordXLSXEdit
+//
+// The script interpreter finds the sheet again for each operation, so a
+// renamed sheet is followed by the "sheet" operation of the script.
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	genxlsx "github.com/nathanstitt/omnidoc/testdata/gen/xlsx"
+)
+
+type editCase struct {
+	name string
+	data []byte // nil: New()
+	ops  [][]string
+}
+
+func editAtoi(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+func editFloat(s string) float64 {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		panic(err)
+	}
+	return f
+}
+
+func editStrPtr(s string) *string { return &s }
+
+// editPatch parses "key=value;…" into a StylePatch. A key that is absent is
+// a nil leaf.
+func editPatch(spec string) StylePatch {
+	var p StylePatch
+	font := func() *FontPatch {
+		if p.Font == nil {
+			p.Font = &FontPatch{}
+		}
+		return p.Font
+	}
+	fill := func() *FillPatch {
+		if p.Fill == nil {
+			p.Fill = &FillPatch{}
+		}
+		return p.Fill
+	}
+	align := func() *AlignmentPatch {
+		if p.Alignment == nil {
+			p.Alignment = &AlignmentPatch{}
+		}
+		return p.Alignment
+	}
+	border := func() *BorderPatch {
+		if p.Border == nil {
+			p.Border = &BorderPatch{}
+		}
+		return p.Border
+	}
+	edge := func(v string) *EdgePatch {
+		if v == "clear" {
+			return &EdgePatch{Clear: true}
+		}
+		e := &EdgePatch{}
+		st, col, _ := strings.Cut(v, "/")
+		if st != "-" {
+			e.Style = editStrPtr(st)
+		}
+		if col != "" && col != "-" {
+			e.Color = editStrPtr(col)
+		}
+		if col == "~" {
+			e.Color = editStrPtr("")
+		}
+		return e
+	}
+	for _, kv := range strings.Split(spec, ";") {
+		if kv == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(kv, "=")
+		b := v == "1"
+		switch k {
+		case "font":
+			font()
+		case "bold":
+			font().Bold = &b
+		case "italic":
+			font().Italic = &b
+		case "strike":
+			font().Strike = &b
+		case "u":
+			font().Underline = editStrPtr(v)
+		case "size":
+			f := editFloat(v)
+			font().Size = &f
+		case "name":
+			font().Name = editStrPtr(v)
+		case "color":
+			font().Color = editStrPtr(v)
+		case "fill":
+			fill()
+		case "pattern":
+			fill().Pattern = editStrPtr(v)
+		case "fg":
+			fill().Fg = editStrPtr(v)
+		case "bg":
+			fill().Bg = editStrPtr(v)
+		case "align":
+			align()
+		case "h":
+			align().Horizontal = editStrPtr(v)
+		case "v":
+			align().Vertical = editStrPtr(v)
+		case "wrap":
+			align().WrapText = &b
+		case "border":
+			border()
+		case "top":
+			border().Top = edge(v)
+		case "right":
+			border().Right = edge(v)
+		case "bottom":
+			border().Bottom = edge(v)
+		case "left":
+			border().Left = edge(v)
+		case "numfmt":
+			p.NumFmt = editStrPtr(v)
+		default:
+			panic("patch key " + k)
+		}
+	}
+	return p
+}
+
+// editStyle parses "key=value;…" into a whole Style.
+func editStyle(spec string) Style {
+	var st Style
+	color := func(v string) Color {
+		var c Color
+		switch {
+		case strings.HasPrefix(v, "i"):
+			n := editAtoi(v[1:])
+			c.Indexed = &n
+		case strings.HasPrefix(v, "t"):
+			th, tint, _ := strings.Cut(v[1:], ",")
+			n := editAtoi(th)
+			c.Theme = &n
+			if tint != "" {
+				c.Tint = editFloat(tint)
+			}
+		case v == "auto":
+			c.Auto = true
+		default:
+			c.RGB = v
+		}
+		return c
+	}
+	edge := func(v string) Edge {
+		s, c, _ := strings.Cut(v, "/")
+		e := Edge{Style: s}
+		if c != "" {
+			e.Color = color(c)
+		}
+		return e
+	}
+	for _, kv := range strings.Split(spec, ";") {
+		if kv == "" {
+			continue
+		}
+		k, v, _ := strings.Cut(kv, "=")
+		b := v == "1"
+		switch k {
+		case "bold":
+			st.Font.Bold = b
+		case "italic":
+			st.Font.Italic = b
+		case "strike":
+			st.Font.Strike = b
+		case "u":
+			st.Font.Underline = v
+		case "size":
+			st.Font.Size = editFloat(v)
+		case "name":
+			st.Font.Name = v
+		case "color":
+			st.Font.Color = color(v)
+		case "pattern":
+			st.Fill.Pattern = v
+		case "fg":
+			st.Fill.Fg = color(v)
+		case "bg":
+			st.Fill.Bg = color(v)
+		case "h":
+			st.Alignment.Horizontal = v
+		case "v":
+			st.Alignment.Vertical = v
+		case "wrap":
+			st.Alignment.WrapText = b
+		case "indent":
+			st.Alignment.Indent = editAtoi(v)
+		case "rot":
+			st.Alignment.TextRotation = editAtoi(v)
+		case "shrink":
+			st.Alignment.ShrinkToFit = b
+		case "top":
+			st.Border.Top = edge(v)
+		case "right":
+			st.Border.Right = edge(v)
+		case "bottom":
+			st.Border.Bottom = edge(v)
+		case "left":
+			st.Border.Left = edge(v)
+		case "diag":
+			st.Border.Diagonal = edge(v)
+		case "up":
+			st.Border.DiagonalUp = b
+		case "down":
+			st.Border.DiagonalDown = b
+		case "numfmtid":
+			st.NumFmtID = editAtoi(v)
+		case "numfmt":
+			st.NumFmt = v
+		case "prot":
+			l, h, _ := strings.Cut(v, "/")
+			st.Protection = &Protection{Locked: l == "1", Hidden: h == "1"}
+		default:
+			panic("style key " + k)
+		}
+	}
+	return st
+}
+
+func editValue(kind, v string) Value {
+	switch kind {
+	case "n":
+		return Value{Kind: KindNumber, F: editFloat(v)}
+	case "s":
+		return Value{Kind: KindString, S: v}
+	case "b":
+		return Value{Kind: KindBool, B: v == "1"}
+	case "d":
+		return Value{Kind: KindDate, F: editFloat(v)}
+	case "e":
+		return Value{Kind: KindError, S: v}
+	}
+	return Value{}
+}
+
+func editRanges(spec string) []Range {
+	var out []Range
+	for _, r := range strings.Split(spec, ",") {
+		if r == "" {
+			continue
+		}
+		rg, err := ParseRange(r)
+		if err != nil {
+			panic(err)
+		}
+		out = append(out, rg)
+	}
+	return out
+}
+
+func editRange(r Range) string {
+	return fmt.Sprintf("%s(%d,%d,%d,%d)", r.String(), r.StartRow, r.StartCol, r.EndRow, r.EndCol)
+}
+
+func editCellData(c CellData) string {
+	return fmt.Sprintf("%s f=%s s=%d", portValue(c.Value), portHex(c.Formula), c.StyleID)
+}
+
+func editErr(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "err " + portHex(err.Error())
+}
+
+// editRun runs one operation; a Go panic is recorded as "panic".
+func editRun(f *File, cur *string, op []string) (out string) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = "panic"
+		}
+	}()
+	a := op[1:]
+	i := func(k int) int { return editAtoi(a[k]) }
+	fl := func(k int) float64 { return editFloat(a[k]) }
+	bo := func(k int) bool { return a[k] == "1" }
+	switch op[0] {
+	case "names":
+		return portHex(strings.Join(f.SheetNames(), "\x00"))
+	case "date1904":
+		return strconv.FormatBool(f.Date1904())
+	case "font":
+		return portFont(f.DefaultFont())
+	case "sheet":
+		*cur = a[0]
+		_, err := f.Sheet(a[0])
+		return editErr(err)
+	case "add":
+		s, err := f.AddSheet(a[0])
+		if err == nil {
+			*cur = s.Name()
+		}
+		return editErr(err)
+	case "delete":
+		return editErr(f.DeleteSheet(a[0]))
+	case "move":
+		return editErr(f.MoveSheet(a[0], i(1)))
+	case "save":
+		return editSaved(f)
+	case "parts":
+		return editParts(f, a[0])
+	}
+	s, err := f.Sheet(*cur)
+	if err != nil {
+		return "no sheet " + editErr(err)
+	}
+	switch op[0] {
+	case "setname":
+		err := s.SetName(a[0])
+		if err == nil {
+			*cur = a[0]
+		}
+		return editErr(err)
+	case "vis":
+		return strconv.Itoa(int(s.Visibility()))
+	case "setvis":
+		return editErr(s.SetVisibility(Visibility(i(0))))
+	case "tab":
+		return portHex(s.TabColorRGB())
+	case "settab":
+		s.SetTabColor(a[0])
+	case "frozen":
+		r, c := s.Frozen()
+		return fmt.Sprintf("%d %d", r, c)
+	case "setfrozen":
+		s.SetFrozen(i(0), i(1))
+	case "grid":
+		return strconv.FormatBool(s.ShowGridLines())
+	case "setgrid":
+		s.SetShowGridLines(bo(0))
+	case "drh":
+		return portF(s.DefaultRowHeight())
+	case "dcw":
+		return portF(s.DefaultColWidth())
+	case "setdrh":
+		return editErr(s.SetDefaultRowHeight(fl(0)))
+	case "setdcw":
+		return editErr(s.SetDefaultColWidth(fl(0)))
+	case "merges":
+		var parts []string
+		for _, r := range s.Merges() {
+			parts = append(parts, editRange(r))
+		}
+		return strings.Join(parts, " ")
+	case "setmerges":
+		s.SetMerges(editRanges(a[0]))
+	case "dim":
+		r, ok := s.Dimension()
+		if !ok {
+			return "none"
+		}
+		return editRange(r)
+	case "setdim":
+		s.SetDimension(editRanges(a[0])[0])
+	case "rowh":
+		h, ok := s.RowHeight(i(0))
+		return fmt.Sprintf("%s %t", portF(h), ok)
+	case "setrowh":
+		s.SetRowHeight(i(0), fl(1))
+	case "clrrowh":
+		s.ClearRowHeight(i(0))
+	case "rowhid":
+		return strconv.FormatBool(s.RowHidden(i(0)))
+	case "setrowhid":
+		return editErr(s.SetRowHidden(i(0), bo(1)))
+	case "colw":
+		w, ok := s.ColWidth(i(0))
+		return fmt.Sprintf("%s %t", portF(w), ok)
+	case "setcolw":
+		s.SetColWidth(i(0), fl(1))
+	case "clrcolw":
+		s.ClearColWidth(i(0))
+	case "colhid":
+		return strconv.FormatBool(s.ColHidden(i(0)))
+	case "setcolhid":
+		return editErr(s.SetColHidden(i(0), bo(1)))
+	case "str":
+		return editErr(s.SetString(i(0), i(1), a[2]))
+	case "num":
+		return editErr(s.SetNumber(i(0), i(1), fl(2)))
+	case "bool":
+		return editErr(s.SetBool(i(0), i(1), bo(2)))
+	case "date":
+		t := time.Date(i(2), time.Month(i(3)), i(4), i(5), i(6), i(7), i(8), time.UTC)
+		return editErr(s.SetDate(i(0), i(1), t))
+	case "formula":
+		return editErr(s.SetFormula(i(0), i(1), a[2], editValue(a[3], a[4])))
+	case "clear":
+		s.ClearCell(i(0), i(1))
+	case "cell":
+		return editCellData(s.Cell(i(0), i(1)))
+	case "cells":
+		var b strings.Builder
+		s.Cells(func(r, c int, d CellData) bool {
+			fmt.Fprintf(&b, " [%d,%d %s]", r, c, editCellData(d))
+			return true
+		})
+		return b.String()
+	case "cellstyle":
+		st := s.CellStyle(i(0), i(1))
+		return portStyle(&st)
+	case "patch":
+		return editErr(s.PatchCellStyle(i(0), i(1), editPatch(a[2])))
+	case "setstyle":
+		return editErr(s.SetCellStyle(i(0), i(1), editStyle(a[2])))
+	case "rowstyle":
+		st, ok := s.RowStyle(i(0))
+		if !ok {
+			return "none"
+		}
+		return portStyle(&st)
+	case "patchrow":
+		return editErr(s.PatchRowStyle(i(0), editPatch(a[1])))
+	case "setrowstyle":
+		return editErr(s.SetRowStyle(i(0), editStyle(a[1])))
+	case "clrrowstyle":
+		s.ClearRowStyle(i(0))
+	default:
+		panic("op " + op[0])
+	}
+	return "-"
+}
+
+// editSaved is the saved package: each part in the order of the archive,
+// then the reader dump.
+func editSaved(f *File) string {
+	data, err := f.Save(context.Background())
+	if err != nil {
+		return editErr(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "zip " + editErr(err)
+	}
+	var b strings.Builder
+	for _, zf := range zr.File {
+		rc, err := zf.Open()
+		if err != nil {
+			panic(err)
+		}
+		body, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintf(&b, "\n part %s %s", portHex(zf.Name), portHex(string(body)))
+	}
+	wb, err := OpenBytes(context.Background(), data)
+	fmt.Fprintf(&b, "\n dump %s", portDump(wb, err))
+	return b.String()
+}
+
+// editParts saves and gives the parts whose names contain sub.
+func editParts(f *File, sub string) string {
+	data, err := f.Save(context.Background())
+	if err != nil {
+		return editErr(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return "zip " + editErr(err)
+	}
+	var b strings.Builder
+	for _, zf := range zr.File {
+		if !strings.Contains(zf.Name, sub) {
+			continue
+		}
+		rc, err := zf.Open()
+		if err != nil {
+			panic(err)
+		}
+		body, err := io.ReadAll(rc)
+		_ = rc.Close()
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintf(&b, " [%s %s]", portHex(zf.Name), portHex(string(body)))
+	}
+	return b.String()
+}
+
+// editPkg is a package with the inner XML of the workbook (it names the
+// sheets with r:id rId1, rId2, …), the inner XML of each sheet, and a
+// styles part when styles is not empty.
+func editPkg(wb string, sheets []string, styles string, extra ...[2]string) []byte {
+	rels := `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+	parts := [][2]string{
+		{"[Content_Types].xml", portCT},
+		{"_rels/.rels", portRootRels},
+		{"xl/workbook.xml", portWbOpen + wb + `</workbook>`},
+	}
+	for i, sh := range sheets {
+		rels += fmt.Sprintf(`<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i+1, i+1)
+		parts = append(parts, [2]string{fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1), portWsOpen + sh + `</worksheet>`})
+	}
+	if styles != "" {
+		rels += `<Relationship Id="rId100" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`
+		parts = append(parts, [2]string{"xl/styles.xml", `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` + styles + `</styleSheet>`})
+	}
+	parts = append(parts, [2]string{"xl/_rels/workbook.xml.rels", rels + `</Relationships>`})
+	return portZip(append(parts, extra...)...)
+}
+
+// editSheets is the <sheets> element of n sheets named A, B, C, …; the
+// states give the state attribute of each, "" for none.
+func editSheets(states ...string) string {
+	b := `<sheets>`
+	for i, st := range states {
+		attr := ""
+		if st != "" {
+			attr = ` state="` + st + `"`
+		}
+		b += fmt.Sprintf(`<sheet name="%c" sheetId="%d" r:id="rId%d"%s/>`, 'A'+i, i+1, i+1, attr)
+	}
+	return b + `</sheets>`
+}
+
+// editTargeted are small cases for single rules, with snapshots of the
+// parts after the steps.
+func editTargeted() []editCase {
+	var cs []editCase
+	add := func(name string, data []byte, script string) {
+		cs = append(cs, editCase{"t/" + name, data, editOps(script)})
+	}
+	view := `<sheetViews><sheetView workbookViewId="0"/></sheetViews><sheetData/>`
+	add("delete-active-last", editPkg(`<bookViews><workbookView activeTab="1"/></bookViews>`+editSheets("", ""), []string{view, view}, ""),
+		"delete|B\nparts|xl/")
+	add("delete-active-back", editPkg(`<bookViews><workbookView activeTab="1" firstSheet="2"/></bookViews>`+editSheets("", "", "hidden"), []string{view, view, view}, ""),
+		"delete|B\nparts|xl/")
+	add("delete-active-first", editPkg(`<bookViews><workbookView activeTab="0"/><workbookView activeTab="x"/></bookViews>`+editSheets("", "hidden", ""), []string{view, view, view}, ""),
+		"delete|A\nparts|xl/")
+	add("move-bounds", editPkg(editSheets("", ""), []string{view, view}, ""),
+		"move|A|2\nmove|A|1\nnames\nmove|A|-1\nmove|B|1\nnames")
+	add("defined-negative", editPkg(editSheets("", "", "")+`<definedNames><definedName name="N" localSheetId="-1">A!A1</definedName><definedName name="M" localSheetId="2">C!A1</definedName><definedName name="P" localSheetId="">A!A1</definedName></definedNames>`, []string{view, view, view}, ""),
+		"move|A|1\nparts|workbook.xml\ndelete|B\nparts|workbook.xml")
+	add("defined-empty", editPkg(editSheets("", "")+`<definedNames/>`, []string{view, view}, ""),
+		"move|A|1\nparts|workbook.xml")
+	add("defined-last-local", editPkg(editSheets("", "")+`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="1">B!A1</definedName></definedNames>`, []string{view, view}, ""),
+		"delete|B\nparts|workbook.xml")
+	add("defined-rename-other", editPkg(editSheets("", "", "")+`<definedNames><definedName name="_xlnm.Print_Area" localSheetId="2">A!A1,C!A1,A!B1:A!C2</definedName><definedName name="_xlnm.Print_Area" localSheetId="0">A!A1:A!C2,(A!A1),-A!A1</definedName></definedNames>`, []string{view, view, view}, ""),
+		"sheet|A\nsetname|Z Z\nparts|workbook.xml")
+	add("dup-parts", portZip(
+		[2]string{"[Content_Types].xml", portCT},
+		[2]string{"_rels/.rels", portRootRels},
+		[2]string{"xl/workbook.xml", portWbOpen + `<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`},
+		[2]string{"xl/_rels/workbook.xml.rels", portWbRels},
+		[2]string{"xl/worksheets/sheet1.xml", portWsOpen + `<sheetData/></worksheet>`},
+		[2]string{"docProps/app.xml", `<first/>`},
+		[2]string{"docProps/app.xml", `<second/>`},
+	), "save")
+	add("frozen-steps", editPkg(editSheets(""), []string{`<sheetData/>`}, ""), `
+sheet|A
+setfrozen|3|0
+parts|sheet1
+setfrozen|0|2
+parts|sheet1
+setfrozen|1|1
+parts|sheet1`)
+	add("grid-no-views", editPkg(editSheets(""), []string{`<sheetData/>`}, ""), `
+sheet|A
+setgrid|1
+parts|sheet1
+setgrid|0
+parts|sheet1
+setgrid|1
+parts|sheet1`)
+	add("row-height-bounds", editPkg(editSheets("", ""), []string{`<sheetFormatPr defaultRowHeight="15" baseColWidth="0"/><sheetData/>`, `<sheetFormatPr baseColWidth="300"/><sheetData/>`}, ""), `
+sheet|A
+dcw
+setdrh|15
+parts|sheet1
+setdrh|409
+setdrh|409.01
+setdcw|255
+setdcw|255.5
+parts|sheet1
+sheet|B
+dcw`)
+	add("merges-count", editPkg(editSheets(""), []string{`<sheetData/>`}, ""), `
+sheet|A
+setmerges|A1:B2,C3:D4,E5
+parts|sheet1`)
+	add("rows-cols", editPkg(editSheets(""), []string{
+		`<cols><col min="2" max="2" width="30" hidden="1"/><col min="4" max="6" hidden="1" style="2"/><col min="9" max="9" width="8.43" hidden="1"/></cols>` +
+			`<sheetData><row r="2" hidden="1" spans="1:2"/><row r="3" hidden="1" ht="20"/><row r="4" s="1"/><row r="5"><c r="A05"><v>5</v></c><c r="C5"><v>6</v></c></row><row r="6"><c r="A6" t="b"><v> 1 </v></c></row></sheetData>`}, `<cellXfs><xf/><xf numFmtId="3"/></cellXfs>`), `
+sheet|A
+dcw
+setcolhid|2|0
+setcolhid|5|0
+setcolhid|9|0
+parts|sheet1
+setrowhid|2|0
+setrowhid|3|0
+parts|sheet1
+patchrow|4|bold=1
+rowstyle|4
+parts|sheet1
+str|5|1|x
+str|5|2|y
+parts|sheet1
+cell|6|1
+str|7|1| lead
+str|7|2|trail 
+str|7|3|	tab
+num|8|1|1234567890123456789012345
+num|8|2|12345678901234567890123456
+num|8|3|0.000001234
+num|8|4|1e-7
+parts|sheet1`)
+	add("dates", editPkg(editSheets(""), []string{`<sheetData/>`}, `<cellXfs><xf/><xf numFmtId="0" applyAlignment="1"><alignment horizontal="left"/></xf><xf numFmtId="14" applyAlignment="1" applyNumberFormat="1"/></cellXfs>`), `
+sheet|A
+date|1|1|2024|1|1|0|0|5|0
+date|1|2|2024|7|15|13|47|31|987654321
+date|1|3|1900|1|1|0|0|0|1
+date|1|4|2300|1|1|0|0|0|0
+date|1|5|1600|6|1|12|0|0|0
+date|1|6|1899|12|30|23|59|59|999999999
+patch|2|1|h=left
+cell|2|1
+date|2|1|2020|5|5|0|0|0|0
+parts|xl/
+cells`)
+	pretty := "<fonts><font/></fonts><fills><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF112233\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>" +
+		"<borders><border/><border>\n <left style=\"thin\">\n  <color rgb=\"FF000000\"/>\n </left>\n <right/>\n</border></borders>" +
+		"<cellXfs><xf/><xf fillId=\"2\" borderId=\"1\"/><xf><alignment horizontal=\"left\"><extLst/></alignment></xf></cellXfs>"
+	add("styles", editPkg(editSheets(""), []string{`<sheetData><row r="1"><c r="A1" s="1"/><c r="B1" s="1"/><c r="C1" s="2"/></row></sheetData>`}, pretty), `
+sheet|A
+patch|1|3|h=
+parts|styles
+patch|1|1|pattern=
+parts|styles
+patch|1|2|left=clear
+parts|styles
+patch|2|1|numfmt=general
+patch|2|2|numfmt=@
+patch|2|3|numfmt=mm:ss
+patch|2|4|numfmt=[h]:mm:ss
+patch|2|5|numfmt=GENERAL
+setstyle|3|1|v=center
+setstyle|3|2|pattern=a
+setstyle|3|3|color=t1;fg=t3,0.5;bg=t2,0
+setstyle|3|4|h=fill;indent=1
+setstyle|3|5|top=thin
+parts|styles
+cellstyle|3|1
+cellstyle|3|2`)
+	return cs
+}
+
+// editOps splits a script: one operation per line, fields split by "|".
+func editOps(script string) [][]string {
+	var ops [][]string
+	for _, line := range strings.Split(script, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		ops = append(ops, strings.Split(line, "|"))
+	}
+	return ops
+}
+
+// editProbe reads every fact of each sheet.
+func editProbe(names []string) string {
+	var b strings.Builder
+	b.WriteString("names\ndate1904\nfont\n")
+	for _, n := range names {
+		fmt.Fprintf(&b, "sheet|%s\nvis\ntab\nfrozen\ngrid\ndrh\ndcw\nmerges\ndim\ncells\n", n)
+		for _, k := range []string{"1", "2", "3", "4", "8"} {
+			fmt.Fprintf(&b, "rowh|%s\nrowhid|%s\ncolw|%s\ncolhid|%s\nrowstyle|%s\ncellstyle|%s|1\ncellstyle|1|%s\n", k, k, k, k, k, k, k)
+		}
+	}
+	return b.String()
+}
+
+// editChange is a broad script of changes on the first sheet.
+const editChange = `
+str|1|1| hi
+str|1|3|plain
+num|2|2|1e21
+num|2|3|0.1
+num|2|4|123456789012345678901234567
+num|2|5|-0
+bool|3|1|1
+bool|3|2|0
+date|4|1|2024|2|29|13|5|7|0
+date|4|2|1999|12|31|0|0|0|0
+date|4|3|1850|1|1|0|0|0|500000000
+formula|5|1|=A1&B1|s|x
+formula|5|2|SUM(A1:A4)|n|42.5
+formula|5|3|A1>0|b|1
+formula|5|4|1/0|e|#DIV/0!
+formula|5|5|NOW()|d|45000.25
+formula|5|6|B1||
+cell|1|1
+cell|2|2
+cell|4|1
+cell|4|3
+cell|5|4
+patch|1|1|bold=1;size=14;color=ff0000
+patch|1|1|bold=0;italic=1;u=double;name=Arial
+patch|1|2|pattern=solid;fg=00ff00;bg=0000FF
+patch|1|3|h=center;v=top;wrap=1
+patch|1|3|h=;wrap=0
+patch|1|3|v=
+patch|1|4|top=thin/ff0000;bottom=medium/-;left=clear
+patch|1|4|top=clear;right=dashed/~
+patch|2|1|numfmt=0.00
+patch|2|2|numfmt=0.00
+patch|2|3|numfmt=#,##0.000
+patch|2|4|numfmt=
+patch|2|5|numfmt=General
+patch|2|6|numfmt=mm-dd-yy
+patch|3|3|
+patch|3|4|font
+patch|0|1|bold=1
+cellstyle|1|1
+cellstyle|1|2
+cellstyle|1|3
+cellstyle|1|4
+cellstyle|2|1
+cellstyle|2|3
+cellstyle|4|1
+setstyle|6|1|bold=1;italic=1;strike=1;u=single;size=9;name=Courier;color=i12
+setstyle|6|2|pattern=solid;fg=t4,-0.25;bg=auto;h=right;v=center;wrap=1;indent=2;rot=45;shrink=1
+setstyle|6|3|top=thin/ff0000;right=medium/i8;bottom=double/t2;left=dotted;diag=thin/auto;up=1;down=1
+setstyle|6|4|numfmtid=10
+setstyle|6|5|numfmt=0.0%;prot=0/1
+setstyle|6|6|prot=1/0
+setstyle|6|7|
+setstyle|6|1|bold=1;italic=1;strike=1;u=single;size=9;name=Courier;color=i12
+cellstyle|6|1
+cellstyle|6|2
+cellstyle|6|3
+cellstyle|6|5
+rowstyle|7
+patchrow|7|bold=1
+rowstyle|7
+patchrow|7|italic=1
+setrowstyle|8|pattern=solid;fg=ffff00
+rowstyle|8
+clrrowstyle|8
+rowstyle|8
+clrrowstyle|99
+patchrow|0|bold=1
+setrowstyle|0|bold=1
+setcolw|3|20.5
+setcolw|10|7
+colw|3
+setcolhid|4|1
+setcolhid|4|0
+setcolhid|5|1
+colhid|5
+setcolhid|0|1
+setcolhid|16385|1
+setrowh|2|30
+rowh|2
+clrrowh|2
+clrrowh|50
+setrowh|9|12.75
+setrowhid|6|1
+setrowhid|6|0
+setrowhid|10|1
+setrowhid|10|0
+setrowhid|11|1
+rowhid|11
+setrowhid|0|1
+setrowhid|1048577|1
+setfrozen|1|2
+frozen
+setfrozen|3|0
+frozen
+setfrozen|0|4
+frozen
+setfrozen|0|0
+frozen
+setfrozen|2|2
+setgrid|0
+grid
+setgrid|1
+setgrid|0
+settab|00ff00
+tab
+settab|
+settab|abcdef
+setmerges|A1:B2,D4:C3
+merges
+setmerges|
+setmerges|E5:F6
+setdim|A1:Z99
+dim
+setdrh|18
+setdrh|18
+drh
+setdrh|0
+setdrh|409.5
+setdcw|9.5
+setdcw|9.5
+dcw
+setdcw|256
+clear|1|1
+clear|1|1
+clear|40|40
+cell|1|1
+str|0|1|x
+num|1|0|1
+cells
+`
+
+// editBook is the script on the whole workbook.
+const editBook = `
+add|New Sheet
+str|1|1|in new
+names
+add|New Sheet
+add|new sheet
+add|Third
+move|New Sheet|0
+names
+move|Third|-1
+move|Third|99
+move|Nope|0
+move|Third|1
+names
+sheet|Third
+setname|Renamed
+names
+setname|Renamed
+setvis|1
+vis
+setvis|2
+vis
+setvis|0
+delete|Renamed
+delete|Renamed
+names
+sheet|New Sheet
+setvis|1
+sheet|Nope
+vis
+`
+
+// editHideAll hides each sheet in turn (the last one is refused).
+func editHideAll(names []string) string {
+	var b strings.Builder
+	for _, n := range names {
+		fmt.Fprintf(&b, "sheet|%s\nsetvis|1\nvis\n", n)
+	}
+	for _, n := range names {
+		fmt.Fprintf(&b, "delete|%s\nnames\n", n)
+	}
+	return b.String()
+}
+
+// editRawSheet is a one-sheet package with the bytes of the sheet part
+// and, when not empty, of the styles part as given.
+func editRawSheet(sheet, styles string) []byte {
+	parts := [][2]string{
+		{"[Content_Types].xml", portCT},
+		{"_rels/.rels", portRootRels},
+		{"xl/workbook.xml", portWbOpen + `<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`},
+		{"xl/_rels/workbook.xml.rels", portWbRels},
+		{"xl/worksheets/sheet1.xml", sheet},
+	}
+	if styles != "" {
+		parts = append(parts, [2]string{"xl/styles.xml", styles})
+	}
+	return portZip(parts...)
+}
+
+func editCases(t *testing.T) []editCase {
+	var cases []editCase
+	add := func(name string, data []byte, script string) {
+		cases = append(cases, editCase{name, data, editOps(script)})
+	}
+	type book struct {
+		name string
+		data []byte
+	}
+	var books []book
+	for _, pattern := range []string{"../../testdata/xlsx/*.xlsx", "../../testdata/external/xlsx/*.xlsx"} {
+		files, _ := filepath.Glob(pattern)
+		for _, f := range files {
+			data, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			books = append(books, book{filepath.Base(f), data})
+		}
+	}
+	for _, f := range genxlsx.Core {
+		books = append(books, book{"core/" + f.Name, f.Bytes()})
+	}
+	books = append(books,
+		book{"fixture/cf", cfFixture()}, book{"fixture/autofilter", autoFilterFixture()},
+		book{"fixture/hyperlink", hyperlinkFixture()}, book{"fixture/hidden", hiddenFixture()},
+		book{"fixture/grid", gridFixture()}, book{"fixture/font", fontFixture()},
+		book{"fixture/calc-pivot", calcPivotFixture()}, book{"fixture/edit", editFixture()},
+		book{"crafted/no-styles", portOneSheet(`<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData>`, "", "")},
+		book{"crafted/shared", portOneSheet(`<sheetData><row r="1"><c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>9</v></c><c r="C1" t="s"><v>x</v></c></row></sheetData>`,
+			`<cellXfs><xf/><xf numFmtId="14"/></cellXfs>`, `<si><t>zero</t></si><si><r><t>o</t></r><r><t>ne</t></r></si>`)},
+		book{"crafted/cols", portOneSheet(`<sheetFormatPr baseColWidth="10" defaultColWidth="11.5"/><cols><col min="1" max="6" width="9" style="1" customWidth="1"/><col min="8" max="9" hidden="1"/></cols><sheetData><row r="2" hidden="1" spans="1:2"/><row r="3" ht="20" customHeight="1" s="1" customFormat="1"/></sheetData>`,
+			`<fonts><font><sz val="10"/><name val="Arial"/></font></fonts><cellXfs><xf/><xf numFmtId="22"/></cellXfs>`, "")},
+		book{"crafted/views", portOneSheet(`<sheetPr filterMode="0"><tabColor theme="4"/><outlinePr/></sheetPr><sheetViews><sheetView showGridLines="false" workbookViewId="0"><pane xSplit="2" ySplit="3" state="frozenSplit"/></sheetView><sheetView workbookViewId="1"/></sheetViews><sheetData/>`, "", "")},
+		book{"crafted/date1904", genxlsx.New().SetDate1904().AddSheet("D", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).Bytes()},
+		book{"crafted/no-sheetdata", portOneSheet(`<dimension ref="A1"/>`, "", "")},
+		book{"crafted/no-root", portOneSheet(``, "", "")},
+		book{"crafted/rootless-sheet", editRawSheet(`<?xml version="1.0"?><!-- none -->`, "")},
+		book{"crafted/rootless-styles", editRawSheet(portWsOpen+`<sheetData/></worksheet>`, `<!-- none -->`)},
+		book{"crafted/bad-sheet", editRawSheet(portWsOpen+`<sheetData><row></worksheet>`, "")},
+		book{"crafted/bad-styles", editRawSheet(portWsOpen+`<sheetData/></worksheet>`, `<styleSheet><fonts></styleSheet>`)},
+		book{"crafted/doctype-sheet", editRawSheet(`<!DOCTYPE x>`+portWsOpen+`<sheetData/></worksheet>`, "")},
+	)
+	for _, bk := range books {
+		f, err := Edit(context.Background(), bk.data)
+		if err != nil {
+			add("open/"+bk.name, bk.data, "names")
+			continue
+		}
+		names := f.SheetNames()
+		add("probe/"+bk.name, bk.data, editProbe(names)+"save")
+		first := ""
+		if len(names) > 0 {
+			first = names[0]
+		}
+		add("change/"+bk.name, bk.data, "sheet|"+first+"\n"+editChange+"save\n"+editProbe(f.SheetNames()))
+		add("book/"+bk.name, bk.data, editBook+"save")
+		add("hide/"+bk.name, bk.data, editHideAll(names)+"save")
+	}
+	cases = append(cases, editTargeted()...)
+	add("new/probe", nil, editProbe([]string{"Sheet1"})+"save")
+	add("new/change", nil, "sheet|Sheet1\n"+editChange+"save")
+	add("new/book", nil, editBook+"save")
+
+	defined := genxlsx.New().
+		AddSheet("Data", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).
+		AddSheet("Two Words", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).
+		AddSheet("Last", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).
+		SetDefinedNames(`<definedName name="_xlnm.Print_Area" localSheetId="0">Data!$A$1:$B$2,'Data'!C1,"Data!x",SUM(data!A1)</definedName>` +
+			`<definedName name="_xlnm.Print_Titles" localSheetId="1">'Two Words'!$1:$1</definedName>` +
+			`<definedName name="_xlnm._FilterDatabase" localSheetId="2" hidden="1">Last!$A$1:$C$9</definedName>` +
+			`<definedName name="Local" localSheetId="1">'Two Words'!A1</definedName>` +
+			`<definedName name="Global">Data!A1+Last!B2</definedName>` +
+			`<definedName name="Bad" localSheetId="x">Data!A1</definedName>`).
+		Bytes()
+	add("defined/rename", defined, `
+sheet|Data
+setname|Data 2
+sheet|Two Words
+setname|R1C1
+sheet|Last
+setname|A1
+setname|_ok.1
+save`)
+	add("defined/move", defined, "move|Last|0\nsave\nmove|Data|2\nsave")
+	add("defined/delete", defined, "delete|Two Words\nsave\ndelete|Data\nsave")
+	add("defined/add", defined, "add|Extra\nmove|Extra|1\nsave")
+	add("defined/hide-selected", defined, "sheet|Data\nsetvis|1\nsave\nsheet|Last\nsetvis|2\nsave")
+
+	for _, name := range []string{"0", "1x", "x y", "A1", "R1C1", "r2", "C", "XFD1048576", "XFE1", "it's", "_a.b", "a.b", "1"} {
+		add("defined/name-"+name, defined, "sheet|Data\nsetname|"+name+"\nsave")
+	}
+	return cases
+}
+
+func TestRecordXLSXEdit(t *testing.T) {
+	dir := os.Getenv("OMNIDOC_RECORD_DIR")
+	if dir == "" {
+		t.Skip("OMNIDOC_RECORD_DIR not set")
+	}
+	cases := editCases(t)
+	var buf bytes.Buffer
+	buf.WriteString("XLSXE1\x00\x00")
+	ops := 0
+	for _, c := range cases {
+		var tr strings.Builder
+		var f *File
+		if c.data == nil {
+			f = New()
+		} else {
+			var err error
+			f, err = Edit(context.Background(), c.data)
+			if err != nil {
+				fmt.Fprintf(&tr, "edit %s\n", editErr(err))
+			}
+		}
+		portWriteRecord(&buf, []byte(c.name))
+		flag := []byte{1}
+		if c.data == nil {
+			flag = []byte{0}
+		}
+		portWriteRecord(&buf, flag)
+		portWriteRecord(&buf, c.data)
+		var script strings.Builder
+		for _, op := range c.ops {
+			script.WriteString(strings.Join(op, "|"))
+			script.WriteByte('\n')
+		}
+		portWriteRecord(&buf, []byte(script.String()))
+		if f != nil {
+			cur := ""
+			for _, op := range c.ops {
+				fmt.Fprintf(&tr, "%s => %s\n", strings.Join(op, "|"), editRun(f, &cur, op))
+				ops++
+			}
+		}
+		portWriteRecord(&buf, []byte(tr.String()))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "xlsx-edit.bin"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("xlsx-edit.bin: %d cases, %d operations", len(cases), ops)
+}

@@ -14,10 +14,16 @@ pub mod coords;
 pub mod dom;
 pub mod numfmt;
 
+pub use edit::{
+    AlignmentPatch, BorderPatch, CellData, EdgePatch, File, FillPatch, FontPatch, SheetEdit,
+    StylePatch,
+};
+
 mod autofilter;
 mod cf;
 mod colwidth;
 mod comments;
+mod edit;
 mod formula;
 mod hyperlinks;
 mod package;
@@ -55,13 +61,35 @@ pub enum Error {
     NotXlsx(String),
     /// The file could not be read (Go `os.ReadFile`).
     Io(String),
+    /// A sheet name that no sheet has (Go `ErrSheetNotFound`). The text is
+    /// the detail after "xlsx: sheet not found: ", or empty.
+    SheetNotFound(String),
+    /// An edit would leave no visible sheet (Go `ErrLastVisibleSheet`).
+    LastVisibleSheet,
+    /// A row or column out of range (Go `ErrBadRef`). The text is the
+    /// detail after "xlsx: bad cell reference: ".
+    BadRef(String),
+    /// Another error of the editor, with the Go text.
+    Other(String),
+}
+
+impl Error {
+    pub(crate) fn sheet_not_found(name: &str) -> Error {
+        Error::SheetNotFound(omnidoc_gostd::quote(name))
+    }
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::NotXlsx(why) => write!(f, "not an xlsx file: {why}"),
-            Error::Io(why) => f.write_str(why),
+            Error::Io(why) | Error::Other(why) => f.write_str(why),
+            Error::SheetNotFound(d) if d.is_empty() => f.write_str("xlsx: sheet not found"),
+            Error::SheetNotFound(d) => write!(f, "xlsx: sheet not found: {d}"),
+            Error::LastVisibleSheet => {
+                f.write_str("xlsx: a workbook must keep at least one visible sheet")
+            }
+            Error::BadRef(d) => write!(f, "xlsx: bad cell reference: {d}"),
         }
     }
 }

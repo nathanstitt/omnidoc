@@ -59,3 +59,13 @@ pub(crate) fn derived_default_col_width(base_col_width: i64, default_font: &Font
     let px = (px / 8.0).ceil() * 8.0;
     (px / mdw * 256.0).floor() / 256.0
 }
+
+/// Go `excelDefaultRowHeight`: 12.75 pt for Arial 10, else 15 pt (the
+/// height of Calibri 11, the default of Excel).
+pub(crate) fn excel_default_row_height(f: &Font) -> f64 {
+    if omnidoc_gostd::equal_fold(f.name.trim(), "arial") && f.size == 10.0 {
+        12.75
+    } else {
+        15.0
+    }
+}

@@ -232,6 +232,18 @@ pub fn equal_fold(a: &str, b: &str) -> bool {
     }
 }
 
+/// Go `strconv.FormatFloat(f, 'f', -1, 64)`: the shortest digits, with no
+/// exponent.
+pub fn format_f(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "+Inf" } else { "-Inf" }.into();
+    }
+    format!("{f}")
+}
+
 /// Go `%g` (`strconv.FormatFloat(f, 'g', -1, 64)`): the shortest digits,
 /// with an exponent when it is below -4 or 6 and above.
 pub fn format_g(f: f64) -> String {
