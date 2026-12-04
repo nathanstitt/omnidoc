@@ -13,7 +13,7 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `hayro-jbig2` 0.4 | Apache-2.0 OR MIT | `raster` | JBIG2 images. Replaces the vendored Go decoder; equal on the fixtures |
 | `zune-jpeg` 0.5 | MIT OR Apache-2.0 OR Zlib | `raster` | JPEG images. Chroma interpolation differs from Go `image/jpeg` |
 | `html5ever` 0.40 | MIT OR Apache-2.0 | `html` | HTML tokenizer and tree builder. Replaces `x/net/html`. Its dependencies (`markup5ever`, `tendril`, `string_cache`, `web_atoms`, `phf`, `parking_lot`) are MIT or Apache-2.0 |
-| `fontdb` 0.23 | MIT | `layout-font` | The list of system fonts. Replaces `adrg/sysfont`. It brings `ttf-parser`, `fontconfig-parser`, `roxmltree`, `slotmap` (MIT, Apache-2.0 or Zlib) |
+| `fontdb` 0.23 | MIT | `layout-font` | The list of system fonts and the font matching. Replaces `adrg/sysfont`. `fontconfig-parser` is also a direct dependency on Linux, for the font directories of the scan. It brings `ttf-parser`, `fontconfig-parser`, `roxmltree`, `slotmap` (MIT, Apache-2.0 or Zlib) |
 | `harfrust` 0.16 | MIT | `inline` | OpenType shaping (Arabic and its relatives). Replaces the Go HarfBuzz port. It uses the `read-fonts` version of `skrifa` |
 | `unicode-bidi` 0.3 | MIT OR Apache-2.0 | `inline` | Bidirectional levels (UAX #9) |
 | `png` 0.18 | MIT OR Apache-2.0 | `font`; `raster-bench` (scaffolding) | PNG strikes of colour fonts; reads the Go renders |

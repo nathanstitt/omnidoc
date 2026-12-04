@@ -791,6 +791,7 @@ dependencies = [
 name = "omnidoc-layout-font"
 version = "0.0.0"
 dependencies = [
+ "fontconfig-parser",
  "fontdb",
  "omnidoc-css",
  "omnidoc-font",

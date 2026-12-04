@@ -2,7 +2,6 @@
 //! operating system. Port of Go `system.go` and `osfont.go`.
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use omnidoc_font::{Face, Provider};
 use omnidoc_gostd::to_lower;
@@ -93,10 +92,9 @@ impl SystemFontProvider for DiskFontProvider {
 }
 
 /// The fonts that are installed on the system. The font list is made at
-/// the first lookup.
+/// the first lookup, one time for each process.
 #[derive(Default)]
 pub struct OsFontProvider {
-    db: OnceLock<fontdb::Database>,
     logf: Option<Logf>,
 }
 
@@ -106,10 +104,7 @@ impl OsFontProvider {
     }
 
     pub fn with_logf(logf: Logf) -> OsFontProvider {
-        OsFontProvider {
-            db: OnceLock::new(),
-            logf: Some(logf),
-        }
+        OsFontProvider { logf: Some(logf) }
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
@@ -134,11 +129,7 @@ impl OsFontProvider {
 
 impl Provider for OsFontProvider {
     fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
-        let db = self.db.get_or_init(|| {
-            let mut db = fontdb::Database::new();
-            db.load_system_fonts();
-            db
-        });
+        let db = crate::scan::system_fonts();
         // A family name has no case.
         let wanted = to_lower(family.trim());
         let name = db

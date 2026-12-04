@@ -4,6 +4,7 @@
 //! `pkg/internal/layout/font`.
 
 mod cache;
+mod scan;
 mod system;
 
 pub use cache::FaceCache;

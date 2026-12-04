@@ -1489,8 +1489,14 @@ Design differences from Go:
 The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). Measured with
 `/usr/bin/time -l` on `tests/limits.rs` (release, macOS):
 
-- The process peaks at about 430 MB for a table of one cell. This is a fixed cost to explain
-  before the armv7 measurements.
+- The fixed cost was the system font list: `fontdb::Database::load_system_fonts` read each font
+  file whole (about 640 MB of fonts on the test Mac), and each document made the list again. It
+  is now `layout-font/src/scan.rs`: the same directories in the same order, with only the table
+  directory and the `name`, `OS/2` and `post` tables read, and one list for each process. A
+  document of one paragraph now peaks at 11 MB (was 431 MB). `scan::tests::same_list_as_fontdb`
+  (ignored, run by hand) compares the list with `fontdb`'s, face by face: 980 faces, 0 differ.
+  The generic families of the fontconfig configuration are not read, because they are not looked
+  up. A table over 16 MiB, or a collection of more than 4096 faces, is read as absent.
 - A document costs memory in proportion to its size: about 9 KB for each table cell and 13 KB for
   each table row (50000 short rows, about 1 MB of HTML, peak 1.1 GB). There is no limit on the
   input size or on the number of boxes.
