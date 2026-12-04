@@ -19,12 +19,12 @@ use omnidoc::Format;
 
 #[test]
 fn xlsx_frontend() {
-    frontend("xlsx-frontend.bin", Format::Xlsx, workbook_html);
+    frontend("xlsx-frontend.bin", Format::Xlsx, Some(workbook_html));
 }
 
 /// The XLS frontend: Go `pkg/omnidoc/portxlsfront_test.go`
 /// (`TestRecordXLSFrontend`) records the same transcript.
 #[test]
 fn xls_frontend() {
-    frontend("xls-frontend.bin", Format::Xls, xls_workbook_html);
+    frontend("xls-frontend.bin", Format::Xls, Some(xls_workbook_html));
 }

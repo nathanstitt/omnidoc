@@ -20,7 +20,7 @@ use omnidoc_gostd::{format_g, quote};
 
 #[test]
 fn pptx_frontend() {
-    common::frontend("pptx-frontend.bin", Format::Pptx, pptx_html);
+    common::frontend("pptx-frontend.bin", Format::Pptx, Some(pptx_html));
 }
 
 struct Reader<'a>(&'a [u8]);

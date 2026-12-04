@@ -630,6 +630,16 @@ fn open_detected(
             let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
+        Format::Docx => {
+            let doc = omnidoc_docx::Document::open_bytes(&data).map_err(|e| {
+                let kind = match e.kind {
+                    omnidoc_docx::ErrorKind::TooDeeplyNested => ErrorKind::TooDeeplyNested,
+                    _ => ErrorKind::Other,
+                };
+                Error::new(kind, e.to_string())
+            })?;
+            Ok(docx_document(&doc))
+        }
         Format::Pptx => {
             let pres = crate::pptx::Presentation::open_bytes(&data)
                 .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
@@ -667,10 +677,45 @@ fn open_detected(
             ErrorKind::UnknownFormat,
             "omnidoc: cannot detect the document format (open with an explicit format via OpenAs or OpenReaderAs, or use a recognizable file extension): unknown document format",
         )),
-        other => Err(Error::new(
-            ErrorKind::NotPorted,
-            format!("omnidoc: {other} input is not ported yet"),
-        )),
+    }
+}
+
+/// Go `docxDocument`: the boxes of the document, laid out on the pages of
+/// its section with the bundled fonts only.
+fn docx_document(doc: &omnidoc_docx::Document) -> Document {
+    let resolver = crate::docx::Resolver::new(doc);
+    let root = crate::docx::lower(doc, &resolver);
+    let running = crate::docx::lower_running(doc, &resolver);
+    let loader = crate::docx::media_loader(doc);
+    let s = &doc.section;
+    let (w, h) = (s.page_w.points(), s.page_h.points());
+    let cfg = PagedConfig {
+        paged: true,
+        fallback_w: w,
+        fallback_h: h,
+        explicit_size: false,
+        pages: crate::docx::page_sheet(
+            doc,
+            running.contains_key(crate::docx::RUNNING_HEADER),
+            running.contains_key(crate::docx::RUNNING_FOOTER),
+        ),
+        running: Some(&running),
+    };
+    // Go recovers a panic of the layout as one empty page.
+    let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        Engine::new(Arc::new(FaceCache::new()), Some(&loader), None).layout_paged_doc(&root, &cfg)
+    }));
+    let pages = laid.unwrap_or_else(|_| Pages {
+        pages: vec![omnidoc_layout::Page {
+            width_pt: w,
+            height_pt: h,
+            items: Vec::new(),
+        }],
+        canvas_background: Rgba8::default(),
+    });
+    Document {
+        renderer: Renderer::Reflow { pages },
+        format: Format::Docx,
     }
 }
 

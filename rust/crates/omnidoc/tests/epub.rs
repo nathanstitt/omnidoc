@@ -22,7 +22,7 @@ use omnidoc::Format;
 
 #[test]
 fn epub_frontend() {
-    common::frontend("epub-frontend.bin", Format::Epub, epub_html);
+    common::frontend("epub-frontend.bin", Format::Epub, Some(epub_html));
 }
 
 struct Reader<'a>(&'a [u8]);

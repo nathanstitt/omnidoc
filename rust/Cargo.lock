@@ -624,6 +624,7 @@ dependencies = [
  "comrak",
  "omnidoc-cfb",
  "omnidoc-css",
+ "omnidoc-docx",
  "omnidoc-font",
  "omnidoc-gostd",
  "omnidoc-heif",
@@ -669,6 +670,15 @@ dependencies = [
  "libm",
  "omnidoc-gostd",
  "omnidoc-render",
+]
+
+[[package]]
+name = "omnidoc-docx"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-gostd",
+ "omnidoc-xml",
+ "omnidoc-zip",
 ]
 
 [[package]]

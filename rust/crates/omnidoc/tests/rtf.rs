@@ -19,7 +19,7 @@ use omnidoc::Format;
 
 #[test]
 fn rtf_frontend() {
-    common::frontend("rtf-frontend.bin", Format::Rtf, rtf_html);
+    common::frontend("rtf-frontend.bin", Format::Rtf, Some(rtf_html));
 }
 
 fn next<'a>(rest: &mut &'a [u8]) -> &'a [u8] {

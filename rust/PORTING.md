@@ -1360,6 +1360,52 @@ Unicode MS" for it and falls back, and Rust finds Arial (see the OS fonts). Muta
 detected; the 6 others are equivalent (an empty text token, the order of two flushes that give
 the same order, empty runs, the `;` of a style name that the split already removed).
 
+## DOCX
+
+`crates/docx` (`omnidoc-docx`) is the public reader of Go `pkg/docx` (`parse.go`,
+`parse_styles.go`, `numbering.go`, `footnotes.go`, `parts.go`, `zip.go`), with an idiomatic model:
+an `Option` for each property that a document can leave out (Go `HasX` flags), enums for the
+paragraph and run children (Go structs with one pointer set), and a `Box` for the rare large
+properties. The reader reads each part with `omnidoc_xml::ns::NsDecoder`, the tokens of Go
+`xml.Decoder.Token` with the namespace prefixes resolved. `crates/omnidoc/src/docx.rs` is Go
+`pkg/internal/style` (the cascade), `pkg/internal/cssbox` (the lowering to boxes) and
+`docxDocument`: the page size and the margins go to the layout as an `@page` rule, the default
+header and footer as running elements, and the layout has the bundled fonts only (as Go).
+
+Go defects not reproduced (each is a `fixed/` case with its own check):
+
+- A relationship target that starts with `/` is from the package root. Go joins it to the
+  directory of the part.
+- Tables, content controls and revisions that nest deeper than 64 levels are the error
+  `TooDeeplyNested`. Go reads any depth (the fuzz seed has 20000 tables in tables).
+- An element with a repeated attribute is malformed XML. Go accepts it.
+- A `w:vMerge` with no value continues the merge (ECMA-376 §17.4.85; Word writes it so). Go
+  reads it as a restart, so merged cells of Word tables are not merged. The recorders give Go
+  the same document with `w:val="continue"` written (`portDocxGoInput`).
+- A cell with no `w:vMerge` ends the merge of its column. Go keeps it open, so a later continue
+  cell extends a merge above an unmerged cell.
+- A list level above 8 nests at level 8. Go makes a container for each level up to `ilvl`.
+- A `gridSpan` above 1000 is 1000, as the HTML `colspan` limit, in the lowering and in the table
+  layout (which now caps the spans of each frontend). Go keeps 2000000000, and its layout of the
+  fuzz seed uses many gigabytes (a frontend run used 133 GB). Rust lays out and rasters it in
+  less than 0.2 s.
+
+The shared XML tokenizer now rejects a name that is not an XML name (`<w:right="1"`,
+`1mlns:m=`, `w<rsidR=`), as Go does: quick-xml takes the bytes of a tag to white space as its
+name. All the readers that use it are rechecked (full suite).
+
+Tests: Go `TestRecordDOCX` (`pkg/omnidoc/portdocx_test.go`) records a canonical dump of the
+model, or the error, for the `gendocx.Core` fixtures, the 13 external documents, 5 documents of
+the project's own DOCX writer, crafted packages (each part of the reader, malformed parts,
+damaged packages), the fuzz seeds, and 4 damaged copies of each. `crates/docx/tests/docx.rs`:
+**340 cases (204 errors, 158 XML error texts by rule, 6 fixed), 0 differ**. An XML error is
+compared by its context, as the two tokenizers stop at other places in a malformed part.
+`TestRecordDOCXBoxes` (`portdocxbox_test.go`) records the box tree, the running boxes and the
+`@page` rules; `tests/docx_boxes.rs`: **346 cases, 137 opened by Go (3 fixed), 0 differ**.
+`TestRecordDOCXFrontend`: **97 cases, 0 transcript differences (25 XML error texts by rule);
+128 rasters, 0 over the bound (worst 1.76)**. Each case of the frontend was run alone under a
+memory cap of 2 GB: the largest is 13 MB in Rust.
+
 ## The Document API (HTML and PDF)
 
 `crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
@@ -1429,6 +1475,14 @@ Design differences from Go:
   premultiplied image, as the Go recorder does.
 
 ## Follow-ups (after parity)
+
+### Safety limits to decide (2026-12-04)
+
+The input is user documents. The table layout keeps a slot for each column of each row
+(`cell_map`), so the size is rows × columns. The span caps bound one cell, not the table: a first
+row of 1000 cells with `colspan="1000"` and a few thousand short rows is a small document with
+about 10^9 slots. This is not measured yet, and Go has the same shape. A budget for the slots of a
+table needs an owner decision (what happens to the cells past it).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

@@ -3,6 +3,7 @@
 
 mod detect;
 mod document;
+mod docx;
 mod epub;
 mod error;
 mod format;
@@ -34,6 +35,31 @@ pub mod differential {
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
     pub use crate::markdown::to_html as markdown_to_html;
     pub use crate::xlsx::{workbook_html, xls_workbook_html};
+
+    /// The DOCX lowering: the box tree of the body, the running header and
+    /// footer, and the `@page` rules; the text of a reader error.
+    #[allow(clippy::type_complexity)]
+    pub fn docx_boxes(
+        data: &[u8],
+    ) -> Result<
+        (
+            omnidoc_layout_css::BoxNode,
+            std::collections::BTreeMap<String, omnidoc_layout_css::BoxNode>,
+            omnidoc_css::Stylesheet,
+        ),
+        String,
+    > {
+        let doc = omnidoc_docx::Document::open_bytes(data).map_err(|e| e.to_string())?;
+        let r = crate::docx::Resolver::new(&doc);
+        let root = crate::docx::lower(&doc, &r);
+        let running = crate::docx::lower_running(&doc, &r);
+        let sheet = crate::docx::page_sheet(
+            &doc,
+            running.contains_key(crate::docx::RUNNING_HEADER),
+            running.contains_key(crate::docx::RUNNING_FOOTER),
+        );
+        Ok((root, running, sheet))
+    }
 
     /// Go `image.DecodeConfig` as "kind WxH" or "error: text".
     pub fn image_config(data: &[u8]) -> String {

@@ -1,0 +1,1474 @@
+//! The parts of a package to the model (Go `parse.go`, `parse_styles.go`,
+//! `numbering.go`, `footnotes.go`, `parts.go`). Each reader takes the
+//! tokens of one element to its end, as the Go reader does; an element of
+//! another namespace, or an unknown one, is skipped.
+
+use std::collections::BTreeMap;
+
+use omnidoc_xml::dom::XmlError;
+use omnidoc_xml::ns::{NsDecoder, NsToken, StartElement};
+
+use crate::model::*;
+use crate::package::Package;
+use crate::{Error, ErrorKind, MAX_NESTING};
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+
+type Result<T> = std::result::Result<T, Error>;
+
+fn malformed(context: &str, e: XmlError) -> Error {
+    Error::new(ErrorKind::MalformedXml, format!("{context}: {e}"))
+}
+
+pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
+    let main = pkg.main_document_part()?;
+    let data = pkg
+        .part(&main)
+        .ok_or_else(|| Error::new(ErrorKind::MissingPart, &main))?;
+    let mut doc = Document::default();
+    parse_document(&data, &mut doc)?;
+
+    let styles = pkg.part_by_type(&main, &format!("{REL}styles"), "word/styles.xml");
+    if let Some(data) = pkg.part(&styles) {
+        doc.styles = Some(parse_styles(&data)?);
+    }
+    let numbering = pkg.part_by_type(&main, &format!("{REL}numbering"), "word/numbering.xml");
+    if let Some(data) = pkg.part(&numbering) {
+        doc.numbering = Some(parse_numbering(&data)?);
+    }
+    doc.rels = pkg.all_rels(&main);
+    doc.media = pkg.parts_with_prefix("word/media/");
+    for (id, rel) in &doc.rels {
+        let (root, map) = match rel.kind.strip_prefix(REL) {
+            Some("header") => ("hdr", &mut doc.headers),
+            Some("footer") => ("ftr", &mut doc.footers),
+            _ => continue,
+        };
+        if let Some(data) = pkg.part(&rel.target) {
+            map.insert(id.clone(), parse_hdr_ftr(&data, root)?);
+        }
+    }
+    let footnotes = pkg.part_by_type(&main, &format!("{REL}footnotes"), "word/footnotes.xml");
+    if let Some(data) = pkg.part(&footnotes) {
+        doc.footnotes = Some(parse_notes(&data, "footnote")?);
+    }
+    let endnotes = pkg.part_by_type(&main, &format!("{REL}endnotes"), "word/endnotes.xml");
+    if let Some(data) = pkg.part(&endnotes) {
+        doc.endnotes = Some(parse_notes(&data, "endnote")?);
+    }
+    let comments = pkg.part_by_type(&main, &format!("{REL}comments"), "word/comments.xml");
+    if let Some(data) = pkg.part(&comments) {
+        doc.comments = Some(parse_comments(&data)?);
+    }
+    doc.extra_parts = pkg.parts_with_prefix("customXml/");
+    resolve_hyperlink_targets(&mut doc);
+    Ok(doc)
+}
+
+/// Each external hyperlink gets the URL of its relationship.
+fn resolve_hyperlink_targets(doc: &mut Document) {
+    fn children(list: &mut [ParaChild], rels: &BTreeMap<String, Relationship>) {
+        for c in list {
+            match c {
+                ParaChild::Hyperlink(h) if h.target.is_empty() && !h.rel_id.is_empty() => {
+                    if let Some(rel) = rels.get(&h.rel_id).filter(|r| r.external) {
+                        h.target = rel.target.clone();
+                    }
+                }
+                ParaChild::Revision(r) => children(&mut r.content, rels),
+                _ => {}
+            }
+        }
+    }
+    fn blocks(list: &mut [Block], rels: &BTreeMap<String, Relationship>) {
+        for b in list {
+            match b {
+                Block::Paragraph(p) => children(&mut p.content, rels),
+                Block::Table(t) => {
+                    for cell in t.rows.iter_mut().flat_map(|r| &mut r.cells) {
+                        blocks(&mut cell.blocks, rels);
+                    }
+                }
+            }
+        }
+    }
+    if doc.rels.is_empty() {
+        return;
+    }
+    let rels = &doc.rels;
+    blocks(&mut doc.body, rels);
+    for notes in [&mut doc.footnotes, &mut doc.endnotes]
+        .into_iter()
+        .flatten()
+    {
+        for list in notes.by_id.values_mut() {
+            blocks(list, rels);
+        }
+    }
+    for c in doc.comments.iter_mut().flat_map(|c| c.values_mut()) {
+        blocks(&mut c.body, rels);
+    }
+    for hf in doc.headers.values_mut().chain(doc.footers.values_mut()) {
+        blocks(&mut hf.blocks, rels);
+    }
+}
+
+// ------------------------------------------------------------ attributes
+
+fn is_w(e: &StartElement) -> bool {
+    e.name.space == W_NS
+}
+
+/// A `w:` attribute, or one with no prefix.
+fn w_attr<'e>(e: &'e StartElement, local: &str) -> Option<&'e str> {
+    e.attr_in(local, &[W_NS, ""])
+}
+
+fn w_str(e: &StartElement, local: &str) -> String {
+    w_attr(e, local).unwrap_or_default().to_string()
+}
+
+fn w_val(e: &StartElement) -> &str {
+    w_attr(e, "val").unwrap_or_default()
+}
+
+/// An `r:` attribute, or one with no prefix.
+fn r_attr<'e>(e: &'e StartElement, local: &str) -> Option<&'e str> {
+    e.attr_in(local, &[R_NS, ""])
+}
+
+/// Go `strconv.Atoi` of the trimmed value.
+fn atoi(v: &str) -> Option<i64> {
+    omnidoc_gostd::atoi(v.trim())
+}
+
+fn w_int(e: &StartElement, local: &str) -> Option<i64> {
+    w_attr(e, local).and_then(atoi)
+}
+
+fn w_twips(e: &StartElement, local: &str) -> Option<Twips> {
+    w_int(e, local).map(Twips)
+}
+
+fn on_off(v: &str) -> bool {
+    matches!(
+        omnidoc_gostd::to_lower(v.trim()).as_str(),
+        "" | "1" | "true" | "on" | "yes"
+    )
+}
+
+fn justify(v: &str) -> Justify {
+    match omnidoc_gostd::to_lower(v.trim()).as_str() {
+        "center" => Justify::Center,
+        "right" | "end" => Justify::Right,
+        "both" | "distribute" => Justify::Both,
+        _ => Justify::Left,
+    }
+}
+
+/// An RRGGBB colour; "auto" and other text are not a colour.
+fn color(v: &str) -> Option<Color> {
+    let v = v.trim();
+    if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(v, 16).ok()?;
+    Some(Color {
+        r: (n >> 16) as u8,
+        g: (n >> 8) as u8,
+        b: n as u8,
+    })
+}
+
+fn highlight_color(name: &str) -> Option<Color> {
+    let (r, g, b) = match name {
+        "yellow" => (0xFF, 0xFF, 0x00),
+        "green" => (0x00, 0xFF, 0x00),
+        "cyan" => (0x00, 0xFF, 0xFF),
+        "magenta" => (0xFF, 0x00, 0xFF),
+        "blue" => (0x00, 0x00, 0xFF),
+        "red" => (0xFF, 0x00, 0x00),
+        "darkBlue" => (0x00, 0x00, 0x8B),
+        "darkCyan" => (0x00, 0x8B, 0x8B),
+        "darkGreen" => (0x00, 0x64, 0x00),
+        "darkMagenta" => (0x8B, 0x00, 0x8B),
+        "darkRed" => (0x8B, 0x00, 0x00),
+        "darkYellow" => (0x80, 0x80, 0x00),
+        "darkGray" => (0xA9, 0xA9, 0xA9),
+        "lightGray" => (0xD3, 0xD3, 0xD3),
+        "black" => (0x00, 0x00, 0x00),
+        "white" => (0xFF, 0xFF, 0xFF),
+        _ => return None,
+    };
+    Some(Color { r, g, b })
+}
+
+fn revision_mark(e: &StartElement) -> RevisionMark {
+    RevisionMark {
+        id: w_int(e, "id").unwrap_or(0),
+        author: w_str(e, "author"),
+        date: w_str(e, "date"),
+    }
+}
+
+fn shading(e: &StartElement) -> Option<Color> {
+    color(w_attr(e, "fill").unwrap_or_default())
+}
+
+fn border(e: &StartElement) -> Border {
+    let v = w_val(e);
+    let none = matches!(v, "nil" | "none");
+    Border {
+        none,
+        style: if none { String::new() } else { v.to_string() },
+        size_eighth_pt: w_int(e, "sz").unwrap_or(0),
+        color: color(w_attr(e, "color").unwrap_or_default()),
+    }
+}
+
+/// Go `applyTblW`: a `pct` width or a `dxa` (or untyped) width.
+fn table_width(e: &StartElement, dxa: &mut Twips, pct: &mut i64) {
+    let Some(v) = w_int(e, "w") else {
+        return;
+    };
+    if w_attr(e, "type") == Some("pct") {
+        *pct = v;
+    } else {
+        *dxa = Twips(v);
+    }
+}
+
+// ---------------------------------------------------------------- reader
+
+struct Reader<'a> {
+    dec: NsDecoder<'a>,
+    /// The nesting of tables, content controls and revisions.
+    depth: usize,
+}
+
+/// What a block context gives for one child element.
+type Sect = Option<SectionProps>;
+
+impl<'a> Reader<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Reader {
+            dec: NsDecoder::new(data),
+            depth: 0,
+        }
+    }
+
+    fn next(&mut self, context: &str) -> Result<NsToken> {
+        self.dec.next_token().map_err(|e| malformed(context, e))
+    }
+
+    fn skip(&mut self, context: &str) -> Result<()> {
+        self.dec.skip().map_err(|e| malformed(context, e))
+    }
+
+    /// The next start element of a part at any depth; `None` at the end.
+    fn next_start(&mut self, context: &str) -> Result<Option<StartElement>> {
+        loop {
+            match self.dec.token().map_err(|e| malformed(context, e))? {
+                None => return Ok(None),
+                Some(NsToken::Start(s)) => return Ok(Some(s)),
+                Some(_) => {}
+            }
+        }
+    }
+
+    fn enter(&mut self) -> Result<()> {
+        self.depth += 1;
+        if self.depth > MAX_NESTING {
+            return Err(Error::new(
+                ErrorKind::TooDeeplyNested,
+                format!(
+                    "tables, content controls and revisions nest deeper than {MAX_NESTING} levels"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// The `w:` children of an element to its end: `on` takes each start
+    /// element and reports whether it read the element to its end (else it
+    /// is skipped). Go `case xml.EndElement: if local == end`.
+    fn children(
+        &mut self,
+        end: &str,
+        mut on: impl FnMut(&mut Self, &StartElement) -> Result<bool>,
+    ) -> Result<()> {
+        loop {
+            match self.next(end)? {
+                NsToken::Start(s) => {
+                    if !on(self, &s)? {
+                        self.skip(end)?;
+                    }
+                }
+                NsToken::End(n) if n.local == end => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ blocks
+
+    fn parse_body(&mut self, doc: &mut Document) -> Result<()> {
+        loop {
+            match self.next("body")? {
+                NsToken::Start(s) => {
+                    if !is_w(&s) {
+                        self.skip("body")?;
+                        continue;
+                    }
+                    let sect = if s.name.local == "sectPr" {
+                        Some(self.parse_sect_pr()?)
+                    } else {
+                        self.append_block(&s, &mut doc.body)?
+                    };
+                    if let Some(sect) = sect {
+                        doc.section = sect.clone();
+                        doc.sections.push(sect);
+                    }
+                }
+                NsToken::End(n) if n.space == W_NS && n.local == "body" => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+
+    /// Go `appendBlockChild`: a paragraph, a table, or the blocks of a
+    /// content control; the section that a paragraph ends.
+    fn append_block(&mut self, s: &StartElement, blocks: &mut Vec<Block>) -> Result<Sect> {
+        match s.name.local.as_str() {
+            "sdt" => {
+                self.enter()?;
+                let sect = self.parse_sdt_blocks(blocks);
+                self.leave();
+                sect
+            }
+            "p" => {
+                let (p, sect) = self.parse_paragraph()?;
+                blocks.push(Block::Paragraph(p));
+                Ok(sect)
+            }
+            "tbl" => {
+                self.enter()?;
+                let t = self.parse_tbl();
+                self.leave();
+                blocks.push(Block::Table(t?));
+                Ok(None)
+            }
+            _ => {
+                self.skip("block")?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Go `parseSdtBlocks`: the blocks of `w:sdtContent` as if the control
+    /// were not there.
+    fn parse_sdt_blocks(&mut self, blocks: &mut Vec<Block>) -> Result<Sect> {
+        let mut last = None;
+        loop {
+            match self.next("sdt")? {
+                NsToken::Start(s) if is_w(&s) && s.name.local == "sdtContent" => {
+                    loop {
+                        match self.next("sdtContent")? {
+                            NsToken::Start(c) => {
+                                if !is_w(&c) {
+                                    self.skip("sdtContent")?;
+                                    continue;
+                                }
+                                if let Some(sect) = self.append_block(&c, blocks)? {
+                                    last = Some(sect);
+                                }
+                            }
+                            NsToken::End(n) if n.local == "sdtContent" => break,
+                            _ => {}
+                        }
+                    }
+                    // The rest of the control, to its end.
+                    loop {
+                        if let NsToken::End(n) = self.next("sdt")? {
+                            if n.local == "sdt" {
+                                return Ok(last);
+                            }
+                        }
+                    }
+                }
+                NsToken::Start(_) => self.skip("sdt")?,
+                NsToken::End(n) if n.local == "sdt" => return Ok(last),
+                _ => {}
+            }
+        }
+    }
+
+    /// The blocks of a container (a header, a note, a comment) to its end.
+    fn fill_blocks(&mut self, end: &str, blocks: &mut Vec<Block>) -> Result<()> {
+        loop {
+            match self.next(end)? {
+                NsToken::Start(s) => {
+                    if !is_w(&s) {
+                        self.skip(end)?;
+                        continue;
+                    }
+                    self.append_block(&s, blocks)?;
+                }
+                NsToken::End(n) if n.local == end => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_paragraph(&mut self) -> Result<(Paragraph, Sect)> {
+        let mut p = Paragraph::default();
+        let mut sect = None;
+        loop {
+            match self.next("p")? {
+                NsToken::Start(s) => {
+                    if !is_w(&s) {
+                        self.skip("p")?;
+                        continue;
+                    }
+                    if s.name.local == "pPr" {
+                        let (props, s) = self.parse_ppr()?;
+                        p.props = props;
+                        p.props.sect_pr = s.clone().map(Box::new);
+                        sect = s;
+                    } else {
+                        let children = self.parse_para_child(&s)?;
+                        p.content.extend(children);
+                    }
+                }
+                NsToken::End(n) if n.local == "p" => return Ok((p, sect)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Go `parseParaChild`.
+    fn parse_para_child(&mut self, s: &StartElement) -> Result<Vec<ParaChild>> {
+        match s.name.local.as_str() {
+            "r" => {
+                let (runs, drawings) = self.parse_run()?;
+                let mut out: Vec<ParaChild> = runs.into_iter().map(ParaChild::Run).collect();
+                out.extend(drawings.into_iter().map(ParaChild::Drawing));
+                Ok(out)
+            }
+            "hyperlink" => {
+                let (h, before, after) = self.parse_hyperlink(s)?;
+                let mut out = before;
+                out.push(ParaChild::Hyperlink(h));
+                out.extend(after);
+                Ok(out)
+            }
+            "ins" | "del" => {
+                self.enter()?;
+                let rev = self.parse_revision(s);
+                self.leave();
+                Ok(vec![ParaChild::Revision(rev?)])
+            }
+            "commentRangeStart" | "commentRangeEnd" => {
+                let id = w_int(s, "id").unwrap_or(0);
+                self.skip(&s.name.local)?;
+                Ok(vec![if s.name.local == "commentRangeStart" {
+                    ParaChild::CommentStart(id)
+                } else {
+                    ParaChild::CommentEnd(id)
+                }])
+            }
+            "sdt" => {
+                self.enter()?;
+                let out = self.parse_inline_sdt();
+                self.leave();
+                out
+            }
+            _ => {
+                self.skip("p")?;
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    /// Go `parseInlineSdt`.
+    fn parse_inline_sdt(&mut self) -> Result<Vec<ParaChild>> {
+        let mut out = Vec::new();
+        loop {
+            match self.next("sdt")? {
+                NsToken::Start(s) if is_w(&s) && s.name.local == "sdtContent" => {
+                    loop {
+                        match self.next("sdtContent")? {
+                            NsToken::Start(c) => {
+                                if !is_w(&c) {
+                                    self.skip("sdtContent")?;
+                                    continue;
+                                }
+                                let children = self.parse_para_child(&c)?;
+                                out.extend(children);
+                            }
+                            NsToken::End(n) if n.local == "sdtContent" => break,
+                            _ => {}
+                        }
+                    }
+                    loop {
+                        if let NsToken::End(n) = self.next("sdt")? {
+                            if n.local == "sdt" {
+                                return Ok(out);
+                            }
+                        }
+                    }
+                }
+                NsToken::Start(_) => self.skip("sdt")?,
+                NsToken::End(n) if n.local == "sdt" => return Ok(out),
+                _ => {}
+            }
+        }
+    }
+
+    fn parse_revision(&mut self, start: &StartElement) -> Result<Revision> {
+        let end = start.name.local.clone();
+        let mut rev = Revision {
+            kind: if end == "del" {
+                RevisionKind::Delete
+            } else {
+                RevisionKind::Insert
+            },
+            id: w_int(start, "id").unwrap_or(0),
+            author: w_str(start, "author"),
+            date: w_str(start, "date"),
+            content: Vec::new(),
+        };
+        loop {
+            match self.next(&end)? {
+                NsToken::Start(s) => {
+                    if !is_w(&s) {
+                        self.skip(&end)?;
+                        continue;
+                    }
+                    let children = self.parse_para_child(&s)?;
+                    rev.content.extend(children);
+                }
+                NsToken::End(n) if n.local == end => return Ok(rev),
+                _ => {}
+            }
+        }
+    }
+
+    // -------------------------------------------------------- properties
+
+    /// Go `parsePPr`: the properties and the section of a `w:pPr`.
+    fn parse_ppr(&mut self) -> Result<(ParagraphProps, Sect)> {
+        let mut props = ParagraphProps::default();
+        let mut sect = None;
+        self.children("pPr", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            apply_ppr_child(&mut props, s);
+            match s.name.local.as_str() {
+                "sectPr" => sect = Some(r.parse_sect_pr()?),
+                "numPr" => r.apply_num_pr(&mut props),
+                "pBdr" => {
+                    let b = r.parse_borders("pBdr")?;
+                    if b != BoxBorders::default() {
+                        props.borders = Some(Box::new(b));
+                    }
+                }
+                "tabs" => r.apply_tabs(&mut props),
+                "pPrChange" => {
+                    let mut ch = ParaPropsChange {
+                        mark: revision_mark(s),
+                        previous: ParagraphProps::default(),
+                    };
+                    r.children("pPrChange", |r, s| {
+                        if is_w(s) && s.name.local == "pPr" {
+                            ch.previous = r.parse_ppr()?.0;
+                            return Ok(true);
+                        }
+                        Ok(false)
+                    })?;
+                    props.change = Some(Box::new(ch));
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        Ok((props, sect))
+    }
+
+    /// Go `applyNumPr`. An error ends the element; it stays in the decoder
+    /// for the caller.
+    fn apply_num_pr(&mut self, props: &mut ParagraphProps) {
+        loop {
+            match self.dec.next_token() {
+                Err(_) => return,
+                Ok(NsToken::Start(s)) => {
+                    if is_w(&s) {
+                        match s.name.local.as_str() {
+                            "ilvl" => {
+                                if let Some(v) = w_int(&s, "val") {
+                                    props.ilvl = v;
+                                }
+                            }
+                            "numId" => {
+                                if let Some(v) = w_int(&s, "val") {
+                                    props.num_id = Some(v);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let _ = self.dec.skip();
+                }
+                Ok(NsToken::End(n)) if n.local == "numPr" => return,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    /// Go `applyTabs`.
+    fn apply_tabs(&mut self, props: &mut ParagraphProps) {
+        loop {
+            match self.dec.next_token() {
+                Err(_) => return,
+                Ok(NsToken::Start(s)) => {
+                    if is_w(&s) && s.name.local == "tab" {
+                        props.tab_stops.push(TabStop {
+                            pos: w_twips(&s, "pos").unwrap_or_default(),
+                            align: w_str(&s, "val"),
+                        });
+                    }
+                    let _ = self.dec.skip();
+                }
+                Ok(NsToken::End(n)) if n.local == "tabs" => return,
+                Ok(_) => {}
+            }
+        }
+    }
+
+    /// Go `parseRPr`.
+    fn parse_rpr(&mut self) -> Result<RunProps> {
+        let mut props = RunProps::default();
+        self.children("rPr", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            if s.name.local == "rPrChange" {
+                let mut ch = RunPropsChange {
+                    mark: revision_mark(s),
+                    previous: RunProps::default(),
+                };
+                r.children("rPrChange", |r, s| {
+                    if is_w(s) && s.name.local == "rPr" {
+                        ch.previous = r.parse_rpr()?;
+                        return Ok(true);
+                    }
+                    Ok(false)
+                })?;
+                props.change = Some(Box::new(ch));
+                return Ok(true);
+            }
+            apply_rpr_child(&mut props, s);
+            Ok(false)
+        })?;
+        Ok(props)
+    }
+
+    /// Go `parseBorders`.
+    fn parse_borders(&mut self, end: &str) -> Result<BoxBorders> {
+        let mut b = BoxBorders::default();
+        self.children(end, |_, s| {
+            if is_w(s) {
+                let edge = border(s);
+                match s.name.local.as_str() {
+                    "top" => b.top = edge,
+                    "bottom" => b.bottom = edge,
+                    "left" | "start" => b.left = edge,
+                    "right" | "end" => b.right = edge,
+                    _ => {}
+                }
+            }
+            Ok(false)
+        })?;
+        Ok(b)
+    }
+
+    fn parse_sect_pr(&mut self) -> Result<SectionProps> {
+        let mut sect = SectionProps::default();
+        self.children("sectPr", |_, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "pgSz" => {
+                    if let Some(v) = w_twips(s, "w") {
+                        sect.page_w = v;
+                    }
+                    if let Some(v) = w_twips(s, "h") {
+                        sect.page_h = v;
+                    }
+                }
+                "pgMar" => {
+                    for (key, field) in [
+                        ("top", &mut sect.margin_top),
+                        ("bottom", &mut sect.margin_bottom),
+                        ("left", &mut sect.margin_left),
+                        ("right", &mut sect.margin_right),
+                        ("header", &mut sect.header),
+                        ("footer", &mut sect.footer),
+                        ("gutter", &mut sect.gutter),
+                    ] {
+                        if let Some(v) = w_twips(s, key) {
+                            *field = v;
+                        }
+                    }
+                }
+                "headerReference" | "footerReference" => {
+                    if matches!(w_attr(s, "type").unwrap_or_default(), "default" | "") {
+                        if let Some(id) = r_attr(s, "id") {
+                            if s.name.local == "headerReference" {
+                                sect.header_ref_default = id.to_string();
+                            } else {
+                                sect.footer_ref_default = id.to_string();
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            Ok(false)
+        })?;
+        Ok(sect)
+    }
+
+    // -------------------------------------------------------------- runs
+
+    /// Go `parseRun`: the text between breaks and references as runs, and
+    /// the drawings of the run.
+    fn parse_run(&mut self) -> Result<(Vec<Run>, Vec<Drawing>)> {
+        let mut props = RunProps::default();
+        let mut text = String::new();
+        let mut out = Vec::new();
+        let mut drawings = Vec::new();
+        let flush = |out: &mut Vec<Run>, text: &mut String, props: &RunProps| {
+            if !text.is_empty() {
+                out.push(Run {
+                    props: props.clone(),
+                    content: RunContent::Text(std::mem::take(text)),
+                });
+            }
+        };
+        loop {
+            let s = match self.next("r")? {
+                NsToken::Start(s) => s,
+                NsToken::End(n) if n.local == "r" => {
+                    flush(&mut out, &mut text, &props);
+                    return Ok((out, drawings));
+                }
+                _ => continue,
+            };
+            if !is_w(&s) {
+                self.skip("r")?;
+                continue;
+            }
+            let content = match s.name.local.as_str() {
+                "rPr" => {
+                    props = self.parse_rpr()?;
+                    continue;
+                }
+                "t" | "delText" => {
+                    let t = self.parse_text(&s.name.local)?;
+                    text.push_str(&t);
+                    continue;
+                }
+                "drawing" => {
+                    if let Some(d) = self.parse_drawing()? {
+                        drawings.push(d);
+                    }
+                    continue;
+                }
+                "tab" => {
+                    text.push('\t');
+                    None
+                }
+                "br" => Some(RunContent::Break(match w_attr(&s, "type") {
+                    Some("page") => BreakKind::Page,
+                    Some("column") => BreakKind::Column,
+                    _ => BreakKind::Line,
+                })),
+                "footnoteReference" => w_int(&s, "id").map(RunContent::FootnoteRef),
+                "endnoteReference" => w_int(&s, "id").map(RunContent::EndnoteRef),
+                "commentReference" => w_int(&s, "id").map(RunContent::CommentRef),
+                "separator" => Some(RunContent::NoteSep(NoteSep::Separator)),
+                "continuationSeparator" => Some(RunContent::NoteSep(NoteSep::Continuation)),
+                _ => None,
+            };
+            if let Some(content) = content {
+                flush(&mut out, &mut text, &props);
+                out.push(Run {
+                    props: props.clone(),
+                    content,
+                });
+            }
+            self.skip("r")?;
+        }
+    }
+
+    /// The character data of a `w:t` as it is (`xml:space` is not read).
+    fn parse_text(&mut self, end: &str) -> Result<String> {
+        let mut out = String::new();
+        loop {
+            match self.next(end)? {
+                NsToken::Text(t) => out.push_str(&t),
+                NsToken::End(n) if n.local == end => return Ok(out),
+                _ => {}
+            }
+        }
+    }
+
+    /// Go `parseDrawing`: the elements are matched by local name in any
+    /// namespace. `None` when there is no `blip` with an `embed`.
+    fn parse_drawing(&mut self) -> Result<Option<Drawing>> {
+        let mut dr = Drawing::default();
+        let mut has_blip = false;
+        let mut in_position_h = false;
+        let mut in_align = false;
+        loop {
+            match self.next("drawing")? {
+                NsToken::Start(s) => match s.name.local.as_str() {
+                    "anchor" => dr.anchored = true,
+                    "extent" => {
+                        if let Some(v) = attr_i64(&s, "cx") {
+                            dr.width_emu = v;
+                        }
+                        if let Some(v) = attr_i64(&s, "cy") {
+                            dr.height_emu = v;
+                        }
+                    }
+                    "blip" => {
+                        if let Some(id) = r_attr(&s, "embed") {
+                            dr.rel_id = id.to_string();
+                            has_blip = true;
+                        }
+                    }
+                    "docPr" => {
+                        if let Some(v) = w_attr(&s, "descr") {
+                            dr.description = v.to_string();
+                        }
+                        if let Some(v) = w_attr(&s, "title") {
+                            dr.title = v.to_string();
+                        }
+                    }
+                    "wrapSquare" => dr.wrap = Some(Wrap::Square),
+                    "wrapTopAndBottom" => dr.wrap = Some(Wrap::TopAndBottom),
+                    "wrapTight" => dr.wrap = Some(Wrap::Tight),
+                    "wrapThrough" => dr.wrap = Some(Wrap::Through),
+                    "wrapNone" => dr.wrap = Some(Wrap::None),
+                    "positionH" => in_position_h = true,
+                    "align" => in_align = in_position_h,
+                    _ => {}
+                },
+                NsToken::Text(t) if in_align => {
+                    let v = t.trim();
+                    if !v.is_empty() {
+                        dr.align_h = v.to_string();
+                    }
+                }
+                NsToken::End(n) => match n.local.as_str() {
+                    "align" => in_align = false,
+                    "positionH" => in_position_h = false,
+                    "drawing" => return Ok(has_blip.then_some(dr)),
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+    }
+
+    /// Go `parseHyperlink`: the runs, and the comment markers in the link
+    /// moved to before and after it.
+    fn parse_hyperlink(
+        &mut self,
+        start: &StartElement,
+    ) -> Result<(Hyperlink, Vec<ParaChild>, Vec<ParaChild>)> {
+        let mut h = Hyperlink {
+            rel_id: r_attr(start, "id").unwrap_or_default().to_string(),
+            anchor: w_attr(start, "anchor").unwrap_or_default().to_string(),
+            ..Hyperlink::default()
+        };
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        self.children("hyperlink", |r, s| {
+            if is_w(s) {
+                match s.name.local.as_str() {
+                    "r" => {
+                        let (runs, _) = r.parse_run()?;
+                        h.runs.extend(runs);
+                        return Ok(true);
+                    }
+                    "commentRangeStart" => {
+                        if let Some(id) = w_int(s, "id") {
+                            before.push(ParaChild::CommentStart(id));
+                        }
+                    }
+                    "commentRangeEnd" => {
+                        if let Some(id) = w_int(s, "id") {
+                            after.push(ParaChild::CommentEnd(id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(false)
+        })?;
+        Ok((h, before, after))
+    }
+
+    // ------------------------------------------------------------ tables
+
+    fn parse_tbl(&mut self) -> Result<Table> {
+        let mut tb = Table::default();
+        self.children("tbl", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "tblGrid" => {
+                    let mut grid = Vec::new();
+                    r.children("tblGrid", |_, s| {
+                        if is_w(s) && s.name.local == "gridCol" {
+                            if let Some(v) = w_twips(s, "w") {
+                                grid.push(v);
+                            }
+                        }
+                        Ok(false)
+                    })?;
+                    tb.grid = grid;
+                }
+                "tblPr" => tb.props = r.parse_tbl_pr()?,
+                "tr" => {
+                    let row = r.parse_tr()?;
+                    tb.rows.push(row);
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        Ok(tb)
+    }
+
+    fn parse_tbl_pr(&mut self) -> Result<TableProps> {
+        let mut props = TableProps::default();
+        self.children("tblPr", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "tblW" => table_width(s, &mut props.width_dxa, &mut props.width_pct),
+                "jc" => props.justify = justify(w_val(s)),
+                "tblBorders" => {
+                    props.borders = r.parse_borders("tblBorders")?;
+                    return Ok(true);
+                }
+                "shd" => props.shading = shading(s),
+                "tblLayout" if w_attr(s, "type") == Some("fixed") => props.layout_fixed = true,
+                _ => {}
+            }
+            Ok(false)
+        })?;
+        Ok(props)
+    }
+
+    fn parse_tr(&mut self) -> Result<TableRow> {
+        let mut row = TableRow::default();
+        self.children("tr", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "trPr" => {
+                    r.children("trPr", |_, s| {
+                        if is_w(s) {
+                            match s.name.local.as_str() {
+                                "tblHeader" => row.props.is_header = on_off(w_val(s)),
+                                "trHeight" => {
+                                    if let Some(v) = w_twips(s, "val") {
+                                        row.props.height = v;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        Ok(false)
+                    })?;
+                }
+                "tc" => {
+                    let cell = r.parse_tc()?;
+                    row.cells.push(cell);
+                }
+                _ => return Ok(false),
+            }
+            Ok(true)
+        })?;
+        Ok(row)
+    }
+
+    fn parse_tc(&mut self) -> Result<TableCell> {
+        let mut cell = TableCell::default();
+        loop {
+            match self.next("tc")? {
+                NsToken::Start(s) => {
+                    if !is_w(&s) {
+                        self.skip("tc")?;
+                        continue;
+                    }
+                    if s.name.local == "tcPr" {
+                        self.parse_tc_pr(&mut cell)?;
+                    } else {
+                        self.append_block(&s, &mut cell.blocks)?;
+                    }
+                }
+                NsToken::End(n) if n.local == "tc" => return Ok(cell),
+                _ => {}
+            }
+        }
+    }
+
+    /// Go `parseTcPr`: the properties, the span, the vertical merge and the
+    /// revision marks of a cell.
+    fn parse_tc_pr(&mut self, cell: &mut TableCell) -> Result<()> {
+        self.children("tcPr", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "gridSpan" => {
+                    if let Some(v) = w_int(s, "val").filter(|&v| v > 0) {
+                        cell.grid_span = v;
+                    }
+                }
+                // A `w:vMerge` with no value continues the merge
+                // (ECMA-376 §17.4.85); Go reads it as a restart.
+                "vMerge" => {
+                    cell.v_merge = match w_attr(s, "val") {
+                        None | Some("continue") => VMerge::Continue,
+                        Some(_) => VMerge::Restart,
+                    }
+                }
+                "tcW" => {
+                    let mut pct = 0;
+                    table_width(s, &mut cell.props.width_dxa, &mut pct);
+                }
+                "vAlign" => {
+                    cell.props.v_align = match w_val(s) {
+                        "center" => CellVAlign::Center,
+                        "bottom" => CellVAlign::Bottom,
+                        _ => CellVAlign::Top,
+                    }
+                }
+                "tcBorders" => {
+                    cell.props.borders = r.parse_borders("tcBorders")?;
+                    return Ok(true);
+                }
+                "shd" => cell.props.shading = shading(s),
+                "cellIns" => cell.ins = Some(revision_mark(s)),
+                "cellDel" => cell.del = Some(revision_mark(s)),
+                "tcPrChange" => {
+                    let mut ch = CellPropsChange {
+                        mark: revision_mark(s),
+                        previous: CellProps::default(),
+                    };
+                    r.children("tcPrChange", |r, s| {
+                        if is_w(s) && s.name.local == "tcPr" {
+                            let mut prev = TableCell::default();
+                            r.parse_tc_pr(&mut prev)?;
+                            ch.previous = prev.props;
+                            return Ok(true);
+                        }
+                        Ok(false)
+                    })?;
+                    cell.props.change = Some(Box::new(ch));
+                    return Ok(true);
+                }
+                _ => {}
+            }
+            Ok(false)
+        })
+    }
+}
+
+/// An `int64` attribute by local name in any namespace (the first one).
+fn attr_i64(e: &StartElement, local: &str) -> Option<i64> {
+    atoi(e.attr_any(local)?)
+}
+
+/// Go `applyPPrChild`: the properties that are attributes of one element.
+fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
+    match e.name.local.as_str() {
+        "pStyle" => props.style_id = w_val(e).to_string(),
+        "jc" => props.justify = Some(justify(w_val(e))),
+        "pageBreakBefore" => props.page_break_before = on_off(w_val(e)),
+        "spacing" => {
+            if let Some(v) = w_twips(e, "before") {
+                props.spacing_before = Some(v);
+            }
+            if let Some(v) = w_twips(e, "after") {
+                props.spacing_after = Some(v);
+            }
+            if let Some(v) = w_twips(e, "line") {
+                props.line = Some(v);
+                props.line_rule = LineRule::Auto;
+            }
+            if let Some(rule) = w_attr(e, "lineRule") {
+                props.line_rule = match rule {
+                    "exact" => LineRule::Exact,
+                    "atLeast" => LineRule::AtLeast,
+                    _ => LineRule::Auto,
+                };
+            }
+        }
+        "ind" => {
+            if let Some(v) = w_twips(e, "left") {
+                props.indent_left = Some(v);
+            }
+            if let Some(v) = w_twips(e, "right") {
+                props.indent_right = Some(v);
+            }
+            if let Some(v) = w_twips(e, "firstLine") {
+                props.first_line = Some(v);
+            }
+            if let Some(v) = w_int(e, "hanging") {
+                props.first_line = Some(Twips(v.wrapping_neg()));
+            }
+        }
+        "framePr" => {
+            props.frame = Some(Box::new(FramePr {
+                drop_cap: w_str(e, "dropCap"),
+                lines: w_int(e, "lines").unwrap_or(0),
+                wrap: w_str(e, "wrap"),
+                h_anchor: w_str(e, "hAnchor"),
+                v_anchor: w_str(e, "vAnchor"),
+                w: w_twips(e, "w").unwrap_or_default(),
+                h: w_twips(e, "h").unwrap_or_default(),
+                h_space: w_twips(e, "hSpace").unwrap_or_default(),
+            }))
+        }
+        _ => {}
+    }
+}
+
+/// Go `applyRPrChild`.
+fn apply_rpr_child(props: &mut RunProps, e: &StartElement) {
+    match e.name.local.as_str() {
+        "b" => props.bold = Some(on_off(w_val(e))),
+        "i" => props.italic = Some(on_off(w_val(e))),
+        "u" => {
+            // A `w:u` with no value is a single underline.
+            let v = w_val(e);
+            let on = v != "none" && v != "off";
+            props.underline = Some(on);
+            if on && !v.is_empty() {
+                props.underline_style = v.to_string();
+            }
+            if let Some(c) = color(w_attr(e, "color").unwrap_or_default()) {
+                props.underline_color = Some(c);
+            }
+        }
+        "sz" => {
+            if let Some(v) = w_int(e, "val") {
+                props.size_half_pts = Some(v);
+            }
+        }
+        "color" => {
+            if let Some(c) = color(w_val(e)) {
+                props.color = Some(c);
+            }
+        }
+        "rFonts" => {
+            let family = w_attr(e, "ascii")
+                .filter(|v| !v.is_empty())
+                .or_else(|| w_attr(e, "hAnsi").filter(|v| !v.is_empty()));
+            if let Some(f) = family {
+                props.family = Some(f.to_string());
+            }
+        }
+        "rStyle" => props.style_id = w_val(e).to_string(),
+        "strike" | "dstrike" => props.strike = Some(on_off(w_val(e))),
+        "vertAlign" => {
+            props.vert_align = match w_val(e) {
+                "superscript" => VertAlign::Superscript,
+                "subscript" => VertAlign::Subscript,
+                _ => VertAlign::Baseline,
+            }
+        }
+        "highlight" => {
+            if let Some(c) = highlight_color(w_val(e)) {
+                props.highlight = Some(c);
+                props.highlight_name = w_val(e).to_string();
+            }
+        }
+        "caps" => props.caps = Some(on_off(w_val(e))),
+        "smallCaps" => props.small_caps = Some(on_off(w_val(e))),
+        "shd" => props.shading = shading(e),
+        _ => {}
+    }
+}
+
+// ----------------------------------------------------------------- parts
+
+fn parse_document(data: &[u8], doc: &mut Document) -> Result<()> {
+    let mut r = Reader::new(data);
+    while let Some(s) = r.next_start("document")? {
+        if is_w(&s) && s.name.local == "body" {
+            r.parse_body(doc)?;
+        }
+    }
+    Ok(())
+}
+
+/// A header or footer part; `root` is "hdr" or "ftr".
+fn parse_hdr_ftr(data: &[u8], root: &str) -> Result<HeaderFooter> {
+    let mut r = Reader::new(data);
+    let mut hf = HeaderFooter::default();
+    while let Some(s) = r.next_start(root)? {
+        if is_w(&s) && s.name.local == root {
+            r.fill_blocks(root, &mut hf.blocks)?;
+            break;
+        }
+    }
+    Ok(hf)
+}
+
+/// A footnotes or endnotes part; `element` is "footnote" or "endnote".
+fn parse_notes(data: &[u8], element: &str) -> Result<Notes> {
+    let mut r = Reader::new(data);
+    let mut notes = Notes::default();
+    let context = format!("{element}s");
+    while let Some(s) = r.next_start(&context)? {
+        if is_w(&s) && s.name.local == element {
+            let mut blocks = Vec::new();
+            r.fill_blocks(element, &mut blocks)?;
+            notes.by_id.insert(w_int(&s, "id").unwrap_or(0), blocks);
+        }
+    }
+    Ok(notes)
+}
+
+fn parse_comments(data: &[u8]) -> Result<BTreeMap<i64, Comment>> {
+    let mut r = Reader::new(data);
+    let mut out = BTreeMap::new();
+    while let Some(s) = r.next_start("comments")? {
+        if is_w(&s) && s.name.local == "comment" {
+            let mut c = Comment {
+                id: w_int(&s, "id").unwrap_or(0),
+                author: w_str(&s, "author"),
+                initials: w_str(&s, "initials"),
+                date: w_str(&s, "date"),
+                body: Vec::new(),
+            };
+            r.fill_blocks("comment", &mut c.body)?;
+            out.insert(c.id, c);
+        }
+    }
+    Ok(out)
+}
+
+fn parse_styles(data: &[u8]) -> Result<Styles> {
+    let mut r = Reader::new(data);
+    let mut styles = Styles::default();
+    while let Some(s) = r.next_start("styles")? {
+        if !is_w(&s) {
+            continue;
+        }
+        match s.name.local.as_str() {
+            "docDefaults" => {
+                r.children("docDefaults", |r, s| {
+                    if !is_w(s) {
+                        return Ok(false);
+                    }
+                    match s.name.local.as_str() {
+                        "rPrDefault" => {
+                            styles.doc_default_run = RunProps::default();
+                            r.children("rPrDefault", |r, s| {
+                                if is_w(s) && s.name.local == "rPr" {
+                                    styles.doc_default_run = r.parse_rpr()?;
+                                    return Ok(true);
+                                }
+                                Ok(false)
+                            })?;
+                        }
+                        "pPrDefault" => {
+                            styles.doc_default_para = ParagraphProps::default();
+                            r.children("pPrDefault", |r, s| {
+                                if is_w(s) && s.name.local == "pPr" {
+                                    styles.doc_default_para = r.parse_ppr()?.0;
+                                    return Ok(true);
+                                }
+                                Ok(false)
+                            })?;
+                        }
+                        _ => return Ok(false),
+                    }
+                    Ok(true)
+                })?;
+            }
+            "style" => {
+                let mut st = Style {
+                    kind: w_str(&s, "type"),
+                    id: w_str(&s, "styleId"),
+                    ..Style::default()
+                };
+                r.children("style", |r, c| {
+                    if !is_w(c) {
+                        return Ok(false);
+                    }
+                    match c.name.local.as_str() {
+                        "basedOn" => st.based_on = w_val(c).to_string(),
+                        "name" => st.name = w_val(c).to_string(),
+                        "rPr" => {
+                            st.run = r.parse_rpr()?;
+                            return Ok(true);
+                        }
+                        "pPr" => {
+                            st.para = r.parse_ppr()?.0;
+                            return Ok(true);
+                        }
+                        _ => {}
+                    }
+                    Ok(false)
+                })?;
+                let default = w_attr(&s, "default").unwrap_or_default();
+                if st.kind == "paragraph" && on_off(default) && !default.is_empty() {
+                    styles.default_para_id = st.id.clone();
+                }
+                styles.by_id.insert(st.id.clone(), st);
+            }
+            _ => {}
+        }
+    }
+    Ok(styles)
+}
+
+fn parse_numbering(data: &[u8]) -> Result<Numbering> {
+    let mut r = Reader::new(data);
+    let mut n = Numbering::default();
+    while let Some(s) = r.next_start("numbering")? {
+        if !is_w(&s) {
+            continue;
+        }
+        match s.name.local.as_str() {
+            "abstractNum" => {
+                let id = w_int(&s, "abstractNumId").unwrap_or(0);
+                let mut levels = BTreeMap::new();
+                r.children("abstractNum", |r, s| {
+                    if is_w(s) && s.name.local == "lvl" {
+                        let ilvl = w_int(s, "ilvl").unwrap_or(0);
+                        levels.insert(ilvl, r.parse_lvl()?);
+                        return Ok(true);
+                    }
+                    Ok(false)
+                })?;
+                n.abstract_nums.insert(id, levels);
+            }
+            "num" => {
+                let id = w_int(&s, "numId").unwrap_or(0);
+                let mut inst = NumInstance {
+                    abstract_id: -1,
+                    overrides: BTreeMap::new(),
+                };
+                r.children("num", |r, s| {
+                    if !is_w(s) {
+                        return Ok(false);
+                    }
+                    match s.name.local.as_str() {
+                        "abstractNumId" => {
+                            if let Some(v) = w_int(s, "val") {
+                                inst.abstract_id = v;
+                            }
+                        }
+                        "lvlOverride" => {
+                            let ilvl = w_int(s, "ilvl").unwrap_or(0);
+                            let mut ov = LevelOverride::default();
+                            r.children("lvlOverride", |_, s| {
+                                if is_w(s) && s.name.local == "startOverride" {
+                                    if let Some(v) = w_int(s, "val") {
+                                        ov.start = Some(v);
+                                    }
+                                }
+                                Ok(false)
+                            })?;
+                            inst.overrides.insert(ilvl, ov);
+                            return Ok(true);
+                        }
+                        _ => {}
+                    }
+                    Ok(false)
+                })?;
+                n.instances.insert(id, inst);
+            }
+            _ => {}
+        }
+    }
+    Ok(n)
+}
+
+impl Reader<'_> {
+    /// Go `parseLvl`.
+    fn parse_lvl(&mut self) -> Result<NumLevel> {
+        let mut lvl = NumLevel::default();
+        self.children("lvl", |r, s| {
+            if !is_w(s) {
+                return Ok(false);
+            }
+            match s.name.local.as_str() {
+                "numFmt" => {
+                    lvl.format = match w_val(s) {
+                        "bullet" => NumFmt::Bullet,
+                        "lowerRoman" => NumFmt::LowerRoman,
+                        "upperRoman" => NumFmt::UpperRoman,
+                        "lowerLetter" => NumFmt::LowerLetter,
+                        "upperLetter" => NumFmt::UpperLetter,
+                        "none" => NumFmt::None,
+                        _ => NumFmt::Decimal,
+                    }
+                }
+                "lvlText" => lvl.text = w_val(s).to_string(),
+                "start" => {
+                    if let Some(v) = w_int(s, "val") {
+                        lvl.start = Some(v);
+                    }
+                }
+                "pPr" => {
+                    // Go `applyLvlPPr`: an error ends the element.
+                    loop {
+                        match r.dec.next_token() {
+                            Err(_) => break,
+                            Ok(NsToken::Start(s)) => {
+                                if is_w(&s) && s.name.local == "ind" {
+                                    if let Some(v) = w_twips(&s, "left") {
+                                        lvl.indent_left = Some(v);
+                                    }
+                                    if let Some(v) = w_twips(&s, "hanging") {
+                                        lvl.hanging = Some(v);
+                                    }
+                                }
+                                let _ = r.dec.skip();
+                            }
+                            Ok(NsToken::End(n)) if n.local == "pPr" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                    return Ok(true);
+                }
+                _ => {}
+            }
+            Ok(false)
+        })?;
+        Ok(lvl)
+    }
+}

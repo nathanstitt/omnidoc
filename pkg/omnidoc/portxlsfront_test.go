@@ -17,7 +17,7 @@ import (
 func xlsFrontCases(t *testing.T) []xlsxFrontCase {
 	var cases []xlsxFrontCase
 	add := func(name string, data []byte, sheets ...string) {
-		cases = append(cases, xlsxFrontCase{name, sheets, data})
+		cases = append(cases, xlsxFrontCase{name: name, sheets: sheets, data: data})
 	}
 	files, _ := filepath.Glob("../../testdata/xls/*.xls")
 	for _, f := range files {

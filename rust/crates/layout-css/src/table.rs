@@ -5,6 +5,7 @@ use omnidoc_layout::{BorderItem, BorderStyle, EdgeSide};
 use omnidoc_render::Rgba8;
 
 use crate::boxtree::{BoxNode, DisplayKind};
+use crate::build::{MAX_COL_SPAN, MAX_ROW_SPAN};
 use crate::engine::{consume_pending_positioned, Engine, Interior, PosCbOwner, PositionedContext};
 use crate::floats::FloatContext;
 use crate::fragment::{BorderEdge, FragId, Fragment, Frags};
@@ -77,8 +78,11 @@ struct TableGrid<'a> {
     header_rows: usize,
 }
 
+/// The column span of a box. A box tree that a frontend builds without
+/// `build` (DOCX) can carry any span, so the limits of HTML apply here too:
+/// the grid has a slot for each column of each row.
 fn span_of(b: &BoxNode) -> usize {
-    b.col_span.max(1) as usize
+    b.col_span.clamp(1, MAX_COL_SPAN) as usize
 }
 
 fn pct_width_of(b: &BoxNode) -> Option<f64> {
@@ -216,8 +220,9 @@ impl<'a> TableGrid<'a> {
                     col += 1;
                     g.ensure(ri, col);
                 }
-                let col_span = cell.col_span.max(1) as usize;
-                let row_span = (cell.row_span.max(1) as usize).min(visual.len() - ri);
+                let col_span = span_of(cell);
+                let row_span =
+                    (cell.row_span.clamp(1, MAX_ROW_SPAN) as usize).min(visual.len() - ri);
                 let index = g.cells.len();
                 g.cells.push(GridCell {
                     node: cell,

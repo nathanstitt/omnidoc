@@ -33,12 +33,12 @@ pub type HtmlFn = fn(&[u8], &[String]) -> Result<Vec<u8>, omnidoc::Error>;
 
 fn transcript(
     format: Format,
-    html_of: HtmlFn,
+    html_of: Option<HtmlFn>,
     data: &[u8],
     sheets: &[String],
 ) -> (String, Vec<Pixmap>) {
     let mut tr = String::new();
-    if let Ok(html) = html_of(data, sheets) {
+    if let Some(Ok(html)) = html_of.map(|f| f(data, sheets)) {
         let _ = writeln!(tr, "html {}", quote_bytes(&html));
     }
     let mut rasters = Vec::new();
@@ -112,7 +112,8 @@ fn xml_error_text(want: &str, got: &str) -> bool {
     })
 }
 
-pub fn frontend(file: &str, format: Format, html_of: HtmlFn) {
+/// `html_of` is the HTML form of a document, for a format that has one.
+pub fn frontend(file: &str, format: Format, html_of: Option<HtmlFn>) {
     let Ok(dir) = std::env::var("OMNIDOC_RECORD_DIR") else {
         return;
     };

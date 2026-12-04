@@ -38,8 +38,8 @@ pub struct BoxTree {
 /// The limit of the depth of the box tree. Deeper elements make no box.
 const MAX_BOX_TREE_DEPTH: usize = 1024;
 
-const MAX_COL_SPAN: i64 = 1000;
-const MAX_ROW_SPAN: i64 = 65534;
+pub(crate) const MAX_COL_SPAN: i64 = 1000;
+pub(crate) const MAX_ROW_SPAN: i64 = 65534;
 
 /// Builds the box tree of a document for a media type. `loader` reads the
 /// linked stylesheets; with `None` they are not used.

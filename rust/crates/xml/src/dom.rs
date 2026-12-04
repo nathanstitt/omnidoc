@@ -68,9 +68,24 @@ pub enum Token {
     Directive(String),
 }
 
+/// Go `isName`: an XML name. The tokenizer takes the bytes of a tag to
+/// white space as its name, so `<a:b="x">` and `<p w<x="1">` come here and
+/// are rejected, as Go rejects them.
+fn is_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    (first.is_alphabetic() || first == '_' || first == ':')
+        && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '-' | '\u{B7}'))
+}
+
 /// Go `nsname`: one colon divides the prefix and the local name; a name
 /// with two colons is an error.
 fn split_name(name: &str) -> Result<(String, String), XmlError> {
+    if !is_name(name) {
+        return Err(XmlError(format!("invalid XML name: {name}")));
+    }
     let colons = name.bytes().filter(|&b| b == b':').count();
     if colons > 1 {
         return Err(XmlError(format!("invalid name {name:?}")));
