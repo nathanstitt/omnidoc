@@ -8,8 +8,11 @@ package omnidoc
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -190,6 +193,19 @@ func portDocxLowerFixed() []portDocxCase {
 	}
 }
 
+// pdRedPNG is a red 8x8 PNG.
+func pdRedPNG() []byte {
+	m := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for i := 0; i < len(m.Pix); i += 4 {
+		m.Pix[i], m.Pix[i+3] = 0xFF, 0xFF
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, m); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}
+
 // portDocxLowerCases are the cases of the lowering: lists, tables, runs and
 // headers beyond the reader corpus.
 func portDocxLowerCases() []portDocxCase {
@@ -209,6 +225,8 @@ func portDocxLowerCases() []portDocxCase {
 		`<w:style w:type="character" w:styleId="CodeChar"><w:rPr><w:rFonts w:ascii="Courier New"/><w:shd w:fill="EEEEEE"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Code Block"/><w:style w:type="paragraph" w:styleId="IntenseQuote"/>`)
 	paras := pdP(`<w:pPr><w:pStyle w:val="Heading2"/></w:pPr>`+pdR(`<w:t>Heading two</w:t>`)) + pdP(`<w:pPr><w:pStyle w:val="Heading 9"/><w:spacing w:line="0"/></w:pPr>`+pdR(`<w:t>Heading nine</w:t>`)) +
 		pdP(`<w:pPr><w:pStyle w:val="Loop1"/></w:pPr>`+pdR(`<w:t>loop</w:t>`)) + pdP(`<w:pPr><w:pStyle w:val="Loop2"/><w:jc w:val="center"/></w:pPr>`+pdR(`<w:t>loop two</w:t>`)) +
+		pdP(`<w:pPr><w:pStyle w:val="Heading0"/></w:pPr>`+pdR(`<w:t>not a heading</w:t>`)) +
+		pdP(pdR(`<w:drawing><wp:inline><wp:wrapSquare/><wp:positionH><wp:align>left</wp:align></wp:positionH><a:blip r:embed="i"/></wp:inline></w:drawing>`)) +
 		pdP(`<w:pPr><w:pStyle w:val="Code Block"/></w:pPr>`+pdR(`<w:rPr><w:rStyle w:val="CodeChar"/></w:rPr><w:t>code()</w:t>`)+pdR(`<w:rPr><w:rStyle w:val="Code"/><w:highlight w:val="yellow"/><w:shd w:fill="00FF00"/></w:rPr><w:t>code2</w:t>`)) +
 		pdP(`<w:pPr><w:pStyle w:val="IntenseQuote"/><w:pageBreakBefore/></w:pPr>`+pdR(`<w:rPr><w:smallCaps/><w:u/><w:strike/><w:vertAlign w:val="superscript"/></w:rPr><w:t>quote</w:t>`)+pdR(`<w:footnoteReference w:id="3"/>`)+pdR(`<w:endnoteReference w:id="0"/>`)+pdR(`<w:t>a</w:t><w:br/><w:t>b</w:t><w:br w:type="column"/>`)) +
 		pdP(pdR(`<w:t>x</w:t><w:br w:type="page"/><w:br w:type="page"/>`)+`<w:hyperlink r:id="L">`+pdR(`<w:rPr><w:b/></w:rPr><w:t>link</w:t>`)+pdR(`<w:br/>`)+`</w:hyperlink><w:hyperlink w:anchor="a">`+pdR(`<w:t>anchor only</w:t>`)+`</w:hyperlink><w:del>`+pdR(`<w:delText>gone</w:delText>`)+`</w:del><w:ins>`+pdR(`<w:t>kept</w:t>`)+`<w:ins>`+pdR(`<w:t>kept2</w:t>`)+`</w:ins></w:ins><w:commentRangeStart w:id="1"/>`+pdR(`<w:commentReference w:id="1"/>`)) +
@@ -230,6 +248,13 @@ func portDocxLowerCases() []portDocxCase {
 		{"lower/paragraphs-no-styles", pdPkg(paras, rels)},
 		{"lower/tables", pdPkg(tables, num)},
 		{"lower/sections", pdPkg(pdP(pdR(`<w:t>body</w:t>`))+sect, rels, hdr, ftr, num)},
+		{"lower/default-page-break", pdPkg(pdP(pdR(`<w:t>one</w:t>`))+pdP(`<w:pPr><w:pageBreakBefore w:val="0"/></w:pPr>`+pdR(`<w:t>two</w:t>`)),
+			pdStyles(`<w:docDefaults><w:pPrDefault><w:pPr><w:pageBreakBefore/></w:pPr></w:pPrDefault></w:docDefaults>`))},
+		// An external relationship is not loaded, also when its target is
+		// the name of a media part.
+		{"lower/external-image", pdPkg(pdP(pdR(`<w:drawing><wp:inline><wp:extent cx="5080000" cy="5080000"/><a:blip r:embed="x"/></wp:inline></w:drawing>`)),
+			[2]string{"word/_rels/document.xml.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="x" Type="` + pdRelNS + `image" Target="word/media/i.png" TargetMode="External"/></Relationships>`},
+			[2]string{"word/media/i.png", string(pdRedPNG())})},
 		{"lower/header-only", pdPkg(pdP(``)+`<w:sectPr><w:headerReference r:id="H"/><w:footerReference r:id="missing"/><w:pgSz w:w="12241"/></w:sectPr>`, rels, hdr)},
 	}
 }

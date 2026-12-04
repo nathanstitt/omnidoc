@@ -128,12 +128,14 @@ func portDocxCrafted() []portDocxCase {
 			pdP(`<w:pPr><w:jc w:val="end"/><w:spacing w:line="bad" w:lineRule="auto"/><w:tabs><w:tab w:val="center" w:pos="4680"/><w:tab w:pos="x"/><w:tab w:val="clear"/><w:other/></w:tabs><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr>`)+
 			pdP(`<w:pPr><w:jc w:val="both"/><w:numPr><w:numId w:val="3"/><w:ilvl w:val="x"/><w:unknown/></w:numPr><w:pBdr><w:top w:val="single" w:sz="4" w:color="FF0000"/><w:start w:val="nil"/><w:end w:val="dashed" w:sz="x" w:color="auto"/><w:between w:val="single"/></w:pBdr></w:pPr>`)+
 			pdP(`<w:pPr><w:pBdr/><w:numPr><w:numId w:val="bad"/></w:numPr><w:pPrChange w:id="7" w:author="Ann" w:date="2024-01-02T00:00:00Z"><w:pPr><w:jc w:val="right"/><w:sectPr><w:pgSz w:w="1"/></w:sectPr></w:pPr><w:junk/></w:pPrChange></w:pPr>`)+
+			pdP(`<w:pPr><w:spacing w:lineRule="exact"/><w:spacing w:line="240"/></w:pPr>`)+
 			pdP(`<w:pPr><w:spacing w:before="1" w:before2="2"/><w:pStyle/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1" w:bottom="2" w:left="3" w:right="4" w:header="5" w:footer="6" w:gutter="7"/></w:sectPr></w:pPr>`+pdR(`<w:t>end of section</w:t>`))))
 	add("run-props", pdPkg(pdP(
 		pdR(`<w:rPr><w:b/><w:i w:val="0"/><w:u/><w:sz w:val="28"/><w:color w:val="1F2E3D"/><w:rFonts w:ascii="Arial" w:hAnsi="Times"/><w:rStyle w:val="CodeChar"/><w:strike/><w:vertAlign w:val="superscript"/><w:highlight w:val="darkGreen"/><w:caps/><w:smallCaps w:val="false"/><w:shd w:fill="ABCDEF"/></w:rPr><w:t>all</w:t>`)+
 			pdR(`<w:rPr><w:b w:val="FALSE"/><w:i w:val="yes"/><w:u w:val="none" w:color="00FF00"/><w:sz w:val="x"/><w:color w:val="auto"/><w:rFonts w:ascii="" w:hAnsi="Courier New"/><w:dstrike w:val="0"/><w:vertAlign w:val="subscript"/><w:highlight w:val="purple"/><w:shd w:fill="auto"/></w:rPr><w:t>off</w:t>`)+
 			pdR(`<w:rPr><w:u w:val="double" w:color="12345"/><w:color w:val="12345G"/><w:rFonts w:eastAsia="X"/><w:vertAlign w:val="baseline"/><w:highlight w:val="none"/><w:rPrChange w:id="3" w:author="Bo"><w:rPr><w:b/><w:sz w:val="40"/></w:rPr><w:x/></w:rPrChange><w:u w:val="off"/></w:rPr><w:t>changed</w:t>`)+
-			pdR(`<w:rPr><w:u w:val="wave"/><w:sz w:val=" 24 "/><w:color w:val=" a0b0c0 "/></w:rPr><w:t>wave</w:t>`))))
+			pdR(`<w:rPr><w:u w:val="wave"/><w:sz w:val=" 24 "/><w:color w:val=" a0b0c0 "/></w:rPr><w:t>wave</w:t>`)+
+			pdR(`<w:rPr><w:color w:val="ABCDEF0"/><w:shd w:fill="12345"/><w:highlight w:val="darkYellow"/></w:rPr><w:t>seven digits</w:t>`))))
 	add("runs", pdPkg(pdP(
 		pdR(`<w:t xml:space="preserve"> lead and trail </w:t><w:t>joined</w:t><w:tab/><w:t>after tab</w:t><w:br/><w:t>line</w:t><w:br w:type="page"/><w:br w:type="column"/><w:br w:type="textWrapping"/><w:t>tail</w:t>`)+
 			pdR(`<w:footnoteReference w:id="2"/><w:footnoteReference/><w:endnoteReference w:id="5"/><w:commentReference w:id="0"/><w:separator/><w:continuationSeparator/><w:t>x<![CDATA[<cdata>]]>&amp;&#x263A;</w:t><w:delText>deleted</w:delText><w:sym w:char="F04A"/><w:noBreakHyphen/>`)+

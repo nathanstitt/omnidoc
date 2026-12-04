@@ -1405,10 +1405,14 @@ damaged packages), the fuzz seeds, and 4 damaged copies of each. `crates/docx/te
 **340 cases (204 errors, 158 XML error texts by rule, 6 fixed), 0 differ**. An XML error is
 compared by its context, as the two tokenizers stop at other places in a malformed part.
 `TestRecordDOCXBoxes` (`portdocxbox_test.go`) records the box tree, the running boxes and the
-`@page` rules; `tests/docx_boxes.rs`: **346 cases, 137 opened by Go (3 fixed), 0 differ**.
-`TestRecordDOCXFrontend`: **97 cases, 0 transcript differences (25 XML error texts by rule);
-128 rasters, 0 over the bound (worst 1.76)**. Each case of the frontend was run alone under a
-memory cap of 2 GB: the largest is 13 MB in Rust.
+`@page` rules; `tests/docx_boxes.rs`: **356 cases, 141 opened by Go (3 fixed), 0 differ**.
+`TestRecordDOCXFrontend`: **99 cases, 0 transcript differences (25 XML error texts by rule);
+132 rasters, 0 over the bound (worst 1.76)**. Each case of the frontend was run alone under a
+memory cap of 2 GB: the largest is 13 MB in Rust. Mutations: 79, 75 detected; the 4 others are
+not tested or equivalent: the 256 MiB cap of one part (a case needs a larger part), the namespace
+test of the `body` end tag (a foreign start is skipped with its content), a hyperlink target set
+before the relationships are resolved (the reader never sets one), and the comment end marks
+that the lowering ignores anyway.
 
 ## The Document API (HTML and PDF)
 
