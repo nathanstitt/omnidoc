@@ -4,9 +4,12 @@
 pub(crate) mod boxwalk;
 mod csv;
 mod html;
+mod imageconv;
 mod images;
 mod markdown;
+mod rtf;
 
 pub use csv::CsvOptions;
 pub use html::HtmlWriteOptions;
 pub use markdown::MarkdownOptions;
+pub use rtf::RtfOptions;

@@ -622,6 +622,7 @@ name = "omnidoc"
 version = "0.0.0"
 dependencies = [
  "comrak",
+ "image-webp",
  "omnidoc-cfb",
  "omnidoc-css",
  "omnidoc-docx",
@@ -643,8 +644,10 @@ dependencies = [
  "omnidoc-xlsx",
  "omnidoc-xml",
  "omnidoc-zip",
+ "png",
  "regex",
  "sha2",
+ "zune-jpeg",
 ]
 
 [[package]]

@@ -85,6 +85,7 @@ pub(crate) struct InlineState {
 }
 
 /// Go `StyledRun`. `literal`, when not empty, is output to write as it is.
+#[derive(Default)]
 pub(crate) struct StyledRun {
     pub(crate) text: String,
     pub(crate) literal: String,

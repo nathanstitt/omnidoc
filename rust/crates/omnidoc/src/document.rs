@@ -249,6 +249,8 @@ enum Renderer {
     Reflow {
         pages: Pages,
         root: Option<Box<BoxNode>>,
+        /// The loader of the source, for the writers that embed images.
+        loader: Option<Arc<dyn ResourceLoader>>,
     },
 }
 
@@ -267,6 +269,14 @@ impl Document {
 
 impl Document {
     /// Go `structureRoot`: the box tree of the document for a writer.
+    /// Go `reflowResources`: the loader of the source, if it has one.
+    pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
+        match &self.renderer {
+            Renderer::Reflow { loader, .. } => loader.as_deref(),
+            Renderer::Pdf { .. } => None,
+        }
+    }
+
     pub(crate) fn structure_root(&self, writer: &str) -> Result<&BoxNode, Error> {
         match &self.renderer {
             Renderer::Reflow {
@@ -697,6 +707,7 @@ fn open_detected(
             renderer: Renderer::Reflow {
                 pages: frontends::svg_pages(&data, opts.logf.clone())?,
                 root: None,
+                loader: None,
             },
             format: Format::Svg,
         }),
@@ -713,7 +724,7 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     let resolver = crate::docx::Resolver::new(doc);
     let root = crate::docx::lower(doc, &resolver);
     let running = crate::docx::lower_running(doc, &resolver);
-    let loader = crate::docx::media_loader(doc);
+    let loader = Arc::new(crate::docx::media_loader(doc));
     let s = &doc.section;
     let (w, h) = (s.page_w.points(), s.page_h.points());
     let cfg = PagedConfig {
@@ -730,7 +741,7 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     };
     // Go recovers a panic of the layout as one empty page.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Engine::new(Arc::new(FaceCache::new()), Some(&loader), None).layout_paged_doc(&root, &cfg)
+        Engine::new(Arc::new(FaceCache::new()), Some(&*loader), None).layout_paged_doc(&root, &cfg)
     }));
     let pages = laid.unwrap_or_else(|_| Pages {
         pages: vec![omnidoc_layout::Page {
@@ -744,6 +755,7 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         renderer: Renderer::Reflow {
             pages,
             root: Some(Box::new(root)),
+            loader: Some(loader),
         },
         format: Format::Docx,
     }
@@ -828,6 +840,7 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         renderer: Renderer::Reflow {
             pages,
             root: Some(Box::new(tree.root)),
+            loader,
         },
         format: Format::Html,
     })

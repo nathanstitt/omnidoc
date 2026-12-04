@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use omnidoc::{CsvOptions, Document, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions};
+use omnidoc::{
+    CsvOptions, Document, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions, RtfOptions,
+};
 use omnidoc_gostd::quote;
 use sha2::{Digest, Sha256};
 
@@ -109,7 +111,75 @@ fn html_img(d: &Document, out: &mut Vec<u8>, logf: omnidoc::Logf) -> Result<(), 
     r
 }
 
-const WRITERS: [(&str, WriteFn); 9] = [
+/// Go `portPict`: the data of each RTF picture as "png WxH HASH" of its
+/// pixels (8-bit RGBA) or "jpeg HASH" of its bytes.
+fn pict(rtf: &[u8]) -> Vec<u8> {
+    let mut s = String::from_utf8_lossy(rtf).into_owned();
+    let mut out = String::new();
+    let hash = |b: &[u8]| -> String {
+        Sha256::digest(b)[..4]
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    while let Some(i) = s.find("{\\pict") {
+        let sp = i + s[i..].find(' ').unwrap();
+        let end = sp + s[sp..].find('}').unwrap();
+        out.push_str(&s[..=sp]);
+        let hex = &s[sp + 1..end];
+        let data: Option<Vec<u8>> = (0..hex.len())
+            .step_by(2)
+            .map(|k| {
+                hex.get(k..k + 2)
+                    .and_then(|h| u8::from_str_radix(h, 16).ok())
+            })
+            .collect();
+        match data {
+            None => out.push_str("bad hex"),
+            Some(data) if s[i..sp].contains("\\pngblip") => out.push_str(&png_pixels(&data, &hash)),
+            Some(data) => out.push_str(&format!("jpeg {}", hash(&data))),
+        }
+        s = s[end..].to_string();
+    }
+    out.push_str(&s);
+    out.into_bytes()
+}
+
+fn png_pixels(data: &[u8], hash: &dyn Fn(&[u8]) -> String) -> String {
+    let mut d = png::Decoder::new(std::io::Cursor::new(data));
+    d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let Ok(mut r) = d.read_info() else {
+        return "bad png".into();
+    };
+    let mut buf = vec![0; r.output_buffer_size().unwrap()];
+    let Ok(info) = r.next_frame(&mut buf) else {
+        return "bad png".into();
+    };
+    buf.truncate(info.buffer_size());
+    let pix: Vec<u8> = match info.color_type {
+        png::ColorType::Rgba => buf,
+        png::ColorType::Rgb => buf
+            .chunks_exact(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect(),
+        png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+        png::ColorType::GrayscaleAlpha => buf
+            .chunks_exact(2)
+            .flat_map(|p| [p[0], p[0], p[0], p[1]])
+            .collect(),
+        png::ColorType::Indexed => unreachable!(),
+    };
+    format!("png {}x{} {}", info.width, info.height, hash(&pix))
+}
+
+fn rtf(d: &Document, out: &mut Vec<u8>, opts: &RtfOptions) -> Result<(), omnidoc::Error> {
+    let mut b = Vec::new();
+    let r = d.write_rtf(&mut b, opts);
+    out.extend_from_slice(&pict(&b));
+    r
+}
+
+const WRITERS: [(&str, WriteFn); 12] = [
     ("csv", |d, out, logf| {
         d.write_csv(out, &CsvOptions { logf: Some(logf) })
     }),
@@ -132,14 +202,53 @@ const WRITERS: [(&str, WriteFn); 9] = [
         d.write_html(out, &html(logf, true))
     }),
     ("html-img", html_img),
+    ("rtf", |d, out, logf| {
+        rtf(
+            d,
+            out,
+            &RtfOptions {
+                logf: Some(logf),
+                ..Default::default()
+            },
+        )
+    }),
+    ("rtf-page", |d, out, logf| {
+        let opts = RtfOptions {
+            page_width_pt: 300.03,
+            page_height_pt: 500.0,
+            margin_pt: -1.0,
+            logf: Some(logf),
+        };
+        rtf(d, out, &opts)
+    }),
+    ("rtf-tiny", |d, out, logf| {
+        let opts = RtfOptions {
+            page_width_pt: 20.5,
+            margin_pt: 10.03,
+            logf: Some(logf),
+            ..Default::default()
+        };
+        rtf(d, out, &opts)
+    }),
     ("md-img", md_img),
 ];
-fn transcript(format: Format, data: &[u8], sheets: &[String]) -> String {
+fn transcript(name: &str, format: Format, data: &[u8], sheets: &[String]) -> String {
     let mut tr = String::new();
-    let opts = OpenOptions::new()
+    let mut opts = OpenOptions::new()
         .bundled_fonts()
         .logf(Arc::new(|_: &str| {}))
         .sheets(sheets.iter().cloned());
+    // A case "dir/PATH" is opened with the loader of its directory in
+    // testdata.
+    if let Some(path) = name.strip_prefix("dir/") {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../testdata")
+            .join(path)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        opts = opts.resource_loader(Arc::new(omnidoc_resource::DirLoader { base: dir }));
+    }
     let doc = match Document::open_bytes_as(format, data.to_vec(), opts) {
         Ok(d) => d,
         Err(e) => {
@@ -183,6 +292,9 @@ text " \ny\n"
 html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n</body>\n</html>\n"
 html-frag "<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n"
 html-img "<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n"
+rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n\\trowd\\trgaph108\\cellx9360\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx9360\n{\\intbl y\\cell}\\row\n}\n"
+rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n\\trowd\\trgaph108\\cellx6001\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx6001\n{\\intbl y\\cell}\\row\n}\n"
+rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n\\trowd\\trgaph108\\cellx20\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx20\n{\\intbl y\\cell}\\row\n}\n"
 md-img "|  |\n| --- |\n| y |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -200,6 +312,12 @@ text "Cap b\n\nH_1    wide header\na|b c\n\na_b [c]\n"
 html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"></p>\n</body>\n</html>\n"
 html-frag "<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"></p>\n"
 html-img "<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"pics/2d711642b726.img\" alt=\"a_b [c]\"></p>\nfile 2d711642b726.img 1 2d711642\n"
+rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n{\\pard {\\b Cap }{\\b b}\\par}\n\\trowd\\trgaph108\\trhdr\\cellx4680\\cellx9360\n{\\intbl {\\b H_1}\\cell}{\\intbl {\\b wide header}\\cell}\\row\n\\trowd\\trgaph108\\cellx4680\\cellx9360\n{\\intbl {\\b a}|b\\line c\\cell}{\\intbl\\cell}\\row\n{\\pard a_b [c]\\par}\n}\n"
+rtf log "rtfwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n{\\pard {\\b Cap }{\\b b}\\par}\n\\trowd\\trgaph108\\trhdr\\cellx3000\\cellx6000\n{\\intbl {\\b H_1}\\cell}{\\intbl {\\b wide header}\\cell}\\row\n\\trowd\\trgaph108\\cellx3000\\cellx6000\n{\\intbl {\\b a}|b\\line c\\cell}{\\intbl\\cell}\\row\n{\\pard a_b [c]\\par}\n}\n"
+rtf-page log "rtfwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n{\\pard {\\b Cap }{\\b b}\\par}\n\\trowd\\trgaph108\\trhdr\\cellx10\\cellx20\n{\\intbl {\\b H_1}\\cell}{\\intbl {\\b wide header}\\cell}\\row\n\\trowd\\trgaph108\\cellx10\\cellx20\n{\\intbl {\\b a}|b\\line c\\cell}{\\intbl\\cell}\\row\n{\\pard a_b [c]\\par}\n}\n"
+rtf-tiny log "rtfwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
 md-img "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](imgs/2d711642b726.img)\nfile 2d711642b726.img 1 2d711642\n"
 "#,
         ),
@@ -214,6 +332,9 @@ text "h\np\n"
 html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\n</body>\n</html>\n"
 html-frag "<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\n"
 html-img "<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"pics/6b7fa434f92a.png\" alt=\"p\"></td>\n    </tr>\n  </tbody>\n</table>\nfile 6b7fa434f92a.png 70 6b7fa434\n"
+rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n\\trowd\\trgaph108\\trhdr\\cellx9360\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx9360\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
+rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n\\trowd\\trgaph108\\trhdr\\cellx6001\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx6001\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
+rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n\\trowd\\trgaph108\\trhdr\\cellx20\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx20\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
 md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
@@ -266,6 +387,77 @@ fn xml_error_text(want: &str, got: &str) -> bool {
     g.len() > i && g.starts_with(&w[..i])
 }
 
+/// Rule `image-decode-text`: a log line of an image that a writer cannot
+/// decode has the error text of the Rust decoder (the image crates), not of
+/// Go `image.DecodeConfig`. The line is compared up to the error text.
+fn image_decode_text(line: &str) -> String {
+    const MARK: &str = "decoding image \\\"";
+    let Some(i) = line.find(MARK) else {
+        return line.to_string();
+    };
+    let start = i + MARK.len();
+    let Some(j) = line[start..].find("\\\": ") else {
+        return line.to_string();
+    };
+    let end = start + j + 4;
+    let tail = line.rfind("; keeping alt text").unwrap_or(line.len());
+    format!("{}<error>{}", &line[..end], &line[tail..])
+}
+
+/// Rule `rtf-cell-blocks`: Go writes the blocks of a table cell with
+/// nothing between them, Rust with `\line`. The RTF lines are compared
+/// without the `\line ` controls in a cell (in the quoted transcript).
+fn rtf_cell_blocks(t: &str) -> String {
+    let mut out = String::new();
+    for line in t.lines() {
+        if !line.starts_with("rtf") {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("{\\\\intbl ") {
+            out.push_str(&rest[..i]);
+            let end = rest[i..].find("\\\\cell}").map_or(rest.len(), |j| i + j);
+            out.push_str(&join_cell_blocks(&rest[i..end]));
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out.push('\n');
+    }
+    out
+}
+
+/// The blocks of a quoted RTF cell joined as Go joins them: the `\\line `
+/// removed, and a group that ends before it joined to a group with the
+/// same controls after it.
+fn join_cell_blocks(cell: &str) -> String {
+    const LINE: &str = "\\\\line ";
+    let mut s = cell.to_string();
+    while let Some(i) = s.find(LINE) {
+        let (before, after) = (&s[..i], &s[i + LINE.len()..]);
+        let open = before.rfind('{').map(|k| &before[k..]);
+        let group = open
+            .filter(|g| g.ends_with('}'))
+            .and_then(|g| g.find(' ').map(|sp| &g[..=sp]));
+        s = match group {
+            Some(controls) if after.starts_with(controls) => {
+                format!(
+                    "{}{}",
+                    &before[..before.len() - 1],
+                    &after[controls.len()..]
+                )
+            }
+            _ => format!("{before}{after}"),
+        };
+    }
+    s
+}
+
+fn image_decode_texts(t: &str) -> String {
+    t.lines().map(|l| image_decode_text(l) + "\n").collect()
+}
+
 #[test]
 fn writers() {
     let Ok(dir) = std::env::var("OMNIDOC_RECORD_DIR") else {
@@ -294,7 +486,7 @@ fn writers() {
             want = rule.to_string();
             fixed_count += 1;
         }
-        let mut got = transcript(format, input, &sheets);
+        let mut got = transcript(&name, format, input, &sheets);
         for line in want.lines() {
             let Some((writer, rule)) = skip_line(line) else {
                 continue;
@@ -308,6 +500,10 @@ fn writers() {
         );
         if got != want && xml_error_text(&want, &got) {
             xml_texts += 1;
+        } else if got != want && image_decode_texts(&got) == image_decode_texts(&want) {
+            *skipped.entry("image-decode-text".into()).or_default() += 1;
+        } else if got != want && rtf_cell_blocks(&got) == want {
+            *skipped.entry("rtf-cell-blocks".into()).or_default() += 1;
         } else if got != want {
             differences += 1;
             if name.starts_with("fixed/") {
@@ -318,11 +514,20 @@ fn writers() {
                 .zip(want.lines())
                 .find(|(g, w)| g != w)
                 .map(|(g, w)| {
-                    format!(
-                        "got  {}\nwant {}",
-                        &g[..g.len().min(400)],
-                        &w[..w.len().min(400)]
-                    )
+                    // The area around the first character that differs.
+                    let k = g.bytes().zip(w.bytes()).take_while(|(a, b)| a == b).count();
+                    let area = |t: &str| {
+                        let mut a = k.saturating_sub(200);
+                        while !t.is_char_boundary(a) {
+                            a -= 1;
+                        }
+                        let mut b = (k + 200).min(t.len());
+                        while !t.is_char_boundary(b) {
+                            b += 1;
+                        }
+                        t[a..b].to_string()
+                    };
+                    format!("got  {}\nwant {}", area(g), area(w))
                 })
                 .unwrap_or_else(|| {
                     format!(
@@ -337,6 +542,6 @@ fn writers() {
     eprintln!(
         "write.bin: {n} cases ({with_tables} with CSV output, {fixed_count} fixed, {xml_texts} XML error texts by rule), {differences} differ"
     );
-    eprintln!("not compared by rule: {skipped:?}");
+    eprintln!("by rule: {skipped:?}");
     assert_eq!(differences, 0);
 }

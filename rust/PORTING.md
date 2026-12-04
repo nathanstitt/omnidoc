@@ -68,6 +68,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
+| `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
@@ -1471,6 +1472,9 @@ on a PDF gives `ErrorKind::NotPorted`.
   SHA-256). The extension comes from the media type before `;`; Go `mime.ParseMediaType` also
   rejects some parameter lists (a repeated name), and then gives `.img`.
 - HTML (`html.rs`): spans are attributes of the cell, so no occupancy grid is made.
+- RTF (`rtf.rs`): images are `\pict` PNG or JPEG data; GIF, HEIC and WebP are decoded and
+  written as PNG (`imageconv.rs`). A cancel of Go `ctx` between blocks is not ported
+  (cancellation is a later item).
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1479,6 +1483,15 @@ on a PDF gives `ErrorKind::NotPorted`.
   - `cell-image-export`: Go writes a table cell with no `ImageSrc` hook, so with `ImageDir` a
     `data:` image in a cell stays inline. Rust writes it to a file. Not compared for 5 cases;
     `fixed/cell-image-export` has the Rust result.
+  - `rtf-cell-blocks`: Go writes the blocks of a table cell in RTF with nothing between them
+    ("b" and "c" become "bc"). Rust puts `\line` between them, as `<br>` in HTML. The test
+    compares the RTF without the `\line ` controls of a cell, with the groups around them
+    joined as Go joins its runs (5 outputs).
+- Other rules of `tests/write.rs`: `image-decode-text`: the log line of an image that cannot be
+  decoded has the error text of the Rust decoders; the line is compared up to that text (2
+  outputs). A transcoded PNG has the same pixels and not the same bytes in Go and Rust, so both
+  recorders write each `\pict` as "png WxH HASH" of its 8-bit RGBA pixels or "jpeg HASH" of
+  its bytes.
 
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
 with bundled fonts (51 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
@@ -1487,8 +1500,10 @@ recorders without their `fixed/` cases; Go opens a DOCX with the explicit form o
 `<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
 writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML fragment, and
 an HTML fragment and Markdown with an image directory (with the name, size and hash of each
-file). `tests/write.rs`: **260 cases (86 with CSV output, 3 fixed, 26 XML error texts by
-rule), 0 differ**.
+file), and RTF with three page settings (pictures as above). A case named `dir/PATH` is opened
+with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **267 cases (87 with
+CSV output, 3 fixed, 26 XML error texts by rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
 `display: inline`; a replaced box that is not an image has no children and no alt text).
@@ -1497,6 +1512,10 @@ again with the same name), the `/` trimmed from `image_ref` (`path.join` removes
 marker of only `.` or `)` (no input gives one: string `list-style-type` is not supported).
 HTML 39, 37 detected; the 2 others cannot occur in this writer: an empty `src` from the image
 hook (only the EPUB writer gives one) and a list with no item (a list container has one).
+RTF and image conversion 51, 46 detected; the 5 others cannot occur: a list item outside a list
+(its parent is a list container, see the defects list), a heading in a quote with no tag, a
+replaced box that is not an image (the walk calls the image hook only for `img`), an image of
+size 0 that its decoder accepts, and `\r` or form feed in a run (box generation removes them).
 
 ## Paint (items to Device calls)
 
@@ -1558,6 +1577,15 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
 
 - `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
   (Rust drops the cell over 2^22 slots; see "Structure writers").
+
+Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
+the content; fix after the port with a named rule):
+
+- `boxwalk.IsListContainer` is true for a block with one list item child, and the list writers
+  skip the other children: `<p>x</p><li>y</li>` loses "x" in each writer.
+- An image that is a direct child of a block that also holds blocks is dropped by each writer
+  (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
+  `testdata/htmldoc/index.html`.
 
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
 before the rule; the owner decided to finish the port first and then fix them. Each fix makes the

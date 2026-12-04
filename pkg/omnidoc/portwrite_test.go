@@ -14,7 +14,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"sort"
@@ -22,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/nathanstitt/omnidoc/pkg/internal/layout/cssbox"
+	"github.com/nathanstitt/omnidoc/pkg/resource"
 )
 
 type portWriteCase struct {
@@ -88,6 +92,11 @@ func portWriteHTML() map[string]string {
 		"md-caption-only":   `<table><caption>only</caption></table>`,
 		"html-attr-escape":  `<p><img src="a.png?x=1&amp;y=&quot;2&quot;" alt="&lt;b&gt; &amp; &quot;q&quot;"> <a href="u?a=1&amp;b=&quot;">l</a> 1 &lt; 2 &amp; 3</p>`,
 		"html-late-thead":   `<table><tbody><tr><td>b</td></tr></tbody><thead><tr><td>h</td></tr></thead></table>`,
+		"rtf-stray-li":      `<p>x</p><li>stray</li>`,
+		"rtf-links":         `<p><a href="x">a</a><a href="y">b</a></p>`,
+		"rtf-pre-tab":       "<pre>a\tb</pre>",
+		"rtf-ff":            `<p>a&#12;b c</p>`,
+		"rtf-gif":           `<p><img src="data:image/gif;base64,R0lGODlhAwABAIAAAP8AAAAA/ywAAAAAAwABAAACAkRQADs="></p>`,
 		"th-bold-row":       `<table><tr><td style="font-weight:bold">x</td><td><b>y</b></td></tr></table>`,
 	}
 }
@@ -141,6 +150,13 @@ func portWriteCases(t *testing.T) []portWriteCase {
 	}
 	add("docx/writer-markers", FormatDOCX, pdPkg(item(1, "paren")+item(2, "dot")+item(3, "parens")+item(4, "two dots")+item(5, "letters")+item(6, "no number"), pdNumbering(nums.String())))
 	glob("../../testdata/htmldoc/*.html", FormatHTML)
+	// The same page with the loader of its directory, so that the writers
+	// that embed images fetch them (PNG, JPEG, GIF, HEIC and WebP).
+	if b, err := os.ReadFile("../../testdata/htmldoc/index.html"); err == nil {
+		add("dir/htmldoc/index.html", FormatHTML, b)
+	}
+	add("dir/htmldoc/images.html", FormatHTML, []byte(`<p>jpeg <img src="img/photo.jpg" alt="j"> heic <img src="img/quad.heic"> webp <img src="img/quad.webp" width="7"> png <img src="img/tile.png" width="10" height="0"> gif <img src="img/icon.gif" height="+3"></p>`+
+		`<p>missing <img src="none.png" alt="gone"> outside <img src="../../go.mod" alt="up"> text <img src="index.html" alt="html"></p>`))
 	glob("../../*.md", FormatMarkdown)
 	glob("../../docs/*.md", FormatMarkdown)
 	glob("../../testdata/svg/*.svg", FormatSVG)
@@ -229,6 +245,49 @@ func portImageFiles(dir string) string {
 	return sb.String()
 }
 
+// portPict replaces the data of each RTF picture with "png WxH HASH" of
+// its pixels (8-bit RGBA, not premultiplied) or "jpeg HASH" of its bytes:
+// a transcoded PNG has the same pixels, not the same bytes, in Go and Rust.
+func portPict(rtf []byte) []byte {
+	s := string(rtf)
+	var out strings.Builder
+	for {
+		i := strings.Index(s, `{\pict`)
+		if i < 0 {
+			out.WriteString(s)
+			return []byte(out.String())
+		}
+		sp := i + strings.IndexByte(s[i:], ' ')
+		end := sp + strings.IndexByte(s[sp:], '}')
+		out.WriteString(s[:sp+1])
+		data, err := hex.DecodeString(s[sp+1 : end])
+		switch {
+		case err != nil:
+			out.WriteString("bad hex")
+		case strings.Contains(s[i:sp], `\pngblip`):
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				out.WriteString("bad png")
+				break
+			}
+			b := img.Bounds()
+			pix := make([]byte, 0, b.Dx()*b.Dy()*4)
+			for y := b.Min.Y; y < b.Max.Y; y++ {
+				for x := b.Min.X; x < b.Max.X; x++ {
+					c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+					pix = append(pix, c.R, c.G, c.B, c.A)
+				}
+			}
+			sum := sha256.Sum256(pix)
+			fmt.Fprintf(&out, "png %dx%d %x", b.Dx(), b.Dy(), sum[:4])
+		default:
+			sum := sha256.Sum256(data)
+			fmt.Fprintf(&out, "jpeg %x", sum[:4])
+		}
+		s = s[end:]
+	}
+}
+
 // portWriters are the writers of the recording, by name. skip, when set,
 // names the rule by which the output is not compared.
 var portWriters = []struct {
@@ -270,6 +329,24 @@ var portWriters = []struct {
 		defer os.RemoveAll(dir)
 		err = d.WriteHTML(context.Background(), out, HTMLWriteOptions{Logf: logf, Fragment: true, ImageDir: dir, ImageRef: "pics"})
 		out.WriteString(portImageFiles(dir))
+		return err
+	}, nil},
+	{"rtf", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteRTF(context.Background(), &b, RTFOptions{Logf: logf})
+		out.Write(portPict(b.Bytes()))
+		return err
+	}, nil},
+	{"rtf-page", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteRTF(context.Background(), &b, RTFOptions{Logf: logf, PageWidthPt: 300.03, PageHeightPt: 500, MarginPt: -1})
+		out.Write(portPict(b.Bytes()))
+		return err
+	}, nil},
+	{"rtf-tiny", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteRTF(context.Background(), &b, RTFOptions{Logf: logf, PageWidthPt: 20.5, MarginPt: 10.03})
+		out.Write(portPict(b.Bytes()))
 		return err
 	}, nil},
 	{"md-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
@@ -314,6 +391,9 @@ func TestRecordWriters(t *testing.T) {
 		opts := []OpenOption{WithBundledFonts(), WithLogf(func(string, ...any) {})}
 		if len(c.sheets) > 0 {
 			opts = append(opts, WithSheets(c.sheets...))
+		}
+		if dir, ok := strings.CutPrefix(c.name, "dir/"); ok {
+			opts = append(opts, WithResourceLoader(resource.DirLoader{Base: filepath.Join("../../testdata", filepath.Dir(dir))}))
 		}
 		if strings.HasPrefix(c.name, "fixed/") {
 			bytesOut([]byte("fixed\n"))
