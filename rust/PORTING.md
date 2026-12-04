@@ -53,6 +53,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
 | `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
+| `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -1009,6 +1010,46 @@ Mutation check: 33 changes over `frontends.rs`, `image_config.rs` and `gzip.rs`,
 (after inputs for the RST7 marker, an animated WebP with a correct RIFF size, a non-key VP8
 frame, a JPEG of width 0 and an svgz over the limit were added).
 
+## Markdown
+
+`crates/omnidoc/src/markdown.rs`: `to_html` gives the Go page (the same head and style sheet,
+then the body). The body comes from `comrak` with the extensions that Go enables in goldmark
+(table, strikethrough, task list, autolink) and raw HTML on. A table cell is written as
+goldmark writes it (`style="text-align:…"`, not `align`). The nesting limit (a line that opens
+more than 1024 block markers, outside a fenced block) is a port of the Go scan, with the Go
+error text.
+
+The HTML differs from goldmark in 8 of the 774 recorded cases. Each is listed by name, with
+the reason, in `tests/markdown.rs`:
+
+- spec 226 and 635: goldmark keeps the spaces before a hard line break.
+- spec 602: comrak finds a `www.` autolink inside `<…>`.
+- GFM table 13: goldmark reads a `--` line as a table delimiter row.
+- linkify 11: comrak writes `'` in an href as `&#x27;`.
+- `pkg/internal/webp/testdata/README.md`: goldmark links an e-mail address in another span.
+- nesting at 1024 lists: comrak stops nesting at 100 levels (the text stays).
+- invalid UTF-8: comrak reads U+FFFD; goldmark keeps the bytes.
+
+Not yet accepted by the owner (see `PARITY-CONTRACT.md`).
+
+Tests: Go `TestRecordMarkdown` (`portmarkdown_test.go`) records 774 cases: the CommonMark spec
+examples of goldmark, its GFM extension examples, the Markdown files of the repository and
+nesting cases. For 102 of them it also records the open result and two rasters.
+`tests/markdown.rs`: **HTML equal 757 (68 by the syntax rule), 8 listed differences, 9 equal
+nesting errors, 0 transcript differences; 200 rasters, 0 over the bound** (3, and 6 under
+4096 pixels; worst 4.55, a 534 × 5496 page). Rule "fused multiply-add": 1 document.
+
+Rule "fused multiply-add": Go on arm64, where the recordings are made, fuses
+`min + surplus*(span/flex)` in the auto table layout into one FMA. Go on amd64 and on 32-bit
+arm (the dashboard board) does not, and Rust does not. In the table of
+`testdata/fonts/PROVENANCE.md` the column width is 117.808 fused and 117.80799999999999 not
+fused (checked with `math.fma`), and a header wraps in Rust. The layout recorder now includes
+this document, and `omnidoc-layout-css` `tests/layouts.rs` has the same counted rule. A run
+of the Go recorder as amd64 could not be done: Rosetta is not installed.
+
+Mutation check: 21 changes over `markdown.rs`, all detected (after the cases `+` and `1)`
+markers, a longer closing fence, a two-backtick line and an aligned table were added).
+
 ## The Document API (HTML and PDF)
 
 `crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
@@ -1164,7 +1205,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 300 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 301 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

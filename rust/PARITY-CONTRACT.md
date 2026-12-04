@@ -33,7 +33,9 @@ rasterizer, shaper or font parser.
   tolerance.
 - A float result that differs from Go in the last bits (relative 1e-12): Go has its own `pow`,
   `sin`, `cos`, `atan2` and `log`, and on arm64 it fuses a multiply and an add. The Rust port uses
-  the `libm` crate, so its results are the same on each platform.
+  the `libm` crate, so its results are the same on each platform. Where such a bit decides a
+  line break, the layout differs; each case is a named, counted rule (one at present: the table
+  of `testdata/fonts/PROVENANCE.md`, rule "fused multiply-add").
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
   difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.
@@ -50,6 +52,10 @@ rasterizer, shaper or font parser.
 - An SVG document that is not well-formed XML (owner decision, 2026-12-01): the XML reader is
   `quick-xml`, not a port of `encoding/xml`. Rust can reject it, or keep other elements than Go.
   Rust must not panic; the harness reports the counts.
+- The HTML of the Markdown frontend (not yet accepted by the owner). The parser is `comrak`, not
+  a port of `goldmark`. The HTML is compared after a syntax rule (XHTML void elements, attribute
+  order); the cases that still differ are a named list in `crates/omnidoc/tests/markdown.rs`
+  (8 of 774), and the test fails on a new one. The nesting-limit error is exact.
 - Timing and the order of work between threads.
 - Order of map iteration in an output, only where Go did not sort it.
 
@@ -176,6 +182,9 @@ The harness has one named rule for each, and the report gives the count.
 - Code that phase 1 finds to be dead. Each item is listed here before it is skipped.
 
 ## Changes
+
+- 2026-12-03: the Markdown frontend uses `comrak`; its HTML differences are a named list
+  (to be accepted by the owner). Rule "fused multiply-add" for a line break decided by an FMA.
 
 - 2026-12-01: the owner selected a Rust XML crate for SVG; a malformed document can be
   rejected.

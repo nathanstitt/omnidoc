@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"github.com/nathanstitt/omnidoc/pkg/internal/markdown"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -433,6 +434,19 @@ func TestRecordLayouts(t *testing.T) {
 	docs = append(docs, portFlexDocs()...)
 	docs = append(docs, portTableDocs()...)
 	docs = append(docs, portGridDocs()...)
+	// Markdown documents of the repository, as the Markdown frontend makes
+	// them: long text in table cells with right alignment.
+	for _, p := range []string{"testdata/fonts/PROVENANCE.md"} {
+		src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := markdown.ToHTML(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs = append(docs, string(h))
+	}
 	faces := layoutfont.NewFaceCache()
 	put(uint32(len(docs)))
 	items, fragments := 0, 0

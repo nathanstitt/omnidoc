@@ -576,6 +576,16 @@ fn open_detected(
             let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
             html_document(&data, opts)
         }
+        Format::Markdown => {
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let html = crate::markdown::to_html(&data).map_err(|e| {
+                Error::new(
+                    ErrorKind::TooDeeplyNested,
+                    format!("omnidoc: document nesting too deep: {e}"),
+                )
+            })?;
+            html_document(&html, opts).map(|d| d.with_format(format))
+        }
         Format::Text => {
             let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
             html_document(&frontends::text_to_html(&data), opts).map(|d| d.with_format(format))

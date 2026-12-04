@@ -8,6 +8,7 @@ mod format;
 mod frontends;
 mod gzip;
 mod image_config;
+mod markdown;
 
 pub use detect::detect_format;
 pub use document::{Document, Logf, OpenOptions, PageResult, RasterOptions};
@@ -21,6 +22,7 @@ pub use omnidoc_render::{Pixmap, Rgba8};
 #[doc(hidden)]
 pub mod differential {
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
+    pub use crate::markdown::to_html as markdown_to_html;
 
     /// Go `image.DecodeConfig` as "kind WxH" or "error: text".
     pub fn image_config(data: &[u8]) -> String {
