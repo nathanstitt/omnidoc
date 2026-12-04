@@ -27,6 +27,7 @@ run ./pkg/internal/svg 'TestRecord(Styles|Scenes)'
 run ./pkg/heif 'TestRecordHEIF'
 run ./pkg/internal/cfb 'TestRecordCFB'
 run ./pkg/omnidoc 'TestRecordZip'
+run ./pkg/omnidoc 'TestRecordDetect'
 # After TestRecordPagedLayouts: it reads html-docs.bin.
 run ./pkg/omnidoc 'TestRecordPaintOps'
 run ./pkg/omnidoc 'TestRecordContentOps'

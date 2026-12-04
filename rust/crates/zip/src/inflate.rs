@@ -8,9 +8,12 @@ use miniz_oxide::inflate::core::{decompress, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
 
 /// How the inflate ended.
-pub(crate) enum End {
-    /// The last block ended.
-    Stream,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// The last block ended; `consumed` input bytes were used.
+    Stream {
+        consumed: usize,
+    },
     /// The output reached the requested length.
     Full,
     /// The input ended before the stream did.
@@ -18,8 +21,9 @@ pub(crate) enum End {
     Corrupt,
 }
 
-/// Inflates `data` to `want` bytes of output at most.
-pub(crate) fn inflate(data: &[u8], want: u64) -> (Vec<u8>, End) {
+/// Inflates the raw deflate stream `data` to `want` bytes of output at
+/// most. On an error, the output is the bytes decoded before it.
+pub fn inflate(data: &[u8], want: u64) -> (Vec<u8>, End) {
     let cap = usize::try_from(want).unwrap_or(usize::MAX);
     let mut d = Box::<DecompressorOxide>::default();
     let mut out = vec![
@@ -39,7 +43,7 @@ pub(crate) fn inflate(data: &[u8], want: u64) -> (Vec<u8>, End) {
         match status {
             TINFLStatus::Done => {
                 out.truncate(out_pos);
-                return (out, End::Stream);
+                return (out, End::Stream { consumed: in_pos });
             }
             TINFLStatus::HasMoreOutput => {
                 if out.len() >= cap {

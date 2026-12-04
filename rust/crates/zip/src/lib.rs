@@ -3,8 +3,8 @@
 //! the end (Go `io.ReadAll(io.LimitReader(rc, n))`). Stored and deflated
 //! entries; ZIP64; data descriptors; a prefix before the archive.
 
-mod crc32;
-mod inflate;
+pub mod crc32;
+pub mod inflate;
 
 use inflate::End;
 
@@ -361,7 +361,7 @@ impl<'a> Archive<'a> {
         let want = limit.min(u.saturating_add(1));
         let (out, end) = if f.method == 0 {
             let n = (body_data.len() as u64).min(want) as usize;
-            (body_data[..n].to_vec(), End::Stream)
+            (body_data[..n].to_vec(), End::Stream { consumed: n })
         } else {
             inflate::inflate(body_data, want)
         };
@@ -375,7 +375,7 @@ impl<'a> Archive<'a> {
         match end {
             End::Corrupt => return Err((out, Error::Corrupt)),
             End::Truncated => return Err((out, Error::UnexpectedEof)),
-            End::Stream | End::Full => {}
+            End::Stream { .. } | End::Full => {}
         }
         if got != u {
             return Err((out, Error::UnexpectedEof));

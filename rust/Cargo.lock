@@ -535,6 +535,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-cfb",
+ "omnidoc-gostd",
+ "omnidoc-zip",
+]
+
+[[package]]
 name = "omnidoc-cfb"
 version = "0.0.0"
 dependencies = [

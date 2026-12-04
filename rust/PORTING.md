@@ -50,6 +50,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/heif` | `crates/heif` | Ported (serial decode of grid tiles) |
 | `pkg/internal/cfb` | `crates/cfb` | Ported |
 | Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
+| `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -939,6 +940,31 @@ Mutation check: 18 changes, 15 detected, 1 anchor not found. Not detected (equiv
 `len == size` stop of the first block (the second block gives the same error), and the
 comment length check (the signature search already keeps the comment inside the block).
 
+## Formats and format detection
+
+`crates/omnidoc` is the public API crate. Its first part is `format.go` (the `Format` values,
+`ParseFormat`, `FormatFromMIME`, `FormatFromPath`, `MIME`, the capabilities, `CanConvert`)
+and `detect.go` (`DetectFormat`: magic bytes, OPC part names, compound files, gzip SVG, ISO
+BMFF brands, then the extension, then the SVG and HTML sniffs).
+
+- Go `Format` is a string type, so a caller can make any value; the Rust `Format` is an enum
+  with `Unknown` for "". `CanConvert` of a value that is not a format cannot be expressed.
+- `FormatFromMIME` does not call a port of `mime.ParseMediaType`: both Go paths give the
+  lower-case, trimmed text before the first `;`.
+- `gzip.rs` reads the start of a gzip stream as Go `compress/gzip` does (header flags, the
+  512-byte name buffer, the header CRC, trailers, more than one member). On a corrupt deflate
+  stream the Rust bytes before the error can be more than Go's (see "ZIP archives").
+
+Go `TestRecordDetect` (`pkg/omnidoc/portdetect_test.go`) records `DetectFormat` with five
+hints on each file under `testdata` and `pkg/*/testdata` (1 211 files), 104 built inputs
+(OPC packages, EPUB `mimetype` variants, gzip streams, compound files, ISO BMFF boxes, RIFF,
+PDF windows, the sniff patterns) and damaged variants, and a transcript of the word functions
+(460 lines). `crates/omnidoc/tests/detect.rs`: **3042 inputs and 460 word lines, 0
+differences**.
+
+Mutation check: 16 changes, all detected (after inputs were added for the gzip header CRC, the
+name buffer, the trailer CRC and the box size).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1058,7 +1084,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 294 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 295 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

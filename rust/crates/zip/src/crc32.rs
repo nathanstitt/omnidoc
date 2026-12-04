@@ -22,6 +22,7 @@ const fn table() -> [u32; 256] {
 
 static TABLE: [u32; 256] = table();
 
+/// The CRC-32 of `data`.
 pub fn checksum(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |c, &b| {
         TABLE[((c ^ u32::from(b)) & 0xFF) as usize] ^ (c >> 8)
