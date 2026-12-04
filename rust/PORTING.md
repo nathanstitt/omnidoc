@@ -1386,7 +1386,11 @@ Go defects not reproduced (each is a `fixed/` case with its own check):
   cell extends a merge above an unmerged cell.
 - A list level above 8 nests at level 8. Go makes a container for each level up to `ilvl`.
 - A `gridSpan` above 1000 is 1000, as the HTML `colspan` limit, in the lowering and in the table
-  layout (which now caps the spans of each frontend). Go keeps 2000000000, and its layout of the
+  layout (which now caps the spans of each frontend). The grid of a table also has a budget
+  (owner decision, 2026-12-04): at most 2^22 slots (rows × columns) and 2^16 columns. A cell that
+  does not fit is dropped, and a `<col>` column past the limit is not made. Without it, a first
+  row of 1000 cells with `colspan="1000"` and 5000 short rows makes 10^9 slots; with it, the
+  document opens and rasters in 0.1 s (`tests/limits.rs`, unit tests in `table.rs`). Go keeps 2000000000, and its layout of the
   fuzz seed uses many gigabytes (a frontend run used 133 GB). Rust lays out and rasters it in
   less than 0.2 s.
 
@@ -1476,13 +1480,16 @@ Design differences from Go:
 
 ## Follow-ups (after parity)
 
-### Safety limits to decide (2026-12-04)
+### Memory of large documents (measured 2026-12-04, to decide)
 
-The input is user documents. The table layout keeps a slot for each column of each row
-(`cell_map`), so the size is rows × columns. The span caps bound one cell, not the table: a first
-row of 1000 cells with `colspan="1000"` and a few thousand short rows is a small document with
-about 10^9 slots. This is not measured yet, and Go has the same shape. A budget for the slots of a
-table needs an owner decision (what happens to the cells past it).
+The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). Measured with
+`/usr/bin/time -l` on `tests/limits.rs` (release, macOS):
+
+- The process peaks at about 430 MB for a table of one cell. This is a fixed cost to explain
+  before the armv7 measurements.
+- A document costs memory in proportion to its size: about 9 KB for each table cell and 13 KB for
+  each table row (50000 short rows, about 1 MB of HTML, peak 1.1 GB). There is no limit on the
+  input size or on the number of boxes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

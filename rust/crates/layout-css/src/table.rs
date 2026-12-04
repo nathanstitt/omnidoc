@@ -78,6 +78,13 @@ struct TableGrid<'a> {
     header_rows: usize,
 }
 
+/// The largest grid of a table, in slots (rows × columns): the grid keeps
+/// one slot for each column of each row, and a document is user input. A
+/// cell that does not fit is dropped; a column past `MAX_GRID_COLS` is
+/// not made. Go has no limit (rust/PORTING.md, the DOCX section).
+const MAX_GRID_SLOTS: usize = 1 << 22;
+const MAX_GRID_COLS: usize = 1 << 16;
+
 /// The column span of a box. A box tree that a frontend builds without
 /// `build` (DOCX) can carry any span, so the limits of HTML apply here too:
 /// the grid has a slot for each column of each row.
@@ -101,7 +108,15 @@ impl<'a> TableGrid<'a> {
         if let Some(pct) = pct_width_of(node) {
             col.pct = pct;
         }
+        let n = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
         self.cols.extend(std::iter::repeat_n(col, n));
+    }
+
+    /// Reports whether slot (r, c) is in the budget of the grid.
+    fn fits(&self, r: usize, c: usize) -> bool {
+        let rows = self.cell_map.len().max(r.saturating_add(1));
+        let cols = self.cols.len().max(c.saturating_add(1));
+        cols <= MAX_GRID_COLS && rows.checked_mul(cols).is_some_and(|n| n <= MAX_GRID_SLOTS)
     }
 
     /// Makes slot (r, c): rows and columns are added as necessary.
@@ -215,14 +230,17 @@ impl<'a> TableGrid<'a> {
                 .iter()
                 .filter(|c| c.display == DisplayKind::TableCell)
             {
-                g.ensure(ri, col);
-                while col < g.cols.len() && g.cell_map[ri][col].is_some() {
+                // The first free slot of the row; the grid grows only for a
+                // cell that fits.
+                while g.cell_at(ri, col).is_some() {
                     col += 1;
-                    g.ensure(ri, col);
                 }
                 let col_span = span_of(cell);
                 let row_span =
                     (cell.row_span.clamp(1, MAX_ROW_SPAN) as usize).min(visual.len() - ri);
+                if !g.fits(ri + row_span - 1, col + col_span - 1) {
+                    continue;
+                }
                 let index = g.cells.len();
                 g.cells.push(GridCell {
                     node: cell,
@@ -947,6 +965,67 @@ mod tests {
             wins(b(9.0, "solid", Owner::Cell), b(1.0, "hidden", Owner::Table)),
             (0.0, "hidden")
         );
+    }
+
+    fn table(rows: Vec<Vec<i64>>) -> BoxNode {
+        let node = |display, children| BoxNode {
+            display,
+            children,
+            ..BoxNode::default()
+        };
+        let rows = rows
+            .into_iter()
+            .map(|spans| {
+                let cells = spans
+                    .into_iter()
+                    .map(|col_span| BoxNode {
+                        col_span,
+                        ..node(DisplayKind::TableCell, Vec::new())
+                    })
+                    .collect();
+                node(DisplayKind::TableRow, cells)
+            })
+            .collect();
+        node(DisplayKind::Table, rows)
+    }
+
+    #[test]
+    fn small_grid_keeps_each_cell() {
+        let t = table(vec![vec![1, 2], vec![1, 1, 1], vec![3]]);
+        let g = TableGrid::build(&t);
+        assert_eq!(g.cells.len(), 6);
+        assert_eq!(g.cols.len(), 3);
+    }
+
+    // A first row of 1000 cells that span 1000 columns, and 5000 rows of one
+    // cell: 10^9 slots with no limit.
+    #[test]
+    fn grid_budget_drops_cells() {
+        let mut rows = vec![vec![1000; 1000]];
+        rows.extend(std::iter::repeat_n(vec![1], 5000));
+        let t = table(rows);
+        let g = TableGrid::build(&t);
+        let cols = g.cols.len();
+        assert!(cols <= MAX_GRID_COLS);
+        assert!(g.cell_map.len() * cols <= MAX_GRID_SLOTS);
+        // The 65 wide cells that fit, then one cell for each row that fits.
+        assert_eq!(cols, 65_000);
+        assert_eq!(g.cells.len(), 65 + MAX_GRID_SLOTS / 65_000 - 1);
+        assert_eq!(g.rows.len(), 5001);
+    }
+
+    #[test]
+    fn column_hints_stop_at_the_limit() {
+        let col = BoxNode {
+            display: DisplayKind::TableColumn,
+            col_span: 1000,
+            ..BoxNode::default()
+        };
+        let mut t = table(vec![vec![1]]);
+        t.children.splice(0..0, std::iter::repeat_n(col, 200));
+        let g = TableGrid::build(&t);
+        assert_eq!(g.cols.len(), MAX_GRID_COLS);
+        assert_eq!(g.cells.len(), 1);
     }
 
     #[test]
