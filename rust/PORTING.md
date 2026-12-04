@@ -1328,6 +1328,38 @@ equivalent (two forms of a part path that resolve to the same part, the `"."` di
 package, a span of 1, which is the default, and four that choose among repeated attributes,
 which the tokenizer rejects).
 
+## RTF
+
+`crates/omnidoc/src/rtf.rs` is Go `pkg/internal/rtf` and `rtf_frontend.go`. `to_html` is Go
+`ToHTML`: the tokenizer, then the converter (character and paragraph formats, the font, colour
+and style tables, hyperlink fields, lists, tables, PNG and JPEG pictures as data URIs, the page
+geometry, the cp1252 and `\u` escapes). Text is bytes, as in Go: a document in UTF-8 reads
+correctly, and `\ansicpg` is not read. `Format::Rtf` gives the HTML to the HTML pipeline; the
+log messages go to `OpenOptions::logf`.
+
+Go defects not reproduced (each is a `fixed/` case with its own check in `tests/rtf.rs`):
+
+- A control-word parameter saturates at the limit of `i64`. Go `int` wraps.
+- `\u` out of the range of a character is U+FFFD. Go truncates it to 32 bits.
+- `\binN` data is skipped (and, in a picture, is the picture data). Go reads it as RTF.
+- The `\u` alternative characters are skipped in each destination. Go skips them only in the
+  body text, so a font name, a style name and a list marker keep a `?`.
+- A font name is escaped in the `style` attribute. Go writes a `"` into the attribute.
+- `HYPERLINK \l` (a bookmark) is plain text. Go links to the bookmark name.
+- `HYPERLINK` is found in the instruction as it is. Go takes the offset in the upper-case text,
+  which is wrong when the upper case has another length.
+
+Tests: Go `TestRecordRTF` (`pkg/omnidoc/portrtf_test.go`) records the HTML or the error and
+the log messages of `rtf.ToHTML` for the 30 fuzz seeds, 33 crafted documents (each part of the
+converter, malformed escapes, pictures with bad data, stylesheets with `\cs` entries, nested
+fields, a BOM, bytes that are not UTF-8), 6 documents of the project's own RTF writer, and 180
+damaged documents. `tests/rtf.rs`: **254 cases (31 errors, 7 fixed by rule), 0 differ**.
+`TestRecordRTFFrontend`: **18 cases, 0 transcript differences; 32 rasters, 0 over the bound**.
+The case with the font Arial is not a frontend case: on macOS Go `sysfont` gives "Arial
+Unicode MS" for it and falls back, and Rust finds Arial (see the OS fonts). Mutations: 64, 58
+detected; the 6 others are equivalent (an empty text token, the order of two flushes that give
+the same order, empty runs, the `;` of a style name that the split already removed).
+
 ## The Document API (HTML and PDF)
 
 `crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
@@ -1427,6 +1459,8 @@ Wrong output (fix):
 - PDF functions: zeros after a program error are not clamped to `/Range`; `not` of a value other
   than 0 or 1 is the bitwise complement.
 - PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
+- OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
+  rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
   `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
   and use `encoding_rs` as it is.

@@ -619,6 +619,17 @@ fn open_detected(
             };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
+        Format::Rtf => {
+            let logf = opts.logf.clone();
+            let html = crate::rtf::to_html(&data, &mut |m| {
+                if let Some(f) = &logf {
+                    f(&m);
+                }
+            })
+            .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            html_document(&html, opts).map(|d| d.with_format(format))
+        }
         Format::Pptx => {
             let pres = crate::pptx::Presentation::open_bytes(&data)
                 .map_err(|e| Error::other(format!("omnidoc: {e}")))?;

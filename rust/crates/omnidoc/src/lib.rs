@@ -11,6 +11,7 @@ mod gzip;
 mod image_config;
 mod markdown;
 mod pptx;
+mod rtf;
 mod xlsx;
 
 pub use detect::detect_format;
@@ -26,6 +27,7 @@ pub use omnidoc_render::{Pixmap, Rgba8};
 pub mod differential {
     pub use crate::epub::{book_to_html, epub_html, Book};
     pub use crate::pptx::{pptx_html, Presentation};
+    pub use crate::rtf::{rtf_html, to_html as rtf_to_html};
     pub mod pptx {
         pub use crate::pptx::{Align, Bullet, Paragraph};
     }
