@@ -603,6 +603,7 @@ dependencies = [
  "omnidoc-resource",
  "omnidoc-svg",
  "omnidoc-svg-draw",
+ "omnidoc-xlsx",
  "omnidoc-zip",
 ]
 

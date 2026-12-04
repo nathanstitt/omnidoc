@@ -19,6 +19,8 @@ pub enum ErrorKind {
     TooDeeplyNested,
     /// `ErrRegionUnsupported`.
     RegionUnsupported,
+    /// `ErrSheetNotFound` (the same value as `xlsx.ErrSheetNotFound`).
+    SheetNotFound,
     /// A path of Go that the port does not have yet.
     NotPorted,
     /// Any other error (a parse error, a read error).

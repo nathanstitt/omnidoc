@@ -13,7 +13,7 @@ use crate::image_config::decode_config;
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
 /// Go `strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")`.
-fn escape_into(out: &mut Vec<u8>, s: &[u8]) {
+pub(crate) fn escape_into(out: &mut Vec<u8>, s: &[u8]) {
     for &b in s {
         match b {
             b'&' => out.extend_from_slice(b"&amp;"),

@@ -55,6 +55,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it). The editor (`edit*.go`, `pivots*.go`) is not ported yet |
+| `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
@@ -106,6 +107,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `pdf/content_scan_test.go` | `content_scan.rs` tests |
 | `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
 | lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
+| `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs`, `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
@@ -1090,6 +1092,21 @@ with each float as its bits.
 Mutation check: 24 changes over the crate; 23 detected. The one that stays
 (`c.row >= 0 && c.col >= 0` to `c.row >= 0`) cannot change a result: `parse_ref` gives both
 values or neither.
+
+## XLSX frontend
+
+`crates/omnidoc/src/xlsx.rs`: the visible sheets (or the sheets that `OpenOptions::sheets`
+names, in that order) as HTML tables, with the Go head and style sheet, a heading for each
+sheet when there is more than one, merges as `colspan` and `rowspan`, and the Go inline
+styles. A name that no sheet has fails with `ErrorKind::SheetNotFound` and the Go text.
+`OpenXLSXFile` is `Document::open` (the format comes from the extension or the content).
+
+Tests: Go `TestRecordXLSXFrontend` (`portxlsxfront_test.go`) records 32 cases: the sample
+files, the generator fixtures, sheet selections (one, reversed, hidden, twice, missing,
+empty, spaced) and crafted workbooks (styles, overlapping merges, escaping, empty sheets,
+duplicate names, damaged packages). `tests/xlsx.rs`: **32 cases, 0 transcript differences;
+52 rasters, 0 over the bound** (3, and 6 under 4096 pixels; worst 4.12, a small raster).
+Mutation check: 18 changes over `xlsx.rs`, all detected.
 
 ## The Document API (HTML and PDF)
 

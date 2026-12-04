@@ -45,6 +45,8 @@ pub struct OpenOptions {
     fallback_font_dir: Option<String>,
     logf: Option<Logf>,
     media: Media,
+    /// Go `WithSheets`: the sheets of an XLSX input.
+    sheets: Vec<String>,
     /// The size options in the order of the calls: a frontend that puts a
     /// size before the caller's options (Go `append([]Option{WithPageSize(…)},
     /// opts...)`) replays them.
@@ -71,6 +73,7 @@ impl Default for OpenOptions {
             fallback_font_dir: None,
             logf: None,
             media: Media::Screen,
+            sheets: Vec::new(),
             size_calls: Vec::new(),
         }
     }
@@ -164,6 +167,17 @@ impl OpenOptions {
     /// Go `WithLogf`.
     pub fn logf(mut self, logf: Logf) -> Self {
         self.logf = Some(logf);
+        self
+    }
+
+    /// Go `WithSheets`: render only these sheets of an XLSX input, in this
+    /// order (a hidden sheet too). A name that no sheet has fails the open
+    /// with [`ErrorKind::SheetNotFound`]. An empty list changes nothing.
+    pub fn sheets<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        let names: Vec<String> = names.into_iter().map(Into::into).collect();
+        if !names.is_empty() {
+            self.sheets = names;
+        }
         self
     }
 
@@ -595,6 +609,11 @@ fn open_detected(
             let comma = if format == Format::Csv { b',' } else { b'\t' };
             let rows = frontends::parse_separated_values(&data, comma);
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
+        }
+        Format::Xlsx => {
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let html = crate::xlsx::workbook_html(&data, &opts.sheets)?;
+            html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Png | Format::Jpeg | Format::Heic | Format::WebP => {
             let (format, w, h, html) = frontends::image_html(&data)?;

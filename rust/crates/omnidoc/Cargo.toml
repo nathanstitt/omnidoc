@@ -24,10 +24,12 @@ omnidoc-resource = { path = "../resource" }
 omnidoc-heif = { path = "../heif" }
 omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
+omnidoc-xlsx = { path = "../xlsx" }
 comrak = { version = "1.3", default-features = false }
 
 [dev-dependencies]
 omnidoc-gostd = { path = "../gostd" }
+omnidoc-xlsx = { path = "../xlsx" }
 
 [lints]
 workspace = true
