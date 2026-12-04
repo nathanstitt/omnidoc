@@ -1,5 +1,5 @@
-//! The XLSX frontend (Go `xlsx_frontend.go`): the sheets of a workbook as
-//! HTML tables.
+//! The XLSX and XLS frontends (Go `xlsx_frontend.go`, `xls_frontend.go`):
+//! the sheets of a workbook as HTML tables.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -12,6 +12,15 @@ use crate::frontends::escape_into;
 /// The HTML of a workbook: Go `OpenXLSXBytes` before the HTML pipeline.
 pub fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
     let wb = Workbook::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+    let sheets = select_sheets(&wb, names)?;
+    Ok(workbook_to_html(&sheets))
+}
+
+/// The HTML of a legacy workbook: Go `OpenXLSBytes` before the HTML
+/// pipeline. The .xls reader gives the model of the .xlsx reader, so the
+/// rest is the XLSX frontend.
+pub fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+    let wb = omnidoc_xls::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
     let sheets = select_sheets(&wb, names)?;
     Ok(workbook_to_html(&sheets))
 }

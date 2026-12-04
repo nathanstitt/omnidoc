@@ -25,6 +25,7 @@ omnidoc-heif = { path = "../heif" }
 omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
 omnidoc-xlsx = { path = "../xlsx" }
+omnidoc-xls = { path = "../xls" }
 comrak = { version = "1.3", default-features = false }
 
 [dev-dependencies]

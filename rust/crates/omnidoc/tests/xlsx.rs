@@ -13,7 +13,7 @@
 
 use std::fmt::Write;
 
-use omnidoc::differential::workbook_html;
+use omnidoc::differential::{workbook_html, xls_workbook_html};
 use omnidoc::{Document, ErrorKind, Format, OpenOptions, Pixmap, RasterOptions};
 use omnidoc_gostd::{format_g, quote, quote_bytes};
 
@@ -36,14 +36,21 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn transcript(data: &[u8], sheets: &[String]) -> (String, Vec<Pixmap>) {
+type HtmlFn = fn(&[u8], &[String]) -> Result<Vec<u8>, omnidoc::Error>;
+
+fn transcript(
+    format: Format,
+    html_of: HtmlFn,
+    data: &[u8],
+    sheets: &[String],
+) -> (String, Vec<Pixmap>) {
     let mut tr = String::new();
-    if let Ok(html) = workbook_html(data, sheets) {
+    if let Ok(html) = html_of(data, sheets) {
         let _ = writeln!(tr, "html {}", quote_bytes(&html));
     }
     let mut rasters = Vec::new();
     let opts = OpenOptions::new().sheets(sheets.iter().cloned());
-    let doc = match Document::open_bytes_as(Format::Xlsx, data.to_vec(), opts) {
+    let doc = match Document::open_bytes_as(format, data.to_vec(), opts) {
         Ok(d) => d,
         Err(e) => {
             let _ = writeln!(
@@ -94,10 +101,21 @@ fn mean_difference(a: &[u8], b: &[u8]) -> f64 {
 
 #[test]
 fn xlsx_frontend() {
+    frontend("xlsx-frontend.bin", Format::Xlsx, workbook_html);
+}
+
+/// The XLS frontend: Go `pkg/omnidoc/portxlsfront_test.go`
+/// (`TestRecordXLSFrontend`) records the same transcript.
+#[test]
+fn xls_frontend() {
+    frontend("xls-frontend.bin", Format::Xls, xls_workbook_html);
+}
+
+fn frontend(file: &str, format: Format, html_of: HtmlFn) {
     let Ok(dir) = std::env::var("OMNIDOC_RECORD_DIR") else {
         return;
     };
-    let data = std::fs::read(format!("{dir}/xlsx-frontend.bin")).expect("xlsx-frontend.bin");
+    let data = std::fs::read(format!("{dir}/{file}")).expect(file);
     let mut r = Reader(&data);
     let n = r.u32();
     let (mut differences, mut compared, mut over, mut small) = (0, 0, 0, 0);
@@ -120,7 +138,7 @@ fn xlsx_frontend() {
                 (w, h, r.bytes())
             })
             .collect();
-        let (got, rasters) = transcript(input, &sheets);
+        let (got, rasters) = transcript(format, html_of, input, &sheets);
         if got != want {
             differences += 1;
             let line = got
@@ -167,8 +185,12 @@ fn xlsx_frontend() {
         }
     }
     eprintln!(
-        "xlsx frontend: {n} cases, {differences} transcript differences; {compared} rasters, {over} over the bound ({small} under 4096 pixels; worst {:.2}: {})",
+        "{file}: {n} cases, {differences} transcript differences; {compared} rasters, {over} over the bound ({small} under 4096 pixels; worst {:.2}: {})",
         worst.0, worst.1
     );
-    assert_eq!(differences + over, 0, "the XLSX frontend differs from Go");
+    assert_eq!(
+        differences + over,
+        0,
+        "the {format} frontend differs from Go"
+    );
 }

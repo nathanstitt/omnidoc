@@ -610,9 +610,13 @@ fn open_detected(
             let rows = frontends::parse_separated_values(&data, comma);
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }
-        Format::Xlsx => {
+        Format::Xlsx | Format::Xls => {
             let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
-            let html = crate::xlsx::workbook_html(&data, &opts.sheets)?;
+            let html = if format == Format::Xlsx {
+                crate::xlsx::workbook_html(&data, &opts.sheets)?
+            } else {
+                crate::xlsx::xls_workbook_html(&data, &opts.sheets)?
+            };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Png | Format::Jpeg | Format::Heic | Format::WebP => {

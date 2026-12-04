@@ -136,8 +136,15 @@ func TestRecordXLSXFrontend(t *testing.T) {
 	if dir == "" {
 		t.Skip("set OMNIDOC_RECORD_DIR to record the XLSX frontend")
 	}
-	cases := xlsxFrontCases(t)
-	f, err := os.Create(filepath.Join(dir, "xlsx-frontend.bin"))
+	recordWorkbookFrontend(t, filepath.Join(dir, "xlsx-frontend.bin"), FormatXLSX, xlsxFrontCases(t),
+		func(data []byte) (*xlsx.Workbook, error) { return xlsx.OpenBytes(t.Context(), data) })
+}
+
+// recordWorkbookFrontend records each case of a workbook frontend: the HTML
+// of the workbook (when read reads it), the open error or the pages, and
+// two rasters of the first page.
+func recordWorkbookFrontend(t *testing.T, path string, format Format, cases []xlsxFrontCase, read func([]byte) (*xlsx.Workbook, error)) {
+	f, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +163,7 @@ func TestRecordXLSXFrontend(t *testing.T) {
 		if len(c.sheets) > 0 {
 			opts = append(opts, WithSheets(c.sheets...))
 		}
-		wb, err := xlsx.OpenBytes(t.Context(), c.data)
+		wb, err := read(c.data)
 		if err == nil {
 			cfg := defaultOpenConfig()
 			for _, o := range opts {
@@ -167,7 +174,7 @@ func TestRecordXLSXFrontend(t *testing.T) {
 				fmt.Fprintf(&tr, "html %q\n", workbookToHTML(sheets))
 			}
 		}
-		doc, err := OpenBytesAs(FormatXLSX, c.data, append(opts, WithLogf(func(string, ...any) {}))...)
+		doc, err := OpenBytesAs(format, c.data, append(opts, WithLogf(func(string, ...any) {}))...)
 		var images []*image.RGBA
 		if err != nil {
 			fmt.Fprintf(&tr, "open: %v (sheet-not-found %t)\n", err, isSheetNotFound(err))
@@ -203,7 +210,7 @@ func TestRecordXLSXFrontend(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("xlsx-frontend.bin: %d cases, %d rasters", len(cases), rasters)
+	t.Logf("%s: %d cases, %d rasters", filepath.Base(path), len(cases), rasters)
 }
 
 func isSheetNotFound(err error) bool { return errors.Is(err, ErrSheetNotFound) }

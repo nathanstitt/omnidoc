@@ -117,24 +117,35 @@ pub fn value(v: &Value) -> String {
 }
 
 /// The transcript of Go `portDump`.
-pub fn dump(wb: &Result<Workbook, omnidoc_xlsx::Error>) -> String {
-    let wb = match wb {
-        Ok(wb) => wb,
-        Err(e) => return format!("error {}\n", hx(&e.to_string())),
-    };
+pub fn dump<E: std::fmt::Display>(wb: &Result<Workbook, E>) -> String {
+    match wb {
+        Ok(wb) => dump_workbook(wb),
+        Err(e) => format!("error {}\n", hx(&e.to_string())),
+    }
+}
+
+/// The transcript of Go `portDump` for a workbook.
+pub fn dump_workbook(wb: &Workbook) -> String {
     let mut b = String::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut table: Vec<String> = Vec::new();
+    // The styles are shared, so most cells hit this cache; the Arc of each
+    // pointer stays alive in the workbook.
+    let mut by_ptr: HashMap<*const Style, usize> = HashMap::new();
     let mut sid = |s: Option<&Arc<Style>>| -> String {
         let Some(s) = s else {
             return "-".into();
         };
+        if let Some(i) = by_ptr.get(&Arc::as_ptr(s)) {
+            return format!("S{i}");
+        }
         let k = style(s);
         let n = index.len();
         let i = *index.entry(k.clone()).or_insert_with(|| {
             table.push(k);
             n
         });
+        by_ptr.insert(Arc::as_ptr(s), i);
         format!("S{i}")
     };
     writeln!(

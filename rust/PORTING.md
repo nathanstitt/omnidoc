@@ -57,6 +57,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
 | `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `pivots.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`) and `pivots.go` (`edit/pivots.rs`) |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
+| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
+| `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
@@ -109,6 +111,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
 | lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
 | `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
+| `xls/xls_test.go`, `golden_test.go`, `fuzz_test.go`; `omnidoc/xls_frontend_test.go` | `crates/xls/tests/reader.rs` (the samples and crafted streams for the same subjects, with seeded mutations); `crates/omnidoc/tests/xlsx.rs` (`xls_frontend`) |
 | `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs`, `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
@@ -1195,6 +1198,51 @@ date parse and the character check; 52 detected. The 3 that stay cannot change a
 change that does nothing, `added.remove` in `drop_part` (a dropped part is in `deleted`, and a
 new write parses the part again), and the leap-year rule (a parsed date that is not valid
 never equals the date of a header).
+
+## XLS reader
+
+`crates/xls` is `omnidoc-xls`, a public crate: `open_bytes` reads a BIFF8 or BIFF5/BIFF7 workbook
+from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the format test.
+`Error` has one variant for each Go sentinel (`ErrNotXLS`, `ErrEncrypted`,
+`ErrUnsupportedVersion`, `ErrCorrupt`, `ErrTooLarge`), with the Go text; `Error::Sheet` is the
+`sheet %q: %w` wrapper and `Error::root` gives the sentinel past it.
+
+- The single-byte code pages (`charmap.rs`) are generated from Go `x/text` by
+  `TestGenXLSCodePageTables` (`OMNIDOC_GEN_XLS_TABLES=<file>`), so each byte gives the Go
+  character.
+- The CJK code pages use the decode loops of `x/text` (which bytes a bad sequence consumes) and
+  `encoding_rs` for the character of a valid pair. `x/text` has no character where WHATWG gives a
+  private use character, and none for the 19 GBK pairs that GB18030-2022 changed; these give
+  U+FFFD.
+- The Go Latin-1 fallback of `decodeBytes` is not ported: the `x/text` decoders that it wraps
+  never return an error.
+- No cancellation: Go checks the context before each sheet and every 4096 records. It comes with
+  the cancellation leaf.
+
+Quirks kept: font index 4 reads record 3 (the Go `ifnt >= 4` test); a cell outside the grid of
+the XFs keeps its own `style_id`; a padding cell with an XF past the table gets XF 0; a LABEL
+whose string is cut keeps the characters before the cut; the STRING of a formula is lost when
+another record (except SHRFMLA, ARRAY, TABLE) comes first.
+
+Tests: Go `TestRecordXLS` (`pkg/xls/portxls_test.go`) records `IsXLS` and the reader dump of the
+two samples, 64 stream mutations and 16 file mutations of each, 47 crafted streams (every cell
+record, SST across CONTINUE records with a change of width, phonetic data, the count limit,
+every style field in BIFF8 and BIFF5, palettes, sheet facts, the sheet list with charts, VBA,
+embedded substreams and states, BIFF5 in code pages 1251, 932, 936, an unknown and 1252, each
+error path) with 24 mutations each (none for the empty stream and the grid at the cell cap), and 8
+containers. A dump
+past 1 MiB is kept as its length and FNV-1a hash. `TestRecordXLSCodePages` records the decoder
+on 33 code pages: all 256 bytes, CJK text, 300 random strings each, and every pair with a lead
+byte of 0x80 or more for the 4 CJK code pages. `tests/reader.rs`: **1297 workbooks (903 errors),
+0 differ; 141 566 code-page inputs, 0 differ**. `TestRecordXLSFrontend` records 12 frontend
+cases (the samples, sheet selection, a missing sheet, 6 bad files); `tests/xlsx.rs`
+`xls_frontend`: **12 cases, 0 transcript differences; 8 rasters, 0 over the bound**.
+
+Mutation check: 73 changes over the crate; 69 detected. The 4 that stay cannot change a result:
+the `bad` test in `string_body` (`chars` gives "" at the end of the data), a short `u16` that does
+not move to the end (each caller checks `bad`, or the string is "" both ways), the `0x7F` test of
+the tab colour (index 0x7F has no RGB), and the display table (the formats that only the full
+table has show as General either way).
 
 ## The Document API (HTML and PDF)
 

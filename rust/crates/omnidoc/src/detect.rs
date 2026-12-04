@@ -44,7 +44,7 @@ fn detect_magic(data: &[u8]) -> Format {
     if data.starts_with(b"{\\rtf") {
         return Format::Rtf;
     }
-    if is_xls(data) {
+    if omnidoc_xls::is_xls(data) {
         return Format::Xls;
     }
     if data.starts_with(&[0x1f, 0x8b]) {
@@ -62,11 +62,6 @@ fn detect_magic(data: &[u8]) -> Format {
         return Format::Pdf;
     }
     Format::Unknown
-}
-
-/// Go `xls.IsXLS`: a compound file with a workbook stream.
-fn is_xls(data: &[u8]) -> bool {
-    Cfb::open(data).is_ok_and(|f| f.has_stream(&["Workbook"]) || f.has_stream(&["Book"]))
 }
 
 /// A compound file that is not a workbook (a legacy Word or PowerPoint
