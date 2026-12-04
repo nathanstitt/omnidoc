@@ -92,6 +92,26 @@ fn mean_difference(a: &[u8], b: &[u8]) -> f64 {
     sum as f64 / a.len().max(1) as f64
 }
 
+/// The transcripts are equal but for one open error, where the Go text
+/// has a Go XML error and the Rust text has a text of its own XML reader
+/// after the same context. The two readers can also stop at another place
+/// in a part that is not well-formed.
+fn xml_error_text(want: &str, got: &str) -> bool {
+    let (wl, gl): (Vec<&str>, Vec<&str>) = (want.lines().collect(), got.lines().collect());
+    if wl.len() != gl.len() {
+        return false;
+    }
+    wl.iter().zip(&gl).all(|(w, g)| {
+        if w == g {
+            return true;
+        }
+        let Some(i) = w.find("XML syntax error").or_else(|| w.find("xml: ")) else {
+            return false;
+        };
+        w.starts_with("open: ") && g.len() > i && g.starts_with(&w[..i])
+    })
+}
+
 pub fn frontend(file: &str, format: Format, html_of: HtmlFn) {
     let Ok(dir) = std::env::var("OMNIDOC_RECORD_DIR") else {
         return;
@@ -100,6 +120,7 @@ pub fn frontend(file: &str, format: Format, html_of: HtmlFn) {
     let mut r = Reader(&data);
     let n = r.u32();
     let (mut differences, mut compared, mut over, mut small) = (0, 0, 0, 0);
+    let mut xml_texts = 0;
     let mut worst = (0.0f64, String::new());
     for _ in 0..n {
         let name = r.text();
@@ -120,7 +141,10 @@ pub fn frontend(file: &str, format: Format, html_of: HtmlFn) {
             })
             .collect();
         let (got, rasters) = transcript(format, html_of, input, &sheets);
-        if got != want {
+        if got != want && xml_error_text(&want, &got) {
+            xml_texts += 1;
+            eprintln!("XML error text: {name}");
+        } else if got != want {
             differences += 1;
             let line = got
                 .lines()
@@ -166,7 +190,7 @@ pub fn frontend(file: &str, format: Format, html_of: HtmlFn) {
         }
     }
     eprintln!(
-        "{file}: {n} cases, {differences} transcript differences; {compared} rasters, {over} over the bound ({small} under 4096 pixels; worst {:.2}: {})",
+        "{file}: {n} cases, {differences} transcript differences ({xml_texts} XML error texts by rule); {compared} rasters, {over} over the bound ({small} under 4096 pixels; worst {:.2}: {})",
         worst.0, worst.1
     );
     assert_eq!(

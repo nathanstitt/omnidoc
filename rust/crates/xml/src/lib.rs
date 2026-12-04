@@ -1,6 +1,8 @@
 //! The XML layer that the OOXML and EPUB readers share: a tokenizer with
-//! the tokens of Go `encoding/xml`, an element tree ([`dom`]), and the
-//! rules of Go `xml.Unmarshal` that change a result ([`unmarshal`]).
+//! the tokens of Go `encoding/xml`, an element tree ([`dom`]), the rules
+//! of Go `xml.Unmarshal` that change a result ([`unmarshal`]), and the
+//! token stream of Go `xml.Decoder.Token` ([`decoder`]).
 
+pub mod decoder;
 pub mod dom;
 pub mod unmarshal;

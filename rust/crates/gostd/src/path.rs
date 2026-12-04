@@ -76,9 +76,37 @@ pub fn ext(p: &str) -> &str {
     p[last..].rfind('.').map_or("", |i| &p[last + i..])
 }
 
+/// Go `path.Base`: the last element, with no trailing slashes; "." for
+/// "" and "/" for a path of slashes.
+pub fn base(p: &str) -> &str {
+    if p.is_empty() {
+        return ".";
+    }
+    let p = p.trim_end_matches('/');
+    if p.is_empty() {
+        return "/";
+    }
+    p.rfind('/').map_or(p, |i| &p[i + 1..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_as_go() {
+        for (p, want) in [
+            ("", "."),
+            ("/", "/"),
+            ("//", "/"),
+            ("a/b", "b"),
+            ("a/b/", "b"),
+            ("x", "x"),
+            ("/a", "a"),
+        ] {
+            assert_eq!(base(p), want, "{p:?}");
+        }
+    }
 
     #[test]
     fn as_go() {

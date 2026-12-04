@@ -137,7 +137,8 @@ fn attr_value(raw: &str) -> Result<String, XmlError> {
 fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
     let (space, local) = split_name(start.name().as_ref())?;
     let mut attrs = Vec::new();
-    for a in start.attributes() {
+    // Go keeps a repeated attribute (each reader takes the one it wants).
+    for a in start.attributes().with_checks(false) {
         let a = a.map_err(|e| XmlError(e.to_string()))?;
         let (space, key) = split_name(a.key.as_ref())?;
         attrs.push(Attr {

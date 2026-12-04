@@ -117,40 +117,6 @@ pub fn kids2<'a>(
     kids(el, outer).flat_map(move |o| kids(o, inner))
 }
 
-/// Go `procInst`: the value of `param="…"` (or `'…'`) in the content of
-/// an `<?xml …?>` declaration, or "".
-fn proc_inst<'a>(param: &str, s: &'a str) -> &'a str {
-    let param = format!("{param}=");
-    let lenp = param.len();
-    let mut i = 0;
-    let mut sep = None;
-    while i < s.len() {
-        let sub = &s[i..];
-        let Some(k) = sub.find(&param) else {
-            return "";
-        };
-        if lenp + k >= sub.len() {
-            return "";
-        }
-        i += lenp + k + 1;
-        let c = sub.as_bytes()[lenp + k];
-        if c == b'\'' || c == b'"' {
-            sep = Some(c);
-            break;
-        }
-    }
-    let Some(sep) = sep else {
-        return "";
-    };
-    match s
-        .get(i..)
-        .and_then(|rest| rest.bytes().position(|b| b == sep))
-    {
-        Some(j) => &s[i..i + j],
-        None => "",
-    }
-}
-
 /// The root element as Go `xml.Unmarshal` reads it: the tokens before the
 /// first start element are skipped, a DOCTYPE is ignored, and the bytes
 /// after the end of the root are not read. As in Go, an `<?xml?>`
@@ -180,18 +146,7 @@ pub fn root(data: &[u8]) -> Result<Element, XmlError> {
                 }
             }
             Token::ProcInst { target, inst } if target == "xml" => {
-                let ver = proc_inst("version", &inst);
-                if !ver.is_empty() && ver != "1.0" {
-                    return Err(XmlError(format!(
-                        "xml: unsupported version {ver:?}; only version 1.0 is supported"
-                    )));
-                }
-                let enc = proc_inst("encoding", &inst);
-                if !enc.is_empty() && !enc.eq_ignore_ascii_case("utf-8") {
-                    return Err(XmlError(format!(
-                        "xml: encoding {enc:?} declared but Decoder.CharsetReader is nil"
-                    )));
-                }
+                crate::decoder::check_xml_decl(&inst)?;
             }
             Token::Text { data, cdata } => {
                 if let Some(parent) = stack.last_mut() {

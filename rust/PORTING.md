@@ -60,7 +60,10 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
 | `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
-| Go `path` (`Clean`, `Join`, `Dir`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
+| `pkg/internal/pptx`; `pkg/omnidoc` `pptx_frontend.go` | `crates/omnidoc` `pptx.rs` (`Presentation`, `presentation_to_html`); `Format::Pptx` in `document.rs` | Ported. The parts are streamed with `omnidoc_xml::decoder::Decoder` |
+| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
+| Go `net/http.DetectContentType` | `omnidoc_gostd::sniff::detect_content_type` | Ported |
+| Go `xml.Decoder.Token` (the checks over `RawToken`) | `omnidoc_xml::decoder::Decoder` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
@@ -115,6 +118,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
 | `xls/xls_test.go`, `golden_test.go`, `fuzz_test.go`; `omnidoc/xls_frontend_test.go` | `crates/xls/tests/reader.rs` (the samples and crafted streams for the same subjects, with seeded mutations); `crates/omnidoc/tests/xlsx.rs` (`xls_frontend`) |
 | `internal/epub/fuzz_test.go`, `zipbomb_test.go`; `omnidoc/epub_golden_test.go`, `epub_cover_test.go` | `crates/omnidoc/tests/epub.rs` (the fuzz seeds, the budget with the bomb book, the cover books and the specimen are in the recordings) |
+| `internal/pptx/fuzz_test.go`, `pptx_test.go`; `omnidoc/pptx_golden_test.go` | `crates/omnidoc/tests/pptx.rs` (the fuzz seeds, the parser cases and the specimen are in the recordings); `tests/sniff.rs` for `http.DetectContentType` |
 | `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs` (`crates/xml`), `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
@@ -1276,6 +1280,53 @@ specimen, encrypted, the cover conventions with PNG and SVG covers, a cover show
 an escaped title, no title, bad files); `epub_frontend`: **12 cases, 0 transcript differences; 18
 rasters, 0 over the bound**. Mutations: 42, 40 detected; the 2 others are equivalent (the `"."`
 content directory, and the `cover_in_spine` guard before the chapter scan).
+
+## PPTX
+
+`crates/omnidoc/src/pptx.rs` is Go `pkg/internal/pptx` and `pptx_frontend.go`.
+`Presentation::open_bytes` reads the package, the presentation part (by `xml.Unmarshal` rules:
+a repeated `sldSz` is read again, the first number that does not parse is the error, and `id`
+and `r:id` have the same local name, so the later one is the relationship id), the
+relationships, and each visible slide. The slides, layouts and masters are streamed as Go
+streams them: each `sp`, `pic` and `graphicFrame` at any depth, with the tokens of
+`omnidoc_xml::decoder::Decoder` (Go `Decoder.Token`: `unexpected EOF` in an element, the checks
+of the `<?xml?>` declaration, a sticky error). `presentation_to_html` is the page of each slide
+with each shape at its position; the slide size is the page size, before the size options of
+the caller.
+
+- The model is Rust: `Bullet` and `Option<Align>` are enums (Go strings), a picture is
+  `Option<ImageRef>`, and the level is `i64` (Go `int`).
+- Quirks kept: an `a:ext` anywhere in a shape (an `extLst` entry too) sets the frame size, so
+  the size can be 0; a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the
+  text of an `a:fld` is not read; a run with the text "\n" is a line break; the first `off`
+  attribute that parses is used.
+- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
+  port takes the first in the part. The recordings have no package with two such
+  relationships.
+- Go defect not reproduced: a bulleted paragraph with a negative `lvl` (or a `lvl` at a limit of
+  `int`, where `lvl + 1` wraps) makes `writeBulletRun` index `stack[-1]`, and Go panics. The
+  port closes only the open lists, and the item has no list (`negative_level_does_not_panic`).
+- Repeated attributes: the shared tokenizer now keeps them, as Go does (quick-xml rejected
+  them). Each reader takes the one Go takes (`attr_last`, or the first that parses for EMU).
+
+Tests: Go `TestRecordPPTX` (`pkg/internal/pptx/portpptx_test.go`) records the presentation fields
+or the error for the 8 fuzz seeds, 41 crafted packages (placeholder frames from the master and
+the layout by exact key, type and index, frames of the layout overlaid on the master, paragraph
+and run properties with repeated and bad attributes, line breaks, CDATA and comments in text,
+tables with spans and merges, pictures by missing, external, wrong-type, empty and absolute
+relationships, the slide size with repeated, negative, bad and out-of-range values, the
+presentation found by `officeDocument`, the order of `sldId`, hidden slides, malformed and
+truncated slides, a slide over the part cap, an XML declaration of another encoding), and 120
+damaged packages.
+`tests/pptx.rs`: **169 cases (74 errors), 0 differ** (6 XML error texts by rule: the context
+`not a pptx file: a:p: ` and so on is equal). `TestRecordPPTXFrontend` records 11 frontend cases
+(the specimen, the reading order, nested and numbered lists, a table with spans, PNG, JPEG and SVG pictures, a wide
+slide, the default size, an empty deck, bad files); `pptx_frontend`: **11 cases, 0 transcript
+differences (1 XML error text by rule); 16 rasters, 0 over the bound**. `TestRecordSniff` records
+`http.DetectContentType` for each signature with 9 variants and 2000 random inputs;
+`tests/sniff.rs`: **2507 inputs, 0 differ**. Mutations: 59, 55 detected; the 4 others are
+equivalent (two forms of a part path that resolve to the same part, the `"."` directory of the
+package, and a span of 1, which is the default).
 
 ## The Document API (HTML and PDF)
 

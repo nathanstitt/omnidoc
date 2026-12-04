@@ -619,6 +619,15 @@ fn open_detected(
             };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
+        Format::Pptx => {
+            let pres = crate::pptx::Presentation::open_bytes(&data)
+                .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+            let html = crate::pptx::presentation_to_html(&pres);
+            // The slide size is the page size; a size of the caller wins.
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = opts.with_page_size_first(pres.slide_w_pt, pres.slide_h_pt);
+            html_document(&html, opts).map(|d| d.with_format(format))
+        }
         Format::Epub => {
             // The resources of a book are in its container, so the loader
             // of the directory is not used; a loader of the caller wins.

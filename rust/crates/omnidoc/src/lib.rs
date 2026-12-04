@@ -10,6 +10,7 @@ mod frontends;
 mod gzip;
 mod image_config;
 mod markdown;
+mod pptx;
 mod xlsx;
 
 pub use detect::detect_format;
@@ -24,6 +25,10 @@ pub use omnidoc_render::{Pixmap, Rgba8};
 #[doc(hidden)]
 pub mod differential {
     pub use crate::epub::{book_to_html, epub_html, Book};
+    pub use crate::pptx::{pptx_html, Presentation};
+    pub mod pptx {
+        pub use crate::pptx::{Align, Bullet, Paragraph};
+    }
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
     pub use crate::markdown::to_html as markdown_to_html;
     pub use crate::xlsx::{workbook_html, xls_workbook_html};
