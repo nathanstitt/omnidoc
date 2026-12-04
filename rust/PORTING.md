@@ -1398,6 +1398,54 @@ Design differences from Go:
 
 ## Follow-ups (after parity)
 
+### Go defects to fix after the port (audit, 2026-12-04)
+
+Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
+before the rule; the owner decided to finish the port first and then fix them. Each fix makes the
+Rust result differ from the Go recording on purpose, so each needs a named rule in its
+differential test.
+
+Wrong output (fix):
+
+- Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
+  16-bit image is almost black.
+- CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
+  value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
+  `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
+  `border: 1px bogus red` ignores `bogus`.
+- Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
+  children as items; split blocks share displaced backgrounds, a relative split block is painted
+  whole, root children move again on each page; percentage `height` of the width; background
+  layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
+  offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
+- SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
+  the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
+  `url()` with leading white space in a mask gives a wrong id.
+- PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
+- Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
+  with no OS/2 table gets default metrics.
+- PDF functions: zeros after a program error are not clamped to `/Range`; `not` of a value other
+  than 0 or 1 is the bitwise complement.
+- PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
+- XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
+  `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
+  and use `encoding_rs` as it is.
+- XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
+  back as text.
+- PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
+  the text "\n" is a line break; `firstRelOfType` order.
+
+Go leniency on malformed input (reject or simplify):
+
+- `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
+  ignored, a DOCTYPE skipped.
+- Filters: ASCII85 overflow wraps; predictor arithmetic wraps; a zlib stream with a bad Adler-32
+  is decoded again as raw deflate.
+- PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
+
+Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
+function with size-1 dimensions; `repeat(auto-fill, <tiny>)` counted one by one.
+
 SVG scene (Go quirks kept):
 
 - A `use` that names a `use` draws nothing. Go marks the target as open before it builds it,
