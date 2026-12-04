@@ -227,7 +227,7 @@ fn hand(zero: SectionProps) -> Document {
             ParaChild::Drawing(Drawing {
                 width_emu: 9144,
                 height_emu: 4572,
-                description: "a \"q\" <b> & c".into(),
+                description: "a \"q\" <b> & c\u{1f}".into(),
                 title: "t&".into(),
                 ..drawing(&img)
             }),
@@ -244,6 +244,7 @@ fn hand(zero: SectionProps) -> Document {
             text("\tx\t"),
             text("  "),
             text("\u{a0}nb"),
+            text("c\u{1}t\u{b}l \u{fffe}\u{ffff}"),
             ParaChild::Revision(Revision {
                 kind: RevisionKind::Delete,
                 id: 3,
@@ -329,6 +330,17 @@ fn hand(zero: SectionProps) -> Document {
     doc
 }
 
+/// Rule xml-chars: Go writes the characters that XML 1.0 does not allow
+/// (a control character of a text), and a consumer cannot read the part.
+/// The port drops them; the transcripts are equal without them.
+fn xml_chars(t: &str) -> String {
+    t.chars()
+        .filter(|&c| {
+            matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+        })
+        .collect()
+}
+
 /// The lines of the relationships part of the main part.
 fn rels_lines(t: &str) -> Option<(usize, Vec<&str>)> {
     let start = t.find("part word/_rels/document.xml.rels\n")?;
@@ -397,11 +409,11 @@ fn docx_writer() {
     assert_eq!(&rec[..8], b"DOCXW1\0\0");
     let mut rest = &rec[8..];
     let only = std::env::var("CASE").ok();
-    let (mut cases, mut errors, mut by_rule, mut differ) = (0, 0, 0, 0);
+    let (mut cases, mut errors, mut by_rule, mut xml_rule, mut differ) = (0, 0, 0, 0, 0);
     while !rest.is_empty() {
         let name = String::from_utf8_lossy(next(&mut rest)).into_owned();
         let data = next(&mut rest);
-        let want = String::from_utf8_lossy(next(&mut rest)).into_owned();
+        let mut want = String::from_utf8_lossy(next(&mut rest)).into_owned();
         cases += 1;
         let doc = match name.strip_prefix("built/") {
             Some(b) => built(b),
@@ -421,6 +433,11 @@ fn docx_writer() {
         }
         if only.as_deref() == Some(name.as_str()) {
             eprintln!("go:\n{want}\nrust:\n{got}");
+        }
+        let clean = xml_chars(&want);
+        if clean != want {
+            xml_rule += 1;
+            want = clean;
         }
         if got == want {
             continue;
@@ -455,7 +472,7 @@ fn docx_writer() {
         }
     }
     eprintln!(
-        "docx writer: {cases} cases ({errors} errors, {by_rule} by rule rels-order), {differ} differ"
+        "docx writer: {cases} cases ({errors} errors, {by_rule} by rule rels-order, {xml_rule} by rule xml-chars), {differ} differ"
     );
     assert_eq!(differ, 0);
 }

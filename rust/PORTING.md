@@ -70,6 +70,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
@@ -1437,6 +1438,11 @@ algorithm. The port uses a total order (`rel_order`): the numbered ids by number
 ids before or after them as text. Rule `rels-order` in `tests/write.rs` compares the lines of
 that part as a set and checks that the numbered ids are in ascending order.
 
+Go defect not reproduced: Go writes the characters that XML 1.0 does not allow (C0 controls
+other than tab, line feed and carriage return, U+FFFE, U+FFFF) into text and attributes, and a
+consumer cannot read the part. The escapes of the port drop them (`is_xml_char`). Rule
+`xml-chars` in `tests/write.rs` removes them from the Go transcript before the compare.
+
 Tests: Go `TestRecordDOCXWrite` (`pkg/omnidoc/portdocx_test.go`) records the parts of
 `docx.Bytes` (the XML parts as text, the others as length and hash), or the error, for each
 package of the reader corpus that Go reads, crafted packages for the writer (escapes, odd
@@ -1444,9 +1450,9 @@ relationship ids, media extensions, properties that the corpus does not have) an
 built in code (`portDocxBuilt`; `tests/write.rs` builds the same models): hyperlinks with only a
 target, `AddImage` twice, headers and footers with no relationship or one of the wrong type, a
 zero section, the highlight names, empty previous states of changes, and the four invalid
-documents. `crates/docx/tests/write.rs`: **138 cases (12 errors, 1 by rule rels-order), 0
-differ**; each written package reads again. Mutations: 51, 50 detected; the other changes the
-place of the ids such as "rId1x", which the rule does not compare.
+documents. `crates/docx/tests/write.rs`: **138 cases (12 errors, 1 by rule rels-order, 1 by rule
+xml-chars), 0 differ**; each written package reads again. Mutations: 53, 52 detected; the other
+changes the place of the ids such as "rId1x", which the rule does not compare.
 
 ## The Document API (HTML and PDF)
 
@@ -1510,6 +1516,11 @@ on a PDF gives `ErrorKind::NotPorted`.
   `to_bytes`. PNG, JPEG and GIF are embedded as they are; HEIC and WebP are written as PNG.
   The table uses the occupancy grid (`GridCell` now has its first row and its spans): a
   `gridSpan` for a column span, `vMerge` restart and continue for a row span.
+- XLSX (`xlsx.rs`): one sheet for each table, named from its caption; a span is a merged
+  range, a header cell has the bold style, and a text that is the shortest form of a finite
+  number is a number cell. The package is written by the writer itself, as in Go (the
+  `omnidoc-xlsx` editor writes shared strings and other parts, so its bytes are not the Go
+  bytes).
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1529,6 +1540,19 @@ on a PDF gives `ErrorKind::NotPorted`.
     writer a loader of `data:` URLs only, writes the log line of a missing loader for the
     other images, and logs the rule (`portDocxWrite`); the output is compared in full (16
     cases, 48 outputs).
+  - `xml-chars`: as in the DOCX package writer, Go writes characters that XML 1.0 does not
+    allow into the parts of a DOCX or XLSX package. Rust drops them; the rule removes them
+    from the DOCX and XLSX lines of the Go transcript.
+  - `xlsx-non-finite`: Go writes the text `NaN`, `+Inf` and `-Inf` as number cells, which Excel
+    cannot read. Rust writes them as text.
+  - `xlsx-overlap`: a later span can take slots of an earlier span; Go then writes merged
+    ranges that overlap, and Excel does not open the workbook. Rust writes the range of a cell
+    only when the cell has all the slots of its rectangle; the rule removes from the Go
+    transcript each range that overlaps a later range.
+  - `fixed/xlsx-sheet-names`: Go cuts a sheet name at 31 bytes, which can split a character
+    (the workbook then has text that is not UTF-8), and keeps an apostrophe at an end and
+    control characters, which Excel does not accept. Rust cuts at 31 UTF-16 units (the Excel
+    limit) and removes them.
   - `fixed/huge-image-size`: Go multiplies the pixel size of an image by 9525 EMU with int64
     wrap and writes a negative extent. Rust saturates.
 - Other rules of `tests/write.rs`: `image-decode-text`: the log line of an image that cannot be
@@ -1538,7 +1562,7 @@ on a PDF gives `ErrorKind::NotPorted`.
   its bytes.
 
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
-with bundled fonts (55 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+with bundled fonts (60 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
 files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
 recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
 `<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
@@ -1546,10 +1570,11 @@ writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML 
 an HTML fragment and Markdown with an image directory (with the name, size and hash of each
 file), RTF with three page settings (pictures as above), and DOCX with three page settings
 (the parts of the package, a PNG as its pixels, other media as length and hash; the `fixed/`
-transcripts show the document body and the media only). A case named `dir/PATH` is opened
+transcripts show the document body and the media only), and XLSX (the parts; the `fixed/`
+transcripts show the sheet list and the sheet data only). A case named `dir/PATH` is opened
 with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
-WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **272 cases (88 with
-CSV output, 4 fixed, 26 XML error texts by rule), 0 differ**.
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **278 cases (94 with
+CSV output, 5 fixed, 26 XML error texts by rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
 `display: inline`; a replaced box that is not an image has no children and no alt text).
@@ -1566,6 +1591,7 @@ DOCX 52, 48 detected; the 4 others: a list item outside a list and a heading in 
 tag (as for RTF), the link that opens again after an image in it (the next run of the link opens
 it in any case), and the check for an empty line of a code block (an empty run, which the
 package writer drops).
+XLSX 34, 34 detected.
 
 ## Paint (items to Device calls)
 

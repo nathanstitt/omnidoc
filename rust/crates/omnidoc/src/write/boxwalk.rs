@@ -283,12 +283,12 @@ pub(crate) fn collect_tables(root: &BoxNode) -> (Vec<&BoxNode>, usize) {
     (tables, dropped)
 }
 
-/// Go `GridCell`; the writers of spans (DOCX, HTML) will add the origin
-/// and the spans.
+/// Go `GridCell`.
 pub(crate) struct GridCell<'a> {
     pub(crate) cell: &'a BoxNode,
-    /// The first row of the cell.
+    /// The first row and column of the cell.
     pub(crate) row: usize,
+    pub(crate) col: usize,
     /// The spans, clamped (`clamp_span`).
     pub(crate) col_span: usize,
     pub(crate) row_span: usize,
@@ -331,6 +331,7 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
             cells.push(GridCell {
                 cell,
                 row: r,
+                col,
                 col_span: cs,
                 row_span: rs,
                 header: header_rows[r] || is_header_cell(cell),

@@ -9,9 +9,11 @@ mod imageconv;
 mod images;
 mod markdown;
 mod rtf;
+mod xlsx;
 
 pub use csv::CsvOptions;
 pub use docx::DocxOptions;
 pub use html::HtmlWriteOptions;
 pub use markdown::MarkdownOptions;
 pub use rtf::RtfOptions;
+pub use xlsx::XlsxOptions;

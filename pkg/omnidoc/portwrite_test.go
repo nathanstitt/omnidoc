@@ -97,6 +97,11 @@ func portWriteHTML() map[string]string {
 		"rtf-links":         `<p><a href="x">a</a><a href="y">b</a></p>`,
 		"rtf-pre-tab":       "<pre>a\tb</pre>",
 		"rtf-ff":            `<p>a&#12;b c</p>`,
+		"xlsx-numbers":      `<table><tr><th>007</th><th>1e5</th><th>1000000</th><th>-0</th></tr><tr><td>NaN</td><td>+Inf</td><td>-Inf</td><td>3.14</td></tr><tr><td>9223372036854775807</td><td>12345678901234567890</td><td>+5</td><td>0x1p4</td></tr><tr><td> 5</td><td>1_000</td><td>.5</td><td>5.</td></tr><tr><td>inf</td><td>nan</td><td>1e400</td><td></td></tr></table>`,
+		"xlsx-names":        `<p>before</p><table><caption>A/B:C*D?E[F]G\H</caption><tr><td>1</td></tr></table><table><caption>a/b:c*d?e[f]g\h</caption><tr><td>2</td></tr></table><table><caption>This caption is far longer than thirty-one bytes</caption><tr><td>3</td></tr></table><table><caption>This caption is far longer than thirty-one bytes too</caption><tr><td>4</td></tr></table><table><tr><td>5</td></tr></table><table><caption>   </caption><tr><td>6</td></tr></table><table><caption>Table 5</caption><tr><td>7</td></tr></table><table><caption>abcdefghijklmnopqrstuvwxyzab cdef</caption><tr><td>8</td></tr></table><table><caption>abcdefghijklmnopqrstuvwxyzab cdef</caption><tr><td>9</td></tr></table><table><caption>abcdefghijklmnopqrstuvwxyzab cdef</caption><tr><td>10</td></tr></table><table><caption>Q "x" &amp; y</caption><tr><td>11</td></tr></table><p>after</p><div>more</div>`,
+		"xlsx-spans":        `<table><tr><th colspan="2">wide</th><th rowspan="3">tall</th></tr><tr><td rowspan="2" colspan="2">box &amp; &lt;x&gt; "q"</td></tr><tr></tr><tr><td>a</td><td></td><td>c</td></tr></table><table><tr><td>a</td><td colspan="2" rowspan="2">big</td></tr><tr><td colspan="2">w</td></tr></table>`,
+		"xlsx-empty-header": `<table><thead><tr><th></th><td>x</td></tr></thead><tr><td>y</td></tr></table>`,
+		"xml-chars":         `<table><tr><td>x&#1;y&#11;z&#xFFFE;w</td></tr></table><p>p&#2;q</p>`,
 		"docx-img-link":     `<p><a href="https://x.example/"><img alt="i" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> after</a> <a href="https://y.example/"><img src="data:,bad" alt="alt in link"> and text</a></p>`,
 		"docx-borders":      `<table><tr><td style="border:1px hidden red">h</td><td style="border-top:0.7px solid blue;border-left:0.1em dashed">e</td></tr></table>`,
 		"zero-gif":          `<p><img alt="z" src="data:image/gif;base64,R0lGODlhAAAAAAAAAAA7"></p>`,
@@ -145,6 +150,9 @@ func portWriteCases(t *testing.T) []portWriteCase {
 	// A data: image with no resource loader, and one that does not decode
 	// (rule docx-data-uri).
 	add("html/docx-data-uri", FormatHTML, []byte(`<p>a <img alt="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> b <img alt="bad" src="data:image/png;base64,AAAA"></p>`))
+	// Sheet names: a cut at 31 UTF-16 units and not at a byte, and no
+	// apostrophe or control character at an end (rule fixed/xlsx-sheet-names).
+	add("fixed/xlsx-sheet-names", FormatHTML, []byte(`<table><caption>abcdefghijklmnopqrstuvwxyzabcdé</caption><tr><td>1</td></tr></table><table><caption>abcdefghijklmnopqrstuvwxyzabcdé</caption><tr><td>2</td></tr></table><table><caption>'quoted'</caption><tr><td>3</td></tr></table><table><caption>c&#1;t</caption><tr><td>4</td></tr></table><table><caption>&#1;</caption><tr><td>5</td></tr></table>`))
 	add("fixed/cell-image-export", FormatHTML, []byte(`<table><tr><th>h</th></tr><tr><td><img alt="p" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></td></tr></table>`))
 	// List markers that box generation takes from DOCX numbering.
 	item := func(num int, text string) string {
@@ -460,6 +468,12 @@ var portWriters = []struct {
 	{"docx-tiny", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		var b bytes.Buffer
 		err := portDocxWrite(d, &b, DOCXOptions{Logf: logf, PageWidthPt: 20.5, PageHeightPt: -3, MarginPt: 10.03})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
+	{"xlsx", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteXLSX(context.Background(), &b, XLSXOptions{Logf: logf})
 		out.WriteString(portDocxOut(b.Bytes()))
 		return err
 	}, nil},

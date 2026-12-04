@@ -44,9 +44,16 @@ fn invalid(detail: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::InvalidDocument, detail)
 }
 
+/// A character that XML 1.0 allows (the production `Char`). Go writes
+/// the others, and a consumer then cannot read the part (rule xml-chars of
+/// `tests/write.rs`); the escapes drop them.
+pub(crate) fn is_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
 fn esc_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
+    for c in s.chars().filter(|&c| is_xml_char(c)) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -59,7 +66,7 @@ fn esc_text(s: &str) -> String {
 
 fn esc_attr(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
+    for c in s.chars().filter(|&c| is_xml_char(c)) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),

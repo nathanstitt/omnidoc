@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use omnidoc::{
     CsvOptions, Document, DocxOptions, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions,
-    RtfOptions,
+    RtfOptions, XlsxOptions,
 };
 use omnidoc_gostd::quote;
 use sha2::{Digest, Sha256};
@@ -219,7 +219,7 @@ fn docx(d: &Document, out: &mut Vec<u8>, opts: &DocxOptions) -> Result<(), omnid
     r
 }
 
-const WRITERS: [(&str, WriteFn); 15] = [
+const WRITERS: [(&str, WriteFn); 16] = [
     ("csv", |d, out, logf| {
         d.write_csv(out, &CsvOptions { logf: Some(logf) })
     }),
@@ -298,6 +298,12 @@ const WRITERS: [(&str, WriteFn); 15] = [
         };
         docx(d, out, &opts)
     }),
+    ("xlsx", |d, out, logf| {
+        let mut b = Vec::new();
+        let r = d.write_xlsx(&mut b, &XlsxOptions { logf: Some(logf) });
+        out.extend_from_slice(docx_out(&b).as_bytes());
+        r
+    }),
     ("md-img", md_img),
 ];
 fn transcript(name: &str, format: Format, data: &[u8], sheets: &[String]) -> String {
@@ -366,6 +372,8 @@ rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times 
 docx body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 docx-page body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 docx-tiny body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+xlsx <sheets><sheet name=\"Table 1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>
+xlsx <sheetData><row r=\"1\"></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">y</t></is></c></row></sheetData>
 md-img "|  |\n| --- |\n| y |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -395,6 +403,9 @@ docx-page body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:
 docx-page log "docxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
 docx-tiny body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Cap </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>b</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"10\"/><w:gridCol w:w=\"10\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>H_1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>wide header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t></w:r><w:r><w:t>|b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>a_b [c]</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 docx-tiny log "docxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+xlsx <sheets><sheet name=\"Cap b\" sheetId=\"1\" r:id=\"rId1\"/></sheets>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">H_1</t></is></c><c r=\"B1\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">wide header</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a|b c</t></is></c></row></sheetData>
+xlsx log "xlsxwrite: dropped 1 non-table block(s); XLSX carries tables only"
 md-img "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](imgs/2d711642b726.img)\nfile 2d711642b726.img 1 2d711642\n"
 "#,
         ),
@@ -422,7 +433,52 @@ docx-page body <w:body><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" d
 docx-page part word/media/image1.png png 1x1 185768be
 docx-tiny body <w:body><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9223372036854775807\" cy=\"9223372036854775807\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"w\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9223372036854775807\" cy=\"9223372036854775807\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 docx-tiny part word/media/image1.png png 1x1 185768be
+xlsx <sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>
+xlsx <sheetData/>
+xlsx log "xlsxwrite: document has no tables; writing a workbook with one empty sheet"
 md-img "![w](imgs/6b7fa434f92a.png)\nfile 6b7fa434f92a.png 70 6b7fa434\n"
+"#,
+        ),
+        // A sheet name is cut at 31 UTF-16 units, not at a byte, and has
+        // no apostrophe or control character; Go cuts at a byte and keeps
+        // them, and Excel does not open the workbook.
+        "fixed/xlsx-sheet-names" => Some(
+            r#"csv "1\n\n2\n\n3\n\n4\n\n5\n"
+tsv "1\n\n2\n\n3\n\n4\n\n5\n"
+md "**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 1 |\n| --- |\n\n**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 2 |\n| --- |\n\n**'quoted'**\n\n| 3 |\n| --- |\n\n**c\x01t**\n\n| 4 |\n| --- |\n\n**\x01**\n\n| 5 |\n| --- |\n"
+md log "markdown table: no header row; promoting first row to GFM header"
+md log "markdown table: no header row; promoting first row to GFM header"
+md log "markdown table: no header row; promoting first row to GFM header"
+md log "markdown table: no header row; promoting first row to GFM header"
+md log "markdown table: no header row; promoting first row to GFM header"
+md60 "**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 1 |\n| --- |\n\n**abcde"
+md60 log "markdown table: no header row; promoting first row to GFM header"
+md60 log "markdown table: no header row; promoting first row to GFM header"
+md60 log "markdown table: no header row; promoting first row to GFM header"
+md60 log "markdown table: no header row; promoting first row to GFM header"
+md60 log "markdown table: no header row; promoting first row to GFM header"
+text "abcdefghijklmnopqrstuvwxyzabcdé\n\n1\n\nabcdefghijklmnopqrstuvwxyzabcdé\n\n2\n\n'quoted'\n\n3\n\nc\x01t\n\n4\n\n\x01\n\n5\n"
+html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>2</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>'quoted'</caption>\n  <tbody>\n    <tr>\n      <td>3</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>c\x01t</caption>\n  <tbody>\n    <tr>\n      <td>4</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>\x01</caption>\n  <tbody>\n    <tr>\n      <td>5</td>\n    </tr>\n  </tbody>\n</table>\n</body>\n</html>\n"
+html-frag "<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>2</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>'quoted'</caption>\n  <tbody>\n    <tr>\n      <td>3</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>c\x01t</caption>\n  <tbody>\n    <tr>\n      <td>4</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>\x01</caption>\n  <tbody>\n    <tr>\n      <td>5</td>\n    </tr>\n  </tbody>\n</table>\n"
+html-img "<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>2</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>'quoted'</caption>\n  <tbody>\n    <tr>\n      <td>3</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>c\x01t</caption>\n  <tbody>\n    <tr>\n      <td>4</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>\x01</caption>\n  <tbody>\n    <tr>\n      <td>5</td>\n    </tr>\n  </tbody>\n</table>\n"
+rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx9360\n{\\intbl 1\\cell}\\row\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx9360\n{\\intbl 2\\cell}\\row\n{\\pard {\\b 'quoted'}\\par}\n\\trowd\\trgaph108\\cellx9360\n{\\intbl 3\\cell}\\row\n{\\pard {\\b c\x01t}\\par}\n\\trowd\\trgaph108\\cellx9360\n{\\intbl 4\\cell}\\row\n{\\pard {\\b \x01}\\par}\n\\trowd\\trgaph108\\cellx9360\n{\\intbl 5\\cell}\\row\n}\n"
+rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx6001\n{\\intbl 1\\cell}\\row\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx6001\n{\\intbl 2\\cell}\\row\n{\\pard {\\b 'quoted'}\\par}\n\\trowd\\trgaph108\\cellx6001\n{\\intbl 3\\cell}\\row\n{\\pard {\\b c\x01t}\\par}\n\\trowd\\trgaph108\\cellx6001\n{\\intbl 4\\cell}\\row\n{\\pard {\\b \x01}\\par}\n\\trowd\\trgaph108\\cellx6001\n{\\intbl 5\\cell}\\row\n}\n"
+rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx20\n{\\intbl 1\\cell}\\row\n{\\pard {\\b abcdefghijklmnopqrstuvwxyzabcd\\u233?}\\par}\n\\trowd\\trgaph108\\cellx20\n{\\intbl 2\\cell}\\row\n{\\pard {\\b 'quoted'}\\par}\n\\trowd\\trgaph108\\cellx20\n{\\intbl 3\\cell}\\row\n{\\pard {\\b c\x01t}\\par}\n\\trowd\\trgaph108\\cellx20\n{\\intbl 4\\cell}\\row\n{\\pard {\\b \x01}\\par}\n\\trowd\\trgaph108\\cellx20\n{\\intbl 5\\cell}\\row\n}\n"
+docx body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>'quoted'</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>ct</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t></w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-page body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>'quoted'</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>ct</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t></w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-tiny body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>abcdefghijklmnopqrstuvwxyzabcdé</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>2</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>'quoted'</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t>ct</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>4</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t></w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p><w:r><w:t>5</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+xlsx <sheets><sheet name=\"abcdefghijklmnopqrstuvwxyzabcdé\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"abcdefghijklmnopqrstuvwxyzabc 2\" sheetId=\"2\" r:id=\"rId2\"/><sheet name=\"quoted\" sheetId=\"3\" r:id=\"rId3\"/><sheet name=\"ct\" sheetId=\"4\" r:id=\"rId4\"/><sheet name=\"Table 5\" sheetId=\"5\" r:id=\"rId5\"/></sheets>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\"><v>2</v></c></row></sheetData>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\"><v>3</v></c></row></sheetData>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\"><v>4</v></c></row></sheetData>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\"><v>5</v></c></row></sheetData>
+md-img "**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 1 |\n| --- |\n\n**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 2 |\n| --- |\n\n**'quoted'**\n\n| 3 |\n| --- |\n\n**c\x01t**\n\n| 4 |\n| --- |\n\n**\x01**\n\n| 5 |\n| --- |\n"
+md-img log "markdown table: no header row; promoting first row to GFM header"
+md-img log "markdown table: no header row; promoting first row to GFM header"
+md-img log "markdown table: no header row; promoting first row to GFM header"
+md-img log "markdown table: no header row; promoting first row to GFM header"
+md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
         ),
         "fixed/cell-image-export" => Some(
@@ -443,6 +499,8 @@ docx-page body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr>
 docx-page part word/media/image1.png png 1x1 185768be
 docx-tiny body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>h</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9525\" cy=\"9525\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"p\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 docx-tiny part word/media/image1.png png 1x1 185768be
+xlsx <sheets><sheet name=\"Table 1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>
+xlsx <sheetData><row r=\"1\"><c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">h</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">p</t></is></c></row></sheetData>
 md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
@@ -453,6 +511,136 @@ md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 7
 /// The transcript of a `fixed/` case with each DOCX output as its
 /// document body and its media parts: the other parts are the same for
 /// each document.
+type WantRule = fn(&str) -> String;
+
+/// Go defects not copied, as changes of the Go transcript. Each rule
+/// counts the cases it changes.
+const WANT_RULES: [(&str, WantRule); 3] = [
+    ("xml-chars", xml_chars),
+    ("xlsx-non-finite", xlsx_non_finite),
+    ("xlsx-overlap", xlsx_overlap),
+];
+
+/// `f` applied to each line of the package writers (DOCX, XLSX).
+fn package_lines(want: &str, f: impl Fn(&str) -> String) -> String {
+    want.lines()
+        .map(|l| {
+            let pkg = l.starts_with("docx") || l.starts_with("xlsx ");
+            let l = if pkg && !l.contains(" log ") {
+                f(l)
+            } else {
+                l.to_string()
+            };
+            l + "\n"
+        })
+        .collect()
+}
+
+/// Rule xml-chars: Go writes the characters that XML 1.0 does not allow
+/// into the parts of a package, and a consumer cannot read the part. The
+/// port drops them. The transcript has them as Go `%q` escapes.
+fn xml_chars(want: &str) -> String {
+    package_lines(want, |l| {
+        let b = l.as_bytes();
+        let mut out = String::with_capacity(l.len());
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] != b'\\' {
+                let c = l[i..].chars().next().unwrap_or_default();
+                out.push(c);
+                i += c.len_utf8();
+                continue;
+            }
+            let rest = &l[i + 1..];
+            let drop = match rest.as_bytes().first() {
+                Some(b'a' | b'b' | b'f' | b'v') => 2,
+                Some(b'x') => match u8::from_str_radix(rest.get(1..3).unwrap_or(""), 16) {
+                    Ok(v) if v < 0x20 && !matches!(v, 9 | 10 | 13) => 4,
+                    _ => 0,
+                },
+                Some(b'u') if matches!(rest.get(1..5), Some("fffe" | "ffff")) => 6,
+                _ => 0,
+            };
+            if drop > 0 {
+                i += drop;
+            } else {
+                out.push_str(&l[i..(i + 2).min(l.len())]);
+                i += 2;
+            }
+        }
+        out
+    })
+}
+
+/// Rule xlsx-non-finite: Go writes the text NaN, +Inf and -Inf as number
+/// cells, which Excel cannot read; the port writes text.
+fn xlsx_non_finite(want: &str) -> String {
+    package_lines(want, |l| {
+        let mut l = l.to_string();
+        for tok in ["NaN", "+Inf", "-Inf"] {
+            l = l.replace(
+                &format!(r#"\"><v>{tok}</v></c>"#),
+                &format!(r#"\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{tok}</t></is></c>"#),
+            );
+        }
+        l
+    })
+}
+
+/// Rule xlsx-overlap: a later span can take slots of an earlier one; Go
+/// then writes merged ranges that overlap, which Excel does not accept.
+/// The port drops the range of a cell that does not own all its slots,
+/// which is each range that overlaps a later range.
+fn xlsx_overlap(want: &str) -> String {
+    fn cell(r: &str) -> (u32, u32) {
+        let split = r.find(|c: char| c.is_ascii_digit()).unwrap_or(r.len());
+        let col = r[..split]
+            .bytes()
+            .fold(0, |n, b| n * 26 + u32::from(b - b'A' + 1));
+        (col, r[split..].parse().unwrap_or(0))
+    }
+    fn rect(m: &str) -> ((u32, u32), (u32, u32)) {
+        let (a, b) = m.split_once(':').unwrap_or((m, m));
+        (cell(a), cell(b))
+    }
+    let overlap = |x: &str, y: &str| {
+        let ((xc0, xr0), (xc1, xr1)) = rect(x);
+        let ((yc0, yr0), (yc1, yr1)) = rect(y);
+        xc0 <= yc1 && yc0 <= xc1 && xr0 <= yr1 && yr0 <= xr1
+    };
+    package_lines(want, |l| {
+        let mut out = String::new();
+        let mut rest = l;
+        while let Some(i) = rest.find("<mergeCells count=") {
+            out.push_str(&rest[..i]);
+            let end = rest[i..]
+                .find("</mergeCells>")
+                .map_or(rest.len(), |j| i + j + "</mergeCells>".len());
+            let refs: Vec<&str> = rest[i..end]
+                .split(r#"<mergeCell ref=\""#)
+                .skip(1)
+                .filter_map(|p| p.split_once(r#"\""#).map(|(r, _)| r))
+                .collect();
+            let kept: Vec<&str> = refs
+                .iter()
+                .enumerate()
+                .filter(|(k, r)| !refs[k + 1..].iter().any(|later| overlap(r, later)))
+                .map(|(_, r)| *r)
+                .collect();
+            if !kept.is_empty() {
+                let _ = write!(out, r#"<mergeCells count=\"{}\">"#, kept.len());
+                for r in kept {
+                    let _ = write!(out, r#"<mergeCell ref=\"{r}\"/>"#);
+                }
+                out.push_str("</mergeCells>");
+            }
+            rest = &rest[end..];
+        }
+        out.push_str(rest);
+        out
+    })
+}
+
 fn docx_view(tr: &str) -> String {
     let mut out = String::new();
     for line in tr.lines() {
@@ -461,9 +649,24 @@ fn docx_view(tr: &str) -> String {
             out.push('\n');
             continue;
         };
-        if !writer.starts_with("docx") || !rest.starts_with('"') {
+        if !(writer.starts_with("docx") || writer == "xlsx") || !rest.starts_with('"') {
             out.push_str(line);
             out.push('\n');
+            continue;
+        }
+        if writer == "xlsx" && rest.starts_with('"') {
+            let (a, b) = (rest.find("<sheets>"), rest.find("</sheets>"));
+            if let (Some(a), Some(b)) = (a, b) {
+                let _ = writeln!(out, "xlsx {}", &rest[a..b + "</sheets>".len()]);
+            }
+            let mut sheets = rest;
+            while let Some(i) = sheets.find("<sheetData") {
+                let end = sheets[i..]
+                    .find("</worksheet>")
+                    .map_or(sheets.len(), |j| i + j);
+                let _ = writeln!(out, "xlsx {}", &sheets[i..end]);
+                sheets = &sheets[end..];
+            }
             continue;
         }
         let body = match (rest.find("<w:body>"), rest.find("</w:body>")) {
@@ -636,6 +839,13 @@ fn writers() {
                 .filter(|l| !rule_line(l))
                 .map(|l| format!("{l}\n"))
                 .collect();
+        }
+        for (rule, apply) in WANT_RULES {
+            let fixed = apply(&want);
+            if fixed != want {
+                *skipped.entry(rule.into()).or_default() += 1;
+                want = fixed;
+            }
         }
         let mut got = transcript(&name, format, input, &sheets);
         if name.starts_with("fixed/") {
