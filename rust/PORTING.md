@@ -70,6 +70,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
@@ -1504,6 +1505,11 @@ on a PDF gives `ErrorKind::NotPorted`.
 - RTF (`rtf.rs`): images are `\pict` PNG or JPEG data; GIF, HEIC and WebP are decoded and
   written as PNG (`imageconv.rs`). A cancel of Go `ctx` between blocks is not ported
   (cancellation is a later item).
+- DOCX (`docx.rs`): the walk builds an `omnidoc_docx::Document` (curated styles, a bullet and a
+  decimal list definition, one numbering instance for each ordered list) and writes it with
+  `to_bytes`. PNG, JPEG and GIF are embedded as they are; HEIC and WebP are written as PNG.
+  The table uses the occupancy grid (`GridCell` now has its first row and its spans): a
+  `gridSpan` for a column span, `vMerge` restart and continue for a row span.
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1516,6 +1522,15 @@ on a PDF gives `ErrorKind::NotPorted`.
     ("b" and "c" become "bc"). Rust puts `\line` between them, as `<br>` in HTML. The test
     compares the RTF without the `\line ` controls of a cell, with the groups around them
     joined as Go joins its runs (5 outputs).
+  - `docx-data-uri`: Go WriteDOCX loads an image only through the resource loader of the
+    document, so a `data:` image of a document with no loader (HTML opened from bytes) is its
+    alt text. A `data:` URL needs no loader (Go WriteRTF and the layout load it with
+    `resource.LoadDataURL`); Rust loads it. For such a document the Go recorder gives the
+    writer a loader of `data:` URLs only, writes the log line of a missing loader for the
+    other images, and logs the rule (`portDocxWrite`); the output is compared in full (16
+    cases, 48 outputs).
+  - `fixed/huge-image-size`: Go multiplies the pixel size of an image by 9525 EMU with int64
+    wrap and writes a negative extent. Rust saturates.
 - Other rules of `tests/write.rs`: `image-decode-text`: the log line of an image that cannot be
   decoded has the error text of the Rust decoders; the line is compared up to that text (2
   outputs). A transcoded PNG has the same pixels and not the same bytes in Go and Rust, so both
@@ -1523,16 +1538,18 @@ on a PDF gives `ErrorKind::NotPorted`.
   its bytes.
 
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
-with bundled fonts (51 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+with bundled fonts (55 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
 files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
 recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
 `<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
 writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML fragment, and
 an HTML fragment and Markdown with an image directory (with the name, size and hash of each
-file), and RTF with three page settings (pictures as above). A case named `dir/PATH` is opened
+file), RTF with three page settings (pictures as above), and DOCX with three page settings
+(the parts of the package, a PNG as its pixels, other media as length and hash; the `fixed/`
+transcripts show the document body and the media only). A case named `dir/PATH` is opened
 with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
-WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **267 cases (87 with
-CSV output, 3 fixed, 26 XML error texts by rule), 0 differ**.
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **272 cases (88 with
+CSV output, 4 fixed, 26 XML error texts by rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
 `display: inline`; a replaced box that is not an image has no children and no alt text).
@@ -1545,6 +1562,10 @@ RTF and image conversion 51, 46 detected; the 5 others cannot occur: a list item
 (its parent is a list container, see the defects list), a heading in a quote with no tag, a
 replaced box that is not an image (the walk calls the image hook only for `img`), an image of
 size 0 that its decoder accepts, and `\r` or form feed in a run (box generation removes them).
+DOCX 52, 48 detected; the 4 others: a list item outside a list and a heading in a quote with no
+tag (as for RTF), the link that opens again after an image in it (the next run of the link opens
+it in any case), and the check for an empty line of a code block (an empty run, which the
+package writer drops).
 
 ## Paint (items to Device calls)
 

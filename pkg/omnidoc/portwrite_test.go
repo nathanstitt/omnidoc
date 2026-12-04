@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image/color"
 	"image/png"
@@ -96,6 +97,9 @@ func portWriteHTML() map[string]string {
 		"rtf-links":         `<p><a href="x">a</a><a href="y">b</a></p>`,
 		"rtf-pre-tab":       "<pre>a\tb</pre>",
 		"rtf-ff":            `<p>a&#12;b c</p>`,
+		"docx-img-link":     `<p><a href="https://x.example/"><img alt="i" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> after</a> <a href="https://y.example/"><img src="data:,bad" alt="alt in link"> and text</a></p>`,
+		"docx-borders":      `<table><tr><td style="border:1px hidden red">h</td><td style="border-top:0.7px solid blue;border-left:0.1em dashed">e</td></tr></table>`,
+		"zero-gif":          `<p><img alt="z" src="data:image/gif;base64,R0lGODlhAAAAAAAAAAA7"></p>`,
 		"rtf-gif":           `<p><img src="data:image/gif;base64,R0lGODlhAwABAIAAAP8AAAAA/ywAAAAAAwABAAACAkRQADs="></p>`,
 		"th-bold-row":       `<table><tr><td style="font-weight:bold">x</td><td><b>y</b></td></tr></table>`,
 	}
@@ -135,6 +139,12 @@ func portWriteCases(t *testing.T) []portWriteCase {
 	add("fixed/plain-text", FormatHTML, []byte(`<table><caption>Cap <b>b</b></caption><tr><th>H_1</th><th>wide header</th></tr><tr><td><p><b>a</b>|b</p><p>c</p></td></tr></table><p><img alt="a_b [c]" src="data:,x"></p>`))
 	// Go writes a table cell with no ImageSrc hook: with ImageDir, a data:
 	// image in a cell stays inline. Rust writes it to a file.
+	// Go multiplies the width by 9525 EMU with int64 wrap, and writes a
+	// negative extent; Rust saturates.
+	add("fixed/huge-image-size", FormatHTML, []byte(`<p><img alt="w" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="1000000000000000" height="9223372036854775807"></p>`))
+	// A data: image with no resource loader, and one that does not decode
+	// (rule docx-data-uri).
+	add("html/docx-data-uri", FormatHTML, []byte(`<p>a <img alt="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> b <img alt="bad" src="data:image/png;base64,AAAA"></p>`))
 	add("fixed/cell-image-export", FormatHTML, []byte(`<table><tr><th>h</th></tr><tr><td><img alt="p" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></td></tr></table>`))
 	// List markers that box generation takes from DOCX numbering.
 	item := func(num int, text string) string {
@@ -232,6 +242,60 @@ func portCellImage(root *cssbox.Box) bool {
 	return false
 }
 
+// portDocxWrite is Go WriteDOCX with the rule docx-data-uri: Go loads an
+// image only through the resource loader of the document, so a data: image
+// of a document with no loader (HTML opened from bytes) is its alt text. A
+// data: URL needs no loader (Go WriteRTF and the layout load it with
+// resource.LoadDataURL); Rust embeds it. For such a document the recorder
+// gives Go a loader of data: URLs only, writes the log of a missing loader
+// for the other images, and logs "rule docx-data-uri" (tests/write.rs
+// counts the rule).
+func portDocxWrite(d *Document, out *bytes.Buffer, opts DOCXOptions) error {
+	rr, ok := d.r.(*reflowRenderer)
+	if !ok || rr.loader != nil || !portHasDataImage(rr.root) {
+		return d.WriteDOCX(context.Background(), out, opts)
+	}
+	rr.loader = portDataLoader{}
+	defer func() { rr.loader = nil }()
+	logf := opts.Logf
+	opts.Logf = func(f string, a ...any) {
+		m := fmt.Sprintf(f, a...)
+		if src, ok := strings.CutPrefix(m, "docxwrite: fetching image "); ok && strings.HasSuffix(src, ": "+portNoLoader+"; keeping alt text") {
+			m = "docxwrite: no resource loader to fetch image " + strings.TrimSuffix(src, ": "+portNoLoader+"; keeping alt text") + "; keeping alt text"
+		}
+		logf("%s", m)
+	}
+	logf("rule docx-data-uri")
+	return d.WriteDOCX(context.Background(), out, opts)
+}
+
+const portNoLoader = "port: no loader"
+
+// portDataLoader loads data: URLs only.
+type portDataLoader struct{}
+
+func (portDataLoader) Load(_ context.Context, ref string) ([]byte, string, error) {
+	if !strings.HasPrefix(ref, "data:") {
+		return nil, "", errors.New(portNoLoader)
+	}
+	return resource.LoadDataURL(ref)
+}
+
+func portHasDataImage(b *cssbox.Box) bool {
+	if b == nil {
+		return false
+	}
+	if rc := b.Replaced; rc != nil && rc.Tag == "img" && strings.HasPrefix(rc.Attrs["src"], "data:") {
+		return true
+	}
+	for _, c := range b.Children {
+		if portHasDataImage(c) {
+			return true
+		}
+	}
+	return false
+}
+
 // portImageFiles lists the files of an image directory: name, size and
 // the start of the SHA-256.
 func portImageFiles(dir string) string {
@@ -265,21 +329,7 @@ func portPict(rtf []byte) []byte {
 		case err != nil:
 			out.WriteString("bad hex")
 		case strings.Contains(s[i:sp], `\pngblip`):
-			img, err := png.Decode(bytes.NewReader(data))
-			if err != nil {
-				out.WriteString("bad png")
-				break
-			}
-			b := img.Bounds()
-			pix := make([]byte, 0, b.Dx()*b.Dy()*4)
-			for y := b.Min.Y; y < b.Max.Y; y++ {
-				for x := b.Min.X; x < b.Max.X; x++ {
-					c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-					pix = append(pix, c.R, c.G, c.B, c.A)
-				}
-			}
-			sum := sha256.Sum256(pix)
-			fmt.Fprintf(&out, "png %dx%d %x", b.Dx(), b.Dy(), sum[:4])
+			out.WriteString(portPNGPixels(data))
 		default:
 			sum := sha256.Sum256(data)
 			fmt.Fprintf(&out, "jpeg %x", sum[:4])
@@ -288,12 +338,58 @@ func portPict(rtf []byte) []byte {
 	}
 }
 
+// portPNGPixels is "png WxH HASH" of the pixels of a PNG (8-bit RGBA, not
+// premultiplied).
+func portPNGPixels(data []byte) string {
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return "bad png"
+	}
+	b := img.Bounds()
+	pix := make([]byte, 0, b.Dx()*b.Dy()*4)
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			pix = append(pix, c.R, c.G, c.B, c.A)
+		}
+	}
+	sum := sha256.Sum256(pix)
+	return fmt.Sprintf("png %dx%d %x", b.Dx(), b.Dy(), sum[:4])
+}
+
+// portDocxOut is the transcript of a written DOCX package: each part in
+// order, the XML as text, a PNG as its pixels (a transcoded PNG has the same
+// pixels, not the same bytes, in Go and Rust), other media as length and
+// hash.
+func portDocxOut(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	parts, ok := portZipEntries(data)
+	if !ok {
+		return "bad zip"
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		switch {
+		case strings.HasSuffix(p[0], ".xml") || strings.HasSuffix(p[0], ".rels"):
+			fmt.Fprintf(&b, "part %s\n%s\n", p[0], p[1])
+		case strings.HasSuffix(p[0], ".png"):
+			fmt.Fprintf(&b, "part %s %s\n", p[0], portPNGPixels([]byte(p[1])))
+		default:
+			sum := sha256.Sum256([]byte(p[1]))
+			fmt.Fprintf(&b, "part %s %d %x\n", p[0], len(p[1]), sum[:4])
+		}
+	}
+	return b.String()
+}
+
 // portWriters are the writers of the recording, by name. skip, when set,
 // names the rule by which the output is not compared.
 var portWriters = []struct {
 	name  string
 	write func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error
-	skip  func(root *cssbox.Box) string
+	skip  func(d *Document, root *cssbox.Box) string
 }{
 	{"csv", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		return d.WriteCSV(context.Background(), out, CSVOptions{Logf: logf})
@@ -309,7 +405,7 @@ var portWriters = []struct {
 	}, nil},
 	{"text", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		return d.WriteText(context.Background(), out, MarkdownOptions{Logf: logf})
-	}, func(root *cssbox.Box) string {
+	}, func(_ *Document, root *cssbox.Box) string {
 		if portPlainDefect(root) {
 			return "plain-text"
 		}
@@ -349,6 +445,24 @@ var portWriters = []struct {
 		out.Write(portPict(b.Bytes()))
 		return err
 	}, nil},
+	{"docx", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := portDocxWrite(d, &b, DOCXOptions{Logf: logf})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
+	{"docx-page", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := portDocxWrite(d, &b, DOCXOptions{Logf: logf, PageWidthPt: 300.03, PageHeightPt: 500, MarginPt: -1})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
+	{"docx-tiny", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := portDocxWrite(d, &b, DOCXOptions{Logf: logf, PageWidthPt: 20.5, PageHeightPt: -3, MarginPt: 10.03})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
 	{"md-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		dir, err := os.MkdirTemp("", "portimg")
 		if err != nil {
@@ -358,7 +472,7 @@ var portWriters = []struct {
 		err = d.WriteMarkdown(context.Background(), out, MarkdownOptions{Logf: logf, ImageDir: dir, ImageRef: "imgs/"})
 		out.WriteString(portImageFiles(dir))
 		return err
-	}, func(root *cssbox.Box) string {
+	}, func(_ *Document, root *cssbox.Box) string {
 		if portCellImage(root) {
 			return "cell-image-export"
 		}
@@ -411,7 +525,7 @@ func TestRecordWriters(t *testing.T) {
 			root, _ := structureRoot(doc, "")
 			for _, wr := range portWriters {
 				if wr.skip != nil {
-					if rule := wr.skip(root); rule != "" {
+					if rule := wr.skip(doc, root); rule != "" {
 						fmt.Fprintf(&tr, "%s skipped %s\n", wr.name, rule)
 						continue
 					}

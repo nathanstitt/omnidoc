@@ -9,12 +9,12 @@
 use std::fmt::Write as _;
 use std::io::Write;
 
-use omnidoc_layout_css::{BoxNode, DisplayKind, MarkerContent, ReplacedContent};
+use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
-    build_occupancy_grid, coalesce, collect_runs_of, has_inline_content, is_block_container,
-    is_list_container, is_ordered_marker, leading_checkbox, raw_text, InlineState, StyledRun,
+    build_occupancy_grid, container_is_ordered, has_inline_content, is_block_container,
+    is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::{Document, Error, Logf};
@@ -200,37 +200,13 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `inlineRuns`: the runs, with the spaces collapsed, the empty runs
-    /// removed, and no space at the two ends.
+    /// Go `inlineRuns`.
     fn inline_runs(&self, b: &BoxNode) -> Vec<StyledRun> {
         self.inline_runs_of(b, &|_| true)
     }
 
-    /// `inline_runs` of the children of `b` that `keep` accepts, with the
-    /// styling of `b`.
     fn inline_runs_of(&self, b: &BoxNode, keep: &dyn Fn(&BoxNode) -> bool) -> Vec<StyledRun> {
-        let mut raw = Vec::new();
-        let image = |r: &ReplacedContent| self.image_run(r);
-        collect_runs_of(b, InlineState::default(), &image, &mut raw, keep);
-        let mut runs: Vec<StyledRun> = coalesce(raw)
-            .into_iter()
-            .filter_map(|mut r| {
-                if r.literal.is_empty() {
-                    r.text = collapse_ws(&r.text);
-                    if r.text.is_empty() {
-                        return None;
-                    }
-                }
-                Some(r)
-            })
-            .collect();
-        if let Some(first) = runs.first_mut().filter(|r| r.literal.is_empty()) {
-            first.text = first.text.trim_start_matches(' ').to_string();
-        }
-        if let Some(last) = runs.last_mut().filter(|r| r.literal.is_empty()) {
-            last.text = last.text.trim_end_matches(' ').to_string();
-        }
-        runs
+        paragraph_runs(b, &|r: &ReplacedContent| self.image_run(r), keep)
     }
 
     /// `{\pard <props> <runs>\par}`. With no runs, only a paragraph with
@@ -362,7 +338,7 @@ impl Writer<'_> {
 
     fn list(&mut self, items: &[BoxNode]) {
         let mut id = BULLET_LIST_ID;
-        if is_ordered(items) {
+        if container_is_ordered(items) {
             self.ordered_lists += 1;
             id = BULLET_LIST_ID + self.ordered_lists;
         }
@@ -401,7 +377,7 @@ impl Writer<'_> {
             self.body.push_str("\\par}\n");
 
             for c in item.children.iter().filter(|c| is_list_container(c)) {
-                let ordered = is_ordered(&c.children);
+                let ordered = container_is_ordered(&c.children);
                 let mut sub = id;
                 if ordered != (id != BULLET_LIST_ID) {
                     if ordered {
@@ -495,34 +471,6 @@ impl Writer<'_> {
     }
 }
 
-/// Go `containerIsOrdered`: from the marker of the first item.
-fn is_ordered(items: &[BoxNode]) -> bool {
-    items
-        .iter()
-        .find(|i| i.display == DisplayKind::ListItem)
-        .and_then(|i| i.marker.as_ref())
-        .is_some_and(|m| is_ordered_marker(m.text.trim()))
-}
-
-/// Go `stripMarkerRuns`: the marker that box generation put first is
-/// removed, because `\pntext` writes it.
-fn strip_marker_runs(runs: &mut Vec<StyledRun>, marker: Option<&MarkerContent>) {
-    let m = marker.map_or("", |m| m.text.trim());
-    let Some(first) = runs.first_mut() else {
-        return;
-    };
-    if m.is_empty() {
-        return;
-    }
-    let Some(rest) = first.text.trim_start_matches(' ').strip_prefix(m) else {
-        return;
-    };
-    first.text = rest.trim_start_matches(' ').to_string();
-    if first.text.is_empty() {
-        runs.remove(0);
-    }
-}
-
 /// Go `justifyOf`.
 fn justify_of(b: &BoxNode) -> &'static str {
     match b.style.text_align.as_str() {
@@ -554,27 +502,6 @@ fn escape_rtf(s: &str) -> String {
                 }
             }
         }
-    }
-    out
-}
-
-/// Go `collapseWS`: each run of white space is one space.
-fn collapse_ws(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_space = false;
-    for c in s.chars() {
-        if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c') {
-            in_space = true;
-            continue;
-        }
-        if in_space {
-            out.push(' ');
-            in_space = false;
-        }
-        out.push(c);
-    }
-    if in_space {
-        out.push(' ');
     }
     out
 }

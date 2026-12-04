@@ -287,6 +287,11 @@ pub(crate) fn collect_tables(root: &BoxNode) -> (Vec<&BoxNode>, usize) {
 /// and the spans.
 pub(crate) struct GridCell<'a> {
     pub(crate) cell: &'a BoxNode,
+    /// The first row of the cell.
+    pub(crate) row: usize,
+    /// The spans, clamped (`clamp_span`).
+    pub(crate) col_span: usize,
+    pub(crate) row_span: usize,
     /// The cell is in a header row or is a header cell.
     pub(crate) header: bool,
 }
@@ -325,6 +330,9 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
             let idx = cells.len();
             cells.push(GridCell {
                 cell,
+                row: r,
+                col_span: cs,
+                row_span: rs,
                 header: header_rows[r] || is_header_cell(cell),
             });
             slots.resize(need_rows, Vec::new());
@@ -347,4 +355,85 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
         slots,
         header_rows,
     }
+}
+
+/// Go `inlineRuns` of the RTF and DOCX writers: the runs of the children of
+/// `b` that `keep` accepts, with the styling of `b`, coalesced, with the
+/// spaces collapsed, the empty runs removed, and no space at the two ends.
+/// A literal (from `image`) is kept as it is.
+pub(crate) fn paragraph_runs(
+    b: &BoxNode,
+    image: &dyn Fn(&ReplacedContent) -> String,
+    keep: &dyn Fn(&BoxNode) -> bool,
+) -> Vec<StyledRun> {
+    let mut raw = Vec::new();
+    collect_runs_of(b, InlineState::default(), image, &mut raw, keep);
+    let mut runs: Vec<StyledRun> = coalesce(raw)
+        .into_iter()
+        .filter_map(|mut r| {
+            if r.literal.is_empty() {
+                r.text = collapse_ws(&r.text);
+                if r.text.is_empty() {
+                    return None;
+                }
+            }
+            Some(r)
+        })
+        .collect();
+    if let Some(first) = runs.first_mut().filter(|r| r.literal.is_empty()) {
+        first.text = first.text.trim_start_matches(' ').to_string();
+    }
+    if let Some(last) = runs.last_mut().filter(|r| r.literal.is_empty()) {
+        last.text = last.text.trim_end_matches(' ').to_string();
+    }
+    runs
+}
+
+/// Go `containerIsOrdered`: from the marker of the first item.
+pub(crate) fn container_is_ordered(items: &[BoxNode]) -> bool {
+    items
+        .iter()
+        .find(|i| i.display == DisplayKind::ListItem)
+        .and_then(|i| i.marker.as_ref())
+        .is_some_and(|m| is_ordered_marker(m.text.trim()))
+}
+
+/// Go `stripMarkerRuns`: the marker that box generation put first is
+/// removed, because `\pntext` writes it.
+pub(crate) fn strip_marker_runs(runs: &mut Vec<StyledRun>, marker: Option<&MarkerContent>) {
+    let m = marker.map_or("", |m| m.text.trim());
+    let Some(first) = runs.first_mut() else {
+        return;
+    };
+    if m.is_empty() {
+        return;
+    }
+    let Some(rest) = first.text.trim_start_matches(' ').strip_prefix(m) else {
+        return;
+    };
+    first.text = rest.trim_start_matches(' ').to_string();
+    if first.text.is_empty() {
+        runs.remove(0);
+    }
+}
+
+/// Go `collapseWS`: each run of white space is one space.
+pub(crate) fn collapse_ws(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_space = false;
+    for c in s.chars() {
+        if matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c') {
+            in_space = true;
+            continue;
+        }
+        if in_space {
+            out.push(' ');
+            in_space = false;
+        }
+        out.push(c);
+    }
+    if in_space {
+        out.push(' ');
+    }
+    out
 }

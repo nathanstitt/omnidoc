@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use omnidoc::{
-    CsvOptions, Document, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions, RtfOptions,
+    CsvOptions, Document, DocxOptions, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions,
+    RtfOptions,
 };
 use omnidoc_gostd::quote;
 use sha2::{Digest, Sha256};
@@ -179,7 +180,46 @@ fn rtf(d: &Document, out: &mut Vec<u8>, opts: &RtfOptions) -> Result<(), omnidoc
     r
 }
 
-const WRITERS: [(&str, WriteFn); 12] = [
+/// Go `portDocxOut`: the parts of a written package, the XML as text, a PNG
+/// as its pixels, other media as length and hash.
+fn docx_out(data: &[u8]) -> String {
+    if data.is_empty() {
+        return String::new();
+    }
+    let Ok(zip) = omnidoc_zip::Archive::new(data) else {
+        return "bad zip".into();
+    };
+    let hash = |b: &[u8]| -> String {
+        Sha256::digest(b)[..4]
+            .iter()
+            .map(|x| format!("{x:02x}"))
+            .collect()
+    };
+    let mut out = String::new();
+    for f in &zip.files {
+        let name = String::from_utf8_lossy(&f.name).into_owned();
+        let Ok(body) = zip.read(f, 1 << 30) else {
+            return "bad zip".into();
+        };
+        if name.ends_with(".xml") || name.ends_with(".rels") {
+            let _ = write!(out, "part {name}\n{}\n", String::from_utf8_lossy(&body));
+        } else if name.ends_with(".png") {
+            let _ = writeln!(out, "part {name} {}", png_pixels(&body, &hash));
+        } else {
+            let _ = writeln!(out, "part {name} {} {}", body.len(), hash(&body));
+        }
+    }
+    out
+}
+
+fn docx(d: &Document, out: &mut Vec<u8>, opts: &DocxOptions) -> Result<(), omnidoc::Error> {
+    let mut b = Vec::new();
+    let r = d.write_docx(&mut b, opts);
+    out.extend_from_slice(docx_out(&b).as_bytes());
+    r
+}
+
+const WRITERS: [(&str, WriteFn); 15] = [
     ("csv", |d, out, logf| {
         d.write_csv(out, &CsvOptions { logf: Some(logf) })
     }),
@@ -229,6 +269,34 @@ const WRITERS: [(&str, WriteFn); 12] = [
             ..Default::default()
         };
         rtf(d, out, &opts)
+    }),
+    ("docx", |d, out, logf| {
+        docx(
+            d,
+            out,
+            &DocxOptions {
+                logf: Some(logf),
+                ..Default::default()
+            },
+        )
+    }),
+    ("docx-page", |d, out, logf| {
+        let opts = DocxOptions {
+            page_width_pt: 300.03,
+            page_height_pt: 500.0,
+            margin_pt: -1.0,
+            logf: Some(logf),
+        };
+        docx(d, out, &opts)
+    }),
+    ("docx-tiny", |d, out, logf| {
+        let opts = DocxOptions {
+            page_width_pt: 20.5,
+            page_height_pt: -3.0,
+            margin_pt: 10.03,
+            logf: Some(logf),
+        };
+        docx(d, out, &opts)
     }),
     ("md-img", md_img),
 ];
@@ -295,6 +363,9 @@ html-img "<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"655
 rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n\\trowd\\trgaph108\\cellx9360\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx9360\n{\\intbl y\\cell}\\row\n}\n"
 rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n\\trowd\\trgaph108\\cellx6001\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx6001\n{\\intbl y\\cell}\\row\n}\n"
 rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n\\trowd\\trgaph108\\cellx20\n{\\intbl\\cell}\\row\n\\trowd\\trgaph108\\cellx20\n{\\intbl y\\cell}\\row\n}\n"
+docx body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-page body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-tiny body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
 md-img "|  |\n| --- |\n| y |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -318,11 +389,42 @@ rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times 
 rtf-page log "rtfwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
 rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n{\\pard {\\b Cap }{\\b b}\\par}\n\\trowd\\trgaph108\\trhdr\\cellx10\\cellx20\n{\\intbl {\\b H_1}\\cell}{\\intbl {\\b wide header}\\cell}\\row\n\\trowd\\trgaph108\\cellx10\\cellx20\n{\\intbl {\\b a}|b\\line c\\cell}{\\intbl\\cell}\\row\n{\\pard a_b [c]\\par}\n}\n"
 rtf-tiny log "rtfwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+docx body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Cap </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>b</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"4680\"/><w:gridCol w:w=\"4680\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>H_1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>wide header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t></w:r><w:r><w:t>|b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>a_b [c]</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx log "docxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+docx-page body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Cap </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>b</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"3000\"/><w:gridCol w:w=\"3000\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>H_1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>wide header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t></w:r><w:r><w:t>|b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>a_b [c]</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-page log "docxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+docx-tiny body <w:body><w:p><w:pPr><w:pStyle w:val=\"Caption\"/></w:pPr><w:r><w:t xml:space=\"preserve\">Cap </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>b</w:t></w:r></w:p><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"10\"/><w:gridCol w:w=\"10\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>H_1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>wide header</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>a</w:t></w:r><w:r><w:t>|b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc></w:tr></w:tbl><w:p><w:r><w:t>a_b [c]</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-tiny log "docxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
 md-img "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](imgs/2d711642b726.img)\nfile 2d711642b726.img 1 2d711642\n"
 "#,
         ),
         // The data: image of a table cell goes to a file with
         // `image_dir`; Go keeps it inline.
+        // The extent of an image saturates; Go wraps it to a negative
+        // number.
+        "fixed/huge-image-size" => Some(
+            r#"csv ""
+csv log "csvwrite: document has no tables; output is empty"
+tsv ""
+tsv log "csvwrite: document has no tables; output is empty"
+md "![w](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==)\n"
+md60 "![w](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABC"
+text "w\n"
+html "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n</head>\n<body>\n<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"w\"></p>\n</body>\n</html>\n"
+html-frag "<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"w\"></p>\n"
+html-img "<p><img src=\"pics/6b7fa434f92a.png\" alt=\"w\"></p>\nfile 6b7fa434f92a.png 70 6b7fa434\n"
+rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n{\\pard {\\pict\\pngblip\\picwgoal15000000000000000\\pichgoal9223372036854775807 png 1x1 185768be}\\par}\n}\n"
+rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n{\\pard {\\pict\\pngblip\\picwgoal15000000000000000\\pichgoal9223372036854775807 png 1x1 185768be}\\par}\n}\n"
+rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n{\\pard {\\pict\\pngblip\\picwgoal15000000000000000\\pichgoal9223372036854775807 png 1x1 185768be}\\par}\n}\n"
+docx body <w:body><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9223372036854775807\" cy=\"9223372036854775807\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"w\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9223372036854775807\" cy=\"9223372036854775807\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx part word/media/image1.png png 1x1 185768be
+docx-page body <w:body><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9223372036854775807\" cy=\"9223372036854775807\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"w\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9223372036854775807\" cy=\"9223372036854775807\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-page part word/media/image1.png png 1x1 185768be
+docx-tiny body <w:body><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9223372036854775807\" cy=\"9223372036854775807\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"w\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9223372036854775807\" cy=\"9223372036854775807\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-tiny part word/media/image1.png png 1x1 185768be
+md-img "![w](imgs/6b7fa434f92a.png)\nfile 6b7fa434f92a.png 70 6b7fa434\n"
+"#,
+        ),
         "fixed/cell-image-export" => Some(
             r#"csv "h\np\n"
 tsv "h\np\n"
@@ -335,11 +437,48 @@ html-img "<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\
 rtf "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl1440\\margr1440\\margt1440\\margb1440\n\\trowd\\trgaph108\\trhdr\\cellx9360\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx9360\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
 rtf-page "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw6001\\paperh10000\\margl0\\margr0\\margt0\\margb0\n\\trowd\\trgaph108\\trhdr\\cellx6001\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx6001\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
 rtf-tiny "{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n{\\colortbl ;\\red5\\green99\\blue193;}\n{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}{\\s4 heading 4;}{\\s5 heading 5;}{\\s6 heading 6;}{\\s15 Quote;}{\\s16 CodeBlock;}{\\s17 HorizontalRule;}}\n\\paperw12240\\paperh15840\\margl201\\margr201\\margt201\\margb201\n\\trowd\\trgaph108\\trhdr\\cellx20\n{\\intbl {\\b h}\\cell}\\row\n\\trowd\\trgaph108\\cellx20\n{\\intbl {\\pict\\pngblip\\picwgoal15\\pichgoal15 png 1x1 185768be}\\cell}\\row\n}\n"
+docx body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"9360\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>h</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9525\" cy=\"9525\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"p\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx part word/media/image1.png png 1x1 185768be
+docx-page body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"6001\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>h</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9525\" cy=\"9525\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"p\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"6001\" w:h=\"10000\"/><w:pgMar w:top=\"0\" w:right=\"0\" w:bottom=\"0\" w:left=\"0\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-page part word/media/image1.png png 1x1 185768be
+docx-tiny body <w:body><w:tbl><w:tblPr><w:tblLayout w:type=\"fixed\"/></w:tblPr><w:tblGrid><w:gridCol w:w=\"20\"/></w:tblGrid><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>h</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\"><wp:extent cx=\"9525\" cy=\"9525\"/><wp:docPr id=\"1\" name=\"Picture 1\" descr=\"p\"/><a:graphic xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:nvPicPr><pic:cNvPr id=\"1\" name=\"Picture 1\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:pgSz w:w=\"410\" w:h=\"15840\"/><w:pgMar w:top=\"201\" w:right=\"201\" w:bottom=\"201\" w:left=\"201\" w:header=\"720\" w:footer=\"720\"/></w:sectPr></w:body>
+docx-tiny part word/media/image1.png png 1x1 185768be
 md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
         _ => None,
     }
+}
+
+/// The transcript of a `fixed/` case with each DOCX output as its
+/// document body and its media parts: the other parts are the same for
+/// each document.
+fn docx_view(tr: &str) -> String {
+    let mut out = String::new();
+    for line in tr.lines() {
+        let Some((writer, rest)) = line.split_once(' ') else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        if !writer.starts_with("docx") || !rest.starts_with('"') {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        let body = match (rest.find("<w:body>"), rest.find("</w:body>")) {
+            (Some(a), Some(b)) => &rest[a..b + "</w:body>".len()],
+            _ => rest,
+        };
+        let _ = writeln!(out, "{writer} body {body}");
+        let mut media = rest;
+        while let Some(i) = media.find("part word/media/") {
+            let end = media[i..].find("\\n").map_or(media.len(), |j| i + j);
+            let _ = writeln!(out, "{writer} {}", &media[i..end]);
+            media = &media[end..];
+        }
+    }
+    out
 }
 
 /// A line `<writer> skipped <rule>`: the output of the writer is not
@@ -486,7 +625,22 @@ fn writers() {
             want = rule.to_string();
             fixed_count += 1;
         }
+        // Rule docx-data-uri: Go wrote with a loader of data: URLs, as Rust
+        // loads them (Go `portDocxWrite`).
+        let rule_line = |l: &str| l.ends_with(" log \"rule docx-data-uri\"");
+        let n_rule = want.lines().filter(|l| rule_line(l)).count();
+        if n_rule > 0 {
+            *skipped.entry("docx-data-uri".into()).or_default() += n_rule;
+            want = want
+                .lines()
+                .filter(|l| !rule_line(l))
+                .map(|l| format!("{l}\n"))
+                .collect();
+        }
         let mut got = transcript(&name, format, input, &sheets);
+        if name.starts_with("fixed/") {
+            got = docx_view(&got);
+        }
         for line in want.lines() {
             let Some((writer, rule)) = skip_line(line) else {
                 continue;
