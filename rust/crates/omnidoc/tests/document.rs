@@ -23,6 +23,7 @@
 //!   canvas into its premultiplied image (an invalid pixel such as
 //!   (0,0,255,128)); Rust writes the premultiplied colour. A Go pixel with a
 //!   colour channel above its alpha is premultiplied before the compare.
+//!   An accepted Go defect (`PARITY-CONTRACT.md`, 2026-12-03).
 
 use std::fmt::Write;
 

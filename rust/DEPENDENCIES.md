@@ -20,8 +20,8 @@ binding, no GPL/AGPL/MPL. Accepted licences: MIT, BSD, Apache-2.0, Zlib, 0BSD, U
 | `quick-xml` 0.42 (feature `escape-html`) | MIT | `svg` | XML tokenizer with namespaces. Replaces `encoding/xml`. A stream reader with no recursion: `roxmltree` 0.20 overflows the stack on a deeply nested document. It brings `memchr` |
 | `gif` 0.14 | MIT OR Apache-2.0 | `layout-css` | GIF images (the first frame). Replaces `image/gif`. It brings `weezl` (MIT OR Apache-2.0) and `color_quant` (MIT) |
 | `image-webp` 0.2 | MIT OR Apache-2.0 | `layout-css` | WebP images. Replaces `x/image/webp`. A lossy image is converted from the planes of its VP8 decoder with the Go formula, so the result is the Go result. It brings `byteorder-lite` (Unlicense OR MIT) and `quick-error` (MIT OR Apache-2.0) |
-| `brotli-decompressor` 5 | BSD-3-Clause OR MIT (used as MIT) | `font` | WOFF2. Replaces `andybalholm/brotli`. It brings `alloc-no-stdlib` and `alloc-stdlib`, which are **BSD-3-Clause only**: permissive, with an attribution clause. Not yet accepted by the owner |
-| `comrak` 1.3 (no default features) | BSD-2-Clause | `omnidoc` | Markdown (CommonMark and the GFM table, strikethrough, task-list and autolink extensions). Replaces `goldmark`; the HTML differences are listed in `PORTING.md`. BSD-2-Clause is permissive with an attribution clause. It brings `caseless`, `entities`, `typed-arena` (MIT), `memchr-n`, `rustc-hash` (MIT OR Apache-2.0), `unicode-normalization` (with Unicode-3.0) and `finl_unicode` (with **Unicode-DFS-2016**). BSD-2-Clause and Unicode-DFS-2016 are not yet accepted by the owner |
+| `brotli-decompressor` 5 | BSD-3-Clause OR MIT (used as MIT) | `font` | WOFF2. Replaces `andybalholm/brotli`. It brings `alloc-no-stdlib` and `alloc-stdlib`, which are **BSD-3-Clause only**: permissive, with an attribution clause. Accepted by the owner on 2026-12-03 |
+| `comrak` 1.3 (no default features) | BSD-2-Clause | `omnidoc` | Markdown (CommonMark and the GFM table, strikethrough, task-list and autolink extensions). Replaces `goldmark`; the HTML differences are listed in `PORTING.md`. BSD-2-Clause is permissive with an attribution clause. It brings `caseless`, `entities`, `typed-arena` (MIT), `memchr-n`, `rustc-hash` (MIT OR Apache-2.0), `unicode-normalization` (with Unicode-3.0) and `finl_unicode` (with **Unicode-DFS-2016**). The owner accepted BSD-2-Clause and Unicode-DFS-2016 on 2026-12-03 |
 
 Planned, not added yet: `unicode-bidi`, `html5ever`, `zip`,
 `wuff`, `moxcms`, `rayon`, `clap`.
@@ -37,6 +37,8 @@ output).
 
 62 crates on 2026-12-01: all are MIT, Apache-2.0, Zlib, 0BSD or Unicode-3.0 (the `icu`-family
 data crates that `vello_cpu` brings). The owner accepted Zlib, 0BSD and Unicode-3.0 on 2026-12-01:
-they are permissive and compatible with the MIT licence of the project.
+they are permissive and compatible with the MIT licence of the project. On 2026-12-03 the owner
+accepted BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`), BSD-2-Clause (`comrak`) and
+Unicode-DFS-2016 (`finl_unicode`).
 
 Follow-up: add `cargo deny` to CI with this allow list.

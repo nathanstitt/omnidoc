@@ -52,7 +52,7 @@ rasterizer, shaper or font parser.
 - An SVG document that is not well-formed XML (owner decision, 2026-12-01): the XML reader is
   `quick-xml`, not a port of `encoding/xml`. Rust can reject it, or keep other elements than Go.
   Rust must not panic; the harness reports the counts.
-- The HTML of the Markdown frontend (not yet accepted by the owner). The parser is `comrak`, not
+- The HTML of the Markdown frontend (owner decision, 2026-12-03). The parser is `comrak`, not
   a port of `goldmark`. The HTML is compared after a syntax rule (XHTML void elements, attribute
   order); the cases that still differ are a named list in `crates/omnidoc/tests/markdown.rs`
   (8 of 774), and the test fails on a new one. The nesting-limit error is exact.
@@ -87,6 +87,10 @@ The Rust result is the contract for these. Each is a dated owner decision.
 - 2026-12-01: a Type 1 glyph whose charstring uses `div` is drawn. (The Go parser has no `div`
   operator; such a glyph has no outline and advance 0 in Go. In a bundled font with no
   `/Encoding`, code 0 then shows `hyphendbl.alt`, where Go shows nothing.)
+
+- 2026-12-03: a translucent canvas background is written premultiplied into the page image.
+  (Go writes the straight colour into the premultiplied image, an invalid pixel such as
+  (0,0,255,128).)
 
 - 2026-12-01: a byte order mark at the start of an HTML document is dropped. (In Go it is a text
   node under `<html>`.)
@@ -184,7 +188,8 @@ The harness has one named rule for each, and the report gives the count.
 ## Changes
 
 - 2026-12-03: the Markdown frontend uses `comrak`; its HTML differences are a named list
-  (to be accepted by the owner). Rule "fused multiply-add" for a line break decided by an FMA.
+  (accepted by the owner). The owner accepted the BSD-3-Clause, BSD-2-Clause and
+  Unicode-DFS-2016 licences and the Rust result for the translucent canvas. Rule "fused multiply-add" for a line break decided by an FMA.
 
 - 2026-12-01: the owner selected a Rust XML crate for SVG; a malformed document can be
   rejected.

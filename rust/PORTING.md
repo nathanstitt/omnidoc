@@ -226,7 +226,7 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
 | Stitching function with one sub-function and `/Bounds []` | Reads the empty array as missing; the function does not parse | Parses |
 | Type 1 glyph whose charstring uses `div` (22 glyphs of the bundled fonts) | No outline, advance 0 | Drawn |
-| Translucent canvas background (`html { background: rgba(…) }`); **not yet decided by the owner** | Writes the straight colour into the premultiplied page image: an invalid pixel such as (0,0,255,128) | Writes the premultiplied colour (0,0,128,128) |
+| Translucent canvas background (`html { background: rgba(…) }`); Rust result accepted by the owner on 2026-12-03 | Writes the straight colour into the premultiplied page image: an invalid pixel such as (0,0,255,128) | Writes the premultiplied colour (0,0,128,128) |
 
 ## Raster pages above 1 %
 
@@ -1030,7 +1030,7 @@ the reason, in `tests/markdown.rs`:
 - nesting at 1024 lists: comrak stops nesting at 100 levels (the text stays).
 - invalid UTF-8: comrak reads U+FFFD; goldmark keeps the bytes.
 
-Not yet accepted by the owner (see `PARITY-CONTRACT.md`).
+Accepted by the owner on 2026-12-03 (see `PARITY-CONTRACT.md`).
 
 Tests: Go `TestRecordMarkdown` (`portmarkdown_test.go`) records 774 cases: the CommonMark spec
 examples of goldmark, its GFM extension examples, the Markdown files of the repository and
