@@ -23,6 +23,7 @@ png = "0.18"
 zune-jpeg = "0.5"
 gif = "0.14"
 image-webp = "0.2"
+omnidoc-heif = { path = "../heif" }
 
 [dev-dependencies]
 omnidoc-layout-font = { path = "../layout-font" }

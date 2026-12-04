@@ -137,19 +137,20 @@ The harness has one named rule for each, and the report gives the count.
   Data URLs: 373 URLs (committed).
   Inline text: 256 cases, 9536 glyphs, 13 998 checks.
   Box generation: 472 documents, 11 952 boxes.
-  CSS layout (block, inline, flex, grid, table, floats, positioning, SVG content): 647 documents,
-  4380 fragments, 25 656 items.
+  CSS layout (block, inline, flex, grid, table, floats, positioning, SVG content, images): 648
+  documents, 5774 fragments, 82 402 items.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
   SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
   GIF and WebP images: 28 inputs and 78 damaged inputs; 5070 YCbCr conversions (committed).
+  HEIF and HEVC: 105 files (85 images) and 296 damaged files; each byte of each image.
   SVG document tree: 906 documents, 9751 elements (committed); 544 damaged documents (result
   class and no panic; the count with the tree of Go is reported).
   SVG cascade and style: 2333 documents, 11 787 elements.
   Path vertices: 125 paths, 417 vertices, 121 bisectors (committed).
   SVG scene: 910 documents, 12 814 lines; floats within 1e-6, gradient samples within 1; rule:
   arc split, 5 lines.
-  CSS pagination: 1038 layouts, 3609 pages, 1 197 623 items; rule: margin box order (Go map
-  iteration), 1341 pages in this recording.
+  CSS pagination: 1040 layouts, 3804 pages, 1 316 719 items; rule: margin box order (Go map
+  iteration), 1416 pages in this recording.
   PDF: 1881 documents (50 fixtures, 1831 damaged variants); the dump of each is the error class,
   or the trailer, the pages, the page content and each object. 44 fixtures are committed.
 - **Unit 4:** each Go output file and the Rust output file are compared after decoding

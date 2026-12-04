@@ -14,7 +14,6 @@
 //! rasterizer, so the image that is drawn from it is compared with a
 //! tolerance.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -79,7 +78,6 @@ fn paint() {
 
     let documents = r.u32();
     let (mut compared, mut pages_compared, mut ops) = (0usize, 0usize, 0usize);
-    let mut unported: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut differences = Vec::new();
     for d in 0..documents {
         let src = r.bytes();
@@ -106,12 +104,6 @@ fn paint() {
             running: Some(&tree.running),
         };
         let pages = engine.layout_paged_doc(&tree.root, &cfg);
-        if !engine.unported.is_empty() {
-            for feature in &engine.unported {
-                *unported.entry(feature).or_default() += 1;
-            }
-            continue;
-        }
         compared += 1;
         for (pi, (go_logs, odr)) in go_pages.iter().enumerate() {
             let want =
@@ -149,7 +141,7 @@ fn paint() {
         }
     }
     eprintln!(
-        "paint: {documents} documents, {compared} compared ({pages_compared} pages, {ops} ops), {} differences; not compared: {unported:?}",
+        "paint: {documents} documents, {compared} compared ({pages_compared} pages, {ops} ops), {} differences",
         differences.len()
     );
     for d in differences.iter().take(40) {

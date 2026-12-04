@@ -54,6 +54,15 @@ enc src-64x64.png x265-64x64-qp27-nosdh-nofilt    yuv420p "qp=27:keyint=1:no-sig
 enc src-64x64.png x265-64x64-qp27-ctu16-nofilt    yuv420p "qp=27:keyint=1:ctu=16:no-sao=1:no-deblock=1"
 enc src-96x80.png x265-96x80-qp27-ctu16-nofilt    yuv420p "qp=27:keyint=1:ctu=16:no-sao=1:no-deblock=1"
 
+# High QP with chroma QP offsets (the chroma QP table above 43) and
+# adaptive QP in 16x16 quantization groups (cu_qp_delta, QP prediction across
+# CTB boundaries), for the differential test of the Rust port
+# (pkg/heif/portheif_test.go). The committed files were made with the x265
+# command from a BT.601 conversion of src-96x80.png, and have no .yuv.gz
+# reference dump; no Go test reads one for them.
+enc src-96x80.png x265-96x80-qp49-cbcr       yuv420p "qp=49:keyint=1:cbqpoffs=6:crqpoffs=4"
+enc src-96x80.png x265-96x80-aq-qg16-ctu16   yuv420p "crf=30:keyint=1:aq-mode=2:aq-strength=2:qg-size=16:ctu=16"
+
 # kvazaar tile fixtures (x265 cannot emit tiles): all-intra, SAO+deblock on.
 kvz() { # kvz <src.png> <WxH> <out base> <extra kvazaar args...>
   src=$1; res=$2; base=$3; shift 3

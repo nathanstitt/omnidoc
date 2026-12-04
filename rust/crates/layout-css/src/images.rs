@@ -1,8 +1,7 @@
 //! The images of a document: load, decode and cache. Port of Go
 //! `image.go`.
 //!
-//! PNG and JPEG are decoded. GIF, WebP and HEIF are not ported yet: such
-//! an image does not load, with a log message.
+//! PNG, JPEG, GIF, WebP and HEIF are decoded.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,8 +12,6 @@ use omnidoc_resource::{load_data_url, ResourceLoader};
 pub(crate) struct ImageCache<'a> {
     loader: Option<&'a dyn ResourceLoader>,
     by_ref: HashMap<String, Option<Arc<Pixmap>>>,
-    /// An image had a format that is not ported (GIF, WebP, HEIF).
-    pub unported_format: std::cell::Cell<bool>,
 }
 
 impl<'a> ImageCache<'a> {
@@ -22,7 +19,6 @@ impl<'a> ImageCache<'a> {
         ImageCache {
             loader,
             by_ref: HashMap::new(),
-            unported_format: std::cell::Cell::new(false),
         }
     }
 
@@ -73,9 +69,6 @@ impl<'a> ImageCache<'a> {
         match decode_image_bytes(&resource.data, &content_type) {
             Ok(image) => Some(Arc::new(image)),
             Err(e) => {
-                if e.ends_with(NOT_PORTED) {
-                    self.unported_format.set(true);
-                }
                 log(format!(
                     "css layout: decode image {reference:?} ({}) failed: {e}",
                     resource.content_type
@@ -85,8 +78,6 @@ impl<'a> ImageCache<'a> {
         }
     }
 }
-
-const NOT_PORTED: &str = "is not ported yet";
 
 /// Decodes an image by its content type, or by its first bytes for a type
 /// that is not known.
@@ -107,8 +98,9 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Str
         "image/png" => decode_png(data),
         "image/jpeg" => decode_jpeg(data),
         "image/gif" => decode_gif(data),
+        "image/heic" | "image/heif" => decode_heif(data),
         "image/webp" => decode_webp(data),
-        other => Err(format!("{other} {NOT_PORTED}")),
+        _ => Err("image: unknown format".into()),
     }
 }
 
@@ -148,6 +140,43 @@ fn decode_jpeg(data: &[u8]) -> Result<Pixmap, String> {
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
     let pixels = decoder.decode().map_err(|e| e.to_string())?;
     let (width, height) = decoder.dimensions().ok_or("jpeg: no size")?;
+    Ok(Pixmap {
+        width: width as u32,
+        height: height as u32,
+        alpha: AlphaKind::Straight,
+        data: pixels,
+    })
+}
+
+/// A HEIF image. A 16-bit image is converted to 8 bits as the Go recorder
+/// of the Device calls reads a Go `NRGBA64`: premultiplied with 16 bits,
+/// then divided again.
+fn decode_heif(data: &[u8]) -> Result<Pixmap, String> {
+    let (width, height, pixels) = match omnidoc_heif::decode(data).map_err(|e| e.to_string())? {
+        omnidoc_heif::Image::Rgba8 {
+            width,
+            height,
+            data,
+        } => (width, height, data),
+        omnidoc_heif::Image::Rgba16 {
+            width,
+            height,
+            data,
+        } => {
+            let px = data
+                .chunks_exact(4)
+                .flat_map(|p| {
+                    let a = u32::from(p[3]);
+                    if a == 0 {
+                        return [0; 4];
+                    }
+                    let c = |v: u16| (((u32::from(v) * a / 0xffff) * 0xffff / a) >> 8) as u8;
+                    [c(p[0]), c(p[1]), c(p[2]), (a >> 8) as u8]
+                })
+                .collect();
+            (width, height, px)
+        }
+    };
     Ok(Pixmap {
         width: width as u32,
         height: height as u32,

@@ -80,15 +80,11 @@ fn constrain_ratio(
 impl<'a> Engine<'a> {
     pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
         let logf = self.logf.clone();
-        let image = self.images.get(reference, &|m| {
+        self.images.get(reference, &|m| {
             if let Some(logf) = &logf {
                 logf(&m);
             }
-        });
-        if self.images.unported_format.get() && !self.unported.contains(&"image format") {
-            self.unported.push("image format");
-        }
-        image
+        })
     }
 
     /// The values of the host document that an inline `<svg>` gets: the

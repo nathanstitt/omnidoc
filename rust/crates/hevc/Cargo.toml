@@ -1,0 +1,10 @@
+[package]
+name = "omnidoc-hevc"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "An HEVC (H.265) decoder for the intra still pictures of HEIF images."
+
+[lints]
+workspace = true

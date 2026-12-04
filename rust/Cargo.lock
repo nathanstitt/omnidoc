@@ -597,6 +597,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-heif"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-hevc",
+]
+
+[[package]]
+name = "omnidoc-hevc"
+version = "0.0.0"
+
+[[package]]
 name = "omnidoc-html"
 version = "0.0.0"
 dependencies = [
@@ -635,6 +646,7 @@ dependencies = [
  "omnidoc-filtereffects",
  "omnidoc-font",
  "omnidoc-gostd",
+ "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-inline",
  "omnidoc-layout",

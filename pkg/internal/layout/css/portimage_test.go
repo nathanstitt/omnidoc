@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/nathanstitt/omnidoc/pkg/internal/webp"
+	genheif "github.com/nathanstitt/omnidoc/testdata/gen/heif"
 )
 
 // portStraight is the straight (not premultiplied) 8-bit colour of a pixel,
@@ -82,6 +83,25 @@ func TestRecordImages(t *testing.T) {
 		}
 		add(p, ct, data)
 		add(p+"#sniff", "", data)
+	}
+	for _, p := range []string{"testdata/htmldoc/img/quad.heic", "pkg/heif/testdata/sips-quad-64x48.heic"} {
+		data := read(filepath.Join(root, p))
+		add(p, "image/heic", data)
+		add(p+"#sniff", "", data)
+	}
+	// A 10-bit image with a 10-bit alpha plane: the decoder gives 16 bits a
+	// channel.
+	{
+		data := read(filepath.Join(root, "testdata/gen/heif/payloads/x265-96x80-qp27-10bit.hevc"))
+		hvcc, payload := genheif.HvcCFromAnnexB(data)
+		props := []genheif.Prop{genheif.Ispe(96, 80), genheif.HvcC(hvcc)}
+		f := &genheif.File{Primary: 1, Items: []genheif.Item{
+			{ID: 1, Type: "hvc1", Data: payload, Props: props},
+			{ID: 2, Type: "hvc1", Data: payload, Hidden: true,
+				Props: append(props, genheif.AuxC("urn:mpeg:hevc:2015:auxid:1")),
+				Refs:  []genheif.Ref{{Type: "auxl", To: []uint32{1}}}},
+		}}
+		add("generated/heic-10bit-alpha", "image/heif", f.Build())
 	}
 	for _, p := range []string{"testdata/htmldoc/img/quad.png", "testdata/htmldoc/img/photo.jpg"} {
 		add(p+"#sniff", "application/octet-stream", read(filepath.Join(root, p)))
@@ -154,7 +174,7 @@ func TestRecordImages(t *testing.T) {
 	}
 	base := len(inputs)
 	for _, in := range inputs[:base] {
-		if in.contentType != "image/gif" && in.contentType != "image/webp" || len(in.data) < 16 {
+		if in.contentType != "image/gif" && in.contentType != "image/webp" && in.contentType != "image/heic" || len(in.data) < 16 {
 			continue
 		}
 		for v := 0; v < 6; v++ {

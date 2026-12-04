@@ -47,9 +47,6 @@ pub struct Engine<'a> {
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
     pub frags: Frags<'a>,
-    /// The features that the layout met and that are not ported: an image
-    /// format (GIF, WebP, HEIF). The differential tests read it.
-    pub unported: Vec<&'static str>,
 }
 
 /// The owner of the containing block of absolutely positioned boxes: the
@@ -147,7 +144,6 @@ impl<'a> Engine<'a> {
             margin_base: None,
             root_font_size_pt: 0.0,
             frags: Frags::default(),
-            unported: Vec::new(),
         }
     }
 

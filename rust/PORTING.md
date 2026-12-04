@@ -46,6 +46,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/svg` `cascade.go`, `hints.go`, `cssnode.go`, `style.go`, `color.go` | `crates/svg` `cascade.rs`, `style.rs` | Ported. `HostContext.Parent` (a `css.Node`) is a list of ancestors |
 | `pkg/internal/svg` `svg.go`, `paintserver.go`, `stops.go`, `gradient.go`, `pattern.go`, `clippath.go`, `mask.go`, `marker.go`, `use.go`, `filter.go`, `filterprims.go`, `filterfunc.go`, `dropshadow.go`, `text.go` | `crates/svg/src/scene` | Ported. The Go `Document` is `Scene` |
 | `pkg/internal/svg/draw` | `crates/svg-draw` | Ported |
+| `pkg/internal/hevc` | `crates/hevc` | Ported (serial decode of WPP and tiles) |
+| `pkg/heif` | `crates/heif` | Ported (serial decode of grid tiles) |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -830,7 +832,7 @@ of the frame, as Go `gif.Decode`), WebP with `image-webp`. Go returns a lossy We
 `YCbCr`; the port takes the Y, U and V planes from `image_webp::vp8::Vp8Decoder` and converts
 them with the formula of Go `color.YCbCr.RGBA` and the nearest chroma sample, so the pixels are
 the Go pixels (no JPEG-type tolerance). The format sniff uses the magic strings of the Go
-decoders. HEIF is not ported yet.
+decoders. HEIF: see "HEIF images and the HEVC decoder".
 
 Go `TestRecordImages` records `decodeImageBytes` on the GIF and WebP fixtures, generated images
 (palettes, a transparent entry with a colour, frames not at the origin, lossless WebP), PNG and
@@ -842,6 +844,51 @@ rejects the file).
 
 `rust/scripts/record.sh` records all the Go results in one directory (CI uses it). CI recorded
 the Device calls in the top directory, but the tests and `raster-bench` read `<dir>/odr`; fixed.
+
+## HEIF images and the HEVC decoder
+
+`crates/hevc` (Go `pkg/internal/hevc`, 21 files) decodes one intra HEVC picture: CABAC,
+parameter sets, slice headers, the coding quadtree, intra prediction, residual coding, scaling
+lists, transform skip, PCM, tiles, WPP, deblocking and SAO. `crates/heif` (Go `pkg/heif`) reads
+the container (items, locations, references, properties, grids, the alpha plane), converts the
+colours, and applies the clean aperture and the orientation. The layout decodes `image/heic` and
+`image/heif` with it; a 16-bit image becomes 8 bits as the Go Device recorder reads a Go
+`NRGBA64`.
+
+- Go decodes WPP rows, tiles and grid tiles on more than one goroutine; the port decodes them in
+  order. The pixels are the same (the parallel path of Go gives the result of its serial path).
+  Follow-up: a parallel decode in Rust, for the speed of large photographs.
+- Go parses a slice header first with a PPS in the order of a map iteration (random), so a file
+  with more than one PPS can give a different error from one run to the next. The port takes
+  the PPS with the lowest id first.
+- Go iterates its item and association maps in random order (the alpha item of an image with
+  two, the item limit). The port uses id order.
+- Go recovers a panic of the decoder as `ErrInvalid`; the port does the same with
+  `catch_unwind` (no damaged file in the recording reaches it).
+- The Go `Frame` slices its planes at the conformance window; the Rust `Frame` keeps the planes
+  and has the offsets (`y_offset`, `c_offset`).
+
+Go `TestRecordHEIF` (`pkg/heif/portheif_test.go`) records `Decode` on the 45 committed HEVC
+payloads (each as a HEIF file), the three HEIF fixtures, 57 files built with the Go test builder
+(each orientation and mirror, clean apertures, colour descriptions, grids, alpha planes,
+multi-extent and idat items, unsupported and invalid files) and 296 damaged variants. The result
+class (heif or hevc, invalid or unsupported) and every byte of the image are compared.
+`crates/heif/tests/heif.rs`: **105 files (85 images) and 296 damaged files, 0 differences**.
+The image recorder of the layout (`TestRecordImages`) has the HEIC fixtures and a 10-bit image
+with a 10-bit alpha plane: 0 differences.
+
+Two payloads were added to `testdata/gen/heif/payloads` for paths that no fixture reached: QP
+49 with chroma QP offsets (the chroma QP table above 43) and adaptive QP in 16x16 quantization
+groups. They were made with the x265 command (`generate.sh` has the note).
+
+Mutation check: 34 changes; 28 detected, 1 anchor not found, 5 not detected: 2 equivalent (the
+`greater1Ctx` increment above 3; the clean aperture limit of `configDims`, which only changes a
+size check), and 3 paths that no input reaches: PCM bit depths, QP prediction from the CTB on
+the left, `pcm_bit_depth` above the sample depth.
+
+With HEIF, each image format of the showcase decodes, so the showcase document is compared in
+the layout tests too: **layouts 648 of 648 documents, paged layouts 1040 of 1040, 0
+differences**. `Engine::unported` is removed: nothing is left that it can name.
 
 ## Paint (items to Device calls)
 
@@ -962,7 +1009,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 287 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 288 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

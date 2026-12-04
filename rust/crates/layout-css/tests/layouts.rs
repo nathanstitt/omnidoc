@@ -12,7 +12,6 @@
 //! A document that uses a part of the engine that is not ported yet is not
 //! compared; the report gives the count for each part.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -291,7 +290,6 @@ fn layouts() {
 
     let documents = r.u32();
     let (mut compared, mut items, mut fragments) = (0usize, 0usize, 0usize);
-    let mut unported: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut differences = Vec::new();
     for d in 0..documents {
         let src = r.bytes();
@@ -334,12 +332,6 @@ fn layouts() {
             pages: vec![engine.frags.page(root, 800.0, root_y + root_h)],
             ..Default::default()
         };
-        if !engine.unported.is_empty() {
-            for feature in &engine.unported {
-                *unported.entry(feature).or_default() += 1;
-            }
-            continue;
-        }
         compared += 1;
         items += go_items.len();
         fragments += go_fragments.len();
@@ -418,7 +410,7 @@ fn layouts() {
         r.0.len()
     );
     eprintln!(
-        "layouts: {documents} documents, {compared} compared ({items} items, {fragments} fragments), {} differences; not compared: {unported:?}",
+        "layouts: {documents} documents, {compared} compared ({items} items, {fragments} fragments), {} differences",
         differences.len()
     );
     for d in &differences {
@@ -492,7 +484,6 @@ fn paged_layouts() {
     let documents = r.u32();
     let (mut compared, mut pages_compared, mut items, mut margin_box_order) =
         (0usize, 0usize, 0usize, 0usize);
-    let mut unported: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut differences = Vec::new();
     for d in 0..documents {
         let src = r.bytes();
@@ -539,12 +530,6 @@ fn paged_layouts() {
                 };
                 engine.layout_paged_doc(&tree.root, &cfg)
             };
-            if !engine.unported.is_empty() {
-                for feature in &engine.unported {
-                    *unported.entry(feature).or_default() += 1;
-                }
-                continue;
-            }
             compared += 1;
             let name = format!("document {d} mode {mode}");
             let mut differ = |what: String| {
@@ -658,7 +643,7 @@ fn paged_layouts() {
         r.0.len()
     );
     eprintln!(
-        "paged_layouts: {documents} documents, {compared} layouts compared ({pages_compared} pages, {items} items), {} differences; rule margin box order (Go map iteration): {margin_box_order} pages; not compared: {unported:?}",
+        "paged_layouts: {documents} documents, {compared} layouts compared ({pages_compared} pages, {items} items), {} differences; rule margin box order (Go map iteration): {margin_box_order} pages",
         differences.len()
     );
     for d in &differences {

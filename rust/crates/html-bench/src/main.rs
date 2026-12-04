@@ -57,7 +57,6 @@ fn main() -> Result<(), String> {
     let loader: Arc<dyn ResourceLoader> = Arc::new(DirLoader { base });
 
     let mut times: [Vec<f64>; 5] = Default::default();
-    let mut unported = Vec::new();
     let mut last = None;
     let mut last_page: Option<Page> = None;
     for _ in 0..iters.max(1) {
@@ -103,7 +102,6 @@ fn main() -> Result<(), String> {
         {
             slot.push(v);
         }
-        unported = engine.unported.clone();
         last = Some((image, pages.pages.len(), pages.pages[0].items.len()));
         last_page = pages.pages.into_iter().next();
     }
@@ -116,9 +114,6 @@ fn main() -> Result<(), String> {
         size.1
     );
     println!("parse {parse:.2} ms | boxes {boxes:.2} ms | layout {layout:.2} ms | paint+raster {raster:.2} ms | total {total:.2} ms");
-    if !unported.is_empty() {
-        println!("not ported, not drawn: {unported:?}");
-    }
     if by_kind {
         // The time of each kind of item alone (with the clips, transforms
         // and filters around it), to find what is slow.
