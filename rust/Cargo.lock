@@ -852,6 +852,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-xlsx"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-gostd",
+ "omnidoc-zip",
+ "quick-xml",
+]
+
+[[package]]
 name = "omnidoc-zip"
 version = "0.0.0"
 dependencies = [

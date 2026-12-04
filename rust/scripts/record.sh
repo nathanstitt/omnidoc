@@ -32,6 +32,7 @@ run ./pkg/omnidoc 'TestRecordDocument'
 run ./pkg/omnidoc 'TestRecordFrontends'
 run ./pkg/omnidoc 'TestRecordImageConfig'
 run ./pkg/omnidoc 'TestRecordMarkdown'
+run ./pkg/xlsx 'TestRecordXLSX'
 # After TestRecordPagedLayouts: it reads html-docs.bin.
 run ./pkg/omnidoc 'TestRecordPaintOps'
 run ./pkg/omnidoc 'TestRecordContentOps'

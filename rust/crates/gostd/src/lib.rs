@@ -3,6 +3,8 @@
 //! It is used where a Go function decides what the input means, so that the
 //! same input gives the same result.
 
+pub mod time;
+
 /// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.
 ///
 /// The Go syntax has forms that `f64::from_str` does not have (underscores
@@ -10,6 +12,17 @@
 /// sign on `nan`). A value that overflows is a range error in Go, so such a
 /// word is an operator.
 pub fn parse_float(word: &str) -> Option<f64> {
+    parse_float_impl(word, false)
+}
+
+/// Go `strconv.ParseFloat(word, 64)` where the caller keeps the value of a
+/// range error: a word that overflows gives ±Inf, as in Go. `None` for a
+/// syntax error.
+pub fn parse_float_lossy(word: &str) -> Option<f64> {
+    parse_float_impl(word, true)
+}
+
+fn parse_float_impl(word: &str, keep_overflow: bool) -> Option<f64> {
     let (negative, body) = match word.as_bytes().first()? {
         b'+' => (false, &word[1..]),
         b'-' => (true, &word[1..]),
@@ -20,7 +33,8 @@ pub fn parse_float(word: &str) -> Option<f64> {
         return Some(signed(f64::INFINITY));
     }
     if word.eq_ignore_ascii_case("nan") {
-        return Some(f64::NAN);
+        // Go `math.NaN()`: the payload is 1, not the 0 of `f64::NAN`.
+        return Some(f64::from_bits(0x7FF8_0000_0000_0001));
     }
     // The prefix needs one byte after it (Go: `i+2 < len(s)`).
     let hex =
@@ -34,7 +48,7 @@ pub fn parse_float(word: &str) -> Option<f64> {
     } else {
         parse_decimal_float(&digits)?
     };
-    value.is_finite().then(|| signed(value))
+    (keep_overflow || value.is_finite()).then(|| signed(value))
 }
 
 /// Go `underscoreOK`: an underscore must be between two digits (the base
@@ -141,6 +155,21 @@ pub fn atoi(s: &str) -> Option<i64> {
     s.parse().ok()
 }
 
+/// Go `strconv.Atoi` with the value that Go gives with its error: 0 for a
+/// syntax error, and the nearest limit of `i64` for a value out of range.
+/// The flag is true when Go gives no error.
+pub fn atoi_go(s: &str) -> (i64, bool) {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return (0, false);
+    }
+    match s.parse() {
+        Ok(v) => (v, true),
+        Err(_) if s.starts_with('-') => (i64::MIN, false),
+        Err(_) => (i64::MAX, false),
+    }
+}
+
 /// Go `unicode.ToLower` for one character: the simple (one to one) mapping.
 fn lower_char(c: char) -> char {
     if c.is_ascii() {
@@ -162,6 +191,23 @@ pub fn to_lower(s: &str) -> String {
         return s.to_string();
     }
     s.chars().map(lower_char).collect()
+}
+
+/// Go `strings.ToUpper`: each character by its simple mapping. A
+/// character whose only upper case is longer than one character stays.
+pub fn to_upper(s: &str) -> String {
+    if s.is_ascii() {
+        return s.to_ascii_uppercase();
+    }
+    s.chars()
+        .map(|c| {
+            let mut it = c.to_uppercase();
+            match (it.next(), it.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect()
 }
 
 /// Go `strings.EqualFold`: equal under simple Unicode case folding. With an

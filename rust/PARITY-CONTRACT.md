@@ -52,6 +52,9 @@ rasterizer, shaper or font parser.
 - An SVG document that is not well-formed XML (owner decision, 2026-12-01): the XML reader is
   `quick-xml`, not a port of `encoding/xml`. Rust can reject it, or keep other elements than Go.
   Rust must not panic; the harness reports the counts.
+- The error text of an XLSX part that is not well-formed XML (rule "XML error text"). The XML
+  reader is `quick-xml`; the part fails at the same point as in Go, but with another message.
+  A number that does not parse keeps the Go text.
 - The HTML of the Markdown frontend (owner decision, 2026-12-03). The parser is `comrak`, not
   a port of `goldmark`. The HTML is compared after a syntax rule (XHTML void elements, attribute
   order); the cases that still differ are a named list in `crates/omnidoc/tests/markdown.rs`

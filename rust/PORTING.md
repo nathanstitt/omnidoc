@@ -54,6 +54,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
+| `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it). The editor (`edit*.go`, `pivots*.go`) is not ported yet |
+| `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
+| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -103,6 +106,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `pdf/content_scan_test.go` | `content_scan.rs` tests |
 | `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
 | lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
+| `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs`, `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
 ## Intended divergences
@@ -1049,6 +1053,43 @@ of the Go recorder as amd64 could not be done: Rosetta is not installed.
 
 Mutation check: 21 changes over `markdown.rs`, all detected (after the cases `+` and `1)`
 markers, a longer closing fence, a two-backtick line and an aligned table were added).
+
+## XLSX reader
+
+`crates/xlsx` is `omnidoc-xlsx`, a public crate: `Workbook::open` and `Workbook::open_bytes`
+give the sheets with the cells (text, typed value, formula, style), merges, row heights and
+styles, column widths, hidden rows and columns, frozen panes, conditional formats, the auto
+filter, hyperlinks and comments. `numfmt` (Go `pkg/internal/numfmt`) and `coords` are public
+modules. Maps of Go are `BTreeMap` and `BTreeSet`, so the order is the row or column order.
+
+The XML reader is `quick-xml`. `dom.rs` is the tree that Go reads with `etree`;
+`unmarshal.rs` has the rules of `encoding/xml` `Unmarshal` that change a result: a field
+matches by local name; a repeated element is read again into the same struct; a number that
+does not parse fails the whole part, with the Go error text; an empty number is 0. A part
+that is not well-formed fails at the same point as in Go, but the error text is from
+`quick-xml` (rule "XML error text").
+
+Intended divergences:
+
+- `column_name` above 8 letters: Go panics (an index out of range); Rust gives the letters.
+- `gostd::to_upper` keeps a character whose upper case has more than one character (Go
+  `unicode.ToUpper` does the same; `str::to_uppercase` does not).
+- Cancellation: Go `OpenBytes` takes a context and checks it between sheets. The Rust reader
+  has no context yet (the same state as the other leaves).
+
+Tests: Go `TestRecordXLSX` (`pkg/xlsx/portxlsx_test.go`) records 564 workbooks: the 12
+sample files, the generator fixtures and the fixtures of the Go tests, 60 crafted workbooks
+(one or more for each Go trap: wrapping numbers, bad and empty numbers, NaN and huge serials,
+repeated elements, prefixes, CRLF, CDATA, a 256 MiB part, damaged packages), and each
+of these with each XML part cut in half. It also records 2505 calls of the helper functions
+(`numfmt`, cell references, ranges, formula shifts, column widths, serials, `parseRef`).
+`tests/reader.rs`: **564 workbooks: 497 equal transcripts, 67 by rule "XML error text", 0
+differ; 2505 function calls, 0 differ.** The transcript has every field of the workbook,
+with each float as its bits.
+
+Mutation check: 24 changes over the crate; 23 detected. The one that stays
+(`c.row >= 0 && c.col >= 0` to `c.row >= 0`) cannot change a result: `parse_ref` gives both
+values or neither.
 
 ## The Document API (HTML and PDF)
 
