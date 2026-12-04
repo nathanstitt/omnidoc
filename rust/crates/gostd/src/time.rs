@@ -206,9 +206,267 @@ fn append_int(out: &mut String, x: i64, width: usize) {
     out.push_str(&format!("{u:0width$}"));
 }
 
+/// The month names of Go `time`.
+const LONG_MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// A field of a date layout (Go `stdNumMonth`, `stdZeroMonth`, ...).
+#[derive(Clone, Copy, PartialEq)]
+enum DateField {
+    NumMonth,
+    ZeroMonth,
+    Month,
+    LongMonth,
+    Day,
+    ZeroDay,
+    Year,
+    LongYear,
+}
+
+/// Go `nextStdChunk` for the date fields: the literal text before the
+/// next field, the field, and the rest of the layout.
+///
+/// # Panics
+///
+/// On a layout field that is not a date field (a clock, a zone, a week
+/// day): the layouts are constants of the caller.
+fn next_date_chunk(layout: &str) -> (&str, Option<DateField>, &str) {
+    let b = layout.as_bytes();
+    for i in 0..b.len() {
+        let rest = &layout[i..];
+        let (field, len) = match b[i] {
+            b'J' if rest.starts_with("January") => (DateField::LongMonth, 7),
+            b'J' if rest.starts_with("Jan")
+                && !b.get(i + 3).is_some_and(u8::is_ascii_lowercase) =>
+            {
+                (DateField::Month, 3)
+            }
+            b'0' if rest.starts_with("01") => (DateField::ZeroMonth, 2),
+            b'0' if rest.starts_with("02") => (DateField::ZeroDay, 2),
+            b'0' if rest.starts_with("06") => (DateField::Year, 2),
+            b'0' if matches!(b.get(i + 1), Some(b'3'..=b'5')) => {
+                panic!("time layout {layout:?}: not a date field")
+            }
+            b'1' if rest.starts_with("15") => panic!("time layout {layout:?}: not a date field"),
+            b'1' => (DateField::NumMonth, 1),
+            b'2' if rest.starts_with("2006") => (DateField::LongYear, 4),
+            b'2' => (DateField::Day, 1),
+            b'M' | b'P' | b'p' | b'Z' | b'_' | b'-' | b'+' | b'.' | b',' | b'3' | b'4' | b'5' => {
+                let special = match b[i] {
+                    b'M' => rest.starts_with("Mon") || rest.starts_with("MST"),
+                    b'P' | b'p' => rest.starts_with("PM") || rest.starts_with("pm"),
+                    b'Z' => rest.starts_with("Z07"),
+                    b'_' => rest.starts_with("_2"),
+                    b'-' => rest.starts_with("-07"),
+                    b'.' | b',' => {
+                        matches!(b.get(i + 1), Some(b'0' | b'9')) && {
+                            let ch = b[i + 1];
+                            let mut j = i + 1;
+                            while j < b.len() && b[j] == ch {
+                                j += 1;
+                            }
+                            !b.get(j).is_some_and(u8::is_ascii_digit)
+                        }
+                    }
+                    _ => true,
+                };
+                if special {
+                    panic!("time layout {layout:?}: not a date field");
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        return (&layout[..i], Some(field), &layout[i + len..]);
+    }
+    (layout, None, "")
+}
+
+/// Go `getnum`: one or two leading digits (two when `fixed`).
+fn getnum(s: &[u8], fixed: bool) -> Option<(i64, &[u8])> {
+    let digit = |k: usize| {
+        s.get(k)
+            .filter(|c| c.is_ascii_digit())
+            .map(|c| i64::from(c - b'0'))
+    };
+    let d0 = digit(0)?;
+    match digit(1) {
+        Some(d1) => Some((d0 * 10 + d1, &s[2..])),
+        None if fixed => None,
+        None => Some((d0, &s[1..])),
+    }
+}
+
+/// Go `time.atoi`: an optional sign and digits, all of `s`.
+fn time_atoi(s: &[u8]) -> Option<i64> {
+    let (neg, digits) = match s.first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut x: i64 = 0;
+    for &c in digits {
+        x = x.checked_mul(10)?.checked_add(i64::from(c - b'0'))?;
+    }
+    Some(if neg { -x } else { x })
+}
+
+/// Go `lookup` of a month name: ASCII case is ignored.
+fn lookup_month<'a>(names: &[&str], val: &'a [u8]) -> Option<(i64, &'a [u8])> {
+    names.iter().enumerate().find_map(|(i, n)| {
+        let n = n.as_bytes();
+        (val.len() >= n.len() && val[..n.len()].eq_ignore_ascii_case(n))
+            .then(|| (i as i64 + 1, &val[n.len()..]))
+    })
+}
+
+/// Go `skip`: the literal text of the layout; a space matches one or more
+/// spaces.
+fn skip<'a>(mut value: &'a [u8], mut prefix: &[u8]) -> Option<&'a [u8]> {
+    let cutspace = |s: &'a [u8]| -> &'a [u8] {
+        let n = s.iter().take_while(|&&c| c == b' ').count();
+        &s[n..]
+    };
+    while let Some(&p) = prefix.first() {
+        if p == b' ' {
+            if value.first().is_some_and(|&c| c != b' ') {
+                return None;
+            }
+            let n = prefix.iter().take_while(|&&c| c == b' ').count();
+            prefix = &prefix[n..];
+            value = cutspace(value);
+            continue;
+        }
+        if value.first() != Some(&p) {
+            return None;
+        }
+        prefix = &prefix[1..];
+        value = &value[1..];
+    }
+    Some(value)
+}
+
+fn days_in(month: i64, year: i64) -> i64 {
+    match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Go `time.Parse(layout, value)` for a layout of date fields only
+/// (`1`, `01`, `2`, `02`, `06`, `2006`, `Jan`, `January`): the year, month
+/// and day, or `None` where Go gives an error.
+///
+/// # Panics
+///
+/// On a layout with a clock, zone or week-day field.
+pub fn parse_date(layout: &str, value: &str) -> Option<(i64, u32, u32)> {
+    let mut layout = layout;
+    let mut value = value.as_bytes();
+    let (mut year, mut month, mut day) = (0i64, -1i64, -1i64);
+    let mut month_range = false;
+    loop {
+        let (prefix, field, rest) = next_date_chunk(layout);
+        value = skip(value, prefix.as_bytes())?;
+        let Some(field) = field else {
+            break;
+        };
+        layout = rest;
+        match field {
+            DateField::Year => {
+                if value.len() < 2 {
+                    return None;
+                }
+                let y = time_atoi(&value[..2])?;
+                value = &value[2..];
+                year = if y >= 69 { y + 1900 } else { y + 2000 };
+            }
+            DateField::LongYear => {
+                if value.len() < 4 || !value[0].is_ascii_digit() {
+                    return None;
+                }
+                year = time_atoi(&value[..4])?;
+                value = &value[4..];
+            }
+            DateField::NumMonth | DateField::ZeroMonth => {
+                let (m, v) = getnum(value, field == DateField::ZeroMonth)?;
+                month = m;
+                value = v;
+                month_range |= !(1..=12).contains(&m);
+            }
+            DateField::Month | DateField::LongMonth => {
+                let short: Vec<&str> = LONG_MONTHS.iter().map(|m| &m[..3]).collect();
+                let names: &[&str] = if field == DateField::Month {
+                    &short
+                } else {
+                    &LONG_MONTHS
+                };
+                let (m, v) = lookup_month(names, value)?;
+                month = m;
+                value = v;
+            }
+            DateField::Day | DateField::ZeroDay => {
+                let (d, v) = getnum(value, field == DateField::ZeroDay)?;
+                day = d;
+                value = v;
+            }
+        }
+    }
+    if !value.is_empty() || month_range {
+        return None;
+    }
+    if month < 0 {
+        month = 1;
+    }
+    if day < 0 {
+        day = 1;
+    }
+    if day < 1 || day > days_in(month, year) {
+        return None;
+    }
+    Some((year, month as u32, day as u32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_date_as_go() {
+        assert_eq!(parse_date("1/2/06", "12/6/24"), Some((2024, 12, 6)));
+        assert_eq!(parse_date("1/2/06", "12/6/68"), Some((2068, 12, 6)));
+        assert_eq!(parse_date("1/2/06", "12/6/69"), Some((1969, 12, 6)));
+        assert_eq!(parse_date("1/2/06", "+2/6/24"), None);
+        assert_eq!(parse_date("01/02/06", "1/02/24"), None);
+        assert_eq!(parse_date("1/2/06", "2/30/24"), None);
+        assert_eq!(parse_date("1/2/06", "2/29/24"), Some((2024, 2, 29)));
+        assert_eq!(parse_date("1/2/06", "13/6/24"), None);
+        assert_eq!(parse_date("2006-01-02", "2024-12-06 "), None);
+        assert_eq!(
+            parse_date("January 2, 2006", "DECEMBER   6, 2024"),
+            Some((2024, 12, 6))
+        );
+        assert_eq!(parse_date("Jan 2, 2006", "Dec 06,2024"), None);
+        assert_eq!(parse_date("2-Jan-06", "6-Dec-24"), Some((2024, 12, 6)));
+        assert_eq!(parse_date("2.1.2006", "6.12.2024"), Some((2024, 12, 6)));
+    }
 
     #[test]
     fn excel_epoch() {

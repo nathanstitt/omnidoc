@@ -15,8 +15,8 @@ pub mod dom;
 pub mod numfmt;
 
 pub use edit::{
-    AlignmentPatch, BorderPatch, CellData, EdgePatch, File, FillPatch, FontPatch, SheetEdit,
-    StylePatch,
+    AlignmentPatch, BorderPatch, CellData, EdgePatch, File, FillPatch, FontPatch, PivotLocation,
+    PivotTable, PivotValueField, SheetEdit, StylePatch,
 };
 
 mod autofilter;

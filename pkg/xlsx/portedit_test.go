@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -306,6 +307,8 @@ type editState struct {
 	cfs   []ConditionalFormatting
 	af    *AutoFilter
 	links []Hyperlink
+	pt    *PivotTable
+	dns   []DefinedName
 }
 
 func editRun(f *File, st *editState, op []string) (out string) {
@@ -343,6 +346,83 @@ func editRun(f *File, st *editState, op []string) (out string) {
 		return editSaved(f)
 	case "parts":
 		return editParts(f, a[0])
+	case "pivots":
+		var b strings.Builder
+		for _, pt := range f.PivotTables() {
+			b.WriteString(" " + editPivot(pt))
+		}
+		return b.String()
+	case "pv.new":
+		st.pt = &PivotTable{Name: a[0], SourceSheet: a[1], SourceRange: a[2], TargetSheet: a[3], Location: a[4]}
+		return "-"
+	case "pv.copy":
+		pts := f.PivotTables()
+		if i(0) >= len(pts) {
+			st.pt = nil
+			return "none"
+		}
+		pt := pts[i(0)]
+		st.pt = &pt
+		return "-"
+	case "pv.list":
+		var l []string
+		if a[1] != "" {
+			l = strings.Split(a[1], "~")
+		}
+		switch a[0] {
+		case "cache":
+			st.pt.CacheFields = l
+		case "rows":
+			st.pt.Rows = l
+		case "cols":
+			st.pt.Cols = l
+		case "filters":
+			st.pt.Filters = l
+		}
+		return "-"
+	case "pv.val":
+		st.pt.Values = append(st.pt.Values, PivotValueField{Field: a[0], Aggregation: a[1], DisplayName: a[2], NumFmt: a[3]})
+		return "-"
+	case "pv.clrval":
+		st.pt.Values = nil
+		return "-"
+	case "pv.opt":
+		editPivotOpt(st.pt, a[0], a[1])
+		return "-"
+	case "pv.add":
+		pt := *st.pt
+		st.pt = nil
+		return editErr(f.AddPivotTable(pt))
+	case "pv.readd":
+		pts := f.PivotTables()
+		out := "rm " + editErr(f.RemovePivotTables())
+		for _, pt := range pts {
+			out += " " + editErr(f.AddPivotTable(pt))
+		}
+		return out
+	case "pvrm":
+		return editErr(f.RemovePivotTables())
+	case "dnames":
+		var b strings.Builder
+		for _, d := range f.DefinedNames() {
+			fmt.Fprintf(&b, " [%s %s %s %t]", portHex(d.Name), portHex(d.RefersTo), portIntPtr(d.LocalSheet), d.Hidden)
+		}
+		return b.String()
+	case "dn.add":
+		d := DefinedName{Name: a[0], RefersTo: a[1], Hidden: a[3] == "1"}
+		if a[2] != "-" {
+			n := editAtoi(a[2])
+			d.LocalSheet = &n
+		}
+		st.dns = append(st.dns, d)
+		return "-"
+	case "dn.copy":
+		st.dns = f.DefinedNames()
+		return "-"
+	case "dn.set":
+		dns := st.dns
+		st.dns = nil
+		return editErr(f.SetDefinedNames(dns))
 	}
 	s, err := f.Sheet(st.cur)
 	if err != nil {
@@ -961,7 +1041,7 @@ func editOps(script string) [][]string {
 // editProbe reads every fact of each sheet.
 func editProbe(names []string) string {
 	var b strings.Builder
-	b.WriteString("names\ndate1904\nfont\n")
+	b.WriteString("names\ndate1904\nfont\npivots\ndnames\n")
 	for _, n := range names {
 		fmt.Fprintf(&b, "sheet|%s\nvis\ntab\nfrozen\ngrid\ndrh\ndcw\nmerges\ndim\ncells\ncomments\nlinks\ncfs\naf\n", n)
 		for _, k := range []string{"1", "2", "3", "4", "8"} {
@@ -1261,6 +1341,341 @@ func editRound(names []string) string {
 	return b.String()
 }
 
+// editPivotOpt sets one scalar field of a pivot table.
+func editPivotOpt(pt *PivotTable, key, v string) {
+	switch key {
+	case "rgt":
+		pt.RowGrandTotals = v == "1"
+	case "cgt":
+		pt.ColGrandTotals = v == "1"
+	case "style":
+		pt.StyleName = v
+	case "vaxis":
+		pt.ValuesAxis = v
+	case "vpos":
+		pt.ValuesPosition = editAtoi(v)
+	case "sort":
+		pt.AxisSort = nil
+		if v != "" {
+			pt.AxisSort = map[string]string{}
+			for _, kv := range strings.Split(v, ";") {
+				k, o, _ := strings.Cut(kv, ":")
+				pt.AxisSort[k] = o
+			}
+		}
+	case "loc":
+		pt.LocationInfo = nil
+		if v != "-" {
+			n := strings.Split(v, ",")
+			pt.LocationInfo = &PivotLocation{editAtoi(n[0]), editAtoi(n[1]), editAtoi(n[2]), editAtoi(n[3]), editAtoi(n[4])}
+		}
+	case "dcap":
+		pt.DataCaption = v
+	case "rcap":
+		pt.RowHeaderCaption = v
+	case "ccap":
+		pt.ColHeaderCaption = v
+	case "gcap":
+		pt.GrandTotalCaption = v
+	case "mcap":
+		pt.MissingCaption = v
+	case "hmiss":
+		pt.HideMissing = v == "1"
+	case "ecap":
+		pt.ErrorCaption = v
+	case "serr":
+		pt.ShowError = v == "1"
+	}
+}
+
+func editHexList(l []string) string {
+	h := make([]string, len(l))
+	for i, s := range l {
+		h[i] = portHex(s)
+	}
+	return strings.Join(h, ",")
+}
+
+// editPivot formats every field of a pivot table.
+func editPivot(pt PivotTable) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "{pt %s %s %s %s %s cf[%s] r[%s] c[%s] f[%s]", portHex(pt.Name), portHex(pt.SourceSheet), portHex(pt.SourceRange),
+		portHex(pt.TargetSheet), portHex(pt.Location), editHexList(pt.CacheFields), editHexList(pt.Rows), editHexList(pt.Cols), editHexList(pt.Filters))
+	for _, v := range pt.Values {
+		fmt.Fprintf(&b, " (v %s %s %s %s)", portHex(v.Field), portHex(v.Aggregation), portHex(v.DisplayName), portHex(v.NumFmt))
+	}
+	fmt.Fprintf(&b, " %t %t %s %s %d s[", pt.RowGrandTotals, pt.ColGrandTotals, portHex(pt.StyleName), portHex(pt.ValuesAxis), pt.ValuesPosition)
+	keys := make([]string, 0, len(pt.AxisSort))
+	for k := range pt.AxisSort {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s=%s,", portHex(k), portHex(pt.AxisSort[k]))
+	}
+	b.WriteString("] loc ")
+	if l := pt.LocationInfo; l == nil {
+		b.WriteString("-")
+	} else {
+		fmt.Fprintf(&b, "%d,%d,%d,%d,%d", l.FirstHeaderRow, l.FirstDataRow, l.FirstDataCol, l.RowPageCount, l.ColPageCount)
+	}
+	fmt.Fprintf(&b, " %s %s %s %s %s %t %s %t}", portHex(pt.DataCaption), portHex(pt.RowHeaderCaption), portHex(pt.ColHeaderCaption),
+		portHex(pt.GrandTotalCaption), portHex(pt.MissingCaption), pt.HideMissing, portHex(pt.ErrorCaption), pt.ShowError)
+	return b.String()
+}
+
+// editPivotBuild makes a source table on a new workbook and adds pivot
+// tables of every shape, with the error paths.
+const editPivotBuild = `sheet|Sheet1
+str|1|1|Region
+str|1|2|Product
+str|1|3|Sales
+str|1|5| 
+num|1|6|45632
+setstyle|1|6|numfmt=m/d/yy
+num|1|7|1234.5
+bool|1|8|1
+str|1|9|Sales
+str|1|10| 
+str|1|11| 2
+str|2|1|East
+str|2|2|W
+num|2|3|10
+str|3|1|West
+str|3|2|G
+num|3|3|20
+add|Pivot
+pv.new|P1|Sheet1|A1:K3|Pivot|A3
+pv.list|rows|Region
+pv.list|cols|Product
+pv.val|Sales|sum||
+pv.add
+pivots
+parts|xl/
+pv.new|P2 <&"x">|Sheet1|$A$1:$K$3|Pivot|H3:J9
+pv.list|rows|Region~Product
+pv.list|filters|Field4
+pv.val|Sales|average|Avg|0.00
+pv.val|Sales2|count||#,##0.000;[Red]-#,##0.000
+pv.val|Region|countNums|C|General
+pv.opt|vaxis|row
+pv.opt|vpos|1
+pv.opt|rgt|1
+pv.opt|style|PivotStyleDark2
+pv.opt|sort|Region:descending;Product:ascending
+pv.opt|loc|2,3,1,1,0
+pv.opt|dcap|V&s
+pv.opt|rcap|R
+pv.opt|ccap|C
+pv.opt|gcap|G
+pv.opt|mcap|-
+pv.opt|hmiss|1
+pv.opt|ecap|e
+pv.opt|serr|1
+pv.add
+pivots
+parts|pivotTable2
+parts|styles
+pv.new|P3|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|Region~ ~12/6/24~1,234.5~TRUE~x~Sales2
+pv.list|cols| 
+pv.val|12/6/24|max||
+pv.val|1,234.5|min||
+pv.val| 2|product||
+pv.opt|vpos|9
+pv.add
+pv.new|P3|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|Region~ ~2024-12-06~1234.50~TRUE~x~Sales2
+pv.val|Sales|stdDev||
+pv.val|Sales|var||
+pv.opt|vaxis|row
+pv.opt|vpos|-3
+pv.add
+pv.new|P4|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|Region~Product~Sales~Field4~ 2~December 6, 2024~1234.5~T~Sales 2~ 3~ 22
+pv.val|Sales|sum||
+pv.opt|vaxis|row
+pv.add
+pv.new|P5|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|R~P~S~F~ ~2024/12/06~1.2345e3~TRUE
+pv.add
+pv.new|P6|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~6-Dec-24~0x1.34a8p+10
+pv.add
+pv.new|P7|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~06.12.2024~1,2,3,4.5
+pv.add
+pv.new|P8|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~Dec 6, 2024
+pv.add
+pv.new|P9|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~12/06/2024
+pv.add
+pv.new|P10|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~2/30/24
+pv.add
+pv.new|P11|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~13/6/24
+pv.add
+pv.new|P12|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~6.12.2024 
+pv.add
+pv.new|P13|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~DECEMBER  6, 2024
+pv.add
+pv.new|P14|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~+2/6/24
+pv.add
+pv.new|P15|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~~Dec 06,2024
+pv.add
+pv.new|P16|Sheet1|A1:K3|Pivot|M1
+pv.list|cache|~~~~ 02
+pv.list|cols|Product
+pv.list|filters|Region
+pv.val|Sales|sum||0
+pv.val|Sales|max||
+pv.opt|sort|Region:ascending
+pv.add
+sheet|Sheet1
+num|1|12|25543
+setstyle|1|12|numfmt=d mmm yyyy
+pv.new|P18|Sheet1|A1:L3|Pivot|M1
+pv.list|cache|~~~~~2024-12-6~~~~~~12/6/69
+pv.add
+pv.new|P19|Sheet1|A1:L3|Pivot|M1
+pv.list|cache|~~~~~2024-12-06~~~~~~12/6/1969
+pv.add
+pv.new|P17|Sheet1|A1:K3|Pivot|M1
+pv.list|rows|Region
+pv.val|Sales|sum||
+pv.val|Sales|min||
+pv.opt|vaxis|row
+pv.opt|vpos|9
+pv.add
+pivots
+pv.new|E|Nope|A1:C3|Pivot|A1
+pv.add
+pv.new|E|Sheet1|bad|Pivot|A1
+pv.add
+pv.new|E|Sheet1|A1:C3|Nope|A1
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.list|rows|Nope
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.list|cols|Nope
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.list|filters|Nope
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.opt|vaxis|x
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.list|rows|Region
+pv.opt|sort|Region:up
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.opt|sort|Region:ascending
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.val|Nope|sum||
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.val|Sales|évg||
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.val|Sales|évg|named|
+pv.add
+pv.new|E|Sheet1|A1:C3|Pivot|A1
+pv.val|Sales|x||
+pv.add
+pivots
+parts|xl/
+pvrm
+pivots
+parts|xl/
+pv.new|P1|Sheet1|A1:C3|Pivot|A3
+pv.val|Sales|sum||
+pv.add
+pv.readd
+pivots
+`
+
+// editPivotBook is a package with a data sheet (A), a target sheet (B)
+// with one pivot table part, and the parts and workbook entries given.
+func editPivotBook(table, tableRels, cache, wbTail, wbRels string) []byte {
+	ws := "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+	rels := `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`
+	parts := [][2]string{
+		{"[Content_Types].xml", portCT},
+		{"_rels/.rels", portRootRels},
+		{"xl/workbook.xml", portWbOpen + editSheets("", "") + wbTail + `</workbook>`},
+		{"xl/_rels/workbook.xml.rels", rels + `<Relationship Id="rId1" Type="` + ws + `" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="` + ws + `" Target="worksheets/sheet2.xml"/>` + wbRels + `</Relationships>`},
+		{"xl/worksheets/sheet1.xml", portWsOpen + `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>K</t></is></c><c r="B1" t="inlineStr"><is><t>V</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>a</t></is></c><c r="B2"><v>1</v></c></row></sheetData></worksheet>`},
+		{"xl/worksheets/sheet2.xml", portWsOpen + `<sheetData/></worksheet>`},
+		{"xl/worksheets/_rels/sheet2.xml.rels", rels + `<Relationship Id="rId1" Type="` + relPivotTable + `" Target="../pivotTables/pivotTable1.xml"/></Relationships>`},
+		{"xl/pivotTables/pivotTable1.xml", table},
+	}
+	if tableRels != "" {
+		parts = append(parts, [2]string{"xl/pivotTables/_rels/pivotTable1.xml.rels", rels + tableRels + `</Relationships>`})
+	}
+	if cache != "" {
+		parts = append(parts, [2]string{"xl/pivotCache/pivotCacheDefinition1.xml", cache})
+	}
+	return portZip(parts...)
+}
+
+// editPivotCases are crafted pivot parts for the reader: name, table,
+// table rels, cache, workbook tail, workbook rels.
+func editPivotCases() [][6]string {
+	main := `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"`
+	tbl := func(attrs, body string) string {
+		return `<pivotTableDefinition ` + main + ` ` + attrs + `>` + body + `</pivotTableDefinition>`
+	}
+	toCache := `<Relationship Id="rId1" Type="` + relPivotCacheDef + `" Target="../pivotCache/pivotCacheDefinition1.xml"/>`
+	cache := `<pivotCacheDefinition ` + main + `><cacheSource type="worksheet"><worksheetSource ref="A1:B2" sheet="A"/></cacheSource><cacheFields count="2"><cacheField name="K"/><cacheField name="V"/></cacheFields></pivotCacheDefinition>`
+	loc := `<location ref="A1:C5" firstHeaderRow="1" firstDataRow="2" firstDataCol="1"/>`
+	two := `<dataFields><dataField fld="1" name="Sum of V"/><dataField fld="0" name="Count of K" subtotal="count"/></dataFields>`
+	cacheRel := func(id, target string) string {
+		return `<Relationship Id="` + id + `" Type="` + relPivotCacheDef + `" Target="` + target + `"/>`
+	}
+	return [][6]string{
+		{"basic", tbl(`name="T" cacheId="1"`, loc+`<pivotFields><pivotField axis="axisRow" sortType="descending"/><pivotField dataField="1" numFmtId="4"/></pivotFields><rowFields><field x="0"/></rowFields><dataFields><dataField fld="1" name="Sum of V"/></dataFields><pivotTableStyleInfo name="S1"/><pivotTableStyleInfo/><pivotTableStyleInfo name="S2"/>`), toCache, cache, "", ""},
+		{"bad-int", tbl(`name="T" cacheId="x"`, loc), toCache, cache, "", ""},
+		{"bad-numfmt", tbl(`name="T" cacheId="1"`, loc+`<pivotFields><pivotField numFmtId="1.5"/></pivotFields>`), toCache, cache, "", ""},
+		{"bad-xml", `<pivotTableDefinition ` + main + ` name="T"><location`, toCache, cache, "", ""},
+		{"data-on-rows", tbl(`name="T" cacheId="1" dataOnRows="1" dataPosition="0" rowGrandTotals="0" colGrandTotals="off"`, loc+`<rowFields><field x="0"/></rowFields>`+two), toCache, cache, "", ""},
+		{"data-position-far", tbl(`name="T" cacheId="1" dataOnRows="true" dataPosition="5"`, loc+`<rowFields><field x="0"/></rowFields>`+two), toCache, cache, "", ""},
+		{"data-position-neg", tbl(`name="T" cacheId="1" dataOnRows="1" dataPosition="-1"`, loc+two), toCache, cache, "", ""},
+		{"data-on-rows-one", tbl(`name="T" cacheId="1" dataOnRows="1"`, loc+`<dataFields><dataField fld="1"/></dataFields>`), toCache, cache, "", ""},
+		{"rows-placeholder", tbl(`name="T" cacheId="1"`, loc+`<rowFields><field x="-2"/><field x="0"/></rowFields><colFields><field/></colFields>`+two), toCache, cache, "", ""},
+		{"out-of-range", tbl(`name="T" cacheId="1"`, loc+`<pivotFields><pivotField axis="axisRow" sortType="ascending"/><pivotField/><pivotField axis="axisCol" sortType="descending"/></pivotFields><rowFields><field x="9"/></rowFields><pageFields><pageField fld="-1"/><pageField fld="1"/></pageFields><dataFields><dataField fld="7"/><dataField fld="0" numFmtId="164"/></dataFields>`), toCache, cache, "", ""},
+		{"repeat-location", tbl(`name="T" cacheId="1"`, `<location ref="A1" firstDataRow="3" rowPageCount="2"/><location firstHeaderRow="2" colPageCount="1"/><location ref="B2:C3"/><rowFields><field x="0"/></rowFields><rowFields><field x="1"/></rowFields>`), toCache, cache, "", ""},
+		{"wb-fallback", tbl(`name="T" cacheId="1"`, loc), "", cache,
+			`<pivotCaches><pivotCache cacheId="x" r:id="rId7"/><pivotCache cacheId="1" r:id="rId6"/><pivotCache cacheId="1" r:id="rId8"/><pivotCache cacheId="99999999999999999999" r:id="rId5"/></pivotCaches>`,
+			cacheRel("rId8", "pivotCache/pivotCacheDefinition1.xml") + `<Relationship Id="rId9" Type="x" Target="y"/><Relationship Id="rIdx" Type="x" Target="z"/><Relationship Id="rId99999999999999999999" Type="x" Target="w"/>`},
+		{"wb-fallback-no-id", tbl(`name="T"`, loc), "", cache,
+			`<pivotCaches><pivotCache r:id="rId8"/></pivotCaches>`, cacheRel("rId8", "pivotCache/pivotCacheDefinition1.xml")},
+		{"wb-fallback-zero", tbl(`name="T"`, loc), "", cache,
+			`<pivotCaches><pivotCache cacheId="abc" r:id="rId8"/></pivotCaches>`, cacheRel("rId8", "pivotCache/pivotCacheDefinition1.xml")},
+		{"wb-fallback-missing", tbl(`name="T" cacheId="2"`, loc), "", cache,
+			`<pivotCaches><pivotCache cacheId="1" r:id="rId8"/></pivotCaches>`, cacheRel("rId8", "pivotCache/pivotCacheDefinition1.xml")},
+		{"big-ids", tbl(`name="T" cacheId="9223372036854775807"`, loc+`<dataFields><dataField fld="1"/></dataFields>`), toCache, cache,
+			`<pivotCaches><pivotCache cacheId="9223372036854775807" r:id="rId9223372036854775807"/></pivotCaches>`,
+			cacheRel("rId9223372036854775807", "pivotCache/pivotCacheDefinition1.xml")},
+		{"cache-fields", tbl(`name="T" cacheId="1"`, loc+`<rowFields><field x="2"/></rowFields>`), toCache,
+			`<pivotCacheDefinition ` + main + `><cacheSource><worksheetSource ref="A1:B2"/></cacheSource><cacheSource><worksheetSource sheet="A"/></cacheSource><cacheFields><cacheField name="K"/><cacheField name="D" databaseField="0"/><cacheField name="V" databaseField="false"/><cacheField name="W" databaseField="1"/></cacheFields><cacheFields><cacheField name="X"/></cacheFields></pivotCacheDefinition>`, "", ""},
+		{"no-cache", tbl(`name="T" cacheId="1"`, loc), toCache, "", "", ""},
+		{"bad-cache", tbl(`name="T" cacheId="1"`, loc), toCache, `<pivotCacheDefinition><x></pivotCacheDefinition>`, "", ""},
+		{"abs-target", tbl(`name="T" cacheId="1"`, loc), `<Relationship Id="rId1" Type="` + relPivotCacheDef + `" Target="/xl/pivotCache/pivotCacheDefinition1.xml"/>`, cache, "", ""},
+		{"no-root-wb-rels", tbl(`name="T" cacheId="1"`, loc), "", cache, `<pivotCaches><pivotCache cacheId="1" r:id="rId8"/></pivotCaches>`, ``},
+	}
+}
+
 // editHideAll hides each sheet in turn (the last one is refused).
 func editHideAll(names []string) string {
 	var b strings.Builder
@@ -1347,6 +1762,7 @@ func editCases(t *testing.T) []editCase {
 		add("change/"+bk.name, bk.data, "sheet|"+first+"\n"+editChange+"save\n"+editProbe(f.SheetNames()))
 		add("book/"+bk.name, bk.data, editBook+"save")
 		add("hide/"+bk.name, bk.data, editHideAll(names)+"save")
+		add("pivot/"+bk.name, bk.data, "pv.readd\npivots\ndn.copy\ndn.set\ndnames\nparts|xl/workbook.xml\nsave")
 		add("feat/"+bk.name, bk.data, "sheet|"+first+"\n"+editFeat+"save")
 		add("round/"+bk.name, bk.data, editRound(names)+"save")
 	}
@@ -1355,6 +1771,31 @@ func editCases(t *testing.T) []editCase {
 	add("new/change", nil, "sheet|Sheet1\n"+editChange+"save")
 	add("new/book", nil, editBook+"save")
 	add("new/feat", nil, "sheet|Sheet1\n"+editFeat+"save")
+	add("new/pivot", nil, editPivotBuild+"save")
+	for _, c := range editPivotCases() {
+		add("pivot/"+c[0], editPivotBook(c[1], c[2], c[3], c[4], c[5]), "pivots\ndnames\npv.readd\npivots\nparts|xl/\nsave")
+	}
+	// A cache with records that the workbook does not list.
+	recs := [2]string{"xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels", `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="` + relPivotCacheRecs + `" Target="pivotCacheRecords1.xml"/></Relationships>`}
+	pc := editPivotCases()[0]
+	data := editPivotBook(pc[1], pc[2], pc[3], pc[4], pc[5])
+	zr, _ := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	var withRecs [][2]string
+	for _, zf := range zr.File {
+		rc, _ := zf.Open()
+		b, _ := io.ReadAll(rc)
+		withRecs = append(withRecs, [2]string{zf.Name, string(b)})
+	}
+	withRecs = append(withRecs, recs, [2]string{"xl/pivotCache/pivotCacheRecords1.xml", `<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0"/>`})
+	add("pivot/cache-recs", portZip(withRecs...), "pvrm\nparts|xl/")
+	add("pivot/existing-caches", editPkg(editSheets("", "")+`<pivotCaches><pivotCache cacheId="99999999999999999999" r:id="rId9"/><pivotCache cacheId="4"/><pivotCache cacheId="-7"/></pivotCaches>`,
+		[]string{`<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>K</t></is></c></row></sheetData>`, `<sheetData/>`}, ""),
+		"pv.new|P|A|A1:A2|B|A1\npv.add\npivots\nparts|xl/workbook.xml\nparts|xl/_rels")
+	add("pivot/calc", calcPivotFixture(), "pivots\npv.copy|0\npv.opt|loc|-\npvrm\npv.add\npivots\npv.copy|0\npv.list|cache|Region~Product~Sales\npv.add\npivots\nparts|xl/\nsave")
+	add("dn/odd", editPkg(editSheets("", "")+`<definedNames><definedName name="a" localSheetId="+1" hidden="true"> x </definedName><definedName name="b" localSheetId="99999999999999999999">y</definedName><definedName name="c" localSheetId="">z<b/>w</definedName><definedName name="e" localSheetId=" 1">v</definedName></definedNames><calcPr/><definedNames><definedName name="d">q</definedName></definedNames>`, []string{`<sheetData/>`, `<sheetData/>`}, ""),
+		"dnames\ndn.copy\ndn.set\ndnames\nparts|workbook.xml\ndn.set\ndnames\nparts|workbook.xml\ndn.add|n<&\"|Sheet1!$A$1 |-|0\ndn.add|m|  |0|1\ndn.add||x|-3|0\ndn.set\ndnames\nparts|workbook.xml\ndn.set\ndn.set\ndnames\nparts|workbook.xml")
+	add("dn/order", editPkg(`<bookViews/>`+editSheets("")+`<calcPr/><pivotCaches/>`, []string{`<sheetData/>`}, ""),
+		"dn.add|a|b|-|0\ndn.set\nparts|workbook.xml")
 
 	defined := genxlsx.New().
 		AddSheet("Data", `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>`).

@@ -161,7 +161,7 @@ impl File {
 
     /// Go `stylesRoot`: the styles tree for a change (a styles part is
     /// added when the workbook has none).
-    fn styles_root(&mut self) -> Result<&mut Element, Error> {
+    pub(super) fn styles_root(&mut self) -> Result<&mut Element, Error> {
         if !self.part_exists(STYLES) {
             self.add_styles_part()?;
         }
@@ -688,7 +688,7 @@ fn apply_alignment_patch(xf: &mut Element, p: &AlignmentPatch) {
 
 /// Go `builtinNumFmtID`: 0 for "" and General, else the lowest builtin id
 /// with the code; `None` for a custom code.
-fn builtin_num_fmt_id(code: &str) -> Option<i64> {
+pub(super) fn builtin_num_fmt_id(code: &str) -> Option<i64> {
     if code.is_empty() || omnidoc_gostd::equal_fold(code, "General") {
         return Some(0);
     }
@@ -697,7 +697,7 @@ fn builtin_num_fmt_id(code: &str) -> Option<i64> {
 
 /// Go `numFmtIDFor`: a builtin id, the id of a custom format with the
 /// code, or a new id from 164.
-fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
+pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
     if let Some(id) = builtin_num_fmt_id(code) {
         return id;
     }

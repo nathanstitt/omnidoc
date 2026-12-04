@@ -144,7 +144,7 @@ pub(crate) fn escape_url(u: &str) -> String {
 }
 
 /// Go `xmlEscape`.
-fn xml_escape(s: &str) -> String {
+pub(super) fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -277,7 +277,7 @@ impl SheetEdit<'_> {
 
     /// Go `addSheetRel`: a relationship to a part on the rels of the sheet;
     /// its id.
-    fn add_sheet_rel(&mut self, rel_type: &str, target: &str) -> Result<String, Error> {
+    pub(super) fn add_sheet_rel(&mut self, rel_type: &str, target: &str) -> Result<String, Error> {
         let rel_target = rel_path(&path_dir(&self.part), target);
         let rels = self.sheet_rels()?;
         let id = next_rel_id(rels);

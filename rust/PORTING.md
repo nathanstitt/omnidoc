@@ -55,7 +55,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
-| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`). `pivots*.go` is not ported yet |
+| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `pivots.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`) and `pivots.go` (`edit/pivots.rs`) |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
@@ -1121,7 +1121,9 @@ Mutation check: 18 changes over `xlsx.rs`, all detected.
 rows, columns, merges, views and styles of a sheet, and its notes (`comments`, `set_comment`,
 `remove_comment`), links (`hyperlinks`, `set_hyperlinks`), conditional formats
 (`conditional_formats`, `set_conditional_formats`) and auto filter (`auto_filter`,
-`set_auto_filter`, with the `_xlnm._FilterDatabase` name). A part that the editor does not change is
+`set_auto_filter`, with the `_xlnm._FilterDatabase` name). On the `File`: the pivot tables
+(`pivot_tables`, `add_pivot_table`, `remove_pivot_tables`; `PivotTable`, `PivotLocation`,
+`PivotValueField`) and the defined names (`defined_names`, `set_defined_names`). A part that the editor does not change is
 copied raw; a changed part is written from its tree (`dom.rs`, the `etree` rules of Go:
 escapes, empty elements, attribute order, `SetText`). The XLSX writer of tinycld will use this
 API.
@@ -1137,12 +1139,23 @@ Intended divergences:
 - Go `reflect.DeepEqual` tells a nil slice from an empty one, so a typed filter column or rule
   that was read and changed from nil to empty (or back) does not match its raw form in Go. A
   Rust `Vec` has one empty value; the harness never makes this difference.
+- `PivotTable::axis_sort` is a `BTreeMap`: Go ranges over a map, so with two bad sort entries
+  the error names a random one in Go and the first by name in Rust.
+- A default data field name from an aggregation that starts with a character of more than one
+  byte: Go writes bytes that are not UTF-8 and the parse of the table part fails; Rust gives the
+  same error at the same step (`xlsx: part …: xmlpart: invalid UTF-8`), with a shorter text after
+  `xmlpart: `.
 - A raw rule, filter column or filter extra with no root element: Go panics (a nil pointer);
   Rust gives the error `xmlpart: the fragment has no root element`.
 - The zip bytes differ (another deflate encoder); the part names, their order and their
   content are the same.
 
-Quirks kept: a duplicate zip name keeps the first entry; a leading byte order mark of a part
+Quirks kept: a cache name is matched to a date header with the 13 date layouts of Go
+`cacheNameLayouts` through `omnidoc_gostd::time::parse_date` (Go `time.Parse` for date fields:
+the two-digit year rule, padded and unpadded fields, month names in any ASCII case, a space that
+matches more spaces); `cacheId` and `rId` numbers wrap past `i64::MAX` as in Go; a text,
+CDATA or attribute value with a character that XML does not allow is a parse error
+(`illegal character code U+0001`), as Go `encoding/xml` gives it; a duplicate zip name keeps the first entry; a leading byte order mark of a part
 is written back (Go `etree` keeps it as text); an empty `definedNames` is removed with no
 change to the dirty state; Excel's default row height is 12.75 pt for Arial 10, else 15 pt.
 
@@ -1160,7 +1173,14 @@ kinds, a custom filter of 0 or 3 comparisons, a damaged raw fragment) and a roun
 each feature of each sheet and writes it back; 9 more small cases cover strict relationships,
 repeated relationship ids, two comments relationships, an `VML` content type in capitals, link
 relationships with no `hyperlinks` element and a `_FilterDatabase` name with spaces.
-`tests/edit.rs`: **269 cases, 17 606 operations, 0 differ** (293 Go panics and 101 XML error
+Each workbook also gets a pivot round trip (read, remove, add again) and a defined-name round
+trip. A pivot script on `New` adds 19 tables (every option, cache names in each date layout,
+numbers with commas and in hex, repeat counts) and every error path; 22 crafted pivot packages
+cover the reader (bad numbers, damaged parts, `dataOnRows` with and without a position, the
+placeholder on rows, indices out of range, repeated elements, the `pivotCaches` fallback,
+`cacheId` and `rId` at the limit of `i64`, calculated cache fields, a cache with records that
+the workbook does not list), with the Go test fixture `calcPivotFixture`.
+`tests/edit.rs`: **333 cases, 18 359 operations, 0 differ** (293 Go panics and 103 XML error
 texts by rule).
 
 Mutation check: 61 changes over `edit/`; 57 detected. The 4 that stay cannot change a result:
@@ -1170,7 +1190,11 @@ no view (nothing to change), and `c0 < 0` in `cells` (`parse_ref` gives both val
 neither). 38 changes over the feature writers (`features.rs`, the dxf builder); 35 detected.
 The 3 that stay cannot change a result: `path_dir` and `rel_path` on a path that starts with
 `/` or a target that is a directory (part names are never like that), and `&quot;` in a note
-(`set_part` parses the bytes, so the writer escapes the quote again).
+(`set_part` parses the bytes, so the writer escapes the quote again). 55 changes over the pivot code, the
+date parse and the character check; 52 detected. The 3 that stay cannot change a result: a
+change that does nothing, `added.remove` in `drop_part` (a dropped part is in `deleted`, and a
+new write parses the part again), and the leap-year rule (a parsed date that is not valid
+never equals the date of a header).
 
 ## The Document API (HTML and PDF)
 

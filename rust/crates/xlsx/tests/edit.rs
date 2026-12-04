@@ -21,8 +21,9 @@ use std::sync::Arc;
 use omnidoc_xlsx::{
     parse_range, AlignmentPatch, AutoFilter, BorderPatch, CellData, CfRule, Color, ColorFilter,
     Comment, ConditionalFormatting, CustomFilter, CustomFilters, DateGroupItem, DateTime,
-    DynamicFilter, Edge, EdgePatch, File, FillPatch, FilterColumn, FontPatch, Hyperlink,
-    IconFilter, Protection, Range, Style, StylePatch, Top10Filter, Value, Visibility, Workbook,
+    DefinedName, DynamicFilter, Edge, EdgePatch, File, FillPatch, FilterColumn, FontPatch,
+    Hyperlink, IconFilter, PivotLocation, PivotTable, PivotValueField, Protection, Range, Style,
+    StylePatch, Top10Filter, Value, Visibility, Workbook,
 };
 
 fn int(s: &str) -> i64 {
@@ -234,6 +235,111 @@ fn saved(f: &File) -> String {
         b.push_str(&format!("\n part {} {}", hb(&zf.name), hb(&body)));
     }
     b.push_str(&format!("\n dump {}", dump(&Workbook::open_bytes(&data))));
+    b
+}
+
+/// Go `editPivotOpt`.
+fn pivot_opt(pt: &mut PivotTable, key: &str, v: &str) {
+    match key {
+        "rgt" => pt.row_grand_totals = v == "1",
+        "cgt" => pt.col_grand_totals = v == "1",
+        "style" => pt.style_name = v.into(),
+        "vaxis" => pt.values_axis = v.into(),
+        "vpos" => pt.values_position = int(v),
+        "sort" => {
+            pt.axis_sort.clear();
+            if !v.is_empty() {
+                for kv in v.split(';') {
+                    let (k, o) = kv.split_once(':').unwrap_or((kv, ""));
+                    pt.axis_sort.insert(k.into(), o.into());
+                }
+            }
+        }
+        "loc" => {
+            pt.location_info = (v != "-").then(|| {
+                let n: Vec<i64> = v.split(',').map(int).collect();
+                PivotLocation {
+                    first_header_row: n[0],
+                    first_data_row: n[1],
+                    first_data_col: n[2],
+                    row_page_count: n[3],
+                    col_page_count: n[4],
+                }
+            })
+        }
+        "dcap" => pt.data_caption = v.into(),
+        "rcap" => pt.row_header_caption = v.into(),
+        "ccap" => pt.col_header_caption = v.into(),
+        "gcap" => pt.grand_total_caption = v.into(),
+        "mcap" => pt.missing_caption = v.into(),
+        "hmiss" => pt.hide_missing = v == "1",
+        "ecap" => pt.error_caption = v.into(),
+        "serr" => pt.show_error = v == "1",
+        _ => {}
+    }
+}
+
+fn hex_list(l: &[String]) -> String {
+    l.iter().map(|s| hx(s)).collect::<Vec<_>>().join(",")
+}
+
+/// Go `editPivot`.
+fn pivot(pt: &PivotTable) -> String {
+    let mut b = format!(
+        "{{pt {} {} {} {} {} cf[{}] r[{}] c[{}] f[{}]",
+        hx(&pt.name),
+        hx(&pt.source_sheet),
+        hx(&pt.source_range),
+        hx(&pt.target_sheet),
+        hx(&pt.location),
+        hex_list(&pt.cache_fields),
+        hex_list(&pt.rows),
+        hex_list(&pt.cols),
+        hex_list(&pt.filters)
+    );
+    for v in &pt.values {
+        b.push_str(&format!(
+            " (v {} {} {} {})",
+            hx(&v.field),
+            hx(&v.aggregation),
+            hx(&v.display_name),
+            hx(&v.num_fmt)
+        ));
+    }
+    b.push_str(&format!(
+        " {} {} {} {} {} s[",
+        pt.row_grand_totals,
+        pt.col_grand_totals,
+        hx(&pt.style_name),
+        hx(&pt.values_axis),
+        pt.values_position
+    ));
+    for (k, v) in &pt.axis_sort {
+        b.push_str(&format!("{}={},", hx(k), hx(v)));
+    }
+    b.push_str("] loc ");
+    match &pt.location_info {
+        None => b.push('-'),
+        Some(l) => b.push_str(&format!(
+            "{},{},{},{},{}",
+            l.first_header_row,
+            l.first_data_row,
+            l.first_data_col,
+            l.row_page_count,
+            l.col_page_count
+        )),
+    }
+    b.push_str(&format!(
+        " {} {} {} {} {} {} {} {}}}",
+        hx(&pt.data_caption),
+        hx(&pt.row_header_caption),
+        hx(&pt.col_header_caption),
+        hx(&pt.grand_total_caption),
+        hx(&pt.missing_caption),
+        pt.hide_missing,
+        hx(&pt.error_caption),
+        pt.show_error
+    ));
     b
 }
 
@@ -466,6 +572,8 @@ struct State {
     cfs: Vec<ConditionalFormatting>,
     af: Option<AutoFilter>,
     links: Vec<Hyperlink>,
+    pt: Option<PivotTable>,
+    dns: Vec<DefinedName>,
 }
 
 fn run(f: &mut File, st: &mut State, op: &[&str]) -> String {
@@ -490,6 +598,116 @@ fn run(f: &mut File, st: &mut State, op: &[&str]) -> String {
         "move" => return res(f.move_sheet(a[0], i(1))),
         "save" => return saved(f),
         "parts" => return parts(f, a[0]),
+        "pivots" => {
+            return f
+                .pivot_tables()
+                .iter()
+                .map(|p| format!(" {}", pivot(p)))
+                .collect()
+        }
+        "pv.new" => {
+            st.pt = Some(PivotTable {
+                name: a[0].into(),
+                source_sheet: a[1].into(),
+                source_range: a[2].into(),
+                target_sheet: a[3].into(),
+                location: a[4].into(),
+                ..Default::default()
+            });
+            return "-".into();
+        }
+        "pv.copy" => {
+            let mut pts = f.pivot_tables();
+            let k = int(a[0]) as usize;
+            if k >= pts.len() {
+                st.pt = None;
+                return "none".into();
+            }
+            st.pt = Some(pts.swap_remove(k));
+            return "-".into();
+        }
+        "pv.list" => {
+            let l: Vec<String> = if a[1].is_empty() {
+                Vec::new()
+            } else {
+                a[1].split('~').map(String::from).collect()
+            };
+            let pt = st.pt.as_mut().expect("pv.new");
+            match a[0] {
+                "cache" => pt.cache_fields = l,
+                "rows" => pt.rows = l,
+                "cols" => pt.cols = l,
+                "filters" => pt.filters = l,
+                _ => {}
+            }
+            return "-".into();
+        }
+        "pv.val" => {
+            st.pt
+                .as_mut()
+                .expect("pv.new")
+                .values
+                .push(PivotValueField {
+                    field: a[0].into(),
+                    aggregation: a[1].into(),
+                    display_name: a[2].into(),
+                    num_fmt: a[3].into(),
+                });
+            return "-".into();
+        }
+        "pv.clrval" => {
+            st.pt.as_mut().expect("pv.new").values.clear();
+            return "-".into();
+        }
+        "pv.opt" => {
+            pivot_opt(st.pt.as_mut().expect("pv.new"), a[0], a[1]);
+            return "-".into();
+        }
+        "pv.add" => {
+            let pt = st.pt.take().expect("pv.new");
+            return res(f.add_pivot_table(&pt));
+        }
+        "pv.readd" => {
+            let pts = f.pivot_tables();
+            let mut out = format!("rm {}", res(f.remove_pivot_tables()));
+            for pt in &pts {
+                out.push_str(&format!(" {}", res(f.add_pivot_table(pt))));
+            }
+            return out;
+        }
+        "pvrm" => return res(f.remove_pivot_tables()),
+        "dnames" => {
+            return f
+                .defined_names()
+                .iter()
+                .map(|d| {
+                    format!(
+                        " [{} {} {} {}]",
+                        hx(&d.name),
+                        hx(&d.refers_to),
+                        opt_i(d.local_sheet),
+                        d.hidden
+                    )
+                })
+                .collect()
+        }
+        "dn.add" => {
+            st.dns.push(DefinedName {
+                name: a[0].into(),
+                refers_to: a[1].into(),
+                local_sheet: (a[2] != "-").then(|| int(a[2])),
+                hidden: a[3] == "1",
+            });
+            return "-".into();
+        }
+        "dn.copy" => {
+            st.dns = f.defined_names();
+            return "-".into();
+        }
+        "dn.set" => {
+            let dns = std::mem::take(&mut st.dns);
+            return res(f.set_defined_names(&dns));
+        }
         _ => {}
     }
     if let "hl.copy" | "cf.copy" | "af.copy" = op[0] {

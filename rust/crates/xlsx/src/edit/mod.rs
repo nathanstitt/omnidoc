@@ -4,6 +4,7 @@
 //! does not know stay as they were.
 
 mod features;
+mod pivots;
 mod sheet;
 mod styles;
 
@@ -11,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use omnidoc_zip::{dos_time, OwnedArchive, Writer};
 
+pub use pivots::{PivotLocation, PivotTable, PivotValueField};
 pub use sheet::{CellData, SheetEdit};
 pub use styles::{AlignmentPatch, BorderPatch, EdgePatch, FillPatch, FontPatch, StylePatch};
 

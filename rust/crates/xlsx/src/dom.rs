@@ -143,7 +143,7 @@ fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
         attrs.push(Attr {
             space,
             key,
-            value: attr_value(&a.value)?,
+            value: checked(attr_value(&a.value)?)?,
         });
     }
     Ok(Token::Start {
@@ -201,10 +201,8 @@ impl<'a> Tokenizer<'a> {
                     }
                     continue;
                 }
-                Event::CData(c) => Ok(Token::Text {
-                    data: normalize_newlines(c.to_string()),
-                    cdata: true,
-                }),
+                Event::CData(c) => checked(normalize_newlines(c.to_string()))
+                    .map(|data| Token::Text { data, cdata: true }),
                 Event::Comment(c) => Ok(Token::Comment(normalize_newlines(c.to_string()))),
                 Event::Decl(d) => {
                     let inst = d.get(3..).unwrap_or_default();
@@ -246,11 +244,13 @@ impl Iterator for Tokenizer<'_> {
         }
         let next = self.raw_next();
         if let Some(text) = self.text.take() {
-            self.pending = next;
-            return Some(Ok(Token::Text {
-                data: normalize_newlines(text),
-                cdata: false,
-            }));
+            let text = checked(normalize_newlines(text));
+            if text.is_err() {
+                self.done = true;
+            } else {
+                self.pending = next;
+            }
+            return Some(text.map(|data| Token::Text { data, cdata: false }));
         }
         match next {
             Some(Err(e)) => {
@@ -599,6 +599,22 @@ fn escape(out: &mut String, s: &str) {
             c if is_xml_char(c) => out.push(c),
             _ => out.push('\u{FFFD}'),
         }
+    }
+}
+
+/// Go `Decoder.text`: character data, a CDATA section or an attribute
+/// value (its references resolved) with a character that XML does not
+/// allow is an error.
+fn checked(s: String) -> Result<String, XmlError> {
+    match s
+        .chars()
+        .find(|&c| !matches!(c, '\t' | '\n' | '\r') && !is_xml_char(c))
+    {
+        Some(c) => Err(XmlError(format!(
+            "illegal character code U+{:04X}",
+            u32::from(c)
+        ))),
+        None => Ok(s),
     }
 }
 
