@@ -1,14 +1,18 @@
-//! WordprocessingML (.docx) documents: the model and the reader. Port of
-//! Go `pkg/docx` (the reader half; the writer is a later part of the port).
+//! WordprocessingML (.docx) documents: the model, the reader and the
+//! writer. Port of Go `pkg/docx`.
 //!
 //! [`Document::open_bytes`] reads a package into the model. Unknown
 //! elements are dropped; a part that is not well-formed XML is an error.
+//! [`Document::to_bytes`] writes a model, read or made with
+//! [`default_styles`] and [`Document::add_image`], as a package.
 
 mod model;
 mod package;
 mod parse;
+mod write;
 
 pub use model::*;
+pub use write::default_styles;
 
 /// Why a package could not be read (Go `ErrNotDocx`, `ErrMissingPart`,
 /// `ErrMalformedXML`).
@@ -23,6 +27,12 @@ pub enum ErrorKind {
     /// Tables, content controls and revisions nest deeper than
     /// [`MAX_NESTING`].
     TooDeeplyNested,
+    /// The writer cannot write the document: a drawing or a hyperlink
+    /// names a relationship or a media part that is not there (Go
+    /// `ErrInvalidDocument`).
+    InvalidDocument,
+    /// The package is larger than a ZIP archive without ZIP64 can hold.
+    TooLarge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +48,8 @@ impl Error {
             ErrorKind::MissingPart => "docx: required part missing",
             ErrorKind::MalformedXml => "docx: malformed XML",
             ErrorKind::TooDeeplyNested => "docx: too deeply nested",
+            ErrorKind::InvalidDocument => "docx: invalid document",
+            ErrorKind::TooLarge => "docx: package too large",
         };
         Error {
             kind,
@@ -64,6 +76,28 @@ impl Document {
     pub fn open_bytes(data: &[u8]) -> Result<Document, Error> {
         let pkg = package::Package::open(data)?;
         parse::parse_package(&pkg)
+    }
+
+    /// Writes the document as a .docx package (Go `Bytes`). The inverse of
+    /// [`Document::open_bytes`] for the model: a read of the result gives
+    /// the document again, with new ids for the relationships of hyperlinks
+    /// that have only a target. Two writes of one document give the same
+    /// bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        write::package(self)
+    }
+
+    /// Writes the document to a .docx file.
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), std::io::Error> {
+        let data = self.to_bytes().map_err(std::io::Error::other)?;
+        std::fs::write(path, data)
+    }
+
+    /// The parts of the package, in the order of the archive. Not a public
+    /// API: the differential tests compare the parts.
+    #[doc(hidden)]
+    pub fn package_parts(&self) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        write::parts(self)
     }
 
     /// Reads a .docx file (Go `Open`).

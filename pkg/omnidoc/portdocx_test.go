@@ -743,3 +743,180 @@ func TestRecordDOCX(t *testing.T) {
 	}
 	t.Logf("docx.bin: %d cases, %d errors", len(cases), errs)
 }
+
+// TestRecordDOCXWrite records the DOCX package writer for the Rust port
+// (rust/crates/docx, tests/write.rs): for each package of the reader corpus
+// that Go reads, the parts of docx.Bytes of the document, or its error.
+func TestRecordDOCXWrite(t *testing.T) {
+	dir := os.Getenv("OMNIDOC_RECORD_DIR")
+	if dir == "" {
+		t.Skip("OMNIDOC_RECORD_DIR not set")
+	}
+	cases := portDocxCorpus(t)
+	cases = append(cases, portDocxSeeds()...)
+	cases = append(cases, portDocxDamaged(cases)...)
+	var buf bytes.Buffer
+	buf.WriteString("DOCXW1\x00\x00")
+	put := func(b []byte) {
+		buf.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(b))))
+		buf.Write(b)
+	}
+	cases = append(cases, portDocxWriteCrafted()...)
+	n, errs := 0, 0
+	record := func(name string, data []byte, doc *docx.Document) {
+		var tr string
+		if out, err := docx.Bytes(t.Context(), doc); err != nil {
+			tr = "error " + err.Error() + "\n"
+			errs++
+		} else {
+			tr = portDocxParts(out)
+		}
+		put([]byte(name))
+		put(data)
+		put([]byte(tr))
+		n++
+	}
+	for _, c := range cases {
+		if strings.HasPrefix(c.name, "fixed/") {
+			continue
+		}
+		doc, err := docx.OpenBytes(t.Context(), portDocxGoInput(c.data))
+		if err != nil {
+			continue
+		}
+		record(c.name, c.data, doc)
+	}
+	// A built document has no package; tests/write.rs builds the same
+	// model by name.
+	for _, b := range portDocxBuilt() {
+		record("built/"+b.name, nil, b.doc)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "docxw.bin"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("docxw.bin: %d cases, %d errors", n, errs)
+}
+
+// portDocxParts is the transcript of a written package: each part in
+// order, as text when it is XML and as its length and hash else.
+func portDocxParts(data []byte) string {
+	parts, ok := portZipEntries(data)
+	if !ok {
+		return "bad zip\n"
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		if strings.HasSuffix(p[0], ".xml") || strings.HasSuffix(p[0], ".rels") {
+			fmt.Fprintf(&b, "part %s\n%s\n", p[0], p[1])
+		} else {
+			fmt.Fprintf(&b, "part %s %d %x\n", p[0], len(p[1]), pdFNV([]byte(p[1])))
+		}
+	}
+	return b.String()
+}
+
+// portDocxWriteCrafted are packages for the parts of the writer that the
+// reader corpus does not reach.
+func portDocxWriteCrafted() []portDocxCase {
+	var out []portDocxCase
+	add := func(name string, data []byte) { out = append(out, portDocxCase{"write/" + name, data}) }
+	add("escapes", pdPkg(pdP(pdR(`<w:t>a&gt;b&lt;c&amp;d "q" 'a'</w:t>`)+
+		`<w:hyperlink w:anchor="x&quot;y&lt;&amp;">`+pdR(`<w:t>in</w:t>`)+`</w:hyperlink>`+
+		`<w:hyperlink r:id="rId1x">`+pdR(`<w:t>odd</w:t>`)+`</w:hyperlink>`),
+		[2]string{"word/_rels/document.xml.rels", pdRels(
+			[3]string{"rId1x", "hyperlink", "https://e.example/?a=1&amp;b=&quot;2&quot;"},
+			[3]string{"rId2", "hyperlink", "https://e.example/2"},
+			[3]string{"rId10", "hyperlink", "https://e.example/10"},
+			[3]string{"rIdA", "hyperlink", "https://e.example/A"},
+			[3]string{"rId", "hyperlink", "https://e.example/none"},
+			[3]string{"rId-", "hyperlink", "https://e.example/minus"},
+			[3]string{"R3f", "hyperlink", "https://e.example/R"},
+			[3]string{"zz", "hyperlink", "https://e.example/zz"},
+			[3]string{"rIc", "hyperlink", "https://e.example/c"},
+			[3]string{"rIe", "hyperlink", "https://e.example/e"},
+			[3]string{"rI", "image", "media/a.JPG"})},
+		[2]string{"word/media/a.JPG", "jpeg"}, [2]string{"word/media/b.jpg", "jpeg2"}, [2]string{"word/media/noext", "x"},
+		[2]string{"word/media/c.xml", "<x/>"}, [2]string{"word/media/d.Rels", "r"}, [2]string{"word/media/e.gif", "g"}, [2]string{"word/media/f.GIF", "g"}))
+	add("props", pdPkg(
+		pdP(`<w:pPr><w:spacing w:line="300" w:lineRule="atLeast"/><w:ind w:hanging="1"/></w:pPr>`+
+			pdR(`<w:rPr><w:u w:val="single" w:color="102030"/><w:rPrChange w:id="4"><w:rPr/></w:rPrChange></w:rPr><w:t>u</w:t>`)+
+			pdR(`<w:footnoteReference w:id="0"/>`)+pdR(`<w:endnoteReference w:id="0"/>`)+pdR(`<w:commentReference w:id="0"/>`))+
+			`<w:tbl><w:tblPr><w:tblW w:w="2500" w:type="pct"/></w:tblPr><w:tr><w:tc>`+pdP(pdR(`<w:t>c</w:t>`))+`</w:tc></w:tr></w:tbl>`,
+		pdStyles(`<w:style w:type="character" w:default="1" w:styleId="Chars"><w:name w:val="chars"/></w:style><w:style w:type="paragraph" w:styleId="Body"/>`),
+		pdNumbering(`<w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:numFmt w:val="upperRoman"/><w:pPr><w:ind w:hanging="360"/></w:pPr></w:lvl><w:lvl w:ilvl="1"><w:pPr><w:ind w:left="720"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="3"/></w:num>`)))
+	return out
+}
+
+type portDocxBuiltCase struct {
+	name string
+	doc  *docx.Document
+}
+
+// portDocxBuilt are documents built in code: the states of the model that
+// a read does not give. tests/write.rs builds the same documents.
+func portDocxBuilt() []portDocxBuiltCase {
+	rgb := func(r, g, b uint8) color.RGBA { return color.RGBA{R: r, G: g, B: b, A: 0xFF} }
+	text := func(s string) docx.ParaChild { return docx.ParaChild{Run: &docx.Run{Text: s}} }
+	para := func(cs ...docx.ParaChild) docx.Block {
+		return docx.Block{Paragraph: &docx.Paragraph{Content: cs}}
+	}
+	hl := func(name string, c color.RGBA) docx.ParaChild {
+		return docx.ParaChild{Run: &docx.Run{Text: "h", Props: docx.RunProps{HasHighlight: true, Highlight: c, HighlightName: name}}}
+	}
+	link := func(target, anchor, s string) docx.ParaChild {
+		return docx.ParaChild{Hyperlink: &docx.Hyperlink{Target: target, Anchor: anchor, Runs: []docx.Run{{Text: s}}}}
+	}
+
+	doc := &docx.Document{Styles: docx.DefaultStyles(), Comments: map[int]*docx.Comment{}}
+	img := doc.AddImage("pic.png", []byte("png bytes"))
+	again := doc.AddImage("pic.png", []byte("other bytes"))
+	jpg := doc.AddImage("b.JPG", []byte("jpeg bytes"))
+	doc.Rels["custom"] = docx.Relationship{ID: "custom", Target: "word/../customXml/item1.xml", Type: pdRelNS + "customXml"}
+	doc.Rels["zz"] = docx.Relationship{ID: "zz", Target: "word/foo.xml", Type: pdRelNS + "footer"}
+	doc.Rels["odd"] = docx.Relationship{ID: "odd", Target: "customXml/./x//y.xml", Type: pdRelNS + "customXml"}
+	doc.Styles.DefaultParaID = "CodeChar"
+	doc.ExtraParts = map[string][]byte{"customXml/item1.xml": []byte("<a/>"), "customXml/item2.xml": []byte("<b/>")}
+	doc.Headers = map[string]*docx.HeaderFooter{"h1": {Blocks: []docx.Block{para(text("head"))}}, "zz": {Blocks: []docx.Block{para(text("second"))}}}
+	doc.Footers = map[string]*docx.HeaderFooter{"f9": {Blocks: []docx.Block{para(text("foot"))}}}
+	doc.Numbering = &docx.Numbering{
+		Abstract:  map[int]map[int]docx.NumLevel{1: {0: {Format: docx.NumFmtUpperLetter, Text: "%1)", Hanging: 360, HasHanging: true}}},
+		Instances: map[int]docx.NumInstance{5: {AbstractID: 1, Overrides: map[int]docx.LevelOverride{0: {Start: 3, HasStart: true}, 1: {}}}},
+	}
+	doc.Footnotes = &docx.Notes{ByID: map[int][]docx.Block{1: {para(text("note"))}}}
+	doc.Endnotes = &docx.Notes{ByID: map[int][]docx.Block{}}
+	doc.Body = []docx.Block{
+		para(link("https://a.example/?x=1&y=2", "", "one"), link("https://a.example/?x=1&y=2", "", "two"),
+			link("https://b.example/", "frag", "three"), link("", "top", "four"),
+			hl("", rgb(0xFF, 0xFF, 0)), hl("none", rgb(1, 2, 3)), hl("", rgb(1, 2, 3)), hl("hex", rgb(0, 0xFF, 0)),
+			docx.ParaChild{Run: &docx.Run{CommentRef: 0, HasCommentRef: true}},
+			docx.ParaChild{Run: &docx.Run{FootnoteRef: 1}},
+			docx.ParaChild{Drawing: &docx.Drawing{RelID: img, WidthEMU: 9144, HeightEMU: 4572, Description: `a "q" <b> & c`, Title: "t&"}},
+			docx.ParaChild{Drawing: &docx.Drawing{RelID: again, Anchored: true}},
+			docx.ParaChild{Drawing: &docx.Drawing{RelID: jpg, Anchored: true, AlignH: "<r>", WrapKind: "through"}},
+			text("\tx\t"), text("  "), text("\u00a0nb"),
+			docx.ParaChild{Revision: &docx.Revision{Kind: docx.RevisionDelete, ID: 3, Content: []docx.ParaChild{link("https://a.example/?x=1&y=2", "", "gone")}}}),
+		{Paragraph: &docx.Paragraph{Props: docx.ParagraphProps{ILvl: 2, NumID: 5, HasNum: true, FirstLine: -720, HasFirstLine: true,
+			PPrChange: &docx.ParaPropsChange{Mark: docx.RevisionMark{ID: 8, Author: "A&B"}}},
+			Content: []docx.ParaChild{{Run: &docx.Run{Text: "r", Props: docx.RunProps{Family: "Mono", RPrChange: &docx.RunPropsChange{Mark: docx.RevisionMark{ID: 9}}}}}}}},
+		{Table: &docx.Table{Props: docx.TableProps{WidthPct: 5000, Justify: docx.JustifyCenter},
+			Rows: []docx.TableRow{{Props: docx.RowProps{HeightDxa: 400}, Cells: []docx.TableCell{
+				{GridSpan: 0},
+				{GridSpan: 2, Props: docx.CellProps{WidthDxa: 100, VAlign: docx.VAlignBottom,
+					TcPrChange: &docx.CellPropsChange{Mark: docx.RevisionMark{ID: 1, Date: "d"}, Previous: docx.CellProps{WidthDxa: 50, Shading: docx.Shading{Fill: rgb(1, 2, 3), HasFill: true}, VAlign: docx.VAlignCenter}}},
+					Blocks: []docx.Block{para(text("cell"))}},
+			}}}}},
+	}
+
+	bad := func(name string, child docx.ParaChild, rels map[string]docx.Relationship) portDocxBuiltCase {
+		return portDocxBuiltCase{name, &docx.Document{Rels: rels, Body: []docx.Block{para(child)}}}
+	}
+	imgRel := map[string]docx.Relationship{"rId1": {ID: "rId1", Target: "word/media/x.png", Type: pdRelNS + "image"}}
+	return []portDocxBuiltCase{
+		{"hand", doc},
+		{"empty", &docx.Document{}},
+		bad("drawing-no-rel", docx.ParaChild{Drawing: &docx.Drawing{}}, nil),
+		bad("drawing-unknown-rel", docx.ParaChild{Drawing: &docx.Drawing{RelID: "rId7"}}, nil),
+		bad("drawing-no-media", docx.ParaChild{Drawing: &docx.Drawing{RelID: "rId1"}}, imgRel),
+		bad("link-unknown-rel", docx.ParaChild{Hyperlink: &docx.Hyperlink{RelID: "rId4", Runs: []docx.Run{{Text: "x"}}}}, imgRel),
+	}
+}

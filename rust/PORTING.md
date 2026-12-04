@@ -69,6 +69,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
+| `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
@@ -1417,6 +1418,34 @@ not tested or equivalent: the 256 MiB cap of one part (a case needs a larger par
 test of the `body` end tag (a foreign start is skipped with its content), a hyperlink target set
 before the relationships are resolved (the reader never sets one), and the comment end marks
 that the lowering ignores anyway.
+
+## DOCX writer
+
+`crates/docx/src/write.rs` is the writer of Go `pkg/docx`: `Document::to_bytes` (Go `Bytes`),
+`Document::save`, `Document::add_image` (Go `AddImage`) and `default_styles` (Go
+`DefaultStyles`). So a caller can read a document, change the model and write it, or build a
+document from `Document::default()`, as with the XLSX editor. The parts are the same text as Go
+in the same order; the archive is `omnidoc_zip::Writer` (deflate of `miniz_oxide`, so the
+compressed bytes are not the Go bytes). A package larger than 4 GB is `ErrorKind::TooLarge`: the
+ZIP writer has no ZIP64. Go `ctx` (checked between parts) is not ported.
+
+Go defect not reproduced: Go sorts the relationship ids "rIdN" by number and other pairs as
+text. That is not a total order when an id that starts with "rId" is not a number ("rId1x" with
+"rId2" and "rId10"), so the Go order of the relationships part then depends on the sort
+algorithm. The port uses a total order (`rel_order`): the numbered ids by number, and the other
+ids before or after them as text. Rule `rels-order` in `tests/write.rs` compares the lines of
+that part as a set and checks that the numbered ids are in ascending order.
+
+Tests: Go `TestRecordDOCXWrite` (`pkg/omnidoc/portdocx_test.go`) records the parts of
+`docx.Bytes` (the XML parts as text, the others as length and hash), or the error, for each
+package of the reader corpus that Go reads, crafted packages for the writer (escapes, odd
+relationship ids, media extensions, properties that the corpus does not have) and documents
+built in code (`portDocxBuilt`; `tests/write.rs` builds the same models): hyperlinks with only a
+target, `AddImage` twice, headers and footers with no relationship or one of the wrong type, a
+zero section, the highlight names, empty previous states of changes, and the four invalid
+documents. `crates/docx/tests/write.rs`: **138 cases (12 errors, 1 by rule rels-order), 0
+differ**; each written package reads again. Mutations: 51, 50 detected; the other changes the
+place of the ids such as "rId1x", which the rule does not compare.
 
 ## The Document API (HTML and PDF)
 

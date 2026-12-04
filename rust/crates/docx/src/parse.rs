@@ -182,7 +182,7 @@ fn color(v: &str) -> Option<Color> {
     })
 }
 
-fn highlight_color(name: &str) -> Option<Color> {
+pub(crate) fn highlight_color(name: &str) -> Option<Color> {
     let (r, g, b) = match name {
         "yellow" => (0xFF, 0xFF, 0x00),
         "green" => (0x00, 0xFF, 0x00),
