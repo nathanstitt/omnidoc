@@ -52,6 +52,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
 | `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
 | `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
+| `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -967,6 +968,47 @@ differences**.
 Mutation check: 16 changes, all detected (after inputs were added for the gzip header CRC, the
 name buffer, the trailer CRC and the box size).
 
+## The text, CSV, TSV, image and SVG frontends
+
+`crates/omnidoc/src/frontends.rs`: the text, CSV and TSV frontends build the same HTML as Go
+(byte for byte), the image frontend builds the same HTML page with the image as a `data:` URL,
+and the SVG frontend makes one vector page. `Document::open_bytes_as` and the detection reach
+them.
+
+- `encoding/csv` is ported for the settings that omnidoc uses only (`LazyQuotes`, any number of
+  fields). With these settings Go has no parse error, so the `omnidoc: parse csv` error path is
+  not reachable and not ported.
+- `image.DecodeConfig` is ported as the header part of each Go decoder
+  (`image_config.rs`), with the Go error texts. The Go binary registers two WebP entries
+  (`x/image/webp` with "RIFF????WEBPVP8" and `nativewebp` with "RIFF"); both use the same
+  header reader, so any input that starts with "RIFF" is read as WebP.
+- `strings.ToValidUTF8` is `utf8_chunks`: each run of bytes that are not UTF-8 is one U+FFFD.
+- Go applies the open options in order, and the image frontend puts `WithPageSize` before the
+  caller's options. `OpenOptions` records the size calls (`viewport_width`, `page_size`,
+  `default_paged`) and replays them after the size of the image.
+- The gzip reader (`gzip::read_all`) reads each member, as Go. The text of a corrupt deflate
+  stream has no offset (as in `omnidoc_zip`).
+- The text of an XML syntax error in an SVG is the `quick-xml` text.
+
+Tests:
+
+- Go `TestRecordFrontends` (`portfrontends_test.go`): 462 cases. They are text (13), CSV and
+  TSV (25 each), images, and SVG. The images are the sample files, prefixes, changed bytes,
+  each PNG colour type, GIF, animated WebP, zero sizes and HEIF. The SVG cases are every ninth
+  resvg file, svgz, truncated svgz, svgz over 64 MiB, and damaged XML. For each case the test
+  records the generated HTML, the open error or the pages, and two rasters.
+  `tests/frontends.rs`: **462 cases, 0 transcript differences** (1 XML error text, by the rule);
+  **532 rasters**: 0 over their bound. The bounds are a mean channel difference of 3 (worst
+  0.61), 6 under 4096 pixels (243 rasters, worst 3.85), and 8 for JPEG (37, worst 7.43). Not
+  compared: 8 rasters under 64 pixels and the 2 rasters of the accepted miter-limit Go defect.
+- Go `TestRecordImageConfig` (`portimageconfig_test.go`): 352 crafted image headers (each
+  error of each reader, every prefix of a paletted PNG, WebP and JPEG) and 62 gzip streams.
+  `tests/image_config.rs`: **414 inputs, 0 differences**, and 2 flate texts without the offset.
+
+Mutation check: 33 changes over `frontends.rs`, `image_config.rs` and `gzip.rs`, all detected
+(after inputs for the RST7 marker, an animated WebP with a correct RIFF size, a non-key VP8
+frame, a JPEG of width 0 and an svgz over the limit were added).
+
 ## The Document API (HTML and PDF)
 
 `crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
@@ -1122,7 +1164,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 297 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 300 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

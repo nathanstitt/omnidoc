@@ -21,6 +21,9 @@ omnidoc-pdf = { path = "../pdf" }
 omnidoc-raster = { path = "../raster" }
 omnidoc-render = { path = "../render" }
 omnidoc-resource = { path = "../resource" }
+omnidoc-heif = { path = "../heif" }
+omnidoc-svg = { path = "../svg" }
+omnidoc-svg-draw = { path = "../svg-draw" }
 
 [dev-dependencies]
 omnidoc-gostd = { path = "../gostd" }

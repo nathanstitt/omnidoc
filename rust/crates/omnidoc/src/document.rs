@@ -18,6 +18,7 @@ use omnidoc_resource::{DirLoader, ResourceLoader};
 use crate::detect::detect_format;
 use crate::error::{Error, ErrorKind};
 use crate::format::Format;
+use crate::frontends;
 
 /// A debug logger.
 pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
@@ -44,6 +45,17 @@ pub struct OpenOptions {
     fallback_font_dir: Option<String>,
     logf: Option<Logf>,
     media: Media,
+    /// The size options in the order of the calls: a frontend that puts a
+    /// size before the caller's options (Go `append([]Option{WithPageSize(…)},
+    /// opts...)`) replays them.
+    size_calls: Vec<SizeCall>,
+}
+
+#[derive(Clone, Copy)]
+enum SizeCall {
+    Viewport(f64),
+    Page(f64, f64),
+    DefaultPaged,
 }
 
 impl Default for OpenOptions {
@@ -59,6 +71,7 @@ impl Default for OpenOptions {
             fallback_font_dir: None,
             logf: None,
             media: Media::Screen,
+            size_calls: Vec::new(),
         }
     }
 }
@@ -71,6 +84,7 @@ impl OpenOptions {
     /// Go `WithViewportWidth`: the layout width of a document with no page
     /// size. A value of 0 or less is ignored.
     pub fn viewport_width(mut self, px: f64) -> Self {
+        self.size_calls.push(SizeCall::Viewport(px));
         if px > 0.0 {
             self.viewport_pt = px;
         }
@@ -79,6 +93,7 @@ impl OpenOptions {
 
     /// Go `WithPageSize`: pages of this size, which wins over `@page`.
     pub fn page_size(mut self, width_pt: f64, height_pt: f64) -> Self {
+        self.size_calls.push(SizeCall::Page(width_pt, height_pt));
         if width_pt > 0.0 && height_pt > 0.0 {
             self.viewport_pt = width_pt;
             self.page_height_pt = height_pt;
@@ -90,6 +105,7 @@ impl OpenOptions {
 
     /// Go `WithDefaultPaged`: US Letter pages unless `@page` gives a size.
     pub fn default_paged(mut self) -> Self {
+        self.size_calls.push(SizeCall::DefaultPaged);
         self.paged = true;
         self.explicit_size = false;
         if self.page_height_pt <= 0.0 {
@@ -97,6 +113,28 @@ impl OpenOptions {
         }
         self.viewport_pt = LETTER_WIDTH_PT;
         self
+    }
+
+    /// The options with a page size set before the caller's size options.
+    fn with_page_size_first(&self, width_pt: f64, height_pt: f64) -> Self {
+        let calls = self.size_calls.clone();
+        let mut o = OpenOptions {
+            viewport_pt: DEFAULT_VIEWPORT_PT,
+            page_height_pt: 0.0,
+            paged: false,
+            explicit_size: false,
+            size_calls: Vec::new(),
+            ..self.clone()
+        }
+        .page_size(width_pt, height_pt);
+        for call in calls {
+            o = match call {
+                SizeCall::Viewport(px) => o.viewport_width(px),
+                SizeCall::Page(w, h) => o.page_size(w, h),
+                SizeCall::DefaultPaged => o.default_paged(),
+            };
+        }
+        o
     }
 
     /// Go `WithResourceLoader`.
@@ -197,6 +235,13 @@ enum Renderer {
 pub struct Document {
     renderer: Renderer,
     format: Format,
+}
+
+impl Document {
+    fn with_format(mut self, format: Format) -> Document {
+        self.format = format;
+        self
+    }
 }
 
 fn page_out_of_range(index: usize, count: usize) -> Error {
@@ -531,6 +576,27 @@ fn open_detected(
             let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
             html_document(&data, opts)
         }
+        Format::Text => {
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            html_document(&frontends::text_to_html(&data), opts).map(|d| d.with_format(format))
+        }
+        Format::Csv | Format::Tsv => {
+            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let comma = if format == Format::Csv { b',' } else { b'\t' };
+            let rows = frontends::parse_separated_values(&data, comma);
+            html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
+        }
+        Format::Png | Format::Jpeg | Format::Heic | Format::WebP => {
+            let (format, w, h, html) = frontends::image_html(&data)?;
+            let opts = opts.with_page_size_first(f64::from(w), f64::from(h));
+            html_document(&html, opts).map(|d| d.with_format(format))
+        }
+        Format::Svg => Ok(Document {
+            renderer: Renderer::Reflow {
+                pages: frontends::svg_pages(&data, opts.logf.clone())?,
+            },
+            format: Format::Svg,
+        }),
         Format::Unknown => Err(Error::new(
             ErrorKind::UnknownFormat,
             "omnidoc: cannot detect the document format (open with an explicit format via OpenAs or OpenReaderAs, or use a recognizable file extension): unknown document format",

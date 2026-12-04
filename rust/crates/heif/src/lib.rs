@@ -101,6 +101,20 @@ fn decode_inner(data: &[u8]) -> Result<Image, Error> {
     Ok(color::to_image(&planes, alpha, primary))
 }
 
+/// The size of the primary image, without a decode (Go `DecodeConfig`).
+pub fn config(data: &[u8]) -> Result<(usize, usize), Error> {
+    let inner = || {
+        let c = parse_container(data)?;
+        let primary = c.primary()?;
+        check_decodable(primary)?;
+        config_dims(&c, primary)
+    };
+    match std::panic::catch_unwind(inner) {
+        Ok(result) => result,
+        Err(_) => Err(Error::Invalid("panic during decode".into())),
+    }
+}
+
 /// Decodes the primary image of a HEIF file. A defect in the decoder that
 /// a damaged file reaches (an index out of range) is an `Invalid` error,
 /// as in Go, which recovers its panics here.

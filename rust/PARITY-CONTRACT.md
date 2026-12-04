@@ -142,6 +142,7 @@ The harness has one named rule for each, and the report gives the count.
   SVG filter primitives: 1280 calls (committed); float channels within 1e-5.
   SVG geometry: 2550 cases (committed); path coordinates within 1e-6; rule: arc split, 4 cases.
   GIF and WebP images: 28 inputs and 78 damaged inputs; 5070 YCbCr conversions (committed).
+  Text, CSV, TSV, image and SVG frontends: 462 cases; the generated HTML and the open result exactly (the XML error text excepted), 532 rasters by mean channel difference with counted bounds. Image headers and gzip: 414 inputs, the result and the error text exactly (the flate offset excepted).
   Document API (HTML and PDF): 95 cases; the transcript of each open, size, raster and error; 555 rasters by mean channel difference (3 or less), with four counted rules.
   Format detection: 3042 inputs with five hints each; the format words (460 lines).
   ZIP archives: 579 inputs (289 opened); the transcript of each entry and read, error text included.

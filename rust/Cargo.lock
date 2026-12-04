@@ -542,6 +542,7 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-font",
  "omnidoc-gostd",
+ "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-layout",
  "omnidoc-layout-css",
@@ -551,6 +552,8 @@ dependencies = [
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-resource",
+ "omnidoc-svg",
+ "omnidoc-svg-draw",
  "omnidoc-zip",
 ]
 
