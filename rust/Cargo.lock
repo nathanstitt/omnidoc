@@ -644,6 +644,7 @@ dependencies = [
  "omnidoc-xml",
  "omnidoc-zip",
  "regex",
+ "sha2",
 ]
 
 [[package]]

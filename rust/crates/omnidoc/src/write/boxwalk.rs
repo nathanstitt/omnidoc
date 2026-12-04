@@ -1,7 +1,9 @@
 //! The analysis of the box tree that the writers share. Port of Go
 //! `pkg/internal/boxwalk`.
 
-use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, ReplacedContent};
+use omnidoc_layout_css::{
+    BoxKind, BoxNode, ControlKind, DisplayKind, MarkerContent, ReplacedContent,
+};
 
 /// The slots of the occupancy grid of one table, at most. A cell that
 /// makes the grid larger is dropped, as in the layout of a table
@@ -86,8 +88,6 @@ pub(crate) struct InlineState {
 pub(crate) struct StyledRun {
     pub(crate) text: String,
     pub(crate) literal: String,
-    // Read by the writers of styled text (Markdown, HTML).
-    #[allow(dead_code)]
     pub(crate) state: InlineState,
 }
 
@@ -95,9 +95,22 @@ pub(crate) struct StyledRun {
 /// the styling in force; `image` gives the literal of an `<img>`.
 pub(crate) fn collect_runs(
     b: &BoxNode,
+    st: InlineState,
+    image: &dyn Fn(&ReplacedContent) -> String,
+    out: &mut Vec<StyledRun>,
+) {
+    collect_runs_of(b, st, image, out, &|_| true);
+}
+
+/// `collect_runs` over the children of `b` that `keep` accepts; the
+/// children of those are all walked. Go `CollectRuns` of
+/// `WithoutNestedLists(item)`.
+pub(crate) fn collect_runs_of(
+    b: &BoxNode,
     mut st: InlineState,
     image: &dyn Fn(&ReplacedContent) -> String,
     out: &mut Vec<StyledRun>,
+    keep: &dyn Fn(&BoxNode) -> bool,
 ) {
     st.bold |= b.style.bold;
     st.italic |= b.style.italic;
@@ -130,9 +143,85 @@ pub(crate) fn collect_runs(
             return;
         }
     }
-    for c in &b.children {
+    for c in b.children.iter().filter(|c| keep(c)) {
         collect_runs(c, st.clone(), image, out);
     }
+}
+
+/// Go `Coalesce`: adjacent runs with the same styling as one run.
+pub(crate) fn coalesce(runs: Vec<StyledRun>) -> Vec<StyledRun> {
+    let mut out: Vec<StyledRun> = Vec::with_capacity(runs.len());
+    for r in runs {
+        if let Some(last) = out.last_mut() {
+            if r.literal.is_empty() && last.literal.is_empty() && last.state == r.state {
+                last.text.push_str(&r.text);
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+/// Go `RawText`: the text leaves under `b`, as they are.
+pub(crate) fn raw_text(b: &BoxNode) -> String {
+    fn walk(n: &BoxNode, out: &mut String) {
+        if n.kind == BoxKind::Text {
+            out.push_str(&n.text);
+        } else {
+            for c in &n.children {
+                walk(c, out);
+            }
+        }
+    }
+    let mut out = String::new();
+    walk(b, &mut out);
+    out
+}
+
+/// Go `IsListContainer`: a box (not a list item) with a list item child.
+pub(crate) fn is_list_container(b: &BoxNode) -> bool {
+    b.display != DisplayKind::ListItem
+        && b.children
+            .iter()
+            .any(|c| c.display == DisplayKind::ListItem)
+}
+
+/// Go `StripMarkerPrefix`: the text of an item without the marker that box
+/// generation put first.
+pub(crate) fn strip_marker_prefix(text: String, marker: Option<&MarkerContent>) -> String {
+    let m = marker.map_or("", |m| m.text.trim());
+    match text.strip_prefix(m) {
+        Some(rest) if !m.is_empty() => rest.trim().to_string(),
+        _ => text,
+    }
+}
+
+/// Go `LeadingCheckbox`: the first replaced box of the item (not in a
+/// nested list) is a checkbox; `Some(checked)`.
+pub(crate) fn leading_checkbox(item: &BoxNode) -> Option<bool> {
+    fn find(b: &BoxNode) -> Option<&ReplacedContent> {
+        if is_list_container(b) {
+            return None;
+        }
+        if b.kind == BoxKind::Replaced {
+            if let Some(r) = b.replaced.as_deref() {
+                return Some(r);
+            }
+        }
+        b.children.iter().find_map(find)
+    }
+    let found = item.children.iter().find_map(find)?;
+    (found.control == ControlKind::Checkbox).then(|| found.attrs.contains_key("checked"))
+}
+
+/// Go `IsOrderedMarker`: digits or letters, then `.` or `)`.
+pub(crate) fn is_ordered_marker(t: &str) -> bool {
+    if !t.ends_with('.') && !t.ends_with(')') {
+        return false;
+    }
+    let body = t.trim_end_matches(['.', ')']);
+    !body.is_empty() && body.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 /// Go `CollapseSpaces`: each run of white space to one space, with the
@@ -197,6 +286,8 @@ pub(crate) fn collect_tables(root: &BoxNode) -> (Vec<&BoxNode>, usize) {
 /// and the spans.
 pub(crate) struct GridCell<'a> {
     pub(crate) cell: &'a BoxNode,
+    /// The cell is in a header row or is a header cell.
+    pub(crate) header: bool,
 }
 
 /// Go `Grid`: `slots[r][c]` is the index in `cells` of the cell that
@@ -205,6 +296,8 @@ pub(crate) struct Grid<'a> {
     pub(crate) cols: usize,
     pub(crate) cells: Vec<GridCell<'a>>,
     pub(crate) slots: Vec<Vec<Option<usize>>>,
+    /// For each row of a row box: a header row.
+    pub(crate) header_rows: Vec<bool>,
 }
 
 /// Go `BuildOccupancyGrid`: each cell goes to the next free column of its
@@ -212,7 +305,7 @@ pub(crate) struct Grid<'a> {
 /// two cells cover. A cell that makes the grid larger than
 /// `MAX_GRID_SLOTS` is dropped.
 pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
-    let (rows, _) = collect_rows(table);
+    let (rows, header_rows) = collect_rows(table);
     let mut slots: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
     let mut cells = Vec::new();
     let mut max_col = 0;
@@ -229,7 +322,10 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
                 continue;
             }
             let idx = cells.len();
-            cells.push(GridCell { cell });
+            cells.push(GridCell {
+                cell,
+                header: header_rows[r] || is_header_cell(cell),
+            });
             slots.resize(need_rows, Vec::new());
             for line in &mut slots[r..r + rs] {
                 if line.len() < col + cs {
@@ -248,5 +344,6 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
         cols: max_col,
         cells,
         slots,
+        header_rows,
     }
 }

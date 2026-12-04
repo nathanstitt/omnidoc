@@ -67,7 +67,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
-| `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported (the part of `boxwalk` that CSV uses; the other writers add the rest) |
+| `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
+| `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
@@ -1464,14 +1465,32 @@ on a PDF gives `ErrorKind::NotPorted`.
   2^22 slots. A cell that makes the grid larger is dropped. Go has no limit: one cell of
   `colspan=1000 rowspan=65534` takes more than 4 GB in Go (rule `fixed/huge-span`).
 
+- Markdown and plain text (`markdown.rs`), with `max_bytes` (cut at a character boundary) and
+  `image_dir` / `image_ref` (`images.rs`: each `data:` image to a file named by the start of its
+  SHA-256). The extension comes from the media type before `;`; Go `mime.ParseMediaType` also
+  rejects some parameter lists (a repeated name), and then gives `.img`.
+- Go defects not copied (named rules in `tests/write.rs`):
+  - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
+    `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
+    text: the blocks of a cell joined by a space. The plain text of a document with a table or
+    an image is not compared (98 cases); `fixed/plain-text` has the Rust result.
+  - `cell-image-export`: Go writes a table cell with no `ImageSrc` hook, so with `ImageDir` a
+    `data:` image in a cell stays inline. Rust writes it to a file. Not compared for 5 cases;
+    `fixed/cell-image-export` has the Rust result.
+
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
-with bundled fonts (28 crafted HTML tables, the HTML and Markdown files of the repository, and
-the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend recorders without their `fixed/`
-cases), and records the output and the log lines of each writer. `tests/write.rs`:
-**232 cases (78 with CSV output, 1 fixed, 26 XML error texts by rule), 0 differ**. Mutations: 28,
-26 detected; the 2 others are equivalent for CSV (no box has a block kind and `display: inline`;
-a replaced box that is not an image has no children and no alt text). Header flags, the strike
-state and the empty-text check change no CSV output; the Markdown and HTML writers test them.
+with bundled fonts (51 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
+recorders without their `fixed/` cases). It records the output and the log lines of each writer:
+CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, and Markdown with an image directory
+(with the name, size and hash of each file). `tests/write.rs`: **258 cases (85 with CSV
+output, 3 fixed, 26 XML error texts by rule), 0 differ**.
+
+Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
+`display: inline`; a replaced box that is not an image has no children and no alt text).
+Markdown 58, 55 detected; the 3 others: the cache of exported images (the same file is written
+again with the same name), the `/` trimmed from `image_ref` (`path.join` removes it), and a
+marker of only `.` or `)` (no input gives one: string `list-style-type` is not supported).
 
 ## Paint (items to Device calls)
 
