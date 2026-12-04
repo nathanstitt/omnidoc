@@ -8,7 +8,7 @@ use std::sync::Arc;
 use omnidoc_css::Media;
 use omnidoc_gostd::{format_g, quote};
 use omnidoc_layout::Pages;
-use omnidoc_layout_css::{build, propagate_canvas_background, Engine, PagedConfig};
+use omnidoc_layout_css::{build, propagate_canvas_background, BoxNode, Engine, PagedConfig};
 use omnidoc_layout_font::{DiskFontProvider, FaceCache, OsFontProvider, SystemFontProvider};
 use omnidoc_layout_paint::paint_page;
 use omnidoc_raster::RasterDevice;
@@ -241,8 +241,15 @@ pub struct PageResult {
 }
 
 enum Renderer {
-    Pdf { doc: Arc<omnidoc_pdf::Document> },
-    Reflow { pages: Pages },
+    Pdf {
+        doc: Arc<omnidoc_pdf::Document>,
+    },
+    /// `root` is the box tree that the writers read; an SVG document has
+    /// none.
+    Reflow {
+        pages: Pages,
+        root: Option<Box<BoxNode>>,
+    },
 }
 
 /// An open document.
@@ -255,6 +262,25 @@ impl Document {
     fn with_format(mut self, format: Format) -> Document {
         self.format = format;
         self
+    }
+}
+
+impl Document {
+    /// Go `structureRoot`: the box tree of the document for a writer.
+    pub(crate) fn structure_root(&self, writer: &str) -> Result<&BoxNode, Error> {
+        match &self.renderer {
+            Renderer::Reflow {
+                root: Some(root), ..
+            } => Ok(root),
+            Renderer::Reflow { root: None, .. } => Err(Error::new(
+                ErrorKind::NoStructure,
+                format!("omnidoc: {writer}: document has no convertible structure"),
+            )),
+            Renderer::Pdf { .. } => Err(Error::new(
+                ErrorKind::NotPorted,
+                format!("omnidoc: {writer}: the structure extraction of a PDF is not ported"),
+            )),
+        }
     }
 }
 
@@ -355,7 +381,7 @@ impl Document {
     pub fn page_count(&self) -> usize {
         match &self.renderer {
             Renderer::Pdf { doc } => doc.page_count(),
-            Renderer::Reflow { pages } => pages.pages.len(),
+            Renderer::Reflow { pages, .. } => pages.pages.len(),
         }
     }
 
@@ -387,7 +413,7 @@ impl Document {
                 }
                 Ok((w, h))
             }
-            Renderer::Reflow { pages } => {
+            Renderer::Reflow { pages, .. } => {
                 let page = pages
                     .pages
                     .get(index)
@@ -496,7 +522,7 @@ impl Document {
                 )
                 .map_err(|e| Error::other(e.to_string()))
             }
-            Renderer::Reflow { pages } => {
+            Renderer::Reflow { pages, .. } => {
                 let page = pages
                     .pages
                     .get(index)
@@ -670,6 +696,7 @@ fn open_detected(
         Format::Svg => Ok(Document {
             renderer: Renderer::Reflow {
                 pages: frontends::svg_pages(&data, opts.logf.clone())?,
+                root: None,
             },
             format: Format::Svg,
         }),
@@ -714,7 +741,10 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         canvas_background: Rgba8::default(),
     });
     Document {
-        renderer: Renderer::Reflow { pages },
+        renderer: Renderer::Reflow {
+            pages,
+            root: Some(Box::new(root)),
+        },
         format: Format::Docx,
     }
 }
@@ -795,7 +825,10 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
     });
     pages.canvas_background = canvas;
     Ok(Document {
-        renderer: Renderer::Reflow { pages },
+        renderer: Renderer::Reflow {
+            pages,
+            root: Some(Box::new(tree.root)),
+        },
         format: Format::Html,
     })
 }

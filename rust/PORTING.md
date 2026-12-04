@@ -67,6 +67,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
+| `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported (the part of `boxwalk` that CSV uses; the other writers add the rest) |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
@@ -1450,6 +1451,28 @@ small page, and `RasterizePages` with an index out of range. `crates/omnidoc/tes
 Mutation check: 13 changes, all detected (after inputs for the default DPI, `/Rotate 270` and
 the pixel cap were added).
 
+## Structure writers
+
+`crates/omnidoc/src/write/`. A reflow document now keeps its box tree (`Renderer::Reflow { root }`,
+Go `reflowRenderer.root`); an SVG document has none and a writer gives `ErrorKind::NoStructure`.
+The structure of a PDF comes from extraction (`pkg/internal/extract`, not ported yet): a writer
+on a PDF gives `ErrorKind::NotPorted`.
+
+- CSV and TSV (`csv.rs`): the field rules of Go `encoding/csv` (quotes for the separator, a
+  quote, a line end, a white space first, and `\.`).
+- The occupancy grid of a table (`boxwalk::build_occupancy_grid`) has the budget of the layout:
+  2^22 slots. A cell that makes the grid larger is dropped. Go has no limit: one cell of
+  `colspan=1000 rowspan=65534` takes more than 4 GB in Go (rule `fixed/huge-span`).
+
+Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
+with bundled fonts (28 crafted HTML tables, the HTML and Markdown files of the repository, and
+the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend recorders without their `fixed/`
+cases), and records the output and the log lines of each writer. `tests/write.rs`:
+**232 cases (78 with CSV output, 1 fixed, 26 XML error texts by rule), 0 differ**. Mutations: 28,
+26 detected; the 2 others are equivalent for CSV (no box has a block kind and `display: inline`;
+a replaced box that is not an image has no children and no alt text). Header flags, the strike
+state and the empty-text check change no CSV output; the Markdown and HTML writers test them.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1484,7 +1507,7 @@ Design differences from Go:
 
 ## Follow-ups (after parity)
 
-### Memory of large documents (measured 2026-12-04, to decide)
+### Memory of large documents (measured 2026-12-04; follow-up after the port)
 
 The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). Measured with
 `/usr/bin/time -l` on `tests/limits.rs` (release, macOS):
@@ -1500,8 +1523,16 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
 - A document costs memory in proportion to its size: about 9 KB for each table cell and 13 KB for
   each table row (50000 short rows, about 1 MB of HTML, peak 1.1 GB). There is no limit on the
   input size or on the number of boxes.
+- Follow-up (owner, 2026-12-04: after the port). Documents come from users, so the memory of one
+  document must have a limit. Options to decide then: a cap on the input bytes for each format; a
+  cap on the boxes (or the layout memory) of one document, with an error or a cut at the cap;
+  smaller boxes (the cost for each cell and row above); an open that streams pages instead of a
+  layout of the whole document. Measure on the armv7 board first.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
+
+- `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
+  (Rust drops the cell over 2^22 slots; see "Structure writers").
 
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
 before the rule; the owner decided to finish the port first and then fix them. Each fix makes the
