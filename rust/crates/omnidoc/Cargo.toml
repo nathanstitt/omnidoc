@@ -10,6 +10,20 @@ description = "Open, render and convert documents: the public API of omnidoc."
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-cfb = { path = "../cfb" }
 omnidoc-zip = { path = "../zip" }
+omnidoc-css = { path = "../css" }
+omnidoc-font = { path = "../font" }
+omnidoc-html = { path = "../html" }
+omnidoc-layout = { path = "../layout" }
+omnidoc-layout-css = { path = "../layout-css" }
+omnidoc-layout-font = { path = "../layout-font" }
+omnidoc-layout-paint = { path = "../layout-paint" }
+omnidoc-pdf = { path = "../pdf" }
+omnidoc-raster = { path = "../raster" }
+omnidoc-render = { path = "../render" }
+omnidoc-resource = { path = "../resource" }
+
+[dev-dependencies]
+omnidoc-gostd = { path = "../gostd" }
 
 [lints]
 workspace = true

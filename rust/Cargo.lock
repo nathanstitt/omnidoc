@@ -539,7 +539,18 @@ name = "omnidoc"
 version = "0.0.0"
 dependencies = [
  "omnidoc-cfb",
+ "omnidoc-css",
+ "omnidoc-font",
  "omnidoc-gostd",
+ "omnidoc-html",
+ "omnidoc-layout",
+ "omnidoc-layout-css",
+ "omnidoc-layout-font",
+ "omnidoc-layout-paint",
+ "omnidoc-pdf",
+ "omnidoc-raster",
+ "omnidoc-render",
+ "omnidoc-resource",
  "omnidoc-zip",
 ]
 

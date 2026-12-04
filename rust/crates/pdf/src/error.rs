@@ -20,6 +20,19 @@ pub enum Error {
     },
     /// The document, or a part of it, is malformed.
     Malformed(String),
+    /// Another error with context (Go `fmt.Errorf("...%w...", err)`). The
+    /// text is the full Go text; the variant of `source` is the kind.
+    Context { message: String, source: Box<Error> },
+}
+
+impl Error {
+    /// The error without its context: the variant a caller branches on.
+    pub fn root(&self) -> &Error {
+        match self {
+            Error::Context { source, .. } => source.root(),
+            e => e,
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -30,6 +43,7 @@ impl fmt::Display for Error {
             Error::NeedsPassword => f.write_str("pdf: document requires a password"),
             Error::Filter { context, source } => write!(f, "pdf: {context}: {source}"),
             Error::Malformed(m) => write!(f, "pdf: {m}"),
+            Error::Context { message, .. } => f.write_str(message),
         }
     }
 }
@@ -39,6 +53,7 @@ impl std::error::Error for Error {
         match self {
             Error::Io(e) => Some(e),
             Error::Filter { source, .. } => Some(source),
+            Error::Context { source, .. } => Some(source.as_ref()),
             _ => None,
         }
     }

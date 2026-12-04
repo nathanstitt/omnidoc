@@ -186,6 +186,25 @@ pub fn equal_fold(a: &str, b: &str) -> bool {
     }
 }
 
+/// Go `%g` (`strconv.FormatFloat(f, 'g', -1, 64)`): the shortest digits,
+/// with an exponent when it is below -4 or 6 and above.
+pub fn format_g(f: f64) -> String {
+    if f.is_nan() {
+        return "NaN".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "+Inf" } else { "-Inf" }.into();
+    }
+    let e = format!("{f:e}");
+    let (mantissa, exp) = e.split_once('e').unwrap_or((&e, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    if (-4..6).contains(&exp) {
+        return format!("{f}");
+    }
+    let sign = if exp < 0 { '-' } else { '+' };
+    format!("{mantissa}e{sign}{:02}", exp.abs())
+}
+
 /// Go `strconv.Quote` (the `%q` verb) for a valid UTF-8 string. Go
 /// escapes each character that `unicode.IsPrint` rejects; this port escapes
 /// the control characters, the separators other than the space, and the
@@ -253,6 +272,28 @@ fn is_print(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_g_as_go() {
+        for (v, want) in [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (1.5, "1.5"),
+            (612.0, "612"),
+            (1e6, "1e+06"),
+            (1234567.0, "1.234567e+06"),
+            (123456.0, "123456"),
+            (1e21, "1e+21"),
+            (1e20, "1e+20"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (-2.5e-7, "-2.5e-07"),
+            (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (f64::INFINITY, "+Inf"),
+        ] {
+            assert_eq!(format_g(v), want, "{v}");
+        }
+    }
 
     #[test]
     fn quote_as_go() {

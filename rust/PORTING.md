@@ -36,9 +36,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
 | `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
 | `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
-| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported (SVG content is a placeholder) |
+| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported |
 | `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
-| `pkg/internal/layout/css` `svg.go` (SVG content of a box) | — | Not ported: needs the SVG packages |
+| `pkg/internal/layout/css` `svg.go` (SVG content of a box) | `crates/layout-css` `svg.rs` | Ported |
 | `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
 | `pkg/internal/svg` `length.go`, `transform.go`, `viewbox.go`, `arc.go`, `pathdata.go`, `shapes.go` | `crates/svg` `geom.rs`, `arc.rs`, `pathdata.rs`, `shapes.rs` | Ported |
 | `pkg/internal/svg` `xml.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
@@ -51,6 +51,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/cfb` | `crates/cfb` | Ported |
 | Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
 | `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
+| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -223,6 +224,7 @@ the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxid
 | Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
 | Stitching function with one sub-function and `/Bounds []` | Reads the empty array as missing; the function does not parse | Parses |
 | Type 1 glyph whose charstring uses `div` (22 glyphs of the bundled fonts) | No outline, advance 0 | Drawn |
+| Translucent canvas background (`html { background: rgba(…) }`); **not yet decided by the owner** | Writes the straight colour into the premultiplied page image: an invalid pixel such as (0,0,255,128) | Writes the premultiplied colour (0,0,128,128) |
 
 ## Raster pages above 1 %
 
@@ -965,6 +967,42 @@ differences**.
 Mutation check: 16 changes, all detected (after inputs were added for the gzip header CRC, the
 name buffer, the trailer CRC and the box size).
 
+## The Document API (HTML and PDF)
+
+`crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
+`open_bytes_as`, `open_reader`, `open_html_file`, `open_html_bytes`; `page_count`,
+`page_size`, `all_pages`, `rasterize_page` (with the fit to `max_width_px` and
+`max_height_px` of Go `fitRaster`), `rasterize_pages` (threads, results in input order).
+
+- Go functional options (`WithPageSize`, …) are the builder `OpenOptions`; `RasterOptions` is a
+  struct, as in Go.
+- No `context.Context`: an open or a raster cannot be cancelled yet (follow-up).
+- Formats other than HTML and PDF give `ErrorKind::NotPorted` until their frontends are ported.
+  `OpenURL` (the HTTP loader) and `RasterizePageRegion` (`NewRegion` of the raster backend) are
+  not ported.
+- A panic in the layout is caught and logged, and the document is one empty page, as in Go.
+- The text of an error of the file system is the Rust text (`No such file or directory (os
+  error 2)`), not the Go text.
+- `RasterDevice` takes 65 535 pixels at most on each side (`vello_cpu`); a larger page under
+  the Go pixel cap is an error.
+- `omnidoc_pdf::Error::Context` is new: Go wraps a parse error as `pdf: %w (xref rebuild also
+  failed: %v)` and `pdf: no trailer found: %w`. The old `annotate` dropped the note for an
+  error that was not `Malformed`, and the text of the first was not the Go text.
+
+Go `TestRecordDocument` (`pkg/omnidoc/portdocument_test.go`) records 95 cases: the core PDF
+fixtures (with `/Rotate` 180 and 270 variants), the PDFs of `testdata/external`, the HTML
+showcase with five option sets and through `Open`, 10 HTML documents (canvas backgrounds,
+`@page` sizes, empty, tall, wide, too deep) with four option sets, and four byte inputs. The
+transcript has the open error or the format and page count, then for pages 0 to 2 the size and
+six rasters (DPI, the fit sizes, a background, the pixel cap), a raster at the default DPI for a
+small page, and `RasterizePages` with an index out of range. `crates/omnidoc/tests/document.rs`:
+**95 cases, 0 transcript differences; 555 rasters with a mean channel difference of 3 or less
+(worst 2.26)**. Counted rules (the test file has the reasons): 23 rasters under 64 pixels,
+5 JPEG, 18 image pages at about 1/20 scale, 20 with the translucent canvas.
+
+Mutation check: 13 changes, all detected (after inputs for the default DPI, `/Rotate 270` and
+the pixel cap were added).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1084,7 +1122,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 295 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 297 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted

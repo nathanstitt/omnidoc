@@ -66,7 +66,7 @@ fn canon(o: &Object) -> String {
 
 fn err_class(e: &Error) -> &'static str {
     use omnidoc_filter::ErrorKind;
-    match e {
+    match e.root() {
         Error::NeedsPassword => "needs-password",
         Error::Encrypted(_) => "encrypted",
         Error::Filter { source, .. } => match source.kind() {

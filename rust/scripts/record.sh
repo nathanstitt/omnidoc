@@ -28,6 +28,7 @@ run ./pkg/heif 'TestRecordHEIF'
 run ./pkg/internal/cfb 'TestRecordCFB'
 run ./pkg/omnidoc 'TestRecordZip'
 run ./pkg/omnidoc 'TestRecordDetect'
+run ./pkg/omnidoc 'TestRecordDocument'
 # After TestRecordPagedLayouts: it reads html-docs.bin.
 run ./pkg/omnidoc 'TestRecordPaintOps'
 run ./pkg/omnidoc 'TestRecordContentOps'

@@ -85,15 +85,17 @@ impl Document {
             // Many real PDFs have a broken cross-reference table: scan the
             // file for "N G obj".
             if let Err(rebuild_err) = d.rebuild_xref() {
-                return Err(annotate(
-                    err,
-                    format!("xref rebuild also failed: {rebuild_err}"),
-                ));
+                return Err(Error::Context {
+                    message: format!("pdf: {err} (xref rebuild also failed: {rebuild_err})"),
+                    source: Box::new(err),
+                });
             }
         }
         if d.trailer.is_none() {
-            d.rebuild_xref()
-                .map_err(|e| annotate(e, "no trailer found".into()))?;
+            d.rebuild_xref().map_err(|e| Error::Context {
+                message: format!("pdf: no trailer found: {e}"),
+                source: Box::new(e),
+            })?;
         }
         d.enc = d.setup_encryption()?;
         if let Err(err) = d.load_pages() {
@@ -145,13 +147,5 @@ impl Document {
 
     pub(crate) fn trailer_get(&self, key: &str) -> Option<&Object> {
         self.trailer.as_ref().and_then(|t| t.get(key))
-    }
-}
-
-/// Adds context to the message of an error and keeps its class.
-fn annotate(err: Error, note: String) -> Error {
-    match err {
-        Error::Malformed(m) => Error::Malformed(format!("{m} ({note})")),
-        other => other,
     }
 }

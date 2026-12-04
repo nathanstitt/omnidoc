@@ -2,6 +2,8 @@
 
 use omnidoc_gostd::{quote, to_lower};
 
+use crate::error::{Error, ErrorKind};
+
 /// A document format. Go `Format` is a string type; `Unknown` is the
 /// empty string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -25,30 +27,6 @@ pub enum Format {
     WebP,
     Svg,
 }
-
-/// The sentinel errors of Go `format.go`, with the Go text of the wrapping
-/// error.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Error {
-    /// `ErrUnknownFormat`.
-    UnknownFormat(String),
-    /// `ErrUnsupportedFormat`.
-    UnsupportedFormat(String),
-    /// `ErrSameFormat`.
-    SameFormat(String),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::UnknownFormat(m) | Error::UnsupportedFormat(m) | Error::SameFormat(m) => {
-                f.write_str(m)
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 const ALL: [Format; 17] = [
     Format::Pdf,
@@ -143,10 +121,10 @@ impl Format {
             "webp" => Format::WebP,
             "svg" | "svgz" => Format::Svg,
             _ => {
-                return Err(Error::UnknownFormat(format!(
-                    "omnidoc: format {}: unknown document format",
-                    quote(s)
-                )))
+                return Err(Error::new(
+                    ErrorKind::UnknownFormat,
+                    format!("omnidoc: format {}: unknown document format", quote(s)),
+                ))
             }
         })
     }
@@ -272,31 +250,42 @@ fn is_go_space(c: char) -> bool {
 /// Go `CanConvert`: whether `from` can be converted to `to`.
 pub fn can_convert(from: Format, to: Format) -> Result<(), Error> {
     if from == Format::Unknown {
-        return Err(Error::UnknownFormat(format!(
-            "omnidoc: input format {}: unknown document format",
-            quote(from.as_str())
-        )));
+        return Err(Error::new(
+            ErrorKind::UnknownFormat,
+            format!(
+                "omnidoc: input format {}: unknown document format",
+                quote(from.as_str())
+            ),
+        ));
     }
     if to == Format::Unknown {
-        return Err(Error::UnknownFormat(format!(
-            "omnidoc: output format {}: unknown document format",
-            quote(to.as_str())
-        )));
+        return Err(Error::new(
+            ErrorKind::UnknownFormat,
+            format!(
+                "omnidoc: output format {}: unknown document format",
+                quote(to.as_str())
+            ),
+        ));
     }
     if !from.valid_input() {
-        return Err(Error::UnsupportedFormat(format!(
-            "omnidoc: {from} is not a supported input format: unsupported format"
-        )));
+        return Err(Error::new(
+            ErrorKind::UnsupportedFormat,
+            format!("omnidoc: {from} is not a supported input format: unsupported format"),
+        ));
     }
     if !to.valid_output() {
-        return Err(Error::UnsupportedFormat(format!(
-            "omnidoc: {to} is not a supported output format: unsupported format"
-        )));
+        return Err(Error::new(
+            ErrorKind::UnsupportedFormat,
+            format!("omnidoc: {to} is not a supported output format: unsupported format"),
+        ));
     }
     if from == to {
-        return Err(Error::SameFormat(format!(
-            "omnidoc: cannot convert {from} to {to}: source and target are the same format"
-        )));
+        return Err(Error::new(
+            ErrorKind::SameFormat,
+            format!(
+                "omnidoc: cannot convert {from} to {to}: source and target are the same format"
+            ),
+        ));
     }
     Ok(())
 }
