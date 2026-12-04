@@ -59,7 +59,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
 | `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
-| `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX) | `quick-xml` and `crates/xlsx/src/dom.rs`, `unmarshal.rs` | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
+| `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
 | `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
@@ -113,7 +113,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
 | `xls/xls_test.go`, `golden_test.go`, `fuzz_test.go`; `omnidoc/xls_frontend_test.go` | `crates/xls/tests/reader.rs` (the samples and crafted streams for the same subjects, with seeded mutations); `crates/omnidoc/tests/xlsx.rs` (`xls_frontend`) |
 | `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
-| `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs`, `package.rs`, `numfmt.rs` |
+| `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs` (`crates/xml`), `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
 
 ## Intended divergences
@@ -1072,7 +1072,7 @@ styles, column widths, hidden rows and columns, frozen panes, conditional format
 filter, hyperlinks and comments. `numfmt` (Go `pkg/internal/numfmt`) and `coords` are public
 modules. Maps of Go are `BTreeMap` and `BTreeSet`, so the order is the row or column order.
 
-The XML reader is `quick-xml`. `dom.rs` is the tree that Go reads with `etree`;
+The XML reader is `quick-xml`. `dom.rs` (`crates/xml`) is the tree that Go reads with `etree`;
 `unmarshal.rs` has the rules of `encoding/xml` `Unmarshal` that change a result: a field
 matches by local name; a repeated element is read again into the same struct; a number that
 does not parse fails the whole part, with the Go error text; an empty number is 0. A part

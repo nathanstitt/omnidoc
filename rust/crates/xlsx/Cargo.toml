@@ -9,7 +9,7 @@ description = "SpreadsheetML (.xlsx) workbooks: read and edit. Port of Go pkg/xl
 [dependencies]
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-zip = { path = "../zip" }
-quick-xml = { version = "0.42" }
+omnidoc-xml = { path = "../xml" }
 
 [lints]
 workspace = true

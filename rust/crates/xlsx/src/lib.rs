@@ -11,7 +11,7 @@
 //! too (empty means absent); a Go pointer that can be nil is an `Option`.
 
 pub mod coords;
-pub mod dom;
+pub use omnidoc_xml::dom;
 pub mod numfmt;
 
 pub use edit::{
@@ -28,7 +28,7 @@ mod formula;
 mod hyperlinks;
 mod package;
 mod parse;
-mod unmarshal;
+use omnidoc_xml::unmarshal;
 mod value;
 
 /// Functions that the differential tests call. Not a public API.

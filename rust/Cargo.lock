@@ -894,7 +894,15 @@ name = "omnidoc-xlsx"
 version = "0.0.0"
 dependencies = [
  "omnidoc-gostd",
+ "omnidoc-xml",
  "omnidoc-zip",
+]
+
+[[package]]
+name = "omnidoc-xml"
+version = "0.0.0"
+dependencies = [
+ "omnidoc-gostd",
  "quick-xml",
 ]
 

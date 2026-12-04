@@ -10,15 +10,15 @@ use crate::dom::Element;
 
 /// The Go error text of a number that does not parse.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct NumError(pub String);
+pub struct NumError(pub String);
 
 /// The value of the last attribute with the local name, or "".
-pub(crate) fn attr_str(el: &Element, local: &str) -> String {
+pub fn attr_str(el: &Element, local: &str) -> String {
     attr_last(el, local).unwrap_or_default().to_string()
 }
 
 /// The value of the last attribute with the local name.
-pub(crate) fn attr_last<'a>(el: &'a Element, local: &str) -> Option<&'a str> {
+pub fn attr_last<'a>(el: &'a Element, local: &str) -> Option<&'a str> {
     el.attrs
         .iter()
         .rev()
@@ -28,7 +28,7 @@ pub(crate) fn attr_last<'a>(el: &'a Element, local: &str) -> Option<&'a str> {
 
 /// Go `copyValue` into an `int`: "" is 0, else `strconv.ParseInt` of the
 /// trimmed text.
-pub(crate) fn parse_int(v: &str) -> Result<i64, NumError> {
+pub fn parse_int(v: &str) -> Result<i64, NumError> {
     if v.is_empty() {
         return Ok(0);
     }
@@ -52,7 +52,7 @@ pub(crate) fn parse_int(v: &str) -> Result<i64, NumError> {
 
 /// Go `copyValue` into a `float64`: "" is 0, else `strconv.ParseFloat` of
 /// the trimmed text; a range error is an error.
-pub(crate) fn parse_float(v: &str) -> Result<f64, NumError> {
+pub fn parse_float(v: &str) -> Result<f64, NumError> {
     if v.is_empty() {
         return Ok(0.0);
     }
@@ -75,7 +75,7 @@ pub(crate) fn parse_float(v: &str) -> Result<f64, NumError> {
 
 /// Each attribute with the local name is parsed in order; the last value
 /// stays. `None` when there is no such attribute.
-pub(crate) fn attr_int(el: &Element, local: &str) -> Result<Option<i64>, NumError> {
+pub fn attr_int(el: &Element, local: &str) -> Result<Option<i64>, NumError> {
     let mut out = None;
     for a in el.attrs.iter().filter(|a| a.key == local) {
         out = Some(parse_int(&a.value)?);
@@ -83,7 +83,7 @@ pub(crate) fn attr_int(el: &Element, local: &str) -> Result<Option<i64>, NumErro
     Ok(out)
 }
 
-pub(crate) fn attr_float(el: &Element, local: &str) -> Result<Option<f64>, NumError> {
+pub fn attr_float(el: &Element, local: &str) -> Result<Option<f64>, NumError> {
     let mut out = None;
     for a in el.attrs.iter().filter(|a| a.key == local) {
         out = Some(parse_float(&a.value)?);
@@ -92,7 +92,7 @@ pub(crate) fn attr_float(el: &Element, local: &str) -> Result<Option<f64>, NumEr
 }
 
 /// The character data of the element itself (CDATA included).
-pub(crate) fn chardata(el: &Element) -> String {
+pub fn chardata(el: &Element) -> String {
     let mut out = String::new();
     for n in &el.children {
         if let crate::dom::Node::Text { data, .. } = n {
@@ -103,13 +103,13 @@ pub(crate) fn chardata(el: &Element) -> String {
 }
 
 /// The children with the local name, in order.
-pub(crate) fn kids<'a>(el: &'a Element, local: &'a str) -> impl Iterator<Item = &'a Element> {
+pub fn kids<'a>(el: &'a Element, local: &'a str) -> impl Iterator<Item = &'a Element> {
     el.elements().filter(move |e| e.tag == local)
 }
 
 /// The grandchildren `outer > inner`, in order (a repeated `outer` is read
 /// into the same struct, so its lists join).
-pub(crate) fn kids2<'a>(
+pub fn kids2<'a>(
     el: &'a Element,
     outer: &'a str,
     inner: &'a str,
