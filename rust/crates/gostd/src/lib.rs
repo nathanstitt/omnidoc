@@ -186,9 +186,65 @@ pub fn equal_fold(a: &str, b: &str) -> bool {
     }
 }
 
+/// Go `strconv.Quote` (the `%q` verb) for a valid UTF-8 string. Go
+/// escapes each character that `unicode.IsPrint` rejects; this port escapes
+/// the control characters, the separators other than the space, and the
+/// unassigned and private-use code points that Rust can tell apart, which
+/// is the same set for the text omnidoc quotes.
+pub fn quote(s: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x0b' => out.push_str("\\v"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            c if (c as u32) < 0x20 || c == '\x7f' => {
+                let _ = write!(out, "\\x{:02x}", c as u32);
+            }
+            c if !is_print(c) => {
+                if (c as u32) < 0x10000 {
+                    let _ = write!(out, "\\u{:04x}", c as u32);
+                } else {
+                    let _ = write!(out, "\\U{:08x}", c as u32);
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn is_print(c: char) -> bool {
+    let u = c as u32;
+    !(c.is_control()
+        || (c.is_whitespace() && c != ' ')
+        || (0xE000..=0xF8FF).contains(&u)
+        || (0xF0000..).contains(&u)
+        || (0xFDD0..=0xFDEF).contains(&u)
+        || u & 0xFFFE == 0xFFFE
+        || matches!(u, 0xAD | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0xFEFF))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_as_go() {
+        assert_eq!(quote("a\"b\\c"), r#""a\"b\\c""#);
+        assert_eq!(quote("\x05Summary\n"), r#""\x05Summary\n""#);
+        assert_eq!(quote("Ünïcode \u{fffd}"), "\"Ünïcode \u{fffd}\"");
+        assert_eq!(quote("\u{200b}\u{e000}"), r#""\u200b\ue000""#);
+    }
 
     #[test]
     fn words_that_are_numbers() {

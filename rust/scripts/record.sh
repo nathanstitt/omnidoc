@@ -25,6 +25,7 @@ run ./pkg/internal/layout/inline 'TestRecordInline'
 run ./pkg/internal/layout/css 'TestRecord(BoxTrees|Layouts|PagedLayouts|Images)'
 run ./pkg/internal/svg 'TestRecord(Styles|Scenes)'
 run ./pkg/heif 'TestRecordHEIF'
+run ./pkg/internal/cfb 'TestRecordCFB'
 # After TestRecordPagedLayouts: it reads html-docs.bin.
 run ./pkg/omnidoc 'TestRecordPaintOps'
 run ./pkg/omnidoc 'TestRecordContentOps'

@@ -48,6 +48,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/svg/draw` | `crates/svg-draw` | Ported |
 | `pkg/internal/hevc` | `crates/hevc` | Ported (serial decode of WPP and tiles) |
 | `pkg/heif` | `crates/heif` | Ported (serial decode of grid tiles) |
+| `pkg/internal/cfb` | `crates/cfb` | Ported |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -890,6 +891,25 @@ With HEIF, each image format of the showcase decodes, so the showcase document i
 the layout tests too: **layouts 648 of 648 documents, paged layouts 1040 of 1040, 0
 differences**. `Engine::unported` is removed: nothing is left that it can name.
 
+## Compound files (CFB)
+
+`crates/cfb` (Go `pkg/internal/cfb`) reads OLE2 containers: the header, the DIFAT, the FAT, the
+directory tree, the mini stream. The error text is the Go text (`%q` through
+`omnidoc_gostd::quote`, `%w` wrappers through `Error::within`), because callers show it.
+
+Go `TestRecordCFB` (`pkg/internal/cfb/portcfb_test.go`) records a text transcript (each `List`
+entry, each `ReadStream` result with an FNV-1a hash, and `Has`/`HasStream`/`ReadStream` probes)
+of the two XLS samples, built files (v3, v4, a DIFAT chain, case and Unicode names, the mini
+stream cutoff, a balanced directory tree, a short last sector, a directory cycle), 30
+corruptions and 24 damaged variants of each small input. `crates/cfb/tests/cfb.rs`: **955
+inputs (407 opened), 0 differences**.
+
+Mutation check: 14 changes, 13 detected. Not detected: the limit of the DIFAT walk, which is
+equivalent (the cycle check stops the walk first).
+
+`omnidoc_gostd::quote` escapes the characters that Rust can tell are not printable; Go
+`unicode.IsPrint` uses the Unicode tables, so a rare format character can be quoted differently.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1009,7 +1029,7 @@ SVG scene (Go quirks kept):
 
 ## Verification (2026-12-01)
 
-- `cargo test --all` with the recordings: 288 passed. Rust 1.100.1 (the toolchain was updated
+- `cargo test --all` with the recordings: 290 passed. Rust 1.100.1 (the toolchain was updated
   from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
 - Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
   error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
