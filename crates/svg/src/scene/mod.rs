@@ -1,0 +1,521 @@
+//! The scene of an SVG document: groups, shapes and text with resolved
+//! styles, paint servers, clip paths, masks, markers and filters. Port of
+//! Go `svg.go` and the files of the scene builder.
+//!
+//! A clip path, a mask, a marker and a filter are built one time for each
+//! id and shared (`Arc`), as the Go pointers.
+
+mod builder;
+mod clip;
+mod filter;
+mod marker;
+mod mask;
+mod paint;
+mod text;
+mod usage;
+
+use std::sync::Arc;
+
+use omnidoc_render::{BlendMode, FillRule, Matrix, Path, Rgba8, Shader};
+
+use crate::cascade::{CascadeCtx, HostContext};
+use crate::doc::{Document, Error};
+use crate::geom::{parse_length, ViewBox};
+use crate::index::DocIndex;
+use crate::style::Style;
+
+pub use paint::StopRamp;
+
+/// The size of the viewport if the root has no size and no viewBox (CSS
+/// replaced elements).
+const DEFAULT_WIDTH: f64 = 300.0;
+const DEFAULT_HEIGHT: f64 = 150.0;
+
+/// A node of the scene.
+#[derive(Debug, Clone)]
+pub enum Node {
+    Group(Group),
+    Shape(Box<Shape>),
+    Text(Box<Text>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Group {
+    /// The local transform of the children.
+    pub m: Matrix,
+    /// 1: no transparency group is necessary.
+    pub opacity: f64,
+    pub kids: Vec<Node>,
+    pub clip_path: Option<Arc<ClipPath>>,
+    pub mask: Option<Arc<Mask>>,
+    pub filter: Option<Arc<Filter>>,
+    /// The viewport of a `symbol` instance, in the space after `m`.
+    pub viewport_clip: Option<Path>,
+}
+
+impl Default for Group {
+    fn default() -> Group {
+        Group {
+            m: Matrix::IDENTITY,
+            opacity: 1.0,
+            kids: Vec::new(),
+            clip_path: None,
+            mask: None,
+            filter: None,
+            viewport_clip: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Shape {
+    pub m: Matrix,
+    /// The outline in user space, before `m`.
+    pub path: Path,
+    pub style: Style,
+    pub fill_gradient: Option<Arc<GradientPaint>>,
+    pub stroke_gradient: Option<Arc<GradientPaint>>,
+    pub fill_pattern: Option<Arc<PatternPaint>>,
+    pub stroke_pattern: Option<Arc<PatternPaint>>,
+    pub clip_path: Option<Arc<ClipPath>>,
+    pub mask: Option<Arc<Mask>>,
+    pub filter: Option<Arc<Filter>>,
+    pub marker_start: Option<Arc<Marker>>,
+    pub marker_mid: Option<Arc<Marker>>,
+    pub marker_end: Option<Arc<Marker>>,
+}
+
+/// A resolved gradient.
+#[derive(Clone)]
+pub struct GradientPaint {
+    pub shader: Arc<dyn Shader>,
+    /// From the space of the gradient to the user space of the shape.
+    pub m: Matrix,
+}
+
+impl std::fmt::Debug for GradientPaint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GradientPaint").field("m", &self.m).finish()
+    }
+}
+
+/// A resolved pattern.
+#[derive(Debug, Clone)]
+pub struct PatternPaint {
+    pub tile: Group,
+    /// `patternTransform`.
+    pub m: Matrix,
+    /// The cell in the space of the pattern.
+    pub x: f64,
+    pub y: f64,
+    pub cell_w: f64,
+    pub cell_h: f64,
+    /// From the content of the tile to the cell.
+    pub content_m: Matrix,
+}
+
+/// The coordinate system of a clip path, a mask or a filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Units {
+    UserSpaceOnUse,
+    ObjectBoundingBox,
+}
+
+impl Units {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Units::UserSpaceOnUse => "userSpaceOnUse",
+            Units::ObjectBoundingBox => "objectBoundingBox",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ClipPath {
+    pub m: Matrix,
+    pub units: Units,
+    pub kids: Vec<ClipPathChild>,
+    /// The `clip-path` of the `clipPath` element.
+    pub clip: Option<Arc<ClipPath>>,
+}
+
+/// A child of a clip path: a shape (`path`) or a text.
+#[derive(Debug, Clone)]
+pub struct ClipPathChild {
+    pub path: Option<Path>,
+    pub m: Matrix,
+    pub rule: FillRule,
+    pub text: Option<Box<Text>>,
+    /// The `clip-path` of the child.
+    pub clip: Option<Arc<ClipPath>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaskKind {
+    Luminance,
+    Alpha,
+}
+
+#[derive(Debug, Clone)]
+pub struct Mask {
+    pub units: Units,
+    pub content_units: Units,
+    pub region: [f64; 4],
+    pub kind: MaskKind,
+    pub kids: Group,
+    /// The `mask` of the `mask` element.
+    pub mask: Option<Arc<Mask>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MarkerOrient {
+    pub auto: bool,
+    pub reversed: bool,
+    /// In degrees, if not `auto`.
+    pub angle: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct Marker {
+    /// The reference point, in the marker viewport.
+    pub ref_x: f64,
+    pub ref_y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// The marker is scaled by the stroke width.
+    pub units_stroke_width: bool,
+    pub orient: MarkerOrient,
+    pub view_box_m: Matrix,
+    pub kids: Group,
+    pub clip_to_viewport: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PrimitiveKind {
+    #[default]
+    Flood,
+    Offset,
+    GaussianBlur,
+    Composite,
+    Blend,
+    ColorMatrix,
+    Merge,
+}
+
+/// The input of a filter primitive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterInput {
+    /// The result of the primitive with this index.
+    Result(usize),
+    SourceGraphic,
+    SourceAlpha,
+}
+
+impl Default for FilterInput {
+    /// The zero value of the Go struct: the result with index 0. An input
+    /// that a primitive does not read has this value.
+    fn default() -> FilterInput {
+        FilterInput::Result(0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CompositeOperator {
+    #[default]
+    Over,
+    In,
+    Out,
+    Atop,
+    Xor,
+    Arithmetic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterColorSpace {
+    #[default]
+    LinearRgb,
+    Srgb,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FilterPrimitive {
+    pub kind: PrimitiveKind,
+    pub input: FilterInput,
+    pub input2: FilterInput,
+    /// `None` for a primitive that is not `feMerge`.
+    pub merge_inputs: Option<Vec<FilterInput>>,
+    pub has_subregion: bool,
+    pub has_x: bool,
+    pub has_y: bool,
+    pub has_w: bool,
+    pub has_h: bool,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// A negative width or height: the result is transparent.
+    pub subregion_invalid: bool,
+    pub flood_color: Rgba8,
+    pub dx: f64,
+    pub dy: f64,
+    pub std_dev_x: f64,
+    pub std_dev_y: f64,
+    pub operator: CompositeOperator,
+    pub k: [f64; 4],
+    /// `None`: normal.
+    pub blend_mode: Option<BlendMode>,
+    pub matrix: [f64; 20],
+    pub space: FilterColorSpace,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Filter {
+    pub units: Units,
+    pub primitive_units: Units,
+    pub region: [f64; 4],
+    /// The region has no area: the element is not drawn.
+    pub region_invalid: bool,
+    pub primitives: Vec<FilterPrimitive>,
+    /// From a CSS filter function list: the region is not a limit.
+    pub unbounded: bool,
+    /// The name of the first primitive that is not supported; empty if
+    /// there is none.
+    pub unsupported: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Text {
+    pub m: Matrix,
+    pub chars: Vec<TextChar>,
+    /// The indices of the characters that start a text chunk.
+    pub anchors: Vec<usize>,
+    pub lengths: Vec<TextLength>,
+    pub clip_path: Option<Arc<ClipPath>>,
+    pub mask: Option<Arc<Mask>>,
+    pub opacity: f64,
+    pub filter: Option<Arc<Filter>>,
+}
+
+/// A `textLength` on the characters `start..end`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextLength {
+    pub start: usize,
+    pub end: usize,
+    pub target: f64,
+    /// `lengthAdjust="spacingAndGlyphs"`.
+    pub glyphs: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TextChar {
+    pub r: char,
+    pub style: Arc<Style>,
+    pub fill_gradient: Option<Arc<GradientPaint>>,
+    pub stroke_gradient: Option<Arc<GradientPaint>>,
+    pub fill_pattern: Option<Arc<PatternPaint>>,
+    pub stroke_pattern: Option<Arc<PatternPaint>>,
+    pub abs_x: f64,
+    pub abs_y: f64,
+    pub has_abs_x: bool,
+    pub has_abs_y: bool,
+    pub dx: f64,
+    pub dy: f64,
+    pub clip_path: Option<Arc<ClipPath>>,
+    pub mask: Option<Arc<Mask>>,
+    pub rotate_deg: f64,
+}
+
+/// The sizes that the root element gives, for the layout of a replaced
+/// element.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct IntrinsicSize {
+    pub width: Option<f64>,
+    pub height: Option<f64>,
+    /// The width and the height of the viewBox.
+    pub ratio: Option<(f64, f64)>,
+}
+
+/// A parsed SVG document.
+#[derive(Debug, Clone)]
+pub struct Scene {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    /// The children of the root element.
+    pub root: Group,
+    /// From the viewBox to the viewport.
+    pub root_m: Matrix,
+    pub intrinsic: IntrinsicSize,
+}
+
+impl Scene {
+    /// Parses a document that is not in a host document.
+    pub fn parse(data: &[u8], logf: &dyn Fn(&str)) -> Result<Scene, Error> {
+        Scene::parse_with_host(data, None, logf)
+    }
+
+    /// Parses an inline `<svg>` with the sheets and the inherited values of
+    /// its host document.
+    pub fn parse_with_host(
+        data: &[u8],
+        host: Option<&HostContext>,
+        logf: &dyn Fn(&str),
+    ) -> Result<Scene, Error> {
+        let doc = Document::parse(data, logf)?;
+        let root = doc.root();
+
+        let vb = resolve_view_box(root.attr("viewBox"), logf);
+        let (width_pt, height_pt) = resolve_size(root.attr("width"), root.attr("height"), vb);
+        let intrinsic = IntrinsicSize {
+            width: absolute_length(root.attr("width")),
+            height: absolute_length(root.attr("height")),
+            ratio: vb
+                .filter(|vb| vb.w > 0.0 && vb.h > 0.0)
+                .map(|vb| (vb.w, vb.h)),
+        };
+        let root_m = vb.map_or(Matrix::IDENTITY, |vb| {
+            vb.matrix(
+                width_pt,
+                height_pt,
+                root.attr("preserveAspectRatio").unwrap_or_default(),
+            )
+        });
+
+        let mut warned = std::collections::HashSet::new();
+        let idx = DocIndex::build(&doc, &mut |key, msg| {
+            if warned.insert(key.to_string()) {
+                logf(&msg);
+            }
+        });
+        let vp = vb.map_or((width_pt, height_pt), |vb| (vb.w, vb.h));
+        let mut b = builder::SceneBuilder::new(&doc, &idx, logf, warned, vp);
+        let ctx = CascadeCtx {
+            doc: &doc,
+            idx: Some(&idx),
+            host,
+            logf,
+        };
+        let mut group = b.build_group(Document::ROOT, &root_style(&ctx), &ctx);
+        group.opacity = builder::element_opacity(Document::ROOT, &ctx);
+        Ok(Scene {
+            width_pt,
+            height_pt,
+            root: group,
+            root_m,
+            intrinsic,
+        })
+    }
+}
+
+/// The style that the children of the root inherit.
+fn root_style(ctx: &CascadeCtx<'_>) -> Style {
+    let mut base = Style::default();
+    if let Some(h) = ctx.host_context() {
+        if h.color.a != 0 {
+            base.color = h.color;
+        }
+        if h.font_size_pt > 0.0 {
+            base.font_size_pt = h.font_size_pt;
+        }
+        if !h.font_family.is_empty() {
+            base.font_family = h.font_family.clone();
+        }
+    }
+    let full = base.apply(Document::ROOT, ctx);
+    // The properties of the root that are not inherited apply to the root
+    // group, not to the children.
+    let d = Style::default();
+    Style {
+        opacity: d.opacity,
+        clip_path_ref: d.clip_path_ref,
+        mask_ref: d.mask_ref,
+        filter_ref: d.filter_ref,
+        mask_type: d.mask_type,
+        overflow: d.overflow,
+        display: d.display,
+        ..full
+    }
+}
+
+fn resolve_view_box(attr: Option<&str>, logf: &dyn Fn(&str)) -> Option<ViewBox> {
+    let s = attr?;
+    let vb = ViewBox::parse(s);
+    if vb.is_none() {
+        logf(&format!(
+            "svg: ignoring viewBox={s:?}: unparseable or non-positive extent"
+        ));
+    }
+    vb
+}
+
+/// The size of the viewport: the attributes; with one of them and a
+/// viewBox, the other by the ratio; then the viewBox; then 300 by 150.
+fn resolve_size(width: Option<&str>, height: Option<&str>, vb: Option<ViewBox>) -> (f64, f64) {
+    match (absolute_length(width), absolute_length(height), vb) {
+        (Some(w), Some(h), _) => (w, h),
+        (Some(w), None, Some(vb)) if vb.w != 0.0 => (w, w * (vb.h / vb.w)),
+        (None, Some(h), Some(vb)) if vb.h != 0.0 => (h * (vb.w / vb.h), h),
+        (w, h, vb) => (
+            w.unwrap_or(vb.map_or(DEFAULT_WIDTH, |vb| vb.w)),
+            h.unwrap_or(vb.map_or(DEFAULT_HEIGHT, |vb| vb.h)),
+        ),
+    }
+}
+
+/// A length above 0 that is not a percentage.
+fn absolute_length(s: Option<&str>) -> Option<f64> {
+    let s = s.filter(|s| !s.is_empty() && !has_percent_suffix(s))?;
+    parse_length(s, 0.0).filter(|v| *v > 0.0)
+}
+
+fn has_percent_suffix(s: &str) -> bool {
+    s.trim_end_matches([' ', '\t', '\n', '\r', '\x0c'])
+        .ends_with('%')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NS: &str = r#"xmlns="http://www.w3.org/2000/svg""#;
+
+    fn count_shapes(g: &Group) -> usize {
+        g.kids
+            .iter()
+            .map(|k| match k {
+                Node::Group(g) => count_shapes(g),
+                Node::Shape(_) => 1,
+                Node::Text(_) => 0,
+            })
+            .sum()
+    }
+
+    fn shapes(src: &str) -> usize {
+        count_shapes(&Scene::parse(src.as_bytes(), &|_| {}).unwrap().root)
+    }
+
+    // `use` elements in the content of `use` targets are cut at 64 levels.
+    #[test]
+    fn use_depth_limit() {
+        let groups: String = (1..=70)
+            .map(|i| format!(r##"<g id="g{i}"><use href="#g{}"/></g>"##, i - 1))
+            .collect();
+        let doc = |n: usize| {
+            format!(
+                r##"<svg {NS}><defs><rect id="g0" width="1" height="1"/>{groups}</defs><use href="#g{n}"/></svg>"##
+            )
+        };
+        assert_eq!(shapes(&doc(63)), 1);
+        assert_eq!(shapes(&doc(64)), 0);
+    }
+
+    // Go quirk kept: a `use` that names a `use` draws nothing. The target
+    // is marked as open before it is built, and the target finds its own
+    // mark.
+    #[test]
+    fn use_of_use_draws_nothing() {
+        let src = format!(
+            r##"<svg {NS}><rect id="r" width="1" height="1"/><use id="a" href="#r"/><use href="#a"/></svg>"##
+        );
+        assert_eq!(shapes(&src), 2);
+    }
+}

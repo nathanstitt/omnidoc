@@ -8,143 +8,80 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Without this, a job inherits GitHub's 6-hour default and a runner that
-    # never picks up the work sits "queued" indefinitely — one run on this repo
-    # was stuck for over 25 hours, holding up a stacked PR chain with no signal
-    # either way. The race suite is the long pole at a few minutes, so 30 is
-    # generous headroom over a normal run while still failing fast on a hang.
+    # Without a limit a stuck runner waits for GitHub's 6-hour default.
     timeout-minutes: 30
     strategy:
-      # One OS failing should not cancel the others: when a path bug shows up on
-      # Windows, the Linux result is what tells you whether it is Windows-specific.
+      # When one OS fails, the result of the others tells if the fault is
+      # specific to that OS.
       fail-fast: false
       matrix:
-        # The release ships darwin and windows binaries (.goreleaser.yaml), so
-        # both are tested here. Their value is PATH AND FILESYSTEM behaviour —
-        # separators, case-insensitivity, CRLF — which Linux cannot exercise.
+        # The release ships macOS and Windows archives too. Those runs check
+        # path and file system behaviour (separators, case, CRLF).
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          # "1.26.x", not go-version-file. go.mod's `go` directive is the module's
-          # MINIMUM (1.26.0), and setup-go treats it as an exact pin -- so reading
-          # from the file built every run on 1.26.0 itself, thirteen patch releases
-          # behind, carrying eight known stdlib vulnerabilities that govulncheck
-          # duly reported. Testing on the latest 1.26 patch matches what a user
-          # building from source gets, while go.mod keeps stating the real floor.
-          go-version: "1.26.x"
-          check-latest: true
-          cache: true
+          components: rustfmt, clippy
 
-      # gofmt and vet are OS-independent, so running them three times would just
-      # burn runner minutes to reach the same answer.
+      - uses: Swatinem/rust-cache@v2
+
+      # Formatting and lints do not change with the OS.
       - name: Verify formatting
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          fmtout=$(gofmt -l .)
-          if [ -n "$fmtout" ]; then
-            echo "These files are not gofmt-clean:"
-            echo "$fmtout"
-            exit 1
-          fi
+        run: cargo fmt --all --check
 
-      - name: go vet
+      - name: Clippy
         if: matrix.os == 'ubuntu-latest'
-        run: go vet ./...
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-      # Reachability-aware vulnerability scanning: govulncheck reports a CVE only
-      # when a path in this module actually calls the vulnerable symbol, so it does
-      # not fail on advisories against code that is merely linked. That makes it
-      # safe to have it gate the build rather than just report.
-      #
-      # It scans the standard library too, against the toolchain in use — which is
-      # how the pinned-to-1.26.0 problem above was found: eight stdlib advisories
-      # that a current patch release already fixes. A failure here naming only
-      # stdlib packages means the runner's Go is behind, not that this repo has
-      # work to do; the fix is the Go version in the setup step, not the code.
-      #
-      # Linux-only for the same reason as vet: the answer does not vary by OS.
-      #
-      # Pinned rather than @latest. The vulnerability DATABASE is fetched at run
-      # time, so a pin does not stale the findings — it only fixes the scanner
-      # binary, which is a tool this workflow executes and should therefore be a
-      # reviewed dependency like any other.
-      - name: govulncheck
-        if: matrix.os == 'ubuntu-latest'
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
-
-      - name: Build
-        run: go build ./...
-
-      # Recorded so a future memory regression is diagnosable rather than a
-      # mystery SIGTERM. See the race step below for why the headroom matters.
-      - name: Report runner capacity
-        shell: bash
-        run: |
-          echo "cores: $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?')"
-          free -g 2>/dev/null || vm_stat 2>/dev/null | head -3 || wmic OS get TotalVisibleMemorySize 2>/dev/null || true
-
-      - name: Test (race + coverage)
-        if: matrix.os == 'ubuntu-latest'
-        # -p bounds how many package binaries run at once. Without it the suite
-        # peaks well past this runner's 16 GB and the kernel kills it (SIGTERM,
-        # exit 143) minutes into a 30-minute budget — a failure that reads as a
-        # hang. Three levels of parallelism compound: go test runs packages up to
-        # GOMAXPROCS, each package runs its t.Parallel tests, and every rasterize
-        # opens a GOMAXPROCS-sized worker pool — then -race multiplies the
-        # footprint. Capping the outermost level is the one knob that does not
-        # cost coverage or serialize the suite.
-        #
-        # Measured 2026-08-31 with -p 2: 12.0 GB peak at GOMAXPROCS=14, 9.2 GB at
-        # GOMAXPROCS=4. A standard runner is 4-core, so the real figure is the
-        # lower one — roughly 58% of the ceiling. Re-measure with
-        # `/usr/bin/time -l go test -race -p 2 -count=1 ./...` before raising any
-        # parallelism knob.
-        run: go test -race -p 2 -coverprofile=coverage.out ./...
-
-      # macOS and Windows run WITHOUT -race: the point of these two is path and
-      # filesystem behaviour, not data races, and -race would triple the cost of
-      # the matrix to re-answer a question Linux already answers. -p 2 stays, for
-      # the memory reason above.
       - name: Test
-        if: matrix.os != 'ubuntu-latest'
-        run: go test -p 2 ./...
+        # Without --no-fail-fast a run stops at the first test binary that
+        # fails, and hides the failures of the others.
+        run: cargo test --workspace --locked --no-fail-fast
 
-  lint:
-    name: Lint
+  # The embedded target (armv7, 32-bit `usize`) must build. `ring` compiles C,
+  # so the check needs a cross C compiler.
+  armv7:
+    name: Check (armv7)
     runs-on: ubuntu-latest
-    # See the test job's timeout for why this is set explicitly. Lint builds
-    # golangci-lint from source (install-mode: goinstall below), so it is
-    # slower than a prebuilt binary would be but still well inside 30 minutes.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          # "1.26.x", not go-version-file. go.mod's `go` directive is the module's
-          # MINIMUM (1.26.0), and setup-go treats it as an exact pin -- so reading
-          # from the file built every run on 1.26.0 itself, thirteen patch releases
-          # behind, carrying eight known stdlib vulnerabilities that govulncheck
-          # duly reported. Testing on the latest 1.26 patch matches what a user
-          # building from source gets, while go.mod keeps stating the real floor.
-          go-version: "1.26.x"
-          check-latest: true
-          cache: true
+          targets: armv7-unknown-linux-gnueabihf
 
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v8
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install the cross C compiler
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf
+
+      - name: Check
+        env:
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+        run: cargo check --workspace --locked --target armv7-unknown-linux-gnueabihf
+
+  # Known advisories (RustSec) in the dependency tree.
+  audit:
+    name: Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: taiki-e/install-action@v2
         with:
-          version: v2.12.2
-          # Build golangci-lint from source with the Go toolchain set up above
-          # (go.mod targets a newer Go than the prebuilt release binaries are
-          # built with, which the version-skew guard rejects).
-          install-mode: goinstall
+          tool: cargo-audit
+
+      - name: cargo audit
+        run: cargo audit

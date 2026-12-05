@@ -1,0 +1,2375 @@
+# Porting notes
+
+> **Historical record.** The port is complete (cut-over 2026-12-05). At cut-over we deleted the Go
+> code, the Go recorders and the differential tests. Thus the commands and the file paths below
+> that name `pkg/`, `cmd/`, `rust/`, `OMNIDOC_RECORD_DIR` or `raster-bench` are historical. A path
+> under `rust/crates/` is now under `crates/`. The section "Follow-ups (after parity)" is the live
+> list of work after the port. Keep it up to date.
+
+The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only what a reviewer needs.
+
+## Item correspondence
+
+| Go | Rust | State |
+| --- | --- | --- |
+| `pkg/internal/render` `device.go`, `paint.go`, `color.go`, `matrix.go`, `path.go`, `blend.go` | `crates/render` | Ported |
+| `pkg/internal/render/vertex.go` | `crates/render/src/vertex.rs` | Ported (the vertices and the tangents of a path, for SVG markers) |
+| `pkg/internal/raster` `device.go`, `stroke.go`, `blend.go`, `geom.go` | `crates/raster` (`RasterDevice`) | Ported on `vello_cpu` |
+| `pkg/internal/raster` `page.go`, `image.go`, `shading.go`, `shading_mesh.go`, `pkg/internal/pageres`, `filter/jbig2decode.go` | `crates/raster` `page.rs`, `image.rs`, `shading.rs`, `mesh.rs` | Ported. `NewRegion` (sub-region render) and cancellation by context are not |
+| vendored `filter/jbig2`, `image/jpeg` | `hayro-jbig2` 0.4, `zune-jpeg` 0.5 | Replaced |
+| `golang.org/x/image/vector`, `srwiley/rasterx` | `vello_cpu` 0.4 | Replaced |
+| `pkg/internal/filter` `filter.go`, `ascii.go`, `flate.go`, `lzw.go`, `predictor.go`, `ccitt.go`, `ccitt_tables.go` | `crates/filter` | Ported. The CCITT tables are generated from the Go file |
+| `pkg/internal/filter/jbig2decode.go` | — | Not ported. It belongs to the image path (`raster/image.go`) and will use `hayro-jbig2` |
+| `pkg/internal/filter/testhook.go` (`SetMaxDecodedSizeForTest`) | `decode_with_limit` | Replaced: the limit is a parameter |
+| `compress/zlib`, `compress/flate` | `miniz_oxide` 0.8 (core API) | Replaced |
+| `pkg/pdf` (all files) | `crates/pdf` | Ported |
+| `pkg/internal/font` `program.go`, `font.go`, `simple.go`, `type0.go`, `encoding.go`, `tounicode.go`, `errors.go`, `standard/` | `crates/font` | Ported |
+| `pkg/internal/font` `family.go`, `sfnt.go` (`LoadSFNT`), `notdef.go`, `bullet.go`, `woff*.go`, `colr*.go`, `bitmap.go` | `crates/font` `face.rs`, `bullet.rs`, `woff.rs`, `colr.rs`, `bitmap.rs` | Ported |
+| `andybalholm/brotli`, `compress/zlib`, `image/png` (in fonts) | `brotli-decompressor` 5, `miniz_oxide`, `png` | Replaced |
+| `pkg/internal/content` (all files) | `crates/content` | Ported |
+| `pkg/internal/css` (all files) | `crates/css` | Ported. One module for each Go file; `color.rs` has `color.go`, `colorspace.go`, `colormix.go`; `page.rs` has `pagesize.go`; `apply.rs` has `applyDeclaration` and `shorthand.go`; `style.rs` has `ComputedStyle` |
+| `pkg/internal/html` (all files) | `crates/html` | Ported. `ua.go` is `ua.css` and `ua_stylesheet()` |
+| `golang.org/x/net/html` | `html5ever` 0.40 | Replaced |
+| `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
+| `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
+| `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported, with a Go defect not copied (see "DirLoader with a relative base"). The loader has no context (see "Cancellation") |
+| `pkg/resource` `http.go` (`HTTPLoader`), Go `net/http` client redirects, `x/net/http/httpproxy` | `crates/resource` `http.rs` (`HttpLoader`, `redact`), `proxy.rs` (`ProxyConfig`, `ProxyFunc`) | Ported with `ureq` 2.12 and `rustls` (owner decision, 2026-12-05), with Go defects not copied (see "HTTP loader"). Cancellation by context is not ported |
+| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_gostd::url` | Ported for the parts the loader uses |
+| `pkg/internal/layout/font` | `crates/layout-font` | Ported |
+| `adrg/sysfont` | `fontdb` 0.23 | Replaced |
+| `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
+| `textlayout/harfbuzz` | `harfrust` 0.16 | Replaced |
+| `golang.org/x/text/unicode/bidi` | `unicode-bidi` 0.3 (levels only; the order is ported) | Replaced |
+| `textlayout/unicodedata`, `unicode` tables (grapheme classes, Extended_Pictographic, mirrors, scripts) | `crates/inline/src/tables.rs`, written by Go `TestWritePortTables` | Reproduced from the Go tables |
+| `pkg/internal/layout/cssbox` | `crates/layout-css` `boxtree.rs` | Ported |
+| `pkg/internal/layout/css` `build.go`, `anon.go`, `counters.go`, `tablefix.go`, `itemfix.go`, the classification of `control.go` | `crates/layout-css` `build.rs`, `anon.rs`, `counters.rs`, `fixup.rs`, `control.rs` | Ported (box generation) |
+| `pkg/internal/layout/css` `fragment.go`, `block.go`, `inline.go`, `measure.go`, `floats.go`, `positioning.go`, `baseline.go` (first baseline), `replaced.go`, `image.go`, `control.go`, `background.go`, `boxshadow.go`, `filter.go`, `canvasbg.go`, `flex.go`, `table.go`, `tableborder.go`, `grid.go`, `grid_track.go`, `grid_place.go` | `crates/layout-css` `fragment.rs`, `engine.rs`, `flex.rs`, `table.rs`, `grid.rs`, `inline_layout.rs`, `floats.rs`, `geom.rs`, `replaced.rs`, `images.rs`, `control.rs`, `background.rs` | Ported |
+| `pkg/internal/layout/css` `paginate.go`, `pagemodel.go`, `fragmentpage.go`, `tablepage.go`, `flexgridpage.go`, `marginbox.go`, `runningelement.go`, `stringsnapshot.go`, `cropmarks.go` | `crates/layout-css` `paginate.rs`, `split.rs`, `marginbox.rs` | Ported |
+| `pkg/internal/layout/css` `svg.go` (SVG content of a box) | `crates/layout-css` `svg.rs` | Ported |
+| `pkg/internal/svg/filter` | `crates/svg-filter` | Ported |
+| `pkg/internal/svg` `length.go`, `transform.go`, `viewbox.go`, `arc.go`, `pathdata.go`, `shapes.go` | `crates/svg` `geom.rs`, `arc.rs`, `pathdata.rs`, `shapes.rs` | Ported |
+| `pkg/internal/svg` `xml.go`, `index.go` | `crates/svg` `doc.rs`, `index.rs` | Ported; the XML reader is `quick-xml` |
+| `encoding/xml` (SVG) | `quick-xml` | Replaced |
+| `pkg/internal/svg` `cascade.go`, `hints.go`, `cssnode.go`, `style.go`, `color.go` | `crates/svg` `cascade.rs`, `style.rs` | Ported. `HostContext.Parent` (a `css.Node`) is a list of ancestors |
+| `pkg/internal/svg` `svg.go`, `paintserver.go`, `stops.go`, `gradient.go`, `pattern.go`, `clippath.go`, `mask.go`, `marker.go`, `use.go`, `filter.go`, `filterprims.go`, `filterfunc.go`, `dropshadow.go`, `text.go` | `crates/svg/src/scene` | Ported. The Go `Document` is `Scene` |
+| `pkg/internal/svg/draw` | `crates/svg-draw` | Ported |
+| `pkg/internal/hevc` | `crates/hevc` | Ported (serial decode of WPP and tiles) |
+| `pkg/heif` | `crates/heif` | Ported (serial decode of grid tiles) |
+| `pkg/internal/cfb` | `crates/cfb` | Ported |
+| Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
+| `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
+| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF, and `OpenURL` (`Document::open_url`). `RasterizePageRegion` and cancellation are not ported (owner decisions; see "Region rendering" and "Cancellation") |
+| `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
+| `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
+| `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
+| `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `pivots.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`) and `pivots.go` (`edit/pivots.rs`) |
+| `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
+| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
+| `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
+| `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
+| `pkg/internal/pptx`; `pkg/omnidoc` `pptx_frontend.go` | `crates/omnidoc` `pptx.rs` (`Presentation`, `presentation_to_html`); `Format::Pptx` in `document.rs` | Ported. The parts are streamed with `omnidoc_xml::decoder::Decoder` |
+| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
+| Go `net/http.DetectContentType` | `omnidoc_gostd::sniff::detect_content_type` | Ported |
+| Go `xml.Decoder.Token` (the checks over `RawToken`) | `omnidoc_xml::decoder::Decoder` | Ported |
+| `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
+| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
+| `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
+| `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
+| `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
+| `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/svgwrite` (`SvgDevice`, a `Device`); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
+| `pkg/internal/pdfwrite`; `pkg/omnidoc` `pdfwrite_backend.go` (`WritePDF`) | `crates/pdfwrite` (`omnidoc-pdfwrite`: `write_document`, `Options`, `PageDevice`, a `Device`); `Document::write_pdf`, `PdfOptions` in `crates/omnidoc/src/document.rs` | Ported, with Go defects not copied (see "PDF writer"). `PDFOptions.Print` and `BundledFonts` are not ported (Go `WritePDF` does not read them). Cancellation by context is not ported |
+| `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
+| `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
+| `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
+| `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
+| `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
+| `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
+| `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input is fetched with `Document::open_url`. Cancellation by context is not ported |
+| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `omnidoc_gostd::os` | Reproduced: the error texts of omnidoc hold it |
+| `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
+| `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
+| `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
+| `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
+| — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
+| `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
+| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
+| `textlayout` fonts | `skrifa` 0.50 | Replaced |
+| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
+| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
+| `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
+| `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
+| `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
+
+`crates/raster-bench` and Go `pkg/omnidoc/devicerecord_test.go` are port scaffolding (parity unit 2).
+Go `pkg/internal/filter/portcases_test.go` records the cases that
+`crates/filter/tests/differential.rs` replays. Go `pkg/pdf/portcases_test.go` records the dumps
+that `crates/pdf/src/differential.rs` compares.
+
+## Test correspondence
+
+| Go test file | Rust tests |
+| --- | --- |
+| `render/matrix_test.go` (8), `render/path_test.go` (5) | `crates/render/src/matrix.rs`, `path.rs` (same names) |
+| `raster/blend_test.go` `TestSeparableBlendMath` | `crates/render/src/blend.rs` `separable_values` |
+| `raster/device_test.go` (8), `group_test.go` (5), `clipmask_test.go` (5), `blend_test.go` (3), `offscreen_test.go` (4), `stroke_test.go` (8), `drawglyph_test.go` (1) | `crates/raster/tests/device.rs` (same names in snake case) |
+| `filter/filter_test.go` (10) | `crates/filter/tests/filter.rs` (same names in snake case, and 3 new tests of the error kinds and the limit) |
+| `filter/ccitt_test.go` (10) | `crates/filter/tests/differential.rs` `ccitt_cases`. The Go tests are round trips through a test encoder; the 2738 committed cases hold the output of that encoder for each test image and parameter set, with the Go result. The encoder is not ported |
+| `content/interp_test.go`, `sink_test.go` | `crates/content/tests/interp.rs` (differential: 90 content streams) and `tests/resources.rs` (the tests of tint transforms, images, shadings, patterns, soft masks, the operator limit and the sinks) |
+| `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go`, `pageres_test.go` | `crates/raster/tests/pages.rs` (differential, end to end, on the same fixtures) and the unit tests of `image.rs`, `shading.rs`, `mesh.rs` |
+| `font/family_test.go`, `sfnt_test.go`, `collection_test.go`, `woff1_test.go`, `woff2_test.go`, `woff2glyf_test.go`, `colr_test.go`, `bitmap_test.go`, `bullet_test.go`, `notdef_test.go`, `face_embed_test.go`, `vmetrics_test.go` | `crates/font/tests/faces.rs` (differential, on the same fixtures) and the unit tests of `face.rs`, `woff.rs`, `colr.rs`, `bitmap.rs`, `bullet.rs` |
+| `css/*_test.go` | `crates/css/tests/differential.rs` uses each string literal of these tests as input (and those of the layout and HTML tests); the unit tests of each module have the cases that state the rules |
+| `html/html_test.go`, `dom_test.go`, `foreign_test.go`, `nesting_test.go`, `ua_test.go` | `crates/html/src/lib.rs` tests (same subjects) and `tests/differential.rs` (1319 committed documents) |
+| `filtereffects/parse_test.go`, `layout/borderradius_test.go` | unit tests of `crates/filtereffects` and `crates/layout/src/radii.rs`; `tests/differential.rs` of each (committed recordings: 1960 filter values, 400 geometry cases) |
+| `resource/loader_test.go`, data URL tests of `http_test.go` | `crates/resource` unit tests and `tests/differential.rs` (373 committed URLs) |
+| `resource/http_test.go` (fetch tests) | `crates/resource/tests/http.rs` against `TestRecordHTTP` (URL pairs, proxy cases, loads against local servers); `crates/omnidoc/tests/open_url.rs` |
+| `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
+| `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
+| `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
+| `layout/paint` tests | `crates/layout-paint/tests/paint.rs` (the Device calls of 166 pages) and the unit tests of the crate |
+| `svg` tests of numbers, transforms, path data and shapes | `crates/svg/tests/geometry.rs`: 2550 recorded cases (committed) |
+| `svg` tests of the XML tree and the index (`xml_test.go`, `index_test.go`, `cssnode_test.go`) | `crates/svg/tests/tree.rs`: 906 documents and 544 damaged documents (committed), and the unit tests of `doc.rs` and `index.rs` |
+| `svg` tests of the cascade and the style (`cascade_test.go`, `style_test.go`, `hints_test.go`) | `crates/svg/tests/styles.rs`: the style of 11 787 elements of 2333 documents, and the unit tests of `cascade.rs` |
+| `svg` tests of the scene (`svg_test.go`, `gradient_test.go`, `pattern_test.go`, `clippath_test.go`, `mask_test.go`, `marker_test.go`, `use_test.go`, `filter*_test.go`, `text_test.go`) | `crates/svg/tests/scene.rs`: the scene of 910 documents, and the unit tests of `scene/mod.rs` |
+| `render/vertex_test.go` | `crates/svg/tests/vertices.rs`: 114 path data strings and 11 built paths (417 vertices), 121 bisectors (committed) |
+| `svg/draw` tests | `crates/svg-draw/tests/ops.rs`: the Device calls of 893 pages; the unit tests of `clip.rs` |
+| `svg/filter` tests | `crates/svg-filter/tests/differential.rs`: 1280 recorded calls of each primitive (committed) |
+| `function/function_test.go` (22) | `crates/function/tests/differential.rs`: 278 committed functions (each function of the Go tests, and more), 2974 evaluations with the Go results; and the unit tests of `postscript.rs` |
+| `pdf/pdf_test.go`, `contents_test.go`, `malformed_test.go` (tests that parse a generated fixture) | `crates/pdf/src/differential.rs` `core_cases`: 44 committed fixtures, each with the Go dump of the trailer, the pages, the content and each object |
+| `pdf/crypt_test.go` | `differential.rs` `decrypt_standard` |
+| `pdf/pdf_test.go` concurrency and size-limit tests | `differential.rs` `concurrent_access_gives_the_same_objects`, `decoded_size_limit_is_an_error_class` |
+| `pdf/content_scan_test.go` | `content_scan.rs` tests |
+| `pdf/fuzz_test.go` | Not ported as a fuzz target. `differential` compares 1831 damaged variants with Go, and `garbage_is_an_error_and_not_a_panic` has the seed inputs |
+| lexer and parser cases of `pdf_test.go` | `lexer.rs`, `parser.rs` tests |
+| `omnidoc/xlsx_frontend_test.go` | `crates/omnidoc/tests/xlsx.rs` (the same subjects: selection, merges, styles, errors) |
+| `xls/xls_test.go`, `golden_test.go`, `fuzz_test.go`; `omnidoc/xls_frontend_test.go` | `crates/xls/tests/reader.rs` (the samples and crafted streams for the same subjects, with seeded mutations); `crates/omnidoc/tests/xlsx.rs` (`xls_frontend`) |
+| `internal/epub/fuzz_test.go`, `zipbomb_test.go`; `omnidoc/epub_golden_test.go`, `epub_cover_test.go` | `crates/omnidoc/tests/epub.rs` (the fuzz seeds, the budget with the bomb book, the cover books and the specimen are in the recordings) |
+| `internal/pptx/fuzz_test.go`, `pptx_test.go`; `omnidoc/pptx_golden_test.go` | `crates/omnidoc/tests/pptx.rs` (the fuzz seeds, the parser cases and the specimen are in the recordings); `tests/sniff.rs` for `http.DetectContentType` |
+| `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
+| `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs` (`crates/xml`), `package.rs`, `numfmt.rs` |
+| `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
+| `cmd/omnidoc/cli_test.go`, `convert_test.go`, `rasterize_test.go`, `fontmode_test.go`, `verbose_test.go` | `crates/omnidoc-cli/tests/cli.rs` (the binary against the Go binary, 244 runs) and the unit tests of each module |
+
+## Intended divergences
+
+- Pixels differ from the Go rasterizer (see the contract for the measured baseline).
+- Blend modes are `BlendMode`, parsed one time. An unknown name is source-over, as in Go, but the
+  parse is at the caller.
+- `ShadingDescriber` is `Shader::describe` with a default of `None`.
+- A nil `GroupMask` is `None`; a mask is `Arc<AlphaMask>`.
+- `image.Image` is an RGBA8 `Pixmap` with an alpha kind. Gray, CMYK and encoded passthrough are not
+  modelled yet; `pdfwrite` will need them.
+- `Segment` is an enum. `continuation` exists only on `CubeTo` (Go set it only there).
+- `Matrix::default()` is the identity (the Go zero value is all zeros). `Matrix.Mul` is `then`.
+- `Path.Clone` on nil and `TransformPath(nil)` have no equivalent: a path is not optional.
+- `RasterDevice::new` returns `None` above 65535 px on a side (`vello_cpu` limit). Go had no limit.
+- The device is deferred. Pixels exist only after `finish()`; Go painted into a caller-owned image.
+- `NewRegion` / `WriteBounds` (sub-region render) are not ported (see "Region rendering").
+- `SetLogf` is not ported. The Go device logs no degradation on these paths today.
+- `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
+  only where two antialiased edges overlap.
+- An image edge is antialiased; Go tested the pixel center.
+- Raster: JPEG chroma is interpolated (see the contract).
+- Raster: `render_page` after a panic gives the background only (Go gives the page as painted up
+  to the fault; the vello backend paints nothing before the end). Cancellation is not ported (see "Cancellation").
+- Raster: an image above the pixel limit is an error before allocation, also for a stencil mask.
+- Raster: an `/Alternate` chain of an ICCBased space stops at 16 levels (Go has no limit).
+- Raster: a JBIG2 stream that is a complete file is read as embedded segments, because
+  `hayro-jbig2` sorts the segments of a file by number and a jbig2enc file (end-of-page segment
+  number 0) then decodes as a blank page.
+- Content: `Interpreter::new` does not take the document (the Go interpreter does not read it),
+  and `run` returns nothing (the Go error is always nil).
+- Content: the blend mode is parsed when the ExtGState is applied. An unknown name paints as
+  `Normal`, and a form group still isolates for it, as in Go.
+- Content: `TextGlyph.font_id` is the address of the glyph source as a number, not a string.
+- Content: an alpha out of `[0, 1]` saturates when it scales a colour (in Go the conversion to
+  8 bits depends on the CPU).
+- Content: `transform_outline` does not keep the `continuation` flag (Go makes new segments).
+- Function: a result of `pow`, `sin`, `cos`, `atan2` or `log` can differ from Go in the last bits
+  (Go has its own implementations). Go on arm64 also fuses a multiply and an add into one
+  operation, and Rust does not. The differential test accepts a relative difference of 1e-12.
+- Function: a sampled function whose sample count overflows is a parse error. Go multiplies with
+  wraparound, parses a table of the wrong size, and panics at each evaluation.
+- Function: `Function::parse` takes a document, not an optional one; `Document::empty()` is the
+  Go nil document.
+- PDF: `Object` is an enum; the compound variants hold an `Arc`. A key that is absent is `None`,
+  which is not `Object::Null` (Go: a nil interface and `Null{}`).
+- PDF: `Dict` iterates in key order (a Go map is random). `debug()` prints in that order, and a
+  real with the Rust float format, not `%g`.
+- PDF: `Page` has no pointer to its document. `content_bytes` takes the document.
+- PDF: `Document::page` returns `Option`; Go returns an error for a bad index.
+- PDF: the decoded-size limit is an argument (`parse_with_limit`), not a package variable.
+- PDF: the error is `Error::{Io, Encrypted, NeedsPassword, Filter, Malformed}`. `Filter` holds
+  the filter error, so its kind is the class that Go finds with `errors.Is`.
+- PDF: with no trailer and two catalog objects, the rebuild takes the catalog with the lowest
+  object number. Go ranges over a map, so its choice is random.
+- PDF: `ContentScanner` gives an operator as a `String` (lossy for bytes that are not UTF-8).
+- PDF: `decoded_stream` loses the image filter name when the decode fails (Go returns the two).
+- Filter: `decode` returns `Cow`. A chain with no stage, and a stage with no predictor, gives the
+  input back with no copy, as Go returns the same slice.
+- Filter: the error is `Error { stage, filter, kind, message }`. `ErrorKind` has one variant for
+  each Go sentinel (`Unsupported`, `TooLarge`, `Ccitt`) and `Malformed` for the other errors.
+- Filter: predictor parameters that make Go index out of range (negative `Colors`) give a
+  `Malformed` error. Go panics, and the page-level `recover` catches it.
+- Filter: a PNG predictor with a row longer than the data returns empty output with no
+  allocation. Go allocates two rows of `Columns` size first.
+- Filter: the CCITT decoder stops with `TooLarge` when its output passes the limit (a row can
+  cost one bit of input). Go checks the size only after the stage.
+- Filter: `CcittParams.end_of_block` is not read. The Go decoder stores it and does not read it.
+- Filter: the LZW table stops at 4096 entries. Go lets it grow; the extra entries cannot be read.
+
+## Quirks kept
+
+- A `restore` on the base clip level removes the clip. In a group it is a no-op.
+- A stroke width of 0 or less is 1 px. A miter limit below 1 is 10.
+- A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
+- `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
+- Blend math keeps the Go `math.Min`/`math.Max` NaN result.
+- Raster (Go defects kept, each a follow-up): the colours of an image with an `/SMask` are
+  divided by the mask alpha as if they were premultiplied, and wrap above 255, so such an image
+  is too bright where the mask is not opaque; a 16-bit image sample is its high byte divided by
+  65535, so a 16-bit image is almost black; a font is made again at each `Tf`.
+- Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
+  does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
+  keeps the last 64 operands.
+- Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
+  function with one sub-function (an accepted Go defect).
+- Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
+  between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
+- Function: a program error gives zeros that are not clamped to `/Range`; a short stack is
+  right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
+  not 0 or 1 is the bitwise complement.
+- Function: a float goes to an integer with saturation, NaN to 0 (in Go it depends on the CPU).
+- Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
+- PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
+  out of the integer range saturates (in Go the result depends on the CPU).
+- PDF: an empty `/Kids` array counts as no array (it is a nil slice in Go), so such a node with
+  `/Contents` or `/MediaBox` and no `/Type` is a page.
+- PDF: `/DP` is read only if `/DecodeParms` is absent; a null `/DecodeParms` hides `/DP`.
+- PDF: a lexer error in the two tokens after an integer, or in the token after `>>`, fails the
+  object.
+- PDF: cross-reference entries that were read before an error stay, and the rebuild adds to them.
+- PDF: only the empty user password is tried. `aes_cbc_decrypt` gives malformed input back as it
+  is, less the IV block.
+- Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
+  does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
+- Filter: an ASCII85 group above `s8W-!` wraps to 32 bits and is not an error.
+- Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
+- Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
+  only if that fails also. The zlib header test is the Go test (no preset dictionary).
+
+## Go defects not reproduced (owner decision, 2026-12-01)
+
+The differential runs found five cases where the Go result does not agree with the
+specification or the data, and the Rust result does. The owner accepted the Rust result for each;
+the contract records them. The Rust behaviour comes from `kurbo` and `miniz_oxide`.
+
+| Cases | Go | Rust |
+| --- | --- | --- |
+| `svg-painting-stroke-miterlimit-{default,invalid-value,value-with-percent}` | Draws the full miter tip at ratio 4.12 with limit 4 | Bevel |
+| `svg-painting-stroke-dashoffset-negative-value` | Starts with a long dash | Starts 15 into the gap |
+| Truncated deflate stream (16 of 8372 filter cases) | `compress/flate` drops the last complete symbol (a match or a literal) | Emits the match (258 bytes at most) |
+| Stitching function with one sub-function and `/Bounds []` | Reads the empty array as missing; the function does not parse | Parses |
+| Type 1 glyph whose charstring uses `div` (22 glyphs of the bundled fonts) | No outline, advance 0 | Drawn |
+| Translucent canvas background (`html { background: rgba(…) }`); Rust result accepted by the owner on 2026-12-03 | Writes the straight colour into the premultiplied page image: an invalid pixel such as (0,0,255,128) | Writes the premultiplied colour (0,0,128,128) |
+
+## Raster pages above 1 %
+
+The other 19 pages above 1 %, by cause. Four pairs were compared by eye; the others are assigned
+by fixture type and are not all examined.
+
+- Dense text (5 PDF pages) and dense small shapes (4 pattern pages, 3 marker pages): antialiasing.
+- Dashes on a circle (6 pages): the dashes drift by about 1 px along the arc. `kurbo` and
+  `rasterx` measure the length of a cubic differently.
+- `stroke-control-points-clamping-1`: not examined.
+
+The pages above the limit, with their causes, are in `crates/raster-bench/allow-1pct.txt`. CI runs
+`raster-bench --limit 1 --allow` on the PDF, DOCX and SVG recordings: a page above the limit that
+is not in the file fails, and so does an entry that is no longer above it.
+
+## Font leaf (in progress)
+
+`skrifa` 0.50 (with the `type1` feature) replaces the Go `textlayout` library. It reads SFNT,
+Type 1 and standalone CFF.
+
+Ported:
+
+- The glyph program layer (`program.go`) as `Program`, with `glyph_names.rs` (a port of
+  `glyphsnames.GlyphToRune`; its table is generated from the Go table, MIT) and `glyf.rs`.
+- The PDF font types (`font.go`, `simple.go`, `type0.go`) as `omnidoc_font::new`, with
+  `encoding.rs` (tables generated from the Go maps), `tounicode.rs`, `sfnt.rs` (the table code
+  of `sfnt.go` and `sfntbuild.go`) and `standard.rs` (the bundled substitutes).
+- `content.Glyph` and `content.GlyphSource`, in the new crate `crates/content`.
+
+`Face` (`face.rs`): `load_standard`, `load_script_fallback`, `load_sfnt` (SFNT, collection, WOFF,
+WOFF2), the three-step glyph lookup, synthetic bullets, the `.notdef` box, the family name (the
+entry selection of the Go library is ported and reads the `name` table directly), colour layers
+(COLR version 0 and the supported part of version 1) and colour bitmaps (`sbix`, `CBLC`/`CBDT`).
+
+Go `TestRecordFaces` records 999 font files (27 fixture fonts and 972 damaged WOFF and WOFF2
+files), 76 `LoadStandard` lookups and 24 `LoadScriptFallback` lookups; `tests/faces.rs` compares
+514 faces and 837 184 values: 0 differences. A decoded WOFF or WOFF2 file has the same bytes as
+in Go. Colour layers of each glyph of the COLRv1 fixture and bitmaps of each glyph of the CBDT
+fixture (3 sizes) are equal. Of the 972 damaged files the two agree on 965; the container
+decoders agree on all of them, and the 7 others are damaged font programs (the accepted
+exception; in one, Go panics when a glyph is read). 48 glyphs are under the Type 1 `div` rule.
+
+Differences from Go in `Face`:
+
+- `Face::is_open_type` replaces `OpenTypeFont()`; the shaper leaf will take the font from
+  `Face::program().font()`.
+- A COLR glyph that refers to itself stops after 64 levels. Go has no limit and overflows its
+  stack.
+- A PaintColrLayers record at the last byte of the table gives no layers. Go panics.
+- `ColorBitmap::img` is straight RGBA at 8 bits; Go keeps the decoded `image.Image`.
+- The program bytes of a face are copied two times at load (`Program` and `skrifa`); a
+  follow-up for the memory of the embedded target.
+
+The bundled fonts are read from `pkg/internal/font/standard/fonts` with `include_bytes!`; they
+move to the Rust tree at cut-over. The Go fonts (Greek and Cyrillic fallback) came from the Go
+module `golang.org/x/image`; their files are now in `crates/font/assets/gofont`.
+
+Go records, for 20 fixture fonts, what the Go layer gives; `tests/programs.rs` compares
+`Program`. Result: 55 667 glyphs; names, advances, metrics and character maps are equal; 48 295
+outlines have the same bits and the others differ by 2e-13 font unit at most (the division by
+the em).
+
+Where `skrifa` and the Go library differ, `Program` reproduces Go:
+
+- `glyf` outlines are built from the raw contour points with a port of the Go code
+  (`truetype/metrics.go`, `rd_outlines.go`): a contour that starts off the curve starts at its
+  first on-curve point; a contour always ends with a segment to its start, also of zero length;
+  composite points are `f32` and are not rounded.
+- Charstring outlines (CFF, Type 1) come from `skrifa`. A contour ends with a line back to its
+  start if it is not there already. A Type 1 `closepath` adds that line and leaves the current
+  point of the Go library where it was, so the next `moveto` adds it again.
+- A standalone CFF font has no character map, advance 0 and no metrics.
+- The Type 1 character map is `cmap[GlyphToRune(name)] = gid` for each glyph in order: the last
+  glyph wins (`$` is `dollar.oldstyle`) and each name with no character goes to U+0000.
+- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`. A
+  font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
+  nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
+
+PDF fonts: Go makes the glyph source of each font in the page resources of 48 fixture PDFs (54
+fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs` compares
+55 918 glyphs: code, width, character, the space flag and the outline. 0 differences.
+
+Accepted Go defect (2026-12-01): the Go Type 1 charstring parser has no `div` operator, so it cannot
+load a glyph that uses it: 22 glyphs of the 8 bundled Type 1 fonts (`hyphen.alt`,
+`hyphendbl.alt`, `tie`, `undertie`, `undertieinverted`) have no outline and advance 0 in Go.
+`Program` draws them. One visible effect: in a bundled font with no `/Encoding`, code 0 goes
+through the Type 1 character map entry for U+0000, which is the last glyph with no character
+(`hyphendbl.alt`). Go shows nothing for code 0 there; Rust shows that glyph. The tests count the
+class (22 glyphs in `programs`, code 0 of 17 fonts in `pdf_fonts`).
+
+Accepted difference (2026-12-01): damaged font programs. `skrifa` and the Go library are different
+parsers and do not accept the same damaged fonts. `tests/damaged_programs.rs` measures 900
+damaged variants of 6 fonts: the two agree on 745 (619 parse, 126 do not); only Go parses 52
+(48 of them Type 1), only Rust parses 103. Rust does not panic on any.
+
+Not covered by the recording: a symbol character map (the PDF simple-font path looks up
+U+F000 + code), a font collection, and a font with bitmap or SVG glyphs and outlines (the Go
+library tries the bitmap tables first).
+
+## CSS leaf
+
+`crates/css` is the Go CSS engine: tokenizer, stylesheet and declaration parser, selectors, the
+cascade with presentational hints and custom properties, and the typed values (colours with
+`color-mix()`, gradients, grid tracks and areas, backgrounds, box shadows, radii, transforms,
+counters, `@font-face`, `@page`).
+
+Go `pkg/internal/html/portcss_test.go` (`TestRecordCSS`) records, by reflection (so private
+fields are in the dump): 283 stylesheets with their `@page` resolution; 4604 string literals as
+declaration lists and as colours; each literal as the value of each of 190 properties (85 171
+values that change the style), three ways (direct, through a custom property, and as the
+fallback of an `!important` declaration); the cascade on 525 documents (the showcase and each
+literal that is HTML; 8572 element styles, for screen and for print) with the count of log
+messages; 280 counter formats; 34 gradients and 71 track lists with their geometry.
+`tests/differential.rs` compares 276 020 values: **0 differences**. A float can differ by 1e-12
+relative. The test was checked with a deliberate defect (it reported it). The recording is
+770 MB.
+
+Design differences from Go:
+
+- A keyword of `ComputedStyle` is `Text`: a static string or shared text, so a style copy for
+  each element does not allocate. Go copies string headers.
+- Go `int` is `i64`. On the 32-bit target Go `int` is 32 bits; the Rust port is the same on each
+  platform.
+- `Node::sibling_index` is a method with a default (`None`); Go has the optional interface
+  `SiblingIndexer`.
+- The logger gets one message (`Fn(&str)`); the quoting of a selector in a message is that of
+  Rust `{:?}`.
+- `UsedPage::margin_boxes` is in slot order. Go gives map order.
+- `compute_margin_box` is a function; in Go it is a method of `Stylesheet` that does not use the
+  sheet.
+- The declaration probe (`decl_survives_substitution`): Go changes each field of a style by
+  reflection and applies the declaration; an enumeration gets a value out of range. Rust uses
+  two probes with two different enum variants. The result is the same, including the cases
+  where a declared value is equal to a probe value.
+- Limits where Go has none (its stack grows): `color-mix()` nested above 64 levels is not a
+  colour; an `@media` block nested above 64 levels is ignored.
+- Input is `&str`. Go accepts bytes that are not UTF-8; the caller of the Rust crate converts.
+
+Quirks kept (each is Go behaviour that the recording has; candidates for follow-ups):
+
+- `rem` is read as `em`.
+- After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
+  later declaration with a valid `var()` makes the property valid again.
+- A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
+- In the `background` shorthand all the text after `/` is the size, so
+  `url(a) top / cover fixed` is invalid.
+- `object-position: right 25%` gives x = 25 %.
+- `page: Auto` is the page name `auto`.
+- A declaration list is split at each `;`, also in `url(...)`.
+- `border: 1px bogus red` ignores the component that is not known.
+- `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
+- A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
+
+For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
+and parses the `style` attribute and each matched value again for each element. A rule index by
+tag, id and class, and parsed declarations kept with the rule, are the first candidates. They
+do not change the output.
+
+## HTML leaf
+
+`crates/html` parses HTML with `html5ever` and gives the DOM that the cascade and box generation
+read. Go `TestRecordHTML` records the DOM of 1319 documents (the showcase, each string literal of
+the Go tests that has a tag, and documents with nesting near the limit): each element with its
+attributes, sibling positions and inline `<svg>` markup, each text node, the `<style>` sheets and
+the `<link>` references. `tests/differential.rs` compares them: **0 differences** (3 documents
+are under the byte order mark rule). The recording (1.7 MB) is committed, so the test needs no Go.
+The markup of an inline `<svg>` has the same bytes as in Go.
+
+Design differences from Go:
+
+- One arena of nodes; an element is a handle (`ElementRef`, two words, `Copy`). Go has a tree of
+  pointers.
+- `css::Node` is generic (`trait Node<'a>: Copy`), so that selector matching has no dynamic call
+  and a handle can be the node. In Go it is an interface.
+- The sibling positions of an element are computed one time at parse. Go counts the siblings at
+  each call (quadratic for a parent with many children). The values are equal.
+- The nesting count is made on the tokens that go to the tree builder, in one pass. Go makes a
+  separate tokenizer pass before the parse. In foreign content the two tokenizers do not treat
+  the same elements as raw text, so the count can differ there.
+- `ParseError::TooManyOpenElements` is the Go parser error at 512 open elements (`<span/>` 511
+  times). In Go it is an error with no type.
+- Attributes are in key order. Go has a map.
+
+Accepted Go defect (owner delegation, 2026-12-01): a byte order mark at the start of a document
+is text in Go (a text node under `<html>`). Rust drops it, as the HTML standard says.
+
+Not the same as Go: bytes that are not UTF-8 become U+FFFD (Go keeps the bytes).
+
+Measured on the showcase (1902 elements, M-series, best of 30): parse 1.63 ms (Go 1.73 ms);
+cascade 1.72 ms (Go 2.29 ms). These two steps are about 0.1 % of the frame time that the
+dashboard project gives (layout 0.57 s and raster 3.9 s on the board), so they are not where
+the speed work is.
+
+## Layout core and filter grammar
+
+`crates/filtereffects` is the CSS `filter` function list grammar; `crates/layout` has the pages
+and items that a layout engine gives to the painter, the corner radii and the rounded rectangle.
+Recordings (committed): 1960 filter values and 400 generated geometry cases; 0 differences, and
+the corrected radii have equal bits.
+
+Design differences from Go:
+
+- `layout::Item` is an enum. The Go `Item` is a struct with a kind and each payload, 784 bytes
+  for each item; the Rust `Item` is 112 bytes. A page has thousands of items, so this is less
+  memory to write and to read on the embedded target, with no change of output.
+- `GlyphItem::runes` is `Runes`: one character needs no allocation. Go has a slice for each
+  glyph.
+- `GlyphItem::outline` and `face` are `Arc`; images are `Arc<Pixmap>` (Go `image.Image`).
+- `filtereffects::Function` is an enum; the length resolver is `&dyn Fn(&str) -> Option<f64>`.
+- `append_rounded_rect` takes the point transform as a closure, as Go does.
+
+## Resource loader and face cache
+
+`crates/resource`: the loader trait, `MapLoader`, `DirLoader`, and `data:` URLs. Go
+`TestRecordDataURLs` records `LoadDataURL` on 373 URLs; 0 differences. Go parses a data URL with
+`net/url` first, so the data stops at the first `?` or `#` and a control character makes the
+URL invalid; the port keeps that (a follow-up: an SVG data URL with a `#` colour that is not
+escaped is cut).
+
+`crates/layout-font`: `FaceCache` (`@font-face` rules, a provider, bundled substitutes, the
+fallback for one character), `DiskFontProvider`, `OsFontProvider`. There is no recording: the
+Go tests of the package are ported as unit tests with the same fixture fonts.
+
+Differences from Go:
+
+- `ResourceLoader::load` has no context (see "Cancellation").
+- `DirLoader` cleans paths with `/` only (Unix). Go uses the separator of the platform.
+- A directory is read in name order (Go `os.ReadDir` gives that order).
+- `OsFontProvider` uses `fontdb`: the family name must be equal (no case), and the weight and
+  style select the face. Go `sysfont` matches by similarity and can give another family, which
+  the family check then rejects. So the two can find different files for a name that is not
+  installed exactly. The first lookup reads the system font list (1.2 s on this machine); the
+  embedded target has no need for it.
+- A face is `Arc<Face>`; a miss is kept in the cache as in Go.
+
+## Inline text layout
+
+`crates/inline`: text runs to glyphs (`shape`), glyphs to lines (`break_lines`, `break_next`),
+the visual order of a line (`reorder`), grapheme cluster starts, truncation with an ellipsis, and
+glyph rotation in vertical text.
+
+Go `TestRecordInline` shapes 32 texts (Latin, accents, tabs and newlines, Hebrew, Arabic with
+marks and ligatures, mixed directions, directional controls, emoji, CJK, control characters) in
+4 families and 2 run layouts (one run; an inline box with two runs, an atomic box and a forced
+break), and records the glyphs, the lines, the visual order for each direction, the cluster
+starts, the rotations and the truncation. `tests/differential.rs`: 256 cases, 9536 glyphs,
+13 998 checks, **0 differences**. The Arabic glyphs, advances and offsets from `harfrust` are
+equal to those of the Go HarfBuzz port on these texts. 6 cases are under the Type 1 `div` rule
+(U+0000 in a Type 1 face).
+
+Measured (this machine, best of 20, shape and break of one paragraph of 85 characters): Go
+176.6 us, Rust 14.6 us. Arabic (17 characters): Go 71.7 us, Rust 13.1 us. The output is equal.
+The reason is the next point.
+
+Design differences from Go:
+
+- `Face` keeps the outline of each glyph after its first use (`outline_shared`), and a glyph has
+  an `Arc` of it. Go decodes the outline again for each character of the text.
+- A glyph has `Runes` (no allocation for one character), `Arc` for its face, inline box and
+  atomic item. `AtomicItem::reference` is a number; in Go it is `any`.
+- `truncate_with_ellipsis` gives `None` if the line fits; Go gives the line and `false`.
+- `shape` has no context parameter (see "Cancellation").
+- The grapheme, pictograph, mirror and vertical script tables are written from the Go tables,
+  so the two have the same Unicode data.
+
+Quirks kept:
+
+- The two parts of a block that a page break splits share their background layers: each part
+  moves the layers when it moves to its page, so a background image or gradient of a split
+  block is displaced.
+- A relatively positioned block that is split is painted whole on the page of its top (the
+  stacking context has the fragment before the split), with the X of its glyphs moved by the
+  page margin and its Y not.
+- The other children of the root than the body are shared by the pages; each page moves them by
+  its margin again.
+- The header strips of a collapsed table that repeat on a later page are found by their
+  position in the header band; a strip of height 0 at the band edge repeats too.
+- Each implicit grid track has the first size of `grid-auto-rows` / `grid-auto-columns`. Go
+  means to cycle through the list, and its index is always 0.
+- A grid container does not take its absolutely positioned children out of its items.
+- The visual order is that of the Go library: runs where the level direction changes, in
+  logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
+  text) this is not the full rule L2 of UAX #9. A follow-up.
+- After a paragraph separator in a line (a carriage return that a face has a glyph for), the
+  rest of the line has the direction of the run before it.
+- Text is shaped one character at a time, with no kerning and no ligatures, but for the scripts
+  of `needs_complex_shaping`.
+- A line breaks at spaces only (and between clusters where `word-break` permits); there is no
+  UAX #14 line breaking.
+
+## Box generation
+
+`crates/layout-css` has the box tree (`BoxNode`) and `build`: the cascade for each element,
+display classification, floats and positioning, replaced elements and form controls, text
+boxes, then counters and list markers, anonymous boxes and whitespace, table parts, and flex
+and grid items.
+
+Go `TestRecordBoxTrees` records the box tree of 472 documents (the showcase with its linked
+stylesheets, and each HTML literal of the tests of the Go package), for the screen and for
+print: each box with its kinds, spans, text, marker, replaced content and style, the running
+boxes, the font faces, the page rules and the count of log messages. `tests/boxtrees.rs`:
+11 952 boxes, **0 differences**. Styles are compared with the float tolerance (the `cos` of a
+`rotate()` differs in its last bit between `libm` and Go).
+
+Design differences from Go:
+
+- A box has `Arc<ComputedStyle>`. The text children of one element share one style. Go copies
+  the style struct into each box.
+- `build` gives the author stylesheets in its result (`BoxTree::author_sheets`). Go writes them
+  into the document.
+- `ReplacedContent::host_parent` is the index of the element (`Document::element_at`). In Go it
+  is the node.
+- The several `Build…` functions of Go are one `build` with a media parameter.
+- There is no panic recovery around box generation.
+- `css::Transform::default()` is all zeros (the Go zero value): an anonymous box has the zero
+  style, and its dump must be equal.
+
+## CSS layout engine (in progress)
+
+`Engine::layout` lays out a box tree as one page: block, inline, flex, grid and table formatting contexts, margin
+collapse, floats, relative, absolute and fixed positioning with stacking contexts, replaced
+elements, form controls, background images and gradients, box shadows, filters and transforms.
+`Frags::append_items` gives the items in paint order.
+
+Go `TestRecordLayouts` records the layout at 800 points of the 472 documents of the box tree
+test and of generated documents: 72 flex (direction, wrap, justify, alignment, gaps, sizes), 40
+table (border model, layout algorithm, width, direction, spans, caption, groups, alignment) and
+64 grid (track lists, auto flow, placement, spans, named areas, alignment, gaps). The recording
+has the geometry of each fragment and the items of the page. `tests/layouts.rs` compares each
+fragment (rectangle and list lengths) and each item (kind and numbers), with tolerance 1e-6,
+the page size, the canvas background and the count of log messages: **633 documents, 4338
+fragments, 25 636 items, 0 differences**. Not compared: the 15 documents with SVG content, which
+is not ported yet.
+
+The generated grid documents found one difference that the literals of the Go tests did not
+reach (the implicit track quirk below).
+
+Pagination: `Engine::layout_paged` (pages of one size) and `Engine::layout_paged_doc` (`@page`
+rules: sizes, margins, named pages, margin boxes with counters, named strings and running
+elements, marks and bleed). Blocks go to pages; a block that does not fit is split (lines with
+widows and orphans, block children, table rows with the header rows again, flex and grid
+bands); forced and avoided breaks; floats and positioned fragments go to the page of their
+position.
+
+Go `TestRecordPagedLayouts` records the pages of 520 documents (the 472 of the box tree test
+and 48 generated documents for pagination) in two modes: `LayoutPaged` at 800 by 260 points,
+and `LayoutPagedDoc` with the `@page` rules and print media. `tests/layouts.rs`
+(`paged_layouts`) compares the page count, each page size and each item: **1010 layouts, 3581
+pages, 1 197 583 items, 0 differences**. Named rule, 1372 pages: Go puts the margin boxes of a
+page in the order of a map iteration, so on a page where the item sequence differs the items
+must be equal as a set. Not compared: the 30 layouts with SVG content.
+
+The test was checked with changed constants (the default line height, the default widows, the
+gap of the crop marks): each gives differences.
+
+Design differences from Go:
+
+- The fragments are in an arena (`Frags`), and a fragment names another by its index. Go has
+  pointers; the layout moves a fragment after it is in several lists.
+- `Fragment::bg_images` only: Go has `BgImage` too, which is the last layer.
+- `propagate_canvas_background` is a function for the caller (it changes the style of a box);
+  in Go it is in `Layout`.
+- No cancellation (see "Cancellation") and no panic recovery in `layout`.
+- A copy of a fragment (a part of a split block, the root and body of a page) shares its
+  children by index, and its background layers and glyph lists by `Rc<RefCell<…>>`, as the
+  shallow copies of Go share them by pointer. So `Engine` and `Frags` are not `Send`; the pages
+  that they give are.
+- The margin boxes of a page are in slot order (`BTreeMap`). In Go the order is that of a map
+  iteration.
+- The caller takes the canvas background (`propagate_canvas_background`) before a paged layout
+  too.
+- A flex container gives an item a definite height for one layout through
+  `Engine::with_definite_height` (a map by box). Go changes the style of the box and puts it
+  back.
+- `text-transform`: `char::to_uppercase` where the result is one character. Go `strings.ToUpper`
+  uses the simple case mapping, which differs for a few characters. `capitalize` uses
+  `char::is_alphabetic`; Go uses `unicode.IsLetter`.
+- GIF, WebP and HEIF images do not decode yet (logged).
+- An SVG reference is found by its text (`.svg`, `data:image/svg`); Go reads the content.
+
+Quirks kept:
+
+- The positioned descendants of a table caption that wait for a stacking context are dropped.
+- The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
+  the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
+  a zero matrix.
+- A rule (underline, border of an inline box) does not move with the relative offset of its
+  box (`translate_items`).
+- Each background layer uses the repeat, position, size, origin and clip of the box, not of
+  the layer.
+- A rounded box paints no inset shadow.
+- A percentage `height` is a percentage of the width of the containing block.
+
+## SVG filter primitives
+
+`crates/svg-filter`: the float pixel buffer, the colour spaces, Gaussian blur (three box blurs
+for each axis), colour matrix, flood, offset, crop, composite, merge and blend. The CSS
+`filter` property and `box-shadow` use them too, so they are ported before the SVG documents.
+
+Go `TestRecordFilterCases` records 1280 calls on generated buffers (transparent, opaque and
+partly transparent pixels; regions inside, outside and across the buffer; values out of range
+for the primitives that clamp). `tests/differential.rs`: **1280 cases, 0 differences**; the 5640
+8-bit channels of `to_rgba` are equal. The tolerance is 1e-5 for a float channel: on arm64 Go
+fuses a multiply and an add, so a `f32` colour matrix row differs in its last bits by platform.
+The blur has adds and one multiply only, and is bit-equal.
+
+One recorded case showed that fusion decides a result: a blend of a gray colour below 0 is 0/0
+with plain arithmetic and a number with fused arithmetic. No primitive gives a blend such
+values, so the recorder does not.
+
+Design differences from Go: an input is a `&Buffer`, not a pointer that can be nil (the caller
+gives an empty buffer); `crop` gives a copy where Go gives the input itself; `blend` takes a
+`BlendMode`, and `blend_mode_from_css` maps the CSS names.
+
+## SVG geometry (first part of the SVG port)
+
+`crates/svg` has the functions with no document: numbers, lengths, angles, `transform` lists,
+the viewBox matrix, path data with elliptical arcs, and the outlines of the basic shapes.
+
+Go `TestRecordGeometry` records 2550 cases: the attribute values of the 867 resvg test files
+(117 path data strings, 2051 shape elements, transforms, viewBoxes, lengths) and edge cases.
+`tests/geometry.rs`: **2550 cases, 0 differences**, with one named rule (4 cases).
+
+- Tolerance of path coordinates: 1e-6. The centre of an arc whose radii are too small is the
+  square root of a rounding residue, so the last bits decide 1e-8 of the result.
+- Rule "arc split": an arc of a quarter turn within rounding is one cubic or two, by the last
+  bit of its sweep. Go on arm64 fuses a multiply and an add, so Go on arm64 and Go on amd64 do
+  not agree on it; the port agrees with plain IEEE arithmetic (checked with a third
+  calculation). The two paths have the same vertices; the extra segment is a continuation, so
+  markers do not move.
+
+## SVG document tree
+
+`crates/svg/src/doc.rs` (Go `xml.go`, `cssnode.go`) and `index.rs` (Go `index.go`): the element
+tree, the selector view of an element, the id tables and the author stylesheets.
+
+- The XML reader is `quick-xml` (owner decision, 2026-12-01: "use a rust xml, its fine if
+  malformed input is rejected"). `roxmltree` was tried first: its parser recurses for each
+  nested element, and a document with 3000 nested elements overflowed the stack.
+- The structure of the Go reader stays, because a stream reader gives it at no cost: an error
+  before the root is an error; an error after the root gives the elements that were read, with
+  a log message; the tree is cut at depth 1024; a reference that is not known stays as written.
+- The elements are in one `Vec` in document order; a parent, a child and an id table entry are
+  indices (`ElId`). Go has pointers.
+- Not ported yet: `cssNode.hostParent` (the parent chain into the host HTML document). It comes
+  with the HTML integration.
+
+Go `TestRecordTrees` records the tree and the index of each document. `tests/tree.rs`:
+
+- Documents that are XML (the 867 resvg files and 39 edge cases): **906 documents, 9751
+  elements, 0 differences**. The dump has each element, attribute, class, text run, id table
+  entry, stylesheet (rule and declaration counts) and warning key, and the log count.
+- Damaged documents (22 written cases; cuts and byte changes of each tenth resvg file): 544.
+  532 have the result class of Go, 474 have the tree of Go, 0 are read by Go and rejected by
+  Rust. In 12, Go gives an error and Rust gives a tree or the "not SVG" class. No panic.
+
+Differences from Go on input that is not XML (not in the differential rule above):
+
+- The two tokenizers stop at different places, so the elements that stay can differ.
+- The HTML entity names are the HTML 5 set; Go has the HTML 4 set.
+- A document with an `encoding` declaration that is not UTF-8 is read as UTF-8. Go rejects it.
+- The text after the end of the root element is not read. In Go, a second root element
+  replaces the first.
+
+## SVG cascade and style
+
+`crates/svg/src/cascade.rs` (Go `cascade.go`, `hints.go`, `cssnode.go`) and `style.rs` (Go
+`style.go`, `color.go`).
+
+- `HostContext.Parent` is a Go `css.Node` of the host HTML tree. Here the host gives the
+  ancestors of the `<svg>` element as a list (`HostElement`: tag, id, classes, attributes,
+  sibling position), so the SVG crate does not depend on the type of the host tree. The
+  selector view `CssNode` is an enum: an SVG element or a host ancestor.
+- The Go fields with a closed set of strings (`maskType`, `overflow`, `textAnchor`,
+  `direction`, `unicodeBidi`, `writingMode`, `textOrientation`, the baselines, the decoration
+  lines) are enums with `as_str`.
+- `dashes` is `Arc<[f64]>` and a decoration has an `Arc<Style>`: a style is copied for each
+  element, as in Go, and the copies share these.
+- Go `Style.apply(nil, ctx)` is `Style::inherit`.
+
+Go `TestRecordStyles` records the style of each element, the style of each decoration line, and
+the style after `rebaseDecorations` and `resetBaselines`. The documents: the 867 resvg files;
+1442 generated documents (each property with each form of value, as a presentation attribute
+and in a `style` attribute, on a parent and a child); 16 documents for the cascade; 8 inline
+documents with the sheets and the ancestors of a host. `tests/styles.rs`: **2333 documents,
+11 787 elements, 0 differences**; the log counts agree. Floats are compared by their bits, with
+the 1e-12 tolerance as the fallback (not used in this run).
+
+Mutation check: 34 changes to `cascade.rs` and `style.rs`; 31 are detected, 1 does not
+compile, and 2 are equivalent (the `inline` key of the important sort, because an inline
+declaration has the highest specificity; the `trim` before the `%` test of an opacity).
+
+## Path vertices
+
+`crates/render/src/vertex.rs` (Go `render/vertex.go`): the vertices of a path with the
+direction of the path at each, for SVG markers. `render` now depends on `libm` (`atan2`,
+`hypot`).
+
+Go `TestRecordVertices` (in `pkg/internal/svg`, which has the path data parser) records the
+vertices of the 86 path data strings of the resvg files, of 28 edge cases, and of 11 paths
+that are built from segments (a segment with no `MoveTo`; a run of arc cubics with no last
+cubic), and 121 bisectors. `crates/svg/tests/vertices.rs`: **417 vertices and 121 bisectors,
+0 differences**. A tangent is compared by its direction: with the "arc split" rule its length
+can differ. Mutation check: 13 changes, all detected.
+
+## SVG scene
+
+`crates/svg/src/scene` (Go `svg.go` and the 13 files of the scene builder): the scene of a
+document. `Scene::parse` and `Scene::parse_with_host` are Go `Parse` and `ParseWithHost`.
+
+- A clip path, a mask, a marker and a filter are built one time for each id and shared
+  (`Arc`), as the Go pointers. `render::Shader` is now `Send + Sync`, so a scene is `Send`.
+- The Go node interface is the enum `Node`. The units strings are the enum `Units`.
+- `FilterInput` is an enum. Its default is `Result(0)`: the zero value of the Go struct, which
+  an input that a primitive does not read has.
+- Go `resolveFilterRef` gives `(filter, ok)`; here `Option<Option<Arc<Filter>>>`: `None` is "the
+  element is not drawn".
+- The style of a text character is an `Arc<Style>` that the characters of a run share. Go
+  copies the struct for each character.
+- A gradient is a `raster::Shading`, as in Go (`raster.NewAxialShader`, `NewRadialShader`).
+
+Go `TestRecordScenes` records the scene of each document as text: each group, shape, text
+character, style, path, clip path, mask, marker, pattern tile and filter primitive; a gradient
+is its matrix and its colour at 36 points. The documents: the 867 resvg files; 33 generated
+documents for the paths that the resvg files do not reach (the size of the root, each kind of
+node, `href` chains and cycles, each limit); 8 inline documents with a host; 2 that are not
+SVG. `tests/scene.rs`: **910 documents, 12 814 lines, 0 differences**; the log counts agree.
+
+- Tolerance: 1e-6 for a float (path coordinates, as in "SVG geometry"; the values of a colour
+  matrix are `f32`), 1 for a channel of a gradient sample.
+- Rule "arc split" (see "SVG geometry"): 5 lines, the rounded corners of size 0.1 in bounding
+  box units.
+- The scene test found a difference in the ported shape code: a `circle` with a percentage
+  radius, and an `ellipse` with one radius, logged the percentage warning two times. Fixed
+  (`shapes.rs` reads each attribute one time, as Go).
+
+Mutation check: 82 changes to the scene code; 79 are detected (one by a stack overflow: the
+pattern cycle guard), 3 are equivalent (`fragment_id` of `#`; a `use` in a clip path that names
+a `use`; the case of `currentcolor` in `drop-shadow()`).
+
+## SVG draw
+
+`crates/svg-draw` (Go `svg/draw`): `Renderer` draws a `Scene` on a `Device` and is a
+`layout::VectorScene`: groups, shapes, gradients, patterns, clip masks, masks, markers, the
+transform device, filters (the element on an offscreen surface, the primitives of `svg-filter`,
+the result as an image), and text (shaping with `inline::shape`, positions, spacing,
+`textLength`, vertical mode, bidirectional order, anchors, decorations).
+
+- Go copies a group, a shape or a text to draw it with no filter, opacity, clip and mask. Here
+  the functions that draw the content have these as parameters; no node is copied. For a
+  filtered text the opacity of the element is the parameter `hoisted`.
+- The flags and the counts of one draw (`warnFlags`) are `Cell` fields, so the closures that
+  draw a filter source can share them.
+- Go `boundsFunc` is `Option<&dyn Fn() -> Option<Rect>>`. The box of a group is computed again
+  at each call, and a text is shaped again at each layout, as in Go.
+- A placed glyph has a reference to its `TextChar` (style, paints, clip path, mask); Go copies
+  these into each glyph.
+- A mask that the draw combines from two clip masks is not a mask of the device. The Go
+  recorder writes its pixels (`DefineMask`); `odr::Recorder` now does the same, and
+  `compare_with` compares only the id of a mask with no pixels (a recorder has no rasterizer).
+
+`tests/ops.rs` draws each document through `layout-paint::paint_page`, as the Go SVG frontend
+does, and compares the Device calls with the Go recording (`TestRecordDeviceOps`): the 867
+resvg files, and 26 generated documents (Go `svgDrawDocs`, recorded as `svgx-`) for the paths
+that the resvg files do not reach. **893 pages (230 with text), 208 844 calls, 0 differences**.
+
+- An image from a filter is rasterized by the Rust backend: mean difference 1.0 at most.
+- Rule "arc split": 4 pages. Rule "combined clip mask" (the pixels are not compared): 14 pages.
+- The log counts are not compared: the Go recorder has no log count.
+
+Mutation check: 121 changes. 115 are detected. 6 are equivalent: the stroke scale of the
+transform device (the matrix from the device to a filter has the determinant 1); in the text
+code, the direction in the shaping run key, the second search for the character of a glyph,
+the `pre` white space of a run (the scene has collapsed the white space), the gap after the
+last glyph of a `textLength` range (the next line sets it to 0), and the size test of a clip
+outline (a shaped glyph has a size).
+
+Trap: `TestRecordDeviceOps` writes `manifest.tsv` for the inputs of that run. A run with
+`OMNIDOC_RECORD_ONLY=svgx-` leaves a manifest with only those, and `raster/tests/pages.rs` then
+finds no PDF page. Record all the inputs (54 s).
+
+## SVG in HTML layout
+
+`crates/layout-css/src/svg.rs` (Go `layout/css/svg.go`) and the SVG paths of `replaced.rs` and
+`background.rs`: an inline `<svg>`, an `<img>` of an SVG document, and an SVG background.
+
+- `ReplacedContent.host_ancestors` has the ancestors of an inline `<svg>` (tag, id, classes,
+  attributes, sibling position); the box builder fills it. Go keeps a `css.Node` of the parent.
+- `Engine::set_author_sheets` is Go `SetAuthorSheets`: the page CSS reaches the SVG content.
+- The key of the inline cache is the markup and the host values (parent index, colour, font
+  size, family). Go uses pointers in the key.
+- `svg_draw::Renderer` has an `Arc<Scene>`: one parsed document can be in more than one
+  fragment.
+- Go recovers from a panic of the SVG parser. The Rust parser has no panic path that is known;
+  there is no `catch_unwind`.
+- `Engine::unported` now has only "image format" (GIF, WebP, HEIF). The showcase document uses
+  these, so it is still not compared in the layout tests.
+
+The documents with SVG are now compared: layout 647 of 648 documents (was 633), paged layouts
+1038 of 1040, paint 169 documents with 175 pages and 3024 Device calls (5 new documents of Go
+`svgPaintDocs`: host CSS and inherited values, each form of intrinsic size, scaled and broken
+images, SVG backgrounds). 0 differences. Mutation check of the wiring: 18 changes; 15 detected,
+3 equivalent (the empty markup case; a scene size of 0, which `resolve_size` never gives; the
+intrinsic size of a background, which is the scene size when the attributes give none).
+
+## GIF and WebP images
+
+`crates/layout-css/src/images.rs`: GIF with the `gif` crate (the first frame, in the rectangle
+of the frame, as Go `gif.Decode`), WebP with `image-webp`. Go returns a lossy WebP image as
+`YCbCr`; the port takes the Y, U and V planes from `image_webp::vp8::Vp8Decoder` and converts
+them with the formula of Go `color.YCbCr.RGBA` and the nearest chroma sample, so the pixels are
+the Go pixels (no JPEG-type tolerance). The format sniff uses the magic strings of the Go
+decoders. HEIF: see "HEIF images and the HEVC decoder".
+
+Go `TestRecordImages` records `decodeImageBytes` on the GIF and WebP fixtures, generated images
+(palettes, a transparent entry with a colour, frames not at the origin, lossless WebP), PNG and
+JPEG with no content type, and damaged variants; and Go `color.YCbCr.RGBA` on a grid of 5070
+values (`tests/data/ycbcr-cases.bin`, a unit test). `tests/images.rs`: **28 inputs, 0
+differences**; 78 damaged inputs: 75 with the result and the pixels of Go, no panic. Mutation
+check: 9 changes, 8 detected, 1 equivalent (the version byte of the GIF sniff: the `gif` crate
+rejects the file).
+
+### Error text of an image that cannot be decoded (2026-12-05)
+
+The decode error is in the log (`-v`: `css layout: decode image ... failed: <text>`). The text
+was the text of the Rust decoders. `crates/layout-css/src/decode_errors.rs` now does the Go
+checks before the compressed data, with the Go text: the PNG signature, the JPEG SOI marker,
+the GIF header, version and global colour table, and the RIFF container and the chunk order of
+WebP (Go `x/image/riff` and `x/image/webp` `decode`). A cut JPEG or WebP image chunk gives
+"unexpected EOF". An empty PNG gave "EOF"; Go `png.Decode` gives "unexpected EOF" (fixed).
+
+Decode differences that the new cases found and that are fixed:
+
+- A JPEG file with no EOI marker after its last scan: Go fails ("unexpected EOF"); `zune-jpeg`
+  decoded it. `jpeg_has_end` checks for the marker.
+- A WebP file with other chunks before its image chunk (no `VP8X`): Go decodes it;
+  `image-webp` failed. A lossless image in a `VP8X` file without the alpha flag, or with the
+  `alpha_is_used` bit of its header clear: Go keeps the alpha of the data; `image-webp` gave
+  alpha 255. Rust now decodes a file of the image chunk only (`simple_webp`), with the alpha bit
+  set for a lossless chunk.
+
+`TestRecordImages` also records the error text, with 18 inputs for the decoders (no data, one
+byte, text), 25 RIFF and chunk-order cases, 5 cut JPEG files, and damaged variants of the PNG
+and JPEG fixtures. `tests/images.rs`: **83 inputs, 0 differences; 332 errors of both, 0 with
+other text** (rules: `decoder-detail` 69, `webp-animated-sniff` 1); 294 damaged inputs, 290 with
+the result and the pixels of Go.
+
+- `decoder-detail`: a damaged or cut file that fails inside its compressed data has the text of
+  the Rust decoder; the Go decoders are not ported. The test accepts it only when the Rust text
+  is not a text of the container checks (which are the Go checks), and not for a cut file for
+  which Go gives "unexpected EOF". Go decodes the data of an `ALPH` chunk at that chunk, before
+  it checks the chunks after it; Rust decodes it with the image, so a damaged WebP file with an
+  `ALPH` chunk can fail a later chunk check in Rust and the alpha data in Go.
+- `webp-animated-sniff`: Go `image.Decode` (no content type) gives "webp: invalid format" for an
+  animated WebP; Rust gives the text of the WebP content type, "webp: animated images are not
+  supported".
+
+Mutations: 30, 29 detected, 1 equivalent (an EOF error of the WebP decoder, which the flag of a
+cut image chunk already covers; the branch was removed).
+
+`rust/scripts/record.sh` records all the Go results in one directory (CI uses it). CI recorded
+the Device calls in the top directory, but the tests and `raster-bench` read `<dir>/odr`; fixed.
+
+## HEIF images and the HEVC decoder
+
+`crates/hevc` (Go `pkg/internal/hevc`, 21 files) decodes one intra HEVC picture: CABAC,
+parameter sets, slice headers, the coding quadtree, intra prediction, residual coding, scaling
+lists, transform skip, PCM, tiles, WPP, deblocking and SAO. `crates/heif` (Go `pkg/heif`) reads
+the container (items, locations, references, properties, grids, the alpha plane), converts the
+colours, and applies the clean aperture and the orientation. The layout decodes `image/heic` and
+`image/heif` with it; a 16-bit image becomes 8 bits as the Go Device recorder reads a Go
+`NRGBA64`.
+
+- Go decodes WPP rows, tiles and grid tiles on more than one goroutine; the port decodes them in
+  order. The pixels are the same (the parallel path of Go gives the result of its serial path).
+  Follow-up: a parallel decode in Rust, for the speed of large photographs.
+- Go parses a slice header first with a PPS in the order of a map iteration (random), so a file
+  with more than one PPS can give a different error from one run to the next. The port takes
+  the PPS with the lowest id first.
+- Go iterates its item and association maps in random order (the alpha item of an image with
+  two, the item limit). The port uses id order.
+- Go recovers a panic of the decoder as `ErrInvalid`; the port does the same with
+  `catch_unwind` (no damaged file in the recording reaches it).
+- The Go `Frame` slices its planes at the conformance window; the Rust `Frame` keeps the planes
+  and has the offsets (`y_offset`, `c_offset`).
+
+Go `TestRecordHEIF` (`pkg/heif/portheif_test.go`) records `Decode` on the 45 committed HEVC
+payloads (each as a HEIF file), the three HEIF fixtures, 57 files built with the Go test builder
+(each orientation and mirror, clean apertures, colour descriptions, grids, alpha planes,
+multi-extent and idat items, unsupported and invalid files) and 296 damaged variants. The result
+class (heif or hevc, invalid or unsupported) and every byte of the image are compared.
+`crates/heif/tests/heif.rs`: **105 files (85 images) and 296 damaged files, 0 differences**.
+The image recorder of the layout (`TestRecordImages`) has the HEIC fixtures and a 10-bit image
+with a 10-bit alpha plane: 0 differences.
+
+Two payloads were added to `testdata/gen/heif/payloads` for paths that no fixture reached: QP
+49 with chroma QP offsets (the chroma QP table above 43) and adaptive QP in 16x16 quantization
+groups. They were made with the x265 command (`generate.sh` has the note).
+
+Mutation check: 34 changes; 28 detected, 1 anchor not found, 5 not detected: 2 equivalent (the
+`greater1Ctx` increment above 3; the clean aperture limit of `configDims`, which only changes a
+size check), and 3 paths that no input reaches: PCM bit depths, QP prediction from the CTB on
+the left, `pcm_bit_depth` above the sample depth.
+
+With HEIF, each image format of the showcase decodes, so the showcase document is compared in
+the layout tests too: **layouts 648 of 648 documents, paged layouts 1040 of 1040, 0
+differences**. `Engine::unported` is removed: nothing is left that it can name.
+
+## Compound files (CFB)
+
+`crates/cfb` (Go `pkg/internal/cfb`) reads OLE2 containers: the header, the DIFAT, the FAT, the
+directory tree, the mini stream. The error text is the Go text (`%q` through
+`omnidoc_gostd::quote`, `%w` wrappers through `Error::within`), because callers show it.
+
+Go `TestRecordCFB` (`pkg/internal/cfb/portcfb_test.go`) records a text transcript (each `List`
+entry, each `ReadStream` result with an FNV-1a hash, and `Has`/`HasStream`/`ReadStream` probes)
+of the two XLS samples, built files (v3, v4, a DIFAT chain, case and Unicode names, the mini
+stream cutoff, a balanced directory tree, a short last sector, a directory cycle), 30
+corruptions and 24 damaged variants of each small input. `crates/cfb/tests/cfb.rs`: **955
+inputs (407 opened), 0 differences**.
+
+Mutation check: 14 changes, 13 detected. Not detected: the limit of the DIFAT walk, which is
+equivalent (the cycle check stops the walk first).
+
+`omnidoc_gostd::quote` escapes the characters that Rust can tell are not printable; Go
+`unicode.IsPrint` uses the Unicode tables, so a rare format character can be quoted differently.
+
+## ZIP archives
+
+`crates/zip` is a port of the reading part of Go `archive/zip` that omnidoc uses: `NewReader`,
+the file list, and `File.Open` read to the end with a limit (`io.ReadAll(io.LimitReader(rc,
+n))`, the pattern of each OOXML and EPUB reader). No zip crate is used, so a damaged archive
+gives the Go result: the end record search in two blocks, the 16-bit record count, the
+prefix (base offset) rule, ZIP64 records and extras, data descriptors with and without a
+signature, the checksum rules, and `io.SectionReader` bounds (a size that overflows runs to
+the end of the data). Inflate is `miniz_oxide` into one non-wrapping buffer, as in `filter`.
+
+- Names and the comment are bytes, as in Go (a name need not be UTF-8).
+- The modification time is read (the XLSX editor keeps it on a part it writes again).
+- `Writer` is the part of Go `zip.Writer` that the XLSX editor uses: `CreateHeader` with deflate
+  (`miniz_oxide` level 6, so the compressed bytes differ from Go; the contract compares the
+  content), `Copy` of a raw entry, and the UTF-8 flag of Go. It does not write ZIP64.
+- A corrupt deflate stream gives "flate: corrupt input" without the offset of Go.
+- `read_partial` gives the bytes before an error. Go gives the bytes of each completed `Read`,
+  so on an error the Rust bytes can be more. Only the format sniff reads them (64 bytes of an
+  EPUB `mimetype`, which is stored).
+
+Go `TestRecordZip` (`pkg/omnidoc/portzip_test.go`) records a text transcript (the comment, each
+entry, and each read with the limits 2^26, 64 and 1) of the DOCX and XLSX samples, archives from
+the Go writer (a prefix, a counted prefix), 33 hand-written archives (stored, deflated, wrong
+sizes and checksums, data descriptors, unknown methods, ZIP64, comments, trailing data, wrong
+counts and offsets) and 12 damaged variants of each. `crates/zip/tests/zip.rs`: **579 inputs (289
+opened), 0 differences**.
+
+Mutation check: 18 changes, 15 detected, 1 anchor not found. Not detected (equivalent): the
+`len == size` stop of the first block (the second block gives the same error), and the
+comment length check (the signature search already keeps the comment inside the block).
+
+## Formats and format detection
+
+`crates/omnidoc` is the public API crate. Its first part is `format.go` (the `Format` values,
+`ParseFormat`, `FormatFromMIME`, `FormatFromPath`, `MIME`, the capabilities, `CanConvert`)
+and `detect.go` (`DetectFormat`: magic bytes, OPC part names, compound files, gzip SVG, ISO
+BMFF brands, then the extension, then the SVG and HTML sniffs).
+
+- Go `Format` is a string type, so a caller can make any value; the Rust `Format` is an enum
+  with `Unknown` for "". `CanConvert` of a value that is not a format cannot be expressed.
+- `FormatFromMIME` does not call a port of `mime.ParseMediaType`: both Go paths give the
+  lower-case, trimmed text before the first `;`.
+- `gzip.rs` reads the start of a gzip stream as Go `compress/gzip` does (header flags, the
+  512-byte name buffer, the header CRC, trailers, more than one member). On a corrupt deflate
+  stream the Rust bytes before the error can be more than Go's (see "ZIP archives").
+
+Go `TestRecordDetect` (`pkg/omnidoc/portdetect_test.go`) records `DetectFormat` with five
+hints on each file under `testdata` and `pkg/*/testdata` (1 211 files), 104 built inputs
+(OPC packages, EPUB `mimetype` variants, gzip streams, compound files, ISO BMFF boxes, RIFF,
+PDF windows, the sniff patterns) and damaged variants, and a transcript of the word functions
+(460 lines). `crates/omnidoc/tests/detect.rs`: **3042 inputs and 460 word lines, 0
+differences**.
+
+Mutation check: 16 changes, all detected (after inputs were added for the gzip header CRC, the
+name buffer, the trailer CRC and the box size).
+
+## The text, CSV, TSV, image and SVG frontends
+
+`crates/omnidoc/src/frontends.rs`: the text, CSV and TSV frontends build the same HTML as Go
+(byte for byte), the image frontend builds the same HTML page with the image as a `data:` URL,
+and the SVG frontend makes one vector page. `Document::open_bytes_as` and the detection reach
+them.
+
+- `encoding/csv` is ported for the settings that omnidoc uses only (`LazyQuotes`, any number of
+  fields). With these settings Go has no parse error, so the `omnidoc: parse csv` error path is
+  not reachable and not ported.
+- `image.DecodeConfig` is ported as the header part of each Go decoder
+  (`image_config.rs`), with the Go error texts. The Go binary registers two WebP entries
+  (`x/image/webp` with "RIFF????WEBPVP8" and `nativewebp` with "RIFF"); both use the same
+  header reader, so any input that starts with "RIFF" is read as WebP.
+- `strings.ToValidUTF8` is `utf8_chunks`: each run of bytes that are not UTF-8 is one U+FFFD.
+- Go applies the open options in order, and the image frontend puts `WithPageSize` before the
+  caller's options. `OpenOptions` records the size calls (`viewport_width`, `page_size`,
+  `default_paged`) and replays them after the size of the image.
+- The gzip reader (`gzip::read_all`) reads each member, as Go. The text of a corrupt deflate
+  stream has no offset (as in `omnidoc_zip`).
+- The text of an XML syntax error in an SVG is the `quick-xml` text.
+
+Tests:
+
+- Go `TestRecordFrontends` (`portfrontends_test.go`): 462 cases. They are text (13), CSV and
+  TSV (25 each), images, and SVG. The images are the sample files, prefixes, changed bytes,
+  each PNG colour type, GIF, animated WebP, zero sizes and HEIF. The SVG cases are every ninth
+  resvg file, svgz, truncated svgz, svgz over 64 MiB, and damaged XML. For each case the test
+  records the generated HTML, the open error or the pages, and two rasters.
+  `tests/frontends.rs`: **462 cases, 0 transcript differences** (1 XML error text, by the rule);
+  **532 rasters**: 0 over their bound. The bounds are a mean channel difference of 3 (worst
+  0.61), 6 under 4096 pixels (243 rasters, worst 3.85), and 8 for JPEG (37, worst 7.43). Not
+  compared: 8 rasters under 64 pixels and the 2 rasters of the accepted miter-limit Go defect.
+- Go `TestRecordImageConfig` (`portimageconfig_test.go`): 352 crafted image headers (each
+  error of each reader, every prefix of a paletted PNG, WebP and JPEG) and 62 gzip streams.
+  `tests/image_config.rs`: **414 inputs, 0 differences**, and 2 flate texts without the offset.
+
+Mutation check: 33 changes over `frontends.rs`, `image_config.rs` and `gzip.rs`, all detected
+(after inputs for the RST7 marker, an animated WebP with a correct RIFF size, a non-key VP8
+frame, a JPEG of width 0 and an svgz over the limit were added).
+
+## Markdown
+
+`crates/omnidoc/src/markdown.rs`: `to_html` gives the Go page (the same head and style sheet,
+then the body). The body comes from `comrak` with the extensions that Go enables in goldmark
+(table, strikethrough, task list, autolink) and raw HTML on. A table cell is written as
+goldmark writes it (`style="text-align:…"`, not `align`). The nesting limit (a line that opens
+more than 1024 block markers, outside a fenced block) is a port of the Go scan, with the Go
+error text.
+
+The HTML differs from goldmark in 8 of the 774 recorded cases. Each is listed by name, with
+the reason, in `tests/markdown.rs`:
+
+- spec 226 and 635: goldmark keeps the spaces before a hard line break.
+- spec 602: comrak finds a `www.` autolink inside `<…>`.
+- GFM table 13: goldmark reads a `--` line as a table delimiter row.
+- linkify 11: comrak writes `'` in an href as `&#x27;`.
+- `pkg/internal/webp/testdata/README.md`: goldmark links an e-mail address in another span.
+- nesting at 1024 lists: comrak stops nesting at 100 levels (the text stays).
+- invalid UTF-8: comrak reads U+FFFD; goldmark keeps the bytes.
+
+Accepted by the owner on 2026-12-03 (see `PARITY-CONTRACT.md`).
+
+Tests: Go `TestRecordMarkdown` (`portmarkdown_test.go`) records 774 cases: the CommonMark spec
+examples of goldmark, its GFM extension examples, the Markdown files of the repository and
+nesting cases. For 102 of them it also records the open result and two rasters.
+`tests/markdown.rs`: **HTML equal 757 (68 by the syntax rule), 8 listed differences, 9 equal
+nesting errors, 0 transcript differences; 200 rasters, 0 over the bound** (3, and 6 under
+4096 pixels; worst 4.55, a 534 × 5496 page). Rule "fused multiply-add": 1 document.
+
+Rule "fused multiply-add": Go on arm64, where the recordings are made, fuses
+`min + surplus*(span/flex)` in the auto table layout into one FMA. Go on amd64 and on 32-bit
+arm (the dashboard board) does not, and Rust does not. In the table of
+`testdata/fonts/PROVENANCE.md` the column width is 117.808 fused and 117.80799999999999 not
+fused (checked with `math.fma`), and a header wraps in Rust. The layout recorder now includes
+this document, and `omnidoc-layout-css` `tests/layouts.rs` has the same counted rule. A run
+of the Go recorder as amd64 could not be done: Rosetta is not installed.
+
+Mutation check: 21 changes over `markdown.rs`, all detected (after the cases `+` and `1)`
+markers, a longer closing fence, a two-backtick line and an aligned table were added).
+
+## XLSX reader
+
+`crates/xlsx` is `omnidoc-xlsx`, a public crate: `Workbook::open` and `Workbook::open_bytes`
+give the sheets with the cells (text, typed value, formula, style), merges, row heights and
+styles, column widths, hidden rows and columns, frozen panes, conditional formats, the auto
+filter, hyperlinks and comments. `numfmt` (Go `pkg/internal/numfmt`) and `coords` are public
+modules. Maps of Go are `BTreeMap` and `BTreeSet`, so the order is the row or column order.
+
+The XML reader is `quick-xml`. `dom.rs` (`crates/xml`) is the tree that Go reads with `etree`;
+`unmarshal.rs` has the rules of `encoding/xml` `Unmarshal` that change a result: a field
+matches by local name; a repeated element is read again into the same struct; a number that
+does not parse fails the whole part, with the Go error text; an empty number is 0. A part
+that is not well-formed fails at the same point as in Go, but the error text is from
+`quick-xml` (rule "XML error text").
+
+Intended divergences:
+
+- `column_name` above 8 letters: Go panics (an index out of range); Rust gives the letters.
+- `gostd::to_upper` keeps a character whose upper case has more than one character (Go
+  `unicode.ToUpper` does the same; `str::to_uppercase` does not).
+- Cancellation: Go `OpenBytes` takes a context and checks it between sheets. The Rust reader
+  has no context (see "Cancellation").
+
+Tests: Go `TestRecordXLSX` (`pkg/xlsx/portxlsx_test.go`) records 564 workbooks: the 12
+sample files, the generator fixtures and the fixtures of the Go tests, 60 crafted workbooks
+(one or more for each Go trap: wrapping numbers, bad and empty numbers, NaN and huge serials,
+repeated elements, prefixes, CRLF, CDATA, a 256 MiB part, damaged packages), and each
+of these with each XML part cut in half. It also records 2505 calls of the helper functions
+(`numfmt`, cell references, ranges, formula shifts, column widths, serials, `parseRef`).
+`tests/reader.rs`: **564 workbooks: 497 equal transcripts, 67 by rule "XML error text", 0
+differ; 2505 function calls, 0 differ.** The transcript has every field of the workbook,
+with each float as its bits.
+
+Mutation check: 24 changes over the crate; 23 detected. The one that stays
+(`c.row >= 0 && c.col >= 0` to `c.row >= 0`) cannot change a result: `parse_ref` gives both
+values or neither.
+
+## XLSX frontend
+
+`crates/omnidoc/src/xlsx.rs`: the visible sheets (or the sheets that `OpenOptions::sheets`
+names, in that order) as HTML tables, with the Go head and style sheet, a heading for each
+sheet when there is more than one, merges as `colspan` and `rowspan`, and the Go inline
+styles. A name that no sheet has fails with `ErrorKind::SheetNotFound` and the Go text.
+`OpenXLSXFile` is `Document::open` (the format comes from the extension or the content).
+
+Tests: Go `TestRecordXLSXFrontend` (`portxlsxfront_test.go`) records 32 cases: the sample
+files, the generator fixtures, sheet selections (one, reversed, hidden, twice, missing,
+empty, spaced) and crafted workbooks (styles, overlapping merges, escaping, empty sheets,
+duplicate names, damaged packages). `tests/xlsx.rs`: **32 cases, 0 transcript differences;
+52 rasters, 0 over the bound** (3, and 6 under 4096 pixels; worst 4.12, a small raster).
+Mutation check: 18 changes over `xlsx.rs`, all detected.
+
+## XLSX editor
+
+`crates/xlsx/src/edit/` is the editor of `omnidoc-xlsx`: `File::edit` (Go `Edit`) and
+`File::new` (Go `New`), `File::save`, the sheet list (`add_sheet`, `delete_sheet`,
+`move_sheet`, `sheet_names`), and `SheetEdit` from `File::sheet` for the values, formulas,
+rows, columns, merges, views and styles of a sheet, and its notes (`comments`, `set_comment`,
+`remove_comment`), links (`hyperlinks`, `set_hyperlinks`), conditional formats
+(`conditional_formats`, `set_conditional_formats`) and auto filter (`auto_filter`,
+`set_auto_filter`, with the `_xlnm._FilterDatabase` name). On the `File`: the pivot tables
+(`pivot_tables`, `add_pivot_table`, `remove_pivot_tables`; `PivotTable`, `PivotLocation`,
+`PivotValueField`) and the defined names (`defined_names`, `set_defined_names`). A part that the editor does not change is
+copied raw; a changed part is written from its tree (`dom.rs`, the `etree` rules of Go:
+escapes, empty elements, attribute order, `SetText`). The XLSX writer of tinycld will use this
+API.
+
+Intended divergences:
+
+- `SheetEdit` borrows the `File` (`&mut`), so one sheet is open at a time. A Go handle stays
+  valid after other edits; in Rust, call `File::sheet` again.
+- A part with no root element: Go panics (a nil pointer); Rust gives the zero value of a read
+  and an error from a change (rule "Go panic").
+- `set_date` takes a UTC time (`DateTime`); Go converts any zone to UTC first.
+- No cancellation (Go `Save` takes a context; see "Cancellation").
+- Go `reflect.DeepEqual` tells a nil slice from an empty one, so a typed filter column or rule
+  that was read and changed from nil to empty (or back) does not match its raw form in Go. A
+  Rust `Vec` has one empty value; the harness never makes this difference.
+- `PivotTable::axis_sort` is a `BTreeMap`: Go ranges over a map, so with two bad sort entries
+  the error names a random one in Go and the first by name in Rust.
+- A default data field name from an aggregation that starts with a character of more than one
+  byte: Go writes bytes that are not UTF-8 and the parse of the table part fails; Rust gives the
+  same error at the same step (`xlsx: part …: xmlpart: invalid UTF-8`), with a shorter text after
+  `xmlpart: `.
+- A raw rule, filter column or filter extra with no root element: Go panics (a nil pointer);
+  Rust gives the error `xmlpart: the fragment has no root element`.
+- The zip bytes differ (another deflate encoder); the part names, their order and their
+  content are the same.
+
+Quirks kept: a cache name is matched to a date header with the 13 date layouts of Go
+`cacheNameLayouts` through `omnidoc_gostd::time::parse_date` (Go `time.Parse` for date fields:
+the two-digit year rule, padded and unpadded fields, month names in any ASCII case, a space that
+matches more spaces); `cacheId` and `rId` numbers wrap past `i64::MAX` as in Go; a text,
+CDATA or attribute value with a character that XML does not allow is a parse error
+(`illegal character code U+0001`), as Go `encoding/xml` gives it; a duplicate zip name keeps the first entry; a leading byte order mark of a part
+is written back (Go `etree` keeps it as text); an empty `definedNames` is removed with no
+change to the dirty state; Excel's default row height is 12.75 pt for Arial 10, else 15 pt.
+
+Tests: Go `TestRecordXLSXEdit` (`pkg/xlsx/portedit_test.go`) runs scripts of edit operations
+on 40 workbooks (the samples, the generator fixtures, the fixtures of the Go tests, crafted
+packages with no styles, shared strings, column ranges, views, the 1904 date system, no
+`sheetData`, parts with no root, damaged parts and a DOCTYPE) and on `New`: a probe of every
+fact, a broad change script, sheet operations, hiding every sheet, defined names through
+rename, move and delete, and 16 small cases with snapshots of the parts after each step. Each
+operation records its result or error text; each save records each part (name and content)
+and the reader dump of the saved package. Each workbook also gets a feature script (notes,
+links, conditional formats, auto filters, with the error paths: a bad reference, no URL or
+location, the 2079-character URL limit in characters, a bad or repeated column, two filter
+kinds, a custom filter of 0 or 3 comparisons, a damaged raw fragment) and a round trip that reads
+each feature of each sheet and writes it back; 9 more small cases cover strict relationships,
+repeated relationship ids, two comments relationships, an `VML` content type in capitals, link
+relationships with no `hyperlinks` element and a `_FilterDatabase` name with spaces.
+Each workbook also gets a pivot round trip (read, remove, add again) and a defined-name round
+trip. A pivot script on `New` adds 19 tables (every option, cache names in each date layout,
+numbers with commas and in hex, repeat counts) and every error path; 22 crafted pivot packages
+cover the reader (bad numbers, damaged parts, `dataOnRows` with and without a position, the
+placeholder on rows, indices out of range, repeated elements, the `pivotCaches` fallback,
+`cacheId` and `rId` at the limit of `i64`, calculated cache fields, a cache with records that
+the workbook does not list), with the Go test fixture `calcPivotFixture`.
+`tests/edit.rs`: **333 cases, 18 359 operations, 0 differ** (293 Go panics and 103 XML error
+texts by rule).
+
+Mutation check: 61 changes over `edit/`; 57 detected. The 4 that stay cannot change a result:
+the second `invalidate_calc` (the first removed every entry), `>` to `>=` in
+`insert_col_sorted` (a range that starts at the column covers it), `select_tab` on a sheet with
+no view (nothing to change), and `c0 < 0` in `cells` (`parse_ref` gives both values or
+neither). 38 changes over the feature writers (`features.rs`, the dxf builder); 35 detected.
+The 3 that stay cannot change a result: `path_dir` and `rel_path` on a path that starts with
+`/` or a target that is a directory (part names are never like that), and `&quot;` in a note
+(`set_part` parses the bytes, so the writer escapes the quote again). 55 changes over the pivot code, the
+date parse and the character check; 52 detected. The 3 that stay cannot change a result: a
+change that does nothing, `added.remove` in `drop_part` (a dropped part is in `deleted`, and a
+new write parses the part again), and the leap-year rule (a parsed date that is not valid
+never equals the date of a header).
+
+## XLS reader
+
+`crates/xls` is `omnidoc-xls`, a public crate: `open_bytes` reads a BIFF8 or BIFF5/BIFF7 workbook
+from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the format test.
+`Error` has one variant for each Go sentinel (`ErrNotXLS`, `ErrEncrypted`,
+`ErrUnsupportedVersion`, `ErrCorrupt`, `ErrTooLarge`), with the Go text; `Error::Sheet` is the
+`sheet %q: %w` wrapper and `Error::root` gives the sentinel past it.
+
+- The single-byte code pages (`charmap.rs`) are generated from Go `x/text` by
+  `TestGenXLSCodePageTables` (`OMNIDOC_GEN_XLS_TABLES=<file>`), so each byte gives the Go
+  character.
+- The CJK code pages use the decode loops of `x/text` (which bytes a bad sequence consumes) and
+  `encoding_rs` for the character of a valid pair. `x/text` has no character where WHATWG gives a
+  private use character, and none for the 19 GBK pairs that GB18030-2022 changed; these give
+  U+FFFD.
+- The Go Latin-1 fallback of `decodeBytes` is not ported: the `x/text` decoders that it wraps
+  never return an error.
+- No cancellation: Go checks the context before each sheet and every 4096 records. Not ported
+  (see "Cancellation").
+
+Quirks kept: font index 4 reads record 3 (the Go `ifnt >= 4` test); a cell outside the grid of
+the XFs keeps its own `style_id`; a padding cell with an XF past the table gets XF 0; a LABEL
+whose string is cut keeps the characters before the cut; the STRING of a formula is lost when
+another record (except SHRFMLA, ARRAY, TABLE) comes first.
+
+Tests: Go `TestRecordXLS` (`pkg/xls/portxls_test.go`) records `IsXLS` and the reader dump of the
+two samples, 64 stream mutations and 16 file mutations of each, 47 crafted streams (every cell
+record, SST across CONTINUE records with a change of width, phonetic data, the count limit,
+every style field in BIFF8 and BIFF5, palettes, sheet facts, the sheet list with charts, VBA,
+embedded substreams and states, BIFF5 in code pages 1251, 932, 936, an unknown and 1252, each
+error path) with 24 mutations each (none for the empty stream and the grid at the cell cap), and 8
+containers. A dump
+past 1 MiB is kept as its length and FNV-1a hash. `TestRecordXLSCodePages` records the decoder
+on 33 code pages: all 256 bytes, CJK text, 300 random strings each, and every pair with a lead
+byte of 0x80 or more for the 4 CJK code pages. `tests/reader.rs`: **1297 workbooks (903 errors),
+0 differ; 141 566 code-page inputs, 0 differ**. `TestRecordXLSFrontend` records 12 frontend
+cases (the samples, sheet selection, a missing sheet, 6 bad files); `tests/xlsx.rs`
+`xls_frontend`: **12 cases, 0 transcript differences; 8 rasters, 0 over the bound**.
+
+Mutation check: 73 changes over the crate; 69 detected. The 4 that stay cannot change a result:
+the `bad` test in `string_body` (`chars` gives "" at the end of the data), a short `u16` that does
+not move to the end (each caller checks `bad`, or the string is "" both ways), the `0x7F` test of
+the tab colour (index 0x7F has no RGB), and the display table (the formats that only the full
+table has show as General either way).
+
+## EPUB
+
+`crates/omnidoc/src/epub.rs` is Go `pkg/internal/epub` and `epub_frontend.go`: `Book::open_bytes`
+reads the container (each part capped, and the total), `container.xml`, the package document and
+the spine; `book_to_html` is the merged document with the cover section; `EpubLoader` gives the
+parts to the HTML pipeline unless the caller gives a loader.
+
+- Chapter markup, stylesheet references and style blocks are bytes: Go keeps the bytes of a part
+  as they are, so a chapter that is not UTF-8 goes to the HTML parser unchanged.
+- The tag scan is Go `regexp` through `regex::bytes`: `[^>]` and `.` match any byte (Go matches
+  an invalid byte as U+FFFD), `\s` is written as the Go set `[\t\n\f\r ]`, `\b` is ASCII, and
+  `(?i)` folds as Go does (`<lin\u{212A}` is a link, `\u{17F}tyle` a style).
+- `omnidoc_xml::unmarshal::root` reads a root element as `xml.Unmarshal` does: the tokens before
+  it are skipped, a DOCTYPE is ignored, the bytes after the root are not read, and an `<?xml?>`
+  declaration of another version or encoding is an error. Its error texts are not the Go texts
+  (the rule of the XLSX reader: equal up to `malformed package document: `).
+
+Tests: Go `TestRecordEPUB` (`pkg/internal/epub/portepub_test.go`) records the book fields or the
+error, and `Resource` on a list of references, for the 13 fuzz seeds, 41 crafted books (both cover
+conventions and their precedence, a cover in the spine or in a chapter, repeated ids, `linear`,
+two `metadata` and `spine` elements, a DOCTYPE with bytes after the root, a declared encoding
+and version, entities, nested titles, `/` part names, two root files, the tag scan in upper
+case, with Unicode case folding, with bytes that are not UTF-8, without an end tag), the total
+budget at 7 values (with the exact limit), and 80 damaged containers. `tests/epub.rs`: **141 cases (84 errors), 0
+differ** (2 XML error texts by rule). `TestRecordEPUBFrontend` records 12 frontend cases (the
+specimen, encrypted, the cover conventions with PNG and SVG covers, a cover shown by a chapter,
+an escaped title, no title, bad files); `epub_frontend`: **12 cases, 0 transcript differences; 18
+rasters, 0 over the bound**. Mutations: 42, 40 detected; the 2 others are equivalent (the `"."`
+content directory, and the `cover_in_spine` guard before the chapter scan).
+
+## PPTX
+
+`crates/omnidoc/src/pptx.rs` is Go `pkg/internal/pptx` and `pptx_frontend.go`.
+`Presentation::open_bytes` reads the package, the presentation part (by `xml.Unmarshal` rules:
+a repeated `sldSz` is read again, the first number that does not parse is the error, and `id`
+and `r:id` have the same local name, so the later one is the relationship id), the
+relationships, and each visible slide. The slides, layouts and masters are streamed as Go
+streams them: each `sp`, `pic` and `graphicFrame` at any depth, with the tokens of
+`omnidoc_xml::decoder::Decoder` (Go `Decoder.Token`: `unexpected EOF` in an element, the checks
+of the `<?xml?>` declaration, a sticky error). `presentation_to_html` is the page of each slide
+with each shape at its position; the slide size is the page size, before the size options of
+the caller.
+
+- The model is Rust: `Bullet` and `Option<Align>` are enums (Go strings), a picture is
+  `Option<ImageRef>`, and the level is `i64` (Go `int`).
+- Quirks kept: an `a:ext` anywhere in a shape (an `extLst` entry too) sets the frame size, so
+  the size can be 0; a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the
+  text of an `a:fld` is not read; a run with the text "\n" is a line break; the first `off`
+  attribute that parses is used.
+- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
+  port takes the first in the part. The recordings have no package with two such
+  relationships.
+- Go defect not reproduced: a bulleted paragraph with a negative `lvl` (or a `lvl` at a limit of
+  `int`, where `lvl + 1` wraps) makes `writeBulletRun` index `stack[-1]`, and Go panics. The
+  port closes only the open lists, and the item has no list (`negative_level_does_not_panic`).
+- A repeated attribute is malformed XML: the shared tokenizer rejects the part (Go reads it).
+
+Tests: Go `TestRecordPPTX` (`pkg/internal/pptx/portpptx_test.go`) records the presentation fields
+or the error for the 8 fuzz seeds, 40 crafted packages (placeholder frames from the master and
+the layout by exact key, type and index, frames of the layout overlaid on the master, paragraph
+and run properties with bad attributes, line breaks, CDATA and comments in text,
+tables with spans and merges, pictures by missing, external, wrong-type, empty and absolute
+relationships, the slide size with repeated, negative, bad and out-of-range values, the
+presentation found by `officeDocument`, the order of `sldId`, hidden slides, malformed and
+truncated slides, a slide over the part cap, an XML declaration of another encoding), and 120
+damaged packages.
+`tests/pptx.rs`: **168 cases (72 errors), 0 differ** (6 XML error texts by rule: the context
+`not a pptx file: a:p: ` and so on is equal). `TestRecordPPTXFrontend` records 11 frontend cases
+(the specimen, the reading order, nested and numbered lists, a table with spans, PNG, JPEG and SVG pictures, a wide
+slide, the default size, an empty deck, bad files); `pptx_frontend`: **11 cases, 0 transcript
+differences (1 XML error text by rule); 16 rasters, 0 over the bound**. `TestRecordSniff` records
+`http.DetectContentType` for each signature with 9 variants and 2000 random inputs;
+`tests/sniff.rs`: **2507 inputs, 0 differ**. Mutations: 58, 50 detected; the 8 others are
+equivalent (two forms of a part path that resolve to the same part, the `"."` directory of the
+package, a span of 1, which is the default, and four that choose among repeated attributes,
+which the tokenizer rejects).
+
+## RTF
+
+`crates/omnidoc/src/rtf.rs` is Go `pkg/internal/rtf` and `rtf_frontend.go`. `to_html` is Go
+`ToHTML`: the tokenizer, then the converter (character and paragraph formats, the font, colour
+and style tables, hyperlink fields, lists, tables, PNG and JPEG pictures as data URIs, the page
+geometry, the cp1252 and `\u` escapes). Text is bytes, as in Go: a document in UTF-8 reads
+correctly, and `\ansicpg` is not read. `Format::Rtf` gives the HTML to the HTML pipeline; the
+log messages go to `OpenOptions::logf`.
+
+Go defects not reproduced (each is a `fixed/` case with its own check in `tests/rtf.rs`):
+
+- A control-word parameter saturates at the limit of `i64`. Go `int` wraps.
+- `\u` out of the range of a character is U+FFFD. Go truncates it to 32 bits.
+- `\binN` data is skipped (and, in a picture, is the picture data). Go reads it as RTF.
+- The `\u` alternative characters are skipped in each destination. Go skips them only in the
+  body text, so a font name, a style name and a list marker keep a `?`.
+- A font name is escaped in the `style` attribute. Go writes a `"` into the attribute.
+- `HYPERLINK \l` (a bookmark) is plain text. Go links to the bookmark name.
+- `HYPERLINK` is found in the instruction as it is. Go takes the offset in the upper-case text,
+  which is wrong when the upper case has another length.
+
+Tests: Go `TestRecordRTF` (`pkg/omnidoc/portrtf_test.go`) records the HTML or the error and
+the log messages of `rtf.ToHTML` for the 30 fuzz seeds, 33 crafted documents (each part of the
+converter, malformed escapes, pictures with bad data, stylesheets with `\cs` entries, nested
+fields, a BOM, bytes that are not UTF-8), 6 documents of the project's own RTF writer, and 180
+damaged documents. `tests/rtf.rs`: **254 cases (31 errors, 7 fixed by rule), 0 differ**.
+`TestRecordRTFFrontend`: **18 cases, 0 transcript differences; 32 rasters, 0 over the bound**.
+The case with the font Arial is not a frontend case: on macOS Go `sysfont` gives "Arial
+Unicode MS" for it and falls back, and Rust finds Arial (see the OS fonts). Mutations: 64, 58
+detected; the 6 others are equivalent (an empty text token, the order of two flushes that give
+the same order, empty runs, the `;` of a style name that the split already removed).
+
+## DOCX
+
+`crates/docx` (`omnidoc-docx`) is the public reader of Go `pkg/docx` (`parse.go`,
+`parse_styles.go`, `numbering.go`, `footnotes.go`, `parts.go`, `zip.go`), with an idiomatic model:
+an `Option` for each property that a document can leave out (Go `HasX` flags), enums for the
+paragraph and run children (Go structs with one pointer set), and a `Box` for the rare large
+properties. The reader reads each part with `omnidoc_xml::ns::NsDecoder`, the tokens of Go
+`xml.Decoder.Token` with the namespace prefixes resolved. `crates/omnidoc/src/docx.rs` is Go
+`pkg/internal/style` (the cascade), `pkg/internal/cssbox` (the lowering to boxes) and
+`docxDocument`: the page size and the margins go to the layout as an `@page` rule, the default
+header and footer as running elements, and the layout has the bundled fonts only (as Go).
+
+Go defects not reproduced (each is a `fixed/` case with its own check):
+
+- A relationship target that starts with `/` is from the package root. Go joins it to the
+  directory of the part.
+- Tables, content controls and revisions that nest deeper than 64 levels are the error
+  `TooDeeplyNested`. Go reads any depth (the fuzz seed has 20000 tables in tables).
+- An element with a repeated attribute is malformed XML. Go accepts it.
+- A `w:vMerge` with no value continues the merge (ECMA-376 §17.4.85; Word writes it so). Go
+  reads it as a restart, so merged cells of Word tables are not merged. The recorders give Go
+  the same document with `w:val="continue"` written (`portDocxGoInput`).
+- A cell with no `w:vMerge` ends the merge of its column. Go keeps it open, so a later continue
+  cell extends a merge above an unmerged cell.
+- A list level above 8 nests at level 8. Go makes a container for each level up to `ilvl`.
+- A `gridSpan` above 1000 is 1000, as the HTML `colspan` limit, in the lowering and in the table
+  layout (which now caps the spans of each frontend). The grid of a table also has a budget
+  (owner decision, 2026-12-04): at most 2^22 slots (rows × columns) and 2^16 columns. A cell that
+  does not fit is dropped, and a `<col>` column past the limit is not made. Without it, a first
+  row of 1000 cells with `colspan="1000"` and 5000 short rows makes 10^9 slots; with it, the
+  document opens and rasters in 0.1 s (`tests/limits.rs`, unit tests in `table.rs`). Go keeps 2000000000, and its layout of the
+  fuzz seed uses many gigabytes (a frontend run used 133 GB). Rust lays out and rasters it in
+  less than 0.2 s.
+
+The shared XML tokenizer now rejects a name that is not an XML name (`<w:right="1"`,
+`1mlns:m=`, `w<rsidR=`), as Go does: quick-xml takes the bytes of a tag to white space as its
+name. All the readers that use it are rechecked (full suite).
+
+Tests: Go `TestRecordDOCX` (`pkg/omnidoc/portdocx_test.go`) records a canonical dump of the
+model, or the error, for the `gendocx.Core` fixtures, the 13 external documents, 5 documents of
+the project's own DOCX writer, crafted packages (each part of the reader, malformed parts,
+damaged packages), the fuzz seeds, and 4 damaged copies of each. `crates/docx/tests/docx.rs`:
+**340 cases (204 errors, 158 XML error texts by rule, 6 fixed), 0 differ**. An XML error is
+compared by its context, as the two tokenizers stop at other places in a malformed part.
+`TestRecordDOCXBoxes` (`portdocxbox_test.go`) records the box tree, the running boxes and the
+`@page` rules; `tests/docx_boxes.rs`: **356 cases, 141 opened by Go (3 fixed), 0 differ**.
+`TestRecordDOCXFrontend`: **99 cases, 0 transcript differences (25 XML error texts by rule);
+132 rasters, 0 over the bound (worst 1.76)**. Each case of the frontend was run alone under a
+memory cap of 2 GB: the largest is 13 MB in Rust. Mutations: 79, 75 detected; the 4 others are
+not tested or equivalent: the 256 MiB cap of one part (a case needs a larger part), the namespace
+test of the `body` end tag (a foreign start is skipped with its content), a hyperlink target set
+before the relationships are resolved (the reader never sets one), and the comment end marks
+that the lowering ignores anyway.
+
+## DOCX writer
+
+`crates/docx/src/write.rs` is the writer of Go `pkg/docx`: `Document::to_bytes` (Go `Bytes`),
+`Document::save`, `Document::add_image` (Go `AddImage`) and `default_styles` (Go
+`DefaultStyles`). So a caller can read a document, change the model and write it, or build a
+document from `Document::default()`, as with the XLSX editor. The parts are the same text as Go
+in the same order; the archive is `omnidoc_zip::Writer` (deflate of `miniz_oxide`, so the
+compressed bytes are not the Go bytes). A package larger than 4 GB is `ErrorKind::TooLarge`: the
+ZIP writer has no ZIP64. Go `ctx` (checked between parts) is not ported.
+
+Go defect not reproduced: Go sorts the relationship ids "rIdN" by number and other pairs as
+text. That is not a total order when an id that starts with "rId" is not a number ("rId1x" with
+"rId2" and "rId10"), so the Go order of the relationships part then depends on the sort
+algorithm. The port uses a total order (`rel_order`): the numbered ids by number, and the other
+ids before or after them as text. Rule `rels-order` in `tests/write.rs` compares the lines of
+that part as a set and checks that the numbered ids are in ascending order.
+
+Go defect not reproduced: Go writes the characters that XML 1.0 does not allow (C0 controls
+other than tab, line feed and carriage return, U+FFFE, U+FFFF) into text and attributes, and a
+consumer cannot read the part. The escapes of the port drop them (`is_xml_char`). Rule
+`xml-chars` in `tests/write.rs` removes them from the Go transcript before the compare.
+
+Tests: Go `TestRecordDOCXWrite` (`pkg/omnidoc/portdocx_test.go`) records the parts of
+`docx.Bytes` (the XML parts as text, the others as length and hash), or the error, for each
+package of the reader corpus that Go reads, crafted packages for the writer (escapes, odd
+relationship ids, media extensions, properties that the corpus does not have) and documents
+built in code (`portDocxBuilt`; `tests/write.rs` builds the same models): hyperlinks with only a
+target, `AddImage` twice, headers and footers with no relationship or one of the wrong type, a
+zero section, the highlight names, empty previous states of changes, and the four invalid
+documents. `crates/docx/tests/write.rs`: **138 cases (12 errors, 1 by rule rels-order, 1 by rule
+xml-chars), 0 differ**; each written package reads again. Mutations: 53, 52 detected; the other
+changes the place of the ids such as "rId1x", which the rule does not compare.
+
+## The Document API (HTML and PDF)
+
+`crates/omnidoc/src/document.rs` has `Document`: `open`, `open_as`, `open_bytes`,
+`open_bytes_as`, `open_reader`, `open_html_file`, `open_html_bytes`; `page_count`,
+`page_size`, `all_pages`, `rasterize_page` (with the fit to `max_width_px` and
+`max_height_px` of Go `fitRaster`), `rasterize_pages` (threads, results in input order).
+
+- Go functional options (`WithPageSize`, …) are the builder `OpenOptions`; `RasterOptions` is a
+  struct, as in Go.
+- No `context.Context`: an open or a raster cannot be cancelled (see "Cancellation").
+- `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported (see "Region
+  rendering"). All the frontends
+  are ported (later leaves), and `ErrorKind::NotPorted` was removed with the HTTP loader.
+- A panic in the layout is caught and logged, and the document is one empty page, as in Go.
+- The text of an error of the file system is the Rust text (`No such file or directory (os
+  error 2)`), not the Go text.
+- `RasterDevice` takes 65 535 pixels at most on each side (`vello_cpu`); a larger page under
+  the Go pixel cap is an error.
+- `omnidoc_pdf::Error::Context` is new: Go wraps a parse error as `pdf: %w (xref rebuild also
+  failed: %v)` and `pdf: no trailer found: %w`. The old `annotate` dropped the note for an
+  error that was not `Malformed`, and the text of the first was not the Go text.
+
+Go `TestRecordDocument` (`pkg/omnidoc/portdocument_test.go`) records 95 cases: the core PDF
+fixtures (with `/Rotate` 180 and 270 variants), the PDFs of `testdata/external`, the HTML
+showcase with five option sets and through `Open`, 10 HTML documents (canvas backgrounds,
+`@page` sizes, empty, tall, wide, too deep) with four option sets, and four byte inputs. The
+transcript has the open error or the format and page count, then for pages 0 to 2 the size and
+six rasters (DPI, the fit sizes, a background, the pixel cap), a raster at the default DPI for a
+small page, and `RasterizePages` with an index out of range. `crates/omnidoc/tests/document.rs`:
+**95 cases, 0 transcript differences; 555 rasters with a mean channel difference of 3 or less
+(worst 2.26)**. Counted rules (the test file has the reasons): 23 rasters under 64 pixels,
+5 JPEG, 18 image pages at about 1/20 scale, 20 with the translucent canvas.
+
+Mutation check: 13 changes, all detected (after inputs for the default DPI, `/Rotate 270` and
+the pixel cap were added).
+
+## Structure writers
+
+`crates/omnidoc/src/write/`. A reflow document now keeps its box tree (`Renderer::Reflow { root }`,
+Go `reflowRenderer.root`); an SVG document has none and a writer gives `ErrorKind::NoStructure`.
+The structure of a PDF comes from extraction (see "PDF structure extraction").
+
+- CSV and TSV (`csv.rs`): the field rules of Go `encoding/csv` (quotes for the separator, a
+  quote, a line end, a white space first, and `\.`).
+- The occupancy grid of a table (`boxwalk::build_occupancy_grid`) has the budget of the layout:
+  2^22 slots. A cell that makes the grid larger is dropped. Go has no limit: one cell of
+  `colspan=1000 rowspan=65534` takes more than 4 GB in Go (rule `fixed/huge-span`).
+
+- Markdown and plain text (`markdown.rs`), with `max_bytes` (cut at a character boundary) and
+  `image_dir` / `image_ref` (`images.rs`: each `data:` image to a file named by the start of its
+  SHA-256). The extension comes from the media type before `;`; Go `mime.ParseMediaType` also
+  rejects some parameter lists (a repeated name), and then gives `.img`.
+- HTML (`html.rs`): spans are attributes of the cell, so no occupancy grid is made.
+- RTF (`rtf.rs`): images are `\pict` PNG or JPEG data; GIF, HEIC and WebP are decoded and
+  written as PNG (`imageconv.rs`). A cancel of Go `ctx` between blocks is not ported
+  (see "Cancellation").
+- DOCX (`docx.rs`): the walk builds an `omnidoc_docx::Document` (curated styles, a bullet and a
+  decimal list definition, one numbering instance for each ordered list) and writes it with
+  `to_bytes`. PNG, JPEG and GIF are embedded as they are; HEIC and WebP are written as PNG.
+  The table uses the occupancy grid (`GridCell` now has its first row and its spans): a
+  `gridSpan` for a column span, `vMerge` restart and continue for a row span.
+- XLSX (`xlsx.rs`): one sheet for each table, named from its caption; a span is a merged
+  range, a header cell has the bold style, and a text that is the shortest form of a finite
+  number is a number cell. The package is written by the writer itself, as in Go (the
+  `omnidoc-xlsx` editor writes shared strings and other parts, so its bytes are not the Go
+  bytes).
+- PPTX (`pptx.rs`): each `h1` and `h2` starts a slide with the heading as its title; the blocks
+  after it are a text box, a native table or a picture. The runs of a table cell are made when
+  the slide is written, as in Go, so the log lines of a cell come in the same order.
+- EPUB (`epub.rs`): chapters at each `h1`, a `nav.xhtml`, and the chapters written by the HTML
+  writer in its XHTML form. As in Go, each chapter is written from a new container box that holds
+  the blocks of the chapter; Rust has to copy the blocks into it (`BoxNode` owns its children),
+  so the peak memory is the tree and one chapter (follow-up: let the HTML writer take a list of
+  blocks). The bodies and the text that the EPUB writer escapes have no character that XML does
+  not allow (rule `xml-chars`).
+- Go defects not copied (named rules in `tests/write.rs`):
+  - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
+    `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
+    text: the blocks of a cell joined by a space. The plain text of a document with a table or
+    an image is not compared (98 cases); `fixed/plain-text` has the Rust result.
+  - `cell-image-export`: Go writes a table cell with no `ImageSrc` hook, so with `ImageDir` a
+    `data:` image in a cell stays inline. Rust writes it to a file. Not compared for 5 cases;
+    `fixed/cell-image-export` has the Rust result.
+  - `rtf-cell-blocks`: Go writes the blocks of a table cell in RTF with nothing between them
+    ("b" and "c" become "bc"). Rust puts `\line` between them, as `<br>` in HTML. The test
+    compares the RTF without the `\line ` controls of a cell, with the groups around them
+    joined as Go joins its runs (5 outputs).
+  - `docx-data-uri`: Go WriteDOCX loads an image only through the resource loader of the
+    document, so a `data:` image of a document with no loader (HTML opened from bytes) is its
+    alt text. A `data:` URL needs no loader (Go WriteRTF and the layout load it with
+    `resource.LoadDataURL`); Rust loads it. For such a document the Go recorder gives the
+    writer a loader of `data:` URLs only, writes the log line of a missing loader for the
+    other images, and logs the rule (`portDocxWrite`); the output is compared in full (16
+    cases, 48 outputs).
+  - `xml-chars`: as in the DOCX package writer, Go writes characters that XML 1.0 does not
+    allow into the parts of a DOCX, XLSX or PPTX package. Rust drops them; the rule removes
+    them from the DOCX, XLSX and PPTX lines of the Go transcript.
+  - `xlsx-non-finite`: Go writes the text `NaN`, `+Inf` and `-Inf` as number cells, which Excel
+    cannot read. Rust writes them as text.
+  - `xlsx-overlap`: a later span can take slots of an earlier span; Go then writes merged
+    ranges that overlap, and Excel does not open the workbook. Rust writes the range of a cell
+    only when the cell has all the slots of its rectangle; the rule removes from the Go
+    transcript each range that overlaps a later range.
+  - `fixed/xlsx-sheet-names`: Go cuts a sheet name at 31 bytes, which can split a character
+    (the workbook then has text that is not UTF-8), and keeps an apostrophe at an end and
+    control characters, which Excel does not accept. Rust cuts at 31 UTF-16 units (the Excel
+    limit) and removes them.
+  - `pptx-cell-image`: Go makes the runs of a table cell when it writes the slide; the
+    picture of an image in a cell is queued and never written, and its media part has no
+    reference. Rust writes the picture after the table. The PPTX output of a document with an
+    image in a table is not compared (20 outputs); `fixed/cell-image-export` has the Rust
+    result.
+  - `pptx-overlap`: as for XLSX, Go writes merge cells that overlap when a later span takes
+    slots of an earlier span. Rust gives the spans only to a cell that has all the slots of
+    its spans, and writes its other slots as empty cells. Not compared (8 outputs);
+    `fixed/span-overlap` has the Rust result.
+  - `pptx-cell-blocks`: Go writes the text of a table cell as one paragraph, with nothing
+    between its blocks ("b" and "c" become "bc"). Rust writes a paragraph for each block with
+    inline content, as the DOCX writer does. Not compared (16 outputs);
+    `fixed/pptx-cell-blocks` has the Rust result.
+  - `fixed/huge-image-size`: Go multiplies the pixel size of an image by 9525 EMU with int64
+    wrap and writes a negative extent. Rust saturates.
+- Other rules of `tests/write.rs`: `image-decode-text`: the log line of an image that cannot be
+  decoded has the error text of the Rust decoders; the line is compared up to that text (2
+  outputs). A transcoded PNG has the same pixels and not the same bytes in Go and Rust, so both
+  recorders write each `\pict` as "png WxH HASH" of its 8-bit RGBA pixels or "jpeg HASH" of
+  its bytes.
+
+Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
+with bundled fonts (64 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
+recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
+`<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
+writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML fragment, and
+an HTML fragment and Markdown with an image directory (with the name, size and hash of each
+file), RTF with three page settings (pictures as above), and DOCX with three page settings
+(the parts of the package, a PNG as its pixels, other media as length and hash; the `fixed/`
+transcripts show the document body and the media only), XLSX (the parts; the `fixed/`
+transcripts show the sheet list and the sheet data only), and PPTX with four slide sizes (the
+default, 300.03 x 60.5, and one side 0 for each side; the `fixed/` transcripts show the shape
+tree of each slide and the media), and EPUB with and without a title (the parts, and the method
+of a first `mimetype` entry; the `fixed/` transcripts show the list of the table of contents and
+the body of each chapter). A case named `dir/PATH` is opened
+with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **284 cases (98 with
+CSV output, 7 fixed, 26 XML error texts by rule), 0 differ**.
+
+Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
+`display: inline`; a replaced box that is not an image has no children and no alt text).
+Markdown 58, 55 detected; the 3 others: the cache of exported images (the same file is written
+again with the same name), the `/` trimmed from `image_ref` (`path.join` removes it), and a
+marker of only `.` or `)` (no input gives one: string `list-style-type` is not supported).
+HTML 39, 37 detected; the 2 others cannot occur in this writer: an empty `src` from the image
+hook (only the EPUB writer gives one) and a list with no item (a list container has one).
+RTF and image conversion 51, 46 detected; the 5 others cannot occur: a list item outside a list
+(its parent is a list container, see the defects list), a heading in a quote with no tag, a
+replaced box that is not an image (the walk calls the image hook only for `img`), an image of
+size 0 that its decoder accepts, and `\r` or form feed in a run (box generation removes them).
+DOCX 52, 48 detected; the 4 others: a list item outside a list and a heading in a quote with no
+tag (as for RTF), the link that opens again after an image in it (the next run of the link opens
+it in any case), and the check for an empty line of a code block (an empty run, which the
+package writer drops).
+XLSX 34, 34 detected. PPTX 59, 57 detected; the 2 others are equivalent: the `\n` trimmed from
+the end of a code block (an empty line is skipped in any case), and `emu` with `round` (the
+values are not negative). EPUB 24, 21 detected; the 3 others cannot occur: an `h6` that is not
+taken whole (it has inline content, so the last test takes it), a list item outside a list (its
+parent is a list container), and an inline box with inline content at block level (box
+generation puts it in an anonymous block).
+
+## SVG writer
+
+`crates/svgwrite`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
+`<g clip-path>`, groups with opacity, blend mode and masks, native linear and radial gradients,
+glyphs as `<use>` of one outline definition with an `aria-label`. A mask, offscreen content and a
+shading with no SVG form (a mesh, a focal radius) are drawn by the raster backend and embedded as
+PNG. `Document::write_svg` paints a PDF page (`omnidoc_raster::run_page`) or a reflow page
+(`paint_page`) on it; a panic while painting is an error, and the page is not written.
+
+Differences from Go (named rules in `tests/svgwrite.rs`):
+
+- `svg-glyph-dedup`: one definition for each distinct outline. Go keys the definitions on the
+  face object and writes an outline again for each face object. A Rust face is a borrow, and its
+  address can be used again by another face, so the address is not a key.
+- `svg-attr-quote`: Go writes `aria-label` with Go string escapes (`%q`), which XML does not
+  read (`\\`, `\x01`). Rust escapes it for XML only; with `xml-chars`, characters that XML does
+  not allow are dropped.
+- `svg-empty-mask`: a mask that covers no area hides its group. Go writes the group with no
+  mask, so the content of a `clipPath` with no valid child shows.
+- `svg-canvas-roundtrip`: Go keeps the canvas colour premultiplied in 8 bits and divides it again
+  in `rgbaOf`: `rgba(255,0,0,.5)` is written `#fd0000`. Rust writes the straight colour.
+- An unknown blend mode is not possible in Rust (`BlendMode` is parsed at the boundary), so the
+  Go log "blend mode has no CSS equivalent" does not occur.
+- A sampled shading above 2^27 pixels is skipped with a log line (the cap of the raster backend);
+  Go has no cap.
+
+`tests/svgwrite.rs` against `TestRecordSVGWrite` (`pkg/omnidoc/portsvg_test.go`): the pages of 971
+documents (5 crafted HTML documents for the canvas, escapes, CSS paint and SVG paint; the
+`htmldoc` page; 867 resvg SVG files; 8 external PDFs and 90 recorded PDF fixtures), the first
+two pages of each, with default options and with scale 1.5, a background and a title: **1962
+runs, 0 differ** (rules: `svg-empty-mask` 16, `svg-attr-quote` 2, `svg-canvas-roundtrip` 2,
+`svg-glyph-dedup` 2, "fused multiply-add" 1). The SVG text is compared with ids numbered again
+and glyphs by their path data, numbers to 0.002; embedded images by their pixels with the
+contract tolerances (premultiplied, 1 % of the pixels by more than 4; luma for a document with
+JPEG data); masks by coverage over the union of the two rectangles (Go crops a clip mask to the
+shapes, the Rust raster backend gives the page). 6 runs at scale 1 are above 1 % at the edges of
+shapes only (`EDGES`; each passes at scale 1.5). The "fused multiply-add" run: Go computes the
+determinant of `ScaleFactor` as `fma(-b, c, a*d)` = 9.000000000000002, so a filter region bound
+is 156.00000000000003 and the buffer has one more row (checked with `math.fma`).
+
+Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/svgwrite` for the branches that
+the documents do not reach: an unbalanced group, a near-singular shading, a focal radius, an
+empty soft mask, a mask with an offset, label trimming); the other is equivalent (a shading in an
+empty clip paints nothing on the native and on the sampled path). `write_svg` 6, 5 detected; the
+other cannot occur (the page index is checked before the paint).
+
+## PDF writer
+
+`crates/pdfwrite`: the laid-out pages as a PDF with selectable text. Each page is painted by the
+reflow painter (`paint_page`) into `PageDevice`, a `Device` that writes content-stream
+operators: glyphs as text in embedded fonts (a Type 1 face as a simple font with codes in the
+order of first use, at most 256; a TrueType face as Type0/Identity-H with a subset `FontFile2`;
+an OpenType CFF face as `FontFile3 /OpenType`), paths, clips, groups as transparency forms, soft
+masks as native `/SMask` forms, linear and radial gradients as type 2 and 3 shadings with
+stitching functions (an alpha gradient with a DeviceGray soft mask), and images as RGB with a
+DeviceGray `/SMask`. A shading with no native form (a repeating gradient, a conic gradient) is
+sampled into an image at 1 pixel for each point; a CSS or SVG filter paints unfiltered (logged).
+When `page_height_pt` is set, a taller layout page is cut into bands between items (Go
+`straddleSafeCut`). The glyph codes are given in document order before the pages are painted
+(on `workers` threads), so the output does not change with the number of threads.
+
+Differences from Go (named rules in `tests/pdfwrite.rs`; each is a Go defect):
+
+- `pdf-image-straight`: Go writes premultiplied colours under the `/SMask` (a pixel that is not
+  opaque is too dark). Rust writes straight colours.
+- `pdf-shading-flip`: Go places a sampled shading and a raster mask upside down. Rust places
+  them upright.
+- `pdf-text-alpha`: Go paints text opaque and with no blend mode.
+- `pdf-group-alpha-shading`: in a group, Go puts the soft-mask form of an alpha gradient in the
+  resources of the enclosing content, so the `gs` does not find it and the gradient is opaque.
+- `pdf-mask-alpha`: Go writes `/S /Luminosity` for an alpha mask too. Rust writes `/S /Alpha`.
+- `pdf-form-fonts`: Go gives a form no `/Font`, so text in a group or a mask has no font.
+- `pdf-blank-page`: Go leaves out a band with no content (an empty buffer is a failed page), and
+  a blank document is a PDF with no pages, which a reader rejects. Rust writes the blank page.
+- `pdf-band-clip`: Go paints each item of a cut page on each band, and only the media box clips:
+  the items next to a cut show again in the margins of the page before and after it, and the
+  output grows with the bands times the items (`testdata/htmldoc` at a page height of 200 points:
+  190 bands, 29291 images, 231 MB; `FEATURES.md` at 100 points: 11.7 GB of memory, 418 MB).
+  Rust clips each band to its content area and paints only the items that can touch it
+  (`FEATURES.md` at 100 points: 2.2 MB, peak 169 MB).
+- `pdf-font-model` (no case in the corpus; unit tests): Go writes an OpenType CFF face as
+  TrueType, which a reader cannot use; a bare CFF table, a face with no outlines that a PDF can
+  hold, or a PFB that does not decode becomes outlines; a TrueType collection is embedded as its
+  first face.
+- `pdf-empty-clip` (unit test): Go writes no clip for an empty path, and the content shows.
+- `pdf-balance` (unit test): Go writes a `Q` with no `q`, leaves a `q` open, and drops the
+  content of a group that is not closed.
+- `pdf-empty-image`: Go draws a reference to an image that it cannot write.
+- Memory: a clip mask holds only its rectangle (Go fills a coverage mask that is not read); a
+  sampled shading or raster mask above 2^27 pixels is skipped with a log line.
+
+`tests/pdfwrite.rs` against `TestRecordPDFWrite` (`pkg/omnidoc/portpdf_test.go`): 1163
+documents (5 crafted documents for the parts that the files do not reach: text alpha, tall
+items, an alpha gradient in a group with an alpha mask, more than 256 glyphs of one face, an
+empty document; the documents of the structure-writer recorder; the SVG writer documents), each
+with the default options, with a 300 × 200 page, a 20-point margin and a title with escapes, and
+with a 100-point page and no margin (the resvg files and `htmldoc` with the default options
+only): **1743 runs, 0 differ** (rules: `pdf-band-clip` 254, `pdf-blank-page` 42,
+`pdf-image-straight` 20, `pdf-shading-flip` 19, `pdf-group-alpha-shading` 7, `pdf-mask-alpha` 7,
+`pdf-text-alpha` 5, `pdf-form-fonts` 2). Both files are parsed with `omnidoc_pdf`; the test
+compares the title, the pages and media boxes, the content operators one by one (numbers to
+0.002), the resources that an operator names (fonts with their programs and maps, images by
+their pixels, forms with their content, shadings, graphics states) and the log lines. For
+`pdf-band-clip`, Go is compared by operators with the Rust output of a test hook
+(`omnidoc::differential::write_pdf_all_items`: no clip, each item), and that output with the
+normal output by the pixels of the content area of each band (rendered at 72 DPI, equal). 6 runs
+are not recorded: Go is stopped before a page that it would cut into more than 40 bands
+(`README.md`, `CHANGELOG.md`, `docs/BACKLOG.md` and `docs/REQUEST-tinycld-calc-xlsx.md` at
+100 points, `xlsx/google-export.xlsx` at both pinned heights), because each takes gigabytes in Go;
+Rust writes them, and the test checks that it does. `FEATURES.md` runs with the default options
+only.
+
+Mutations: 46 in `device.rs`, `page.rs` and `shading.rs`, 46 detected. 14 were first missed by
+the documents and are detected by unit tests in `crates/pdfwrite`: 6 of them give the Go
+behaviour that a rule accepts (opaque text, an upright raster placement, `/S /Luminosity`, no
+empty clip, an opaque image alpha, a blank page of Letter height), so only a unit test can see
+them; the others are branches that no document reaches (the log of the first sampled shading
+only, a dash pattern of zeros, a near-singular shading, a raster mask, an even-odd clip, a
+filter).
+
+## PDF structure extraction
+
+`crates/omnidoc/src/extract/` (Go `pkg/internal/extract`): the structure of a PDF as a box tree
+for the structure writers. The first writer that asks for the tree of a PDF document makes it
+(`Renderer::Pdf { root }`, a `OnceLock`, Go `extractOnce`), with the log function of the open
+options. Each page runs through the content interpreter with a device that paints nothing
+(`NullDevice`: it keeps the images and the box of the clip) and with the text and graphics sinks.
+The resources are the raster `PageResources` with the log prefix "extract", with no shadings,
+patterns, graphics states or color spaces (Go `pageResources`). Then: glyphs to words and lines
+(`words.rs`), right-to-left words to reading order (`bidi.rs`), one table for each page by the
+lattice (ruling lines) or the stream (whitespace columns) strategy (`tables.rs`), reading order by
+XY-cut and the kind of each block (`blocks.rs`), and the images, cropped to their clip and made
+upright, as `<img>` elements with `data:` URIs (PNG, or JPEG of quality 90 if less than half the
+size; `images.rs`). The writers load these images with `DataUriLoader` (Go `dataURILoader`).
+`unicode.IsLetter` and `unicode.IsDigit` are `finl_unicode` categories; the JPEG encoder is
+`image` (JPEG feature only).
+
+Differences from Go (named rules in `tests/extract.rs`):
+
+- `extract-line-grouping` (a Go defect): Go sorts the glyphs with a comparison that treats two
+  baselines within the line tolerance as equal. That is not an order, so near lines are mixed
+  (the heading of `testdata/htmldoc` over a line of smaller text gives "TA sinhgle deocumRent
+  tehat..."). And a glyph joins a line only when its baseline is near enough for the size of the
+  glyph before it, so a small glyph after a large one cuts the line (`run-props`: "ALLo" and
+  "ffchanged..."). Rust sorts by baseline and then x, and a glyph joins the line when its baseline
+  is within the tolerance of the largest size of the line. `Grouping::Go` (a port of Go
+  `sort.SliceStable` and the Go tolerance) is a test hook
+  (`omnidoc::differential::extract(.., go_lines)`): its result must be the same as Go for each
+  document, and a document whose two Rust results differ counts under the rule.
+- `extract-grid-limit` (memory): Go makes a table of any ruling grid and keeps a list for each of
+  its cells. Rust refuses a grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) with a log
+  line, and makes no table (`raw/big-grid`: 329 × 329).
+- Memory (no case in the corpus; unit tests): the images that the extraction of a document keeps
+  have a budget of 512 MiB of RGBA pixels; an image past it is dropped, with one log line. An
+  image made upright has at most 4096 × 4096 pixels (Go: 8192 × 8192).
+- `deflate-text`: the text of a corrupt deflate stream (see the filter notes).
+- `jpeg-decode`: an image of a PDF with JPEG data is compared by luma (`PARITY-CONTRACT.md`).
+
+Go behaviour kept: one table for each page (the stream strategy looks at all the lines of the
+page); a run of list items is one list with the tag of its first marker (`- a` then `1. b` is
+one `ul`); a cell that a span covers keeps its text in the grid (the box is not written); a page
+with `/Rotate` is read in the rotated frame, so text that the content does not turn reads down
+the page; the glyph sinks of the content interpreter never set bold or italic, so a paragraph is
+never bold or italic (Go `blockEmphasis` reads flags that are always false; Rust does not carry
+them).
+
+`tests/extract.rs` against `TestRecordExtract` (`pkg/omnidoc/portextract_test.go`): 340
+documents (crafted raw PDFs for the parts that the files do not reach: a clip that hides or crops
+an image, bad content, `/Rotate` 90, 180 and 270, a 329 × 329 ruling grid, an inline image; the
+external PDFs; the PDFs of the content tests; crafted HTML written by Go `WritePDF` (lattice and
+stream tables, columns, lists, right-to-left text, images); the documents of the structure-writer
+recorder written by Go `WritePDF`): **340 documents, 0 differ** (rules: `plain-text` 82,
+`extract-line-grouping` 8, `extract-grid-limit` 1, `deflate-text` 1, `jpeg-decode` 1). The test
+compares the box tree line by line (kind, display, style, text, the attributes of a replaced
+element; an image by its pixels: at most 1 % of the pixels differ by more than 4) and the log
+lines in order. For the 326 documents that Go opens, it also compares the outputs of the
+structure writers on the PDF (Markdown, plain text, an HTML fragment, CSV, the part names of the
+DOCX) with their log lines, with each `data:` URI replaced by a mark; the plain text of a document
+with a table or an image is not compared (the rule `plain-text` of the write test).
+
+Mutations: 51 in `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `collect.rs`, `images.rs` and
+`lower.rs`, 51 detected. 10 were first missed by the documents and are detected by unit tests: a
+non-ASCII left-to-right letter, a Roman marker with `l`, `c`, `d` or `m`, the cell of a word near
+a column boundary, a gap between 1.5 and 3 font sizes, a word that crosses a boundary by 1 point,
+a slanted segment, the second control point of a curve, a nested save of the clip, the JPEG size
+rule, an image 2 points below the top of a block.
+
+## Conversion entry points
+
+`crates/omnidoc/src/convert.rs` (Go `convert.go`). `convert` and `convert_file` find the formats,
+check the pair with `can_convert` before any layout, open the input with the conversion's options
+(the caller's `open` options win: a log function that the caller did not set, bundled fonts, and
+print media when `pdf.print` is set for a PDF output) and call `Document::write`, which checks the
+pair again against the document's format and gives each writer its options with the conversion's
+log function and bundled fonts. `convert_file` writes through a buffer and gives a flush error
+only when the conversion succeeded (Go: the close error). The file errors have the Go text
+(`open <path>: no such file or directory`, `omnidoc_gostd::os`); `Document::open` and
+`open_html_file` use it too.
+
+`tests/convert.rs` against `TestRecordConvert` (`pkg/omnidoc/portconvert_test.go`): `Convert` of 15
+inputs (each input format, the PDF and DOCX made by the Go generators), each with its format and
+with the format found from the content, and a byte string with no format, to 18 targets (each
+format and `Unknown`); `ConvertFile` with the formats found from the paths and its errors (no
+extension, a missing file, a missing output directory, the same format, an http(s) input, an HTML
+file with an image next to it); an image or SVG page out of range, `Document.Write` to the same
+format: **579 runs, 0 differ** (rules of `write.rs`: `docx-data-uri` 4, `plain-text` 2;
+`transport-text` 1). Each run compares the error text, or the output (the text of a Markdown,
+plain-text, CSV or TSV output; HTML with each `data:` URI replaced; else the detected format with
+the part names of a ZIP or the size of an image), and the log lines.
+
+Mutations: 19 in `convert.rs`, `with_convert_defaults` and `omnidoc_gostd::os`, 19 detected. 7 were
+first missed and are detected by the cases above that were added for them and by unit tests (print
+media for a PDF output only, the caller's log function first, the bundled fonts of an image
+output).
+
+## Crop and image output
+
+`crates/omnidoc/src/crop.rs` (Go `pkg/crop`) and `crates/omnidoc/src/image_out.rs` (Go
+`image_backend.go`). The crop rectangle is the largest window of the target aspect, placed at the
+centre, against an edge, at a rectangle that the caller gives, or where the mean saliency score
+(Sobel edges, saturation, a skin box, a centre prior) is highest. The window is resized with the
+Catmull-Rom kernel of `x/image/draw`, with the same weights and the same order of the sums, so the
+pixels are the same as Go's. Go makes the horizontal pass into a buffer of `dw` × `sh` pixels (32
+bytes each); Rust adds each source row to the destination rows whose kernel range holds it and
+keeps only the open rows (a unit test compares the two). The encoders are PNG (RGB if opaque, else
+RGBA with straight alpha, as Go), JPEG (the premultiplied colours, as Go) and lossless WebP.
+
+Differences from Go:
+
+- Memory (not in Go): an output of more than 2^24 pixels (`crop::MAX_OUTPUT_PIXELS`) and a
+  saliency crop of an image of more than 2^24 pixels (`MAX_SALIENCY_PIXELS`; the scores take 24
+  bytes for each pixel) give `ErrorKind::InvalidSize`. Go has no limit.
+- The saliency scan: Go scores the rows on several threads, and on a tie between two windows
+  other than the centred one keeps the one whose thread finishes first. Rust scans in order and
+  keeps the first (no case in the recording has such a tie).
+- `unsigned-size`: the sizes are `u32`, so a negative Go size is 0 in Rust and its error text
+  has 0 (10 runs).
+- `jpeg-encode`: another JPEG encoder. Compared decoded: luma mean difference 3 at most, or the
+  Rust file is as near to the source as the Go file (a 3 × 1 image at quality 30: the sum of the
+  channel errors is 66 for each pixel in Go, 31 in Rust).
+
+`tests/image.rs` against `TestRecordImage` (`pkg/omnidoc/portimage_test.go`): 10 source images (6
+synthetic: a gradient, a flat image with detail and a skin patch, transparency, 1 × 1, 3 × 1, a
+straight-alpha image; the first page of 4 external PDFs at 24 DPI) × 15 crop option sets (each
+strategy, an output larger than the source, 1 × 1000, saliency with weights off, a rectangle out
+of the image, a size of 0), the same sources × 7 encode option sets (PNG, JPEG, JPEG quality 30,
+WebP, a format that is not an image, WebP with a saliency crop, a bad crop), and `WriteImageRect`
+on the 4 PDFs: **224 runs, 0 differ** (rules: `jpeg-encode` 17, `unsigned-size` 10). The crops
+are compared by rectangle, error text and pixels (equal); PNG and WebP files decoded (equal
+pixels, the same PNG colour type).
+
+Mutations: 34 in `crop.rs` and `image_out.rs`, 32 detected. One was first missed and is detected
+by a unit test (the summed-area mean). 2 are equivalent: `>=` for `>` in the window aspect (an
+equal aspect gives the same window either way) and no skip of a weight of 0 (it adds 0).
+
+## Command line
+
+`crates/omnidoc-cli` (Go `cmd/omnidoc`), the binary `omnidoc`: `convert`, `rasterize`, `version`,
+`help`. `flag.rs` is the part of Go `flag` that the command uses (`-name` and `--name`,
+`-name=value`, the next argument as the value of a flag that is not a bool, `--`, `-h` and
+`-help`, the Go error text, `PrintDefaults` with its type names and defaults), with Go
+`strconv.ParseInt(s, 0, 64)` (base prefixes, underscores) and `ParseBool`; `reorder_args` moves
+the positional arguments after the flags, as Go does. `convert.rs` has Go `filepath.Rel` for the
+links of `--images-dir`. The version comes from `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
+`OMNIDOC_DATE` at build time (Go: `-ldflags -X`).
+
+Differences from Go:
+
+- Memory (not in Go): Go renders all the pages of an image output before it writes them; Rust
+  renders `--workers` pages at a time and writes them before the next.
+- `usage-banner`: the first line of the usage is "omnidoc - pure-Rust document toolkit".
+- `crop-size-strict` (Go defect not copied): Go splits `--crop-size` at each `x` and drops the
+  empty parts, so "x20x30" and "20xx30" are 20 × 30. Rust takes exactly one separator.
+- `output-pattern` (Go defect not copied): Go formats an output name with `fmt.Sprintf`, so
+  "o-%d-%s.png" gives "o-1-%!s(MISSING).png"; Rust replaces each "%d" only.
+- `transport-text`: an http(s) input whose host cannot be found (`example.invalid`). The error of
+  the connection has the `ureq` text and no `Get "<url>": ` (see "HTTP loader"); the exit code and
+  the text up to `fetch <url>: ` are the same.
+
+Found by this test and fixed at the source:
+
+- `crates/raster` `render_page`: a DPI of NaN fell back to 72 (Go keeps NaN and fails the size
+  check), and the size errors wrote `inf` and `NaN` (Go `%g`: `+Inf`, `NaN`).
+- `crates/layout-css` `decode_png`: the error of a short or wrong PNG has the Go `image/png`
+  text ("EOF", "unexpected EOF", "png: invalid format: not a PNG file").
+
+`tests/cli.rs` against `TestRecordCLI` (`cmd/omnidoc/portcli_test.go`, which builds the Go
+command): 244 argument lists run in a directory of 21 input files (each subcommand and flag, the
+flag syntax and its errors, each output format, page ranges, crops, `--images-dir` with relative
+and absolute paths, `-v`, a file that cannot be created, a page that cannot be written). Each run
+compares the exit code, stderr, stdout and each file written: equal bytes, or equal summaries
+(the text; the HTML with the `data:` URIs masked; the part names of a ZIP; the page sizes and
+`/Title` of a PDF) and, for an image and the first page of a PDF or SVG output, the pixels (mean
+difference of the channels 1 or less, 3 for JPEG and small images; 16 or less in each tile of
+32 × 32): **244 runs, 0 differ** (rules: `usage-banner` 6, `transport-text` 3,
+`crop-size-strict` 2, `output-pattern` 1). The largest differences measured: 0.06 (page), 3.38
+(tile).
+
+Mutations: 102 in `crates/omnidoc-cli`, `decode_png` and `render_page`, 97 detected. 27 were
+first missed; the cases added for them (print media, bundled fonts on a PDF input, margins with
+a page height, the page sizes and the title of a PDF, a partial batch, `--from` that changes the
+result) and unit tests (base prefixes, the usage layout, `Rel`) detect 22. 4 are equivalent: the
+branch of `underscore_ok` for a character that is not a digit (only digits reach it), quotes on
+the default of the list flag (it has no default), `Rel` for stdout (the writers clean the link,
+so "./imgs" and "imgs" give the same text), and the number of pages rendered at a time (memory
+only). 1 showed a defect: `--bundled-fonts` changed nothing for an HTML input, because the
+system fonts were not found (fixed: see "System fonts for a document file").
+
+## System fonts for a document file
+
+Go defect not copied (rule `os-fonts-with-dir`, found 2026-12-05). Go `openReflowFrontend` and
+`OpenHTMLFile` install `DirFontProvider` (the fonts in the directory of the document) as the
+system font provider. That replaces the fonts of the operating system, so an HTML, Markdown,
+DOCX or other reflow file never finds an installed family (`font: no face for "Menlo";
+substituting bundled serif`), and `--bundled-fonts` has no effect. Rust
+(`document.rs` `default_font_provider`) asks the directory fonts first, then the installed fonts
+(`ChainFontProvider` in `crates/layout-font`); with `bundled_fonts`, the directory fonts only.
+A provider that the caller gives is used as it is.
+
+`tests/document.rs`: a file case whose transcript differs is opened again with the directory
+fonts only (as Go) and must then be equal: 1 case (`showcase`, a page height that changes by
+22.5 pt). `tests/os_fonts.rs`: a file finds an installed family and a font beside it; with
+bundled fonts it finds the font beside it only. `ChainFontProvider` has a unit test. Mutations: 6,
+6 detected.
+
+## HTTP loader
+
+`crates/resource/src/http.rs` (`HttpLoader`, `redact`), `proxy.rs` (Go `x/net/http/httpproxy`) and
+`omnidoc_gostd::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
+userinfo, the `url.Error` text, and `netip.ParseAddr` for IP literals). The client is `ureq` 2.12
+with `rustls` (owner decision, 2026-12-05). Its own redirects and its proxy from the environment
+are off: the loader follows the redirects itself (at most 10, each `Location` resolved by the Go
+URL port), and the proxy of each request comes from the port of `httpproxy`. `Document::open_url`
+(Go `OpenURL`) fetches the page and loads its resources with the same loader;
+`Document::open`, `open_as` (HTML) and `convert_file` call it for an http(s) path.
+
+Intended divergences:
+
+- `redirect-auth-same-origin` (Go defect not copied): on a redirect, Go sends the
+  `Authorization` header of the URL's user information to the same host name on another port.
+  Rust sends it only to the same scheme, host and port (the default port included).
+- `transport-url-dropped` (Go defect not copied): the text of an error of the Go client has
+  `Get "<url>": `, with the query that `redact` hides. Rust does not repeat the URL.
+- `transport-text`: an error of the connection (refused, no host, TLS) has the text of `ureq`.
+  The text up to it (`fetch <url>: `) is the same.
+- The roots of TLS are the Mozilla roots (`webpki-roots`), not the roots of the operating system:
+  `rustls-native-certs` is not in the vendored crates. A server whose certificate is signed by a
+  root that only the system trusts fails.
+- A proxy must be an HTTP proxy: `ureq` 2 has no SOCKS5 or HTTPS proxy with `rustls`. The
+  selection of the proxy (`NO_PROXY`, CGI) is the Go one.
+- `NO_PROXY` compares a host name that is not ASCII as it is; Go converts it to IDNA first.
+- The `Referer` of a redirect has no fragment (RFC 9110 10.1.3); Go sends the fragment. Not
+  measured: the test servers do not read the header.
+- The time limit is 30 s for each request, as Go `defaultRequestTimeout`; cancellation by a context is
+  not ported (see "Cancellation").
+
+`tests/http.rs` against `TestRecordHTTP` (`pkg/resource/porthttp_test.go`):
+
+- 1331 pairs of a base and a reference: the parse, the resolved URL, `String`, each part of the
+  URL and `redact` (IPv4 and IPv6 literals with zones and each `ParseAddr` error, escapes, ports,
+  user information, opaque and relative forms, the RFC 3986 examples): **0 differ**.
+- 288 proxy cases (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` with domains, `*.`, IP addresses,
+  CIDR, ports, a CGI process; loopback and `localhost`): **0 differ**.
+- 74 loads against two local servers that serve the same routes as Go (statuses, each redirect
+  code, relative, cross-port and broken `Location`, 10 and 11 redirects, user information, the
+  size limit, gzip, chunked, a cut body, `data:` and other schemes): **0 differ** (rules:
+  `transport-url-dropped` 5, `transport-text` 3, `redirect-auth-same-origin` 1).
+
+`crates/omnidoc/tests/open_url.rs`: the error texts of `OpenURL`, a page whose image is fetched
+relative to its URL, a 404 page (`ErrorKind::NotFound`). `tests/convert.rs` and
+`omnidoc-cli/tests/cli.rs` now compare the http(s) cases (rule `transport-text`: the host
+`example.invalid` cannot be found). Unit tests: `url` (RFC 3986 examples, errors, URLs that no
+parse gives), `proxy`, `http` (base64, origin, redact).
+
+Mutations: 73 in `url.rs`, `proxy.rs` and `http.rs`, and 1 in `Document::open_url`; all detected.
+14 were first missed; the cases added for them: IPv4-in-IPv6 and zone literals, `~` and `?` in a
+path, opaque `x:/a/b`, NO_PROXY CIDR prefixes over 32 and IP addresses with a port, and the unit
+test of URLs that no parse gives. Removed as dead code: the socks5 default port, `PathUnescape`,
+`PathEscape`, `QueryEscape` and their escape modes.
+
+## Region rendering
+
+Not ported (owner decision, 2026-12-01, confirmed 2026-12-05): Go `Document.RasterizePageRegion`,
+`ErrRegionUnsupported`, `raster.NewRegion` and `WriteBounds`. The Go API goes at cut-over.
+
+- The upnexty dashboard is the only caller. It calls it only when `fb.Bands > 1`; the default is
+  1, and the strips caused a fault on the board (not examined).
+- For more than one core, use the multi-thread mode of `vello_cpu` or strips in Rust, after a
+  measurement on the armv7 board.
+
+## Cancellation
+
+Not ported (owner decision, 2026-12-05). The Rust API has no context, token or deadline.
+
+- The Go library never cancels by itself. It only checks a `context.Context` that the caller
+  gives. The one internal `WithCancel` is in the HEIF grid decoder: it stops the other tile
+  workers after one tile fails. The Rust decoder does the tiles in series, so it does not need it.
+- The Go library makes no internal timeout. The HTTP time limit is the client timeout (30 s,
+  `defaultRequestTimeout`), and `HttpLoader` has it.
+- The Go CLI always passes `context.Background()`. The only known caller that cancels is the
+  upnexty dashboard (a 30 s timeout on open and raster); it will be written again in Rust.
+- The Go checks are partial: no check in the PDF parse, the `@font-face` fetch
+  (`context.Background()` in `layout/font/cache.go`), the margin-box running elements, or the
+  paint of one page.
+- Add a cancel token when a Rust caller needs it. The useful check points: between the children
+  of a block in layout, between pages, and in the resource loader.
+
+## DirLoader with a relative base
+
+Go defect not copied (found on the armv7 board, 2026-12-05). Go `DirLoader` tests a relative
+base as text. `filepath.Join(".", "fonts/a.ttf")` is `fonts/a.ttf`, which does not start with
+`./`, so the base `.` (and the empty base) takes no reference. `Open("page.html")` in the working
+directory thus gave a document with no fonts, images or style sheets, and no error: the page
+used a fallback font (and on the host the layout took 921 ms in place of 5 ms, for the font
+search). The base `..` takes `../../x`, which is outside it. The Rust loader makes a relative
+base absolute (the working directory and the base) before the test.
+
+- Recorder `pkg/resource/portdirloader_test.go` (`TestRecordDirLoader`): 4 working directories,
+  16 bases (empty, `.`, relative, `..`, absolute), 28 references, on a small tree. Each case has
+  the result for the base and for its absolute form. The recording is committed
+  (`crates/resource/tests/data/dirloader-cases.bin`).
+- Test `crates/resource/tests/dirloader.rs`: 1792 cases (273 loaded, 1405 not found, 114 other
+  errors), 0 differences. Rule `dir-relative-base` (149 cases): for a relative base, Rust gives
+  the Go result for the absolute form of the base. The text of an error other than "not found"
+  is the OS text; only its class is compared.
+- End to end: `omnidoc convert dashboard.html` (relative) and the absolute path give the same
+  PNG; before the fix they did not, in Go and in Rust.
+- Mutations: 11, all detected. 2 were first missed; the cases added for them: a sibling
+  directory whose name starts with the base name (`../img2/z.png`), and `..\../../../a.css`
+  (only the trim of `..\` brings it inside).
+
+## Paint (items to Device calls)
+
+`crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
+colour layers with gradients, colour bitmaps), rules, borders of each style and rounded
+borders, images with `object-fit`, background images and gradients in tiles, clips, transforms,
+box shadows (sharp, or blurred on a surface) and CSS filters (on a surface, with the SVG filter
+primitives). With this crate the HTML pipeline is complete from the document to the raster
+backend, but for SVG content.
+
+Go `TestRecordPaintOps` (in `pkg/omnidoc`, with the Device recorder) lays out and paints the
+documents of the layout recorder (each fourth) and 47 documents for the paint code (border
+styles, radii, shadows, filters, gradients, background images, object-fit, transforms, form
+controls). The Rust test does the whole pipeline on a recording Device and compares the ops:
+**161 documents, 166 pages, 2814 Device calls, 0 differences**, with a coordinate tolerance of
+1e-6. An image that comes from a rasterized surface (a blurred shadow, a filter) is compared
+with a mean difference of 1.0 at most; the largest that was measured is 0.5 (the two
+rasterizers do not give the same edge pixels for text). Not compared: 3 documents with SVG
+content, and the documents with two or more page margin boxes (Go paints them in the order of a
+map iteration, so the op order of Go is not stable).
+
+The test was checked with two changed constants (the dash length, the margin of the shadow
+surface): each gives differences.
+
+Design differences from Go:
+
+- `Face` implements `render::GlyphFace`, so a glyph goes to `Device::draw_glyph` with its face.
+- The region device (`WriteBounds`, Go `raster.NewRegion`) is not ported, so a blurred shadow
+  has no check that its surface is in the region.
+- `odr::Recorder` has an `offscreen` hook: the test renders a surface with the raster backend,
+  as the Go recorder does with the Go rasterizer. The recorder writes straight alpha for a
+  premultiplied image, as the Go recorder does.
+
+## Follow-ups (after parity)
+
+### Memory of large documents (measured 2026-12-04; follow-up after the port)
+
+The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). Measured with
+`/usr/bin/time -l` on `tests/limits.rs` (release, macOS):
+
+- The fixed cost was the system font list: `fontdb::Database::load_system_fonts` read each font
+  file whole (about 640 MB of fonts on the test Mac), and each document made the list again. It
+  is now `layout-font/src/scan.rs`: the same directories in the same order, with only the table
+  directory and the `name`, `OS/2` and `post` tables read, and one list for each process. A
+  document of one paragraph now peaks at 11 MB (was 431 MB). `scan::tests::same_list_as_fontdb`
+  (ignored, run by hand) compares the list with `fontdb`'s, face by face: 980 faces, 0 differ.
+  The generic families of the fontconfig configuration are not read, because they are not looked
+  up. A table over 16 MiB, or a collection of more than 4096 faces, is read as absent.
+- A document costs memory in proportion to its size: about 9 KB for each table cell and 13 KB for
+  each table row (50000 short rows, about 1 MB of HTML, peak 1.1 GB). There is no limit on the
+  input size or on the number of boxes.
+- Follow-up (owner, 2026-12-04: after the port). Documents come from users, so the memory of one
+  document must have a limit. Options to decide then: a cap on the input bytes for each format; a
+  cap on the boxes (or the layout memory) of one document, with an error or a cut at the cap;
+  smaller boxes (the cost for each cell and row above); an open that streams pages instead of a
+  layout of the whole document. Measure on the armv7 board first.
+- The PDF writer keeps the content of all pages, and then the whole file, in memory before it
+  writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
+
+### Go defects to fix after the port (audit, 2026-12-04)
+
+- `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
+  (Rust drops the cell over 2^22 slots; see "Structure writers").
+
+Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
+the content; fix after the port with a named rule):
+
+- `boxwalk.IsListContainer` is true for a block with one list item child, and the list writers
+  skip the other children: `<p>x</p><li>y</li>` loses "x" in each writer.
+- The blocks of a table cell are only its direct children: the blocks in a wrapper
+  (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) are one block with nothing between
+  them ("twothree") in the CSV, Markdown, text, HTML, RTF and EPUB writers. The PPTX writer does
+  not copy it (rule `pptx-cell-blocks`).
+- An image that is a direct child of a block that also holds blocks is dropped by each writer
+  (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
+  `testdata/htmldoc/index.html`.
+
+Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
+before the rule; the owner decided to finish the port first and then fix them. Each fix makes the
+Rust result differ from the Go recording on purpose, so each needs a named rule in its
+differential test.
+
+Wrong output (fix):
+
+- Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
+  16-bit image is almost black. The PDF writer writes straight colours under an `/SMask`, so the
+  Rust renderer shows the PDFs that Rust writes with this defect (a half-transparent green pixel
+  is grey).
+- CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
+  value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
+  `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
+  `border: 1px bogus red` ignores `bogus`.
+- Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
+  children as items; split blocks share displaced backgrounds, a relative split block is painted
+  whole, root children move again on each page; percentage `height` of the width; background
+  layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
+  offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
+- SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
+  the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
+  `url()` with leading white space in a mask gives a wrong id.
+- PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
+- Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
+  with no OS/2 table gets default metrics.
+- PDF functions: zeros after a program error are not clamped to `/Range`; `not` of a value other
+  than 0 or 1 is the bitwise complement.
+- PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
+- OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
+  rejects it, and Go falls back although Arial is installed.
+- XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
+  `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
+  and use `encoding_rs` as it is.
+- XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
+  back as text.
+- PDF extraction: a run of list items with different markers is one list with the tag of the
+  first; text in bold or italic is not found (the glyph sinks have no weight or slant).
+- PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
+  the text "\n" is a line break; `firstRelOfType` order.
+
+Go leniency on malformed input (reject or simplify):
+
+- `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
+  ignored, a DOCTYPE skipped.
+- Filters: ASCII85 overflow wraps; predictor arithmetic wraps; a zlib stream with a bad Adler-32
+  is decoded again as raw deflate.
+- PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
+
+Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
+function with size-1 dimensions; `repeat(auto-fill, <tiny>)` counted one by one.
+
+SVG scene (Go quirks kept):
+
+- A `use` that names a `use` draws nothing. Go marks the target as open before it builds it,
+  and the target finds its own mark and reports a cycle.
+- The stops of a gradient read presentation attributes only: a `style` attribute and a
+  stylesheet rule on a `stop` have no effect.
+- `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
+- The content of a mask inherits from the ancestors of the `mask` element, not from the
+  `mask` element.
+- A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
+- A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
+
+- Pagination: give each part of a split block its own background layers; paginate a relatively
+  positioned block that is split; do not move the shared children of the root for each page.
+
+- Grid: cycle through the `grid-auto-rows` / `grid-auto-columns` list for implicit tracks; take
+  absolutely positioned children out of the grid items.
+
+- **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
+  Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
+  Linux (Buildroot), a static binary. It renders one 1920x480 HTML page for each frame. Figures
+  from that project (2026-11-12, Go): frame 4.7 s = layout 0.57 s + raster 3.9 s + pack 0.22 s;
+  172 ms on an M4 Pro; peak memory 91 MB. Thus the raster backend is 83 % of the time.
+  - **Not verified, and a risk:** `fearless_simd` 1.3 (the SIMD layer of `vello_cpu`) has NEON
+    code for `aarch64` only. On armv7 it uses the scalar fallback, so the benchmark that selected
+    `vello_cpu` (made on arm64) does not apply to the target. Measure `raster-bench` on the board
+    (`armv7-unknown-linux-musleabihf`) before more work depends on the backend.
+  - Owner, 2026-12-01: the dashboard never used `RasterizePageRegion` in service (the strips
+    caused a fault on the board, not examined). `NewRegion` stays not ported. For 3 cores, use
+    the multi-thread mode of `vello_cpu` or strips in Rust, after a measurement.
+  - Owner, 2026-12-01: the dashboard will be written again in Rust after this port, so the
+    Rust library API is its interface. No Go binding is necessary.
+  - `usize` is 32 bits on the target: CI needs an armv7 `cargo check`.
+  - **Measured on the dashboard page (2026-12-01, host: Apple arm64, not the board).** Input: the
+    test page of the dashboard (`internal/view/testdata/dashboard.html` of that project, 54 kB,
+    Roboto by `@font-face`) with its 4 inline SVG elements removed, because SVG content is not
+    ported yet; 1920 by 480 pixels; median of 15 frames; each frame does all the work again.
+
+    | | parse + boxes + layout | paint + raster | frame |
+    | --- | --- | --- | --- |
+    | Go (`TestBenchHTMLFile`) | 5.56 ms | 84.0 ms | 89.7 ms |
+    | Rust (`html-bench`), as ported | 1.4 ms | 24.6 ms | 26.0 ms |
+    | Rust, with the shading change below | 1.5 ms | 9.9 ms | 11.2 ms |
+
+    With SVG ported (2026-12-02), the full page with its 4 inline SVG elements (310 items), the
+    same method:
+
+    | | parse + boxes + layout | paint + raster | frame |
+    | --- | --- | --- | --- |
+    | Go | 6.29 ms | 94.7 ms | 101.0 ms |
+    | Rust | 2.8 ms | 11.8 ms | 14.6 ms |
+
+    The two renders of the full page agree: 0.47 % of the pixels differ by more than 4.
+
+    For the page with no SVG:
+    The two renders agree: 0.39 % of the pixels differ by more than 4 in a channel (limit 1 %).
+    `html-bench --by-kind` gives the time of each kind of item: the 10 gradient backgrounds took
+    24.9 of 25.8 ms (2.9 million samples for each frame; two radial gradients cover the page),
+    the 229 glyphs 0.6 ms, the 5 shadows 0.7 ms.
+  - **Shading change (no change of output).** A shading surface is the bounds of its clip, not
+    the page; and the rows of a shading of 32 768 pixels or more are sampled on each core
+    (`Shader` is `Sync`). The PNG of the dashboard page is byte-equal before and after, and
+    `raster-bench` on the 984 recorded pages has the same result. On a batch of pages that are
+    rendered in parallel, a large shading starts more threads than cores for a short time.
+  - **Measured on the board (2026-12-05).** Luckfox board (`armv7l`, 3 cores, 466 MB), the
+    dashboard service stopped. Full page with its SVG, 1920x480, median of 15 frames. Rust: a
+    static `armv7-unknown-linux-musleabihf` build (`zig cc` as C compiler and linker,
+    `-C link-self-contained=no -C target-cpu=cortex-a7`). Go: `GOARM=7`, `CGO_ENABLED=0`.
+
+    | | parse + boxes + layout | paint + raster | frame | peak RSS |
+    | --- | --- | --- | --- | --- |
+    | Go (`TestBenchHTMLFile`) | 361 ms | 4010 ms | 4367 ms | 218 MB (test binary) |
+    | Rust (`html-bench`) | 186 ms | 1079 ms | 1268 ms | 147 MB |
+
+    Rust is 3.4 times faster on the board, with the scalar path of `fearless_simd`. Rust used
+    161 % CPU (the shading rows on each core); Go used 111 %. The PNG from the board is equal
+    to the PNG from the host (0 pixels differ). `html-bench --by-kind` on the board: the 10
+    gradient backgrounds take 1026 of 1145 ms (90 %), the 229 glyphs 79 ms, the shadows 84 ms.
+    The next work for speed is the gradient evaluation (see "Next candidates").
+  - Next candidates, in the order of the profile: a cheaper evaluation of a radial or axial
+    gradient for each row (slight variation: needs the rule of the contract); SVG content, which
+    the page needs and which is not ported.
+  - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
+    the output can go in with the port; others wait for parity. Known candidates: fonts made
+    again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
+    for each group.
+- Fix the two image defects above (soft-mask colours, 16-bit samples).
+
+- Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").
+
+- No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
+  local branch with a commit for each leaf.
+- Generate the third-party notices for a binary release (`cargo about`).
+
+- Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
+- Sample a shading only in the exact clip, not its bounding box.
+- SVG writer memory: each mask is a PNG of the full page (the raster backend does not crop it),
+  and the markup of a page is held in memory (one `String` for the page, one for each open
+  group) before it is written. Crop the masks to their coverage; stream the page body.
+- Go `TestHTMLDocShowcase` needs a loopback socket and fails in a sandbox without one.
+
+## Verification (2026-12-01)
+
+- `cargo test --all` with the recordings: 301 passed. Rust 1.100.1 (the toolchain was updated
+  from 1.91.1, with the owner's agreement; `hayro-jbig2` 0.4 needs 1.92).
+- Filter differential run: 11110 cases compared (Go: 4209 ok, 14 unsupported, 23 too large, 5234
+  error, 2 panic, 1628 CCITT error). 0 differences that are not explained; 16 in the accepted
+  truncated-match class. The cases include the Go traps for this package: wraparound and negative
+  predictor parameters, an empty and a nil-stage chain, and each error sentinel.
+- CSS (unit 3): 276 020 values compared with the Go engine, 0 differences.
+- HTML (unit 3): 1319 documents compared with the Go parser, 0 differences.
+- PDF end to end (unit 1): 53 PDF pages through the full Rust pipeline (parser, fonts,
+  interpreter, page resources, images, shadings) against the Go recording: 17 823 Device calls,
+  0 differences. JBIG2 and CCITT images are equal; the one JPEG image is equal in luma (mean
+  difference under 3).
+- Content differential run (unit 1, the Device op stream): Go runs its interpreter on 90 content
+  streams (53 fixture pages and 34 synthetic streams that have each operator, short operand
+  lists and malformed input) with resources that give fonts, forms and ExtGState values;
+  18 053 Device calls. The Rust op stream is equal (coordinates to 1e-6 px), and the count of log
+  messages is equal for each stream. A fault that I put in for a check (`Tz` divided by 100.5)
+  was found. Images, shadings, patterns, tint transforms and soft masks have unit tests only;
+  their differential test comes with the PDF half of the raster package.
+- Function differential run: 278 functions compared (Go parses 224), 2974 evaluations: 2885 have
+  the same bits as Go, 45 are near (1e-12), 44 are Go panics that Rust reports as a parse error
+  (the sample count that wraps). 0 differences.
+- PDF differential run: 1881 documents compared (50 fixtures and 1831 damaged variants; Go parses
+  1279 and gives an error class for 602). 0 differences that are not explained; 1 stream in the
+  accepted truncated-symbol class. The check of that class is exact: the Go length and hash must
+  be those of a prefix of the Rust output.
+- Differential run, unit 2: 984 pages compared. 639 are in ±4 / 0.2 %. 23 are above 1 %; they are
+  not examined yet.
+- Not run: the full Go suite (`go test ./...`); `golangci-lint` (the local binary is built with
+  Go 1.26 and cannot read the Go 1.27 standard library; CI has its own); the new CI job itself.

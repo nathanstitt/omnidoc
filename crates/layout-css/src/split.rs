@@ -1,0 +1,683 @@
+//! Splitting a fragment at a page break. Port of Go `fragmentpage.go`,
+//! `tablepage.go`, `flexgridpage.go` and the fragment copy of
+//! `pagemodel.go`.
+//!
+//! A part of a split fragment is a copy that shares the children of the
+//! fragment (by index), as the shallow copies of Go do.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use omnidoc_layout::{BorderItem, EdgeSide};
+
+use crate::boxtree::DisplayKind;
+use crate::engine::Engine;
+use crate::fragment::{BorderEdge, FragId, Fragment};
+use crate::geom::{used_edges, Edges};
+
+/// A block grew when it was split (a table header that repeats): the
+/// content from `at` moves down by `dy`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SplitGrowth {
+    pub at: f64,
+    pub dy: f64,
+}
+
+pub(crate) fn total_growth(grow: &[SplitGrowth]) -> f64 {
+    grow.iter().fold(0.0, |t, g| t + g.dy)
+}
+
+/// The result of a split: `head` stays on the page, `tail` goes to the
+/// next. With no `tail` the block fits; with no `head` it moves whole.
+#[derive(Debug, Default)]
+pub(crate) struct SplitResult {
+    pub head: Option<FragId>,
+    pub tail: Option<FragId>,
+    pub grow: Vec<SplitGrowth>,
+}
+
+impl SplitResult {
+    fn fits(id: FragId) -> SplitResult {
+        SplitResult {
+            head: Some(id),
+            ..Default::default()
+        }
+    }
+
+    fn moves(id: FragId) -> SplitResult {
+        SplitResult {
+            tail: Some(id),
+            ..Default::default()
+        }
+    }
+
+    pub fn parts(&self) -> Option<(FragId, FragId)> {
+        self.head.zip(self.tail)
+    }
+}
+
+pub(crate) fn is_forced_break(v: &str) -> bool {
+    matches!(v, "page" | "always" | "left" | "right" | "recto" | "verso")
+}
+
+pub(crate) fn is_avoid_break(v: &str) -> bool {
+    matches!(v, "avoid" | "avoid-page")
+}
+
+fn is_horizontal_strip(b: &BorderItem) -> bool {
+    matches!(b.side, EdgeSide::Top | EdgeSide::Bottom)
+}
+
+/// The collapsed borders above and below a split.
+fn split_collapsed_borders(
+    strips: &[BorderItem],
+    split_y: f64,
+) -> (Vec<BorderItem>, Vec<BorderItem>) {
+    let (mut head, mut tail) = (Vec::new(), Vec::new());
+    for b in strips {
+        if is_horizontal_strip(b) {
+            let mid = b.y_pt + b.h_pt / 2.0;
+            if mid <= split_y + 0.5 {
+                head.push(b.clone());
+            }
+            if mid >= split_y - 0.5 {
+                tail.push(b.clone());
+            }
+            continue;
+        }
+        if b.y_pt < split_y {
+            head.push(BorderItem {
+                h_pt: (b.y_pt + b.h_pt).min(split_y) - b.y_pt,
+                ..b.clone()
+            });
+        }
+        if b.y_pt + b.h_pt > split_y {
+            let y = b.y_pt.max(split_y);
+            tail.push(BorderItem {
+                y_pt: y,
+                h_pt: b.y_pt + b.h_pt - y,
+                ..b.clone()
+            });
+        }
+    }
+    (head, tail)
+}
+
+/// Keeps the clip of a part in the part.
+fn clamp_clip_to_fragment(f: &mut Fragment) {
+    if !f.clips {
+        return;
+    }
+    let (top, bottom) = (f.y, f.y + f.h);
+    let c = &mut f.clip_rect;
+    if c.y < top {
+        c.h -= top - c.y;
+        c.y = top;
+    }
+    if c.y + c.h > bottom {
+        c.h -= c.y + c.h - bottom;
+    }
+    c.h = c.h.max(0.0);
+}
+
+impl<'a> Engine<'a> {
+    pub(crate) fn fr(&self, id: FragId) -> &Fragment<'a> {
+        &self.frags.0[id]
+    }
+
+    fn in_flow(&self, id: FragId) -> bool {
+        !self.fr(id).is_float && !self.fr(id).is_positioned
+    }
+
+    pub(crate) fn in_flow_children(&self, id: FragId) -> Vec<FragId> {
+        self.fr(id)
+            .children
+            .iter()
+            .copied()
+            .filter(|c| self.in_flow(*c))
+            .collect()
+    }
+
+    pub(crate) fn first_in_flow_child(&self, id: FragId) -> Option<FragId> {
+        self.fr(id)
+            .children
+            .iter()
+            .copied()
+            .find(|c| self.in_flow(*c))
+    }
+
+    pub(crate) fn last_in_flow_child(&self, id: FragId) -> Option<FragId> {
+        self.fr(id)
+            .children
+            .iter()
+            .rev()
+            .copied()
+            .find(|c| self.in_flow(*c))
+    }
+
+    pub(crate) fn break_before(&self, id: FragId) -> &'a str {
+        self.fr(id)
+            .node
+            .map_or("", |b| b.style.break_before.as_str())
+    }
+
+    pub(crate) fn break_after(&self, id: FragId) -> &'a str {
+        self.fr(id)
+            .node
+            .map_or("", |b| b.style.break_after.as_str())
+    }
+
+    fn display_is(&self, id: FragId, displays: &[DisplayKind]) -> bool {
+        self.fr(id)
+            .node
+            .is_some_and(|b| displays.contains(&b.display))
+    }
+
+    fn is_table(&self, id: FragId) -> bool {
+        self.display_is(id, &[DisplayKind::Table])
+    }
+
+    fn is_flex_or_grid(&self, id: FragId) -> bool {
+        self.display_is(id, &[DisplayKind::Flex, DisplayKind::Grid])
+    }
+
+    fn block_edges(&self, id: FragId) -> Edges {
+        let f = self.fr(id);
+        f.node.map_or(Edges::default(), |b| used_edges(b, f.w))
+    }
+
+    /// Reports whether a fragment can be split at a page break.
+    pub(crate) fn line_splittable(&self, id: FragId) -> bool {
+        let f = self.fr(id);
+        if f.node
+            .is_some_and(|b| is_avoid_break(&b.style.break_inside))
+        {
+            return false;
+        }
+        f.lines.len() >= 2
+            || self.first_in_flow_child(id).is_some()
+            || self.is_table(id)
+            || self.is_flex_or_grid(id)
+    }
+
+    fn last_child_bottom(&self, list: &[FragId]) -> f64 {
+        list.iter()
+            .filter(|c| self.in_flow(**c))
+            .fold(0.0, |b, c| b.max(self.fr(*c).y + self.fr(*c).h))
+    }
+
+    fn first_child_top(&self, list: &[FragId]) -> f64 {
+        let tops = list
+            .iter()
+            .filter(|c| self.in_flow(**c))
+            .map(|c| self.fr(*c).y);
+        tops.fold(None, |top: Option<f64>, y| {
+            Some(top.map_or(y, |t| t.min(y)))
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Gives the floats and positioned children of a split fragment to the
+    /// part that they are in.
+    fn distribute_out_of_flow(
+        &self,
+        parent: FragId,
+        head: &mut Fragment<'a>,
+        tail: &mut Fragment<'a>,
+        split_y: f64,
+    ) {
+        for &c in self
+            .fr(parent)
+            .children
+            .iter()
+            .filter(|c| !self.in_flow(**c))
+        {
+            if self.fr(c).y + self.fr(c).h <= split_y + 0.5 {
+                head.children.push(c);
+            } else {
+                tail.children.push(c);
+            }
+        }
+    }
+
+    /// Splits a fragment so that its head ends at `page_bottom` or above.
+    pub(crate) fn split_any_block_for_page(
+        &mut self,
+        b: FragId,
+        page_bottom: f64,
+        widows: i64,
+        orphans: i64,
+    ) -> SplitResult {
+        let res = if self.is_table(b) {
+            self.split_table_for_page(b, page_bottom)
+        } else if self.is_flex_or_grid(b) {
+            self.split_bands_for_page(b, page_bottom)
+        } else if self.first_in_flow_child(b).is_some() {
+            self.split_mixed_block(b, page_bottom, widows, orphans)
+        } else {
+            self.split_block_for_page(b, page_bottom, widows, orphans)
+        };
+        if let Some((head, tail)) = res.parts() {
+            clamp_clip_to_fragment(&mut self.frags.0[head]);
+            clamp_clip_to_fragment(&mut self.frags.0[tail]);
+        }
+        res
+    }
+
+    /// Splits a fragment at a forced break in it (`break-before: page` on
+    /// a descendant), if there is one.
+    pub(crate) fn split_at_forced_break(&mut self, b: FragId) -> Option<SplitResult> {
+        let y = self.mid_block_forced_break_y(b)?;
+        let res = self.split_any_block_for_page(b, y - 0.5, 0, 0);
+        res.parts().is_some().then_some(res)
+    }
+
+    /// The Y of the first forced break in a fragment that is not at its
+    /// top or bottom edge.
+    fn mid_block_forced_break_y(&self, b: FragId) -> Option<f64> {
+        let on_edge = |c: FragId, next: &dyn Fn(FragId) -> Option<FragId>| {
+            let mut node = Some(b);
+            while let Some(n) = node {
+                if n == c {
+                    return true;
+                }
+                node = next(n);
+            }
+            false
+        };
+        let mut best: Option<f64> = None;
+        let mut stack = vec![b];
+        while let Some(f) = stack.pop() {
+            for c in self.in_flow_children(f) {
+                let (y, h) = (self.fr(c).y, self.fr(c).h);
+                let mut consider = |v: f64| best = Some(best.map_or(v, |b| b.min(v)));
+                if is_forced_break(self.break_before(c))
+                    && !on_edge(c, &|n| self.first_in_flow_child(n))
+                {
+                    consider(y);
+                }
+                if is_forced_break(self.break_after(c))
+                    && !on_edge(c, &|n| self.last_in_flow_child(n))
+                {
+                    consider(y + h);
+                }
+                stack.push(c);
+            }
+        }
+        let (top, bottom) = (self.fr(b).y, self.fr(b).y + self.fr(b).h);
+        best.filter(|y| *y > top + 0.5 && *y < bottom - 0.5)
+    }
+
+    /// The two copies of a split fragment, with the border at the split
+    /// removed.
+    fn head_and_tail(&self, parent: FragId) -> (Fragment<'a>, Fragment<'a>) {
+        let (mut head, mut tail) = (self.fr(parent).clone(), self.fr(parent).clone());
+        head.border[EdgeSide::Bottom as usize] = BorderEdge::default();
+        tail.border[EdgeSide::Top as usize] = BorderEdge::default();
+        (head, tail)
+    }
+
+    /// Splits a block with block children: the children that fit stay; the
+    /// child at the break is split too, if that is possible.
+    fn split_mixed_block(
+        &mut self,
+        parent: FragId,
+        page_bottom: f64,
+        widows: i64,
+        orphans: i64,
+    ) -> SplitResult {
+        let inflow = self.in_flow_children(parent);
+        let k = inflow
+            .iter()
+            .take_while(|c| self.fr(**c).y + self.fr(**c).h <= page_bottom + 0.5)
+            .count();
+        if k >= inflow.len() {
+            return SplitResult::fits(parent);
+        }
+        let mut child = None;
+        if self.line_splittable(inflow[k]) {
+            let sub = self.split_any_block_for_page(inflow[k], page_bottom, widows, orphans);
+            child = sub.parts().map(|(h, t)| (h, t, sub.grow));
+        }
+        if k == 0 && child.is_none() {
+            return SplitResult::moves(parent);
+        }
+        let (py, ph) = (self.fr(parent).y, self.fr(parent).h);
+        let (mut head, mut tail) = self.head_and_tail(parent);
+        head.children = inflow[..k].to_vec();
+        tail.children = inflow[k..].to_vec();
+        if let Some((child_head, child_tail, _)) = &child {
+            head.children.push(*child_head);
+            tail.children[0] = *child_tail;
+        }
+        head.h = self.last_child_bottom(&head.children) - py;
+        tail.y = self.first_child_top(&tail.children);
+        tail.h = py + ph - tail.y;
+        self.distribute_out_of_flow(parent, &mut head, &mut tail, page_bottom);
+        let grow = child.map(|c| c.2).unwrap_or_default();
+        let dy = total_growth(&grow);
+        if dy > 0.0 {
+            let moved: Vec<FragId> = tail.children[1..]
+                .iter()
+                .copied()
+                .filter(|c| self.fr(*c).y >= grow[0].at - 0.5)
+                .collect();
+            self.frags.shift_all(&moved, dy);
+            tail.h += dy;
+        }
+        SplitResult {
+            head: Some(self.frags.push(head)),
+            tail: Some(self.frags.push(tail)),
+            grow,
+        }
+    }
+
+    /// Splits a block of lines, with the `widows` and `orphans` limits.
+    fn split_block_for_page(
+        &mut self,
+        b: FragId,
+        page_bottom: f64,
+        widows: i64,
+        orphans: i64,
+    ) -> SplitResult {
+        let ed = self.block_edges(b);
+        let f = self.fr(b);
+        let n = f.lines.len() as i64;
+        let content_top = f.y + ed.bt + ed.pt;
+        // The height of one line: the distance of the first two baselines.
+        let lh = match &f.lines[..] {
+            [first, second, ..] if second.baseline_y - first.baseline_y > 0.0 => {
+                second.baseline_y - first.baseline_y
+            }
+            _ if f.h - ed.insets_y() > 0.0 => f.h - ed.insets_y(),
+            _ => f.h,
+        };
+        let mut k = (0..n)
+            .take_while(|i| content_top + (i + 1) as f64 * lh <= page_bottom + 0.5)
+            .count() as i64;
+        if k >= n {
+            return SplitResult::fits(b);
+        }
+        let (widows, orphans) = (widows.max(1), orphans.max(1));
+        if n - k < widows {
+            k = n - widows;
+        }
+        if k < orphans {
+            return SplitResult::moves(b);
+        }
+        let (mut head, mut tail) = self.head_and_tail(b);
+        let at = k as usize;
+        tail.lines = head.lines.split_off(at);
+        head.h = ed.bt + ed.pt + k as f64 * lh;
+        tail.y = content_top + k as f64 * lh - ed.pt;
+        tail.h = ed.pt + (n - k) as f64 * lh + ed.pb + ed.bb;
+        SplitResult {
+            head: Some(self.frags.push(head)),
+            tail: Some(self.frags.push(tail)),
+            grow: Vec::new(),
+        }
+    }
+
+    /// The bands of the in-flow children of a fragment (the rows of a
+    /// table, the lines of a flex container): children that overlap on Y
+    /// are in one band.
+    fn child_bands(&self, id: FragId) -> Vec<(f64, f64)> {
+        let mut bands: Vec<(f64, f64)> = Vec::new();
+        for c in self.in_flow_children(id) {
+            let (t, b) = (self.fr(c).y, self.fr(c).y + self.fr(c).h);
+            match bands
+                .iter_mut()
+                .find(|band| t < band.1 - 0.5 && b > band.0 + 0.5)
+            {
+                Some(band) => *band = (band.0.min(t), band.1.max(b)),
+                None => bands.push((t, b)),
+            }
+        }
+        bands.sort_by(|a, b| a.0.total_cmp(&b.0));
+        bands
+    }
+
+    /// The parts of a fragment at a band boundary: the children above
+    /// `split_y` and the others.
+    fn split_at_band(
+        &mut self,
+        id: FragId,
+        split_y: f64,
+        head_bottom: f64,
+    ) -> (Fragment<'a>, Fragment<'a>) {
+        let (y, h) = (self.fr(id).y, self.fr(id).h);
+        let (mut head, mut tail) = self.head_and_tail(id);
+        head.children.retain(|c| self.frags.0[*c].y < split_y - 0.5);
+        tail.children
+            .retain(|c| self.frags.0[*c].y >= split_y - 0.5);
+        head.h = head_bottom - y;
+        tail.y = split_y;
+        tail.h = y + h - split_y;
+        (head, tail)
+    }
+
+    /// Splits a flex or grid container between two bands of items.
+    fn split_bands_for_page(&mut self, id: FragId, page_bottom: f64) -> SplitResult {
+        let bands = self.child_bands(id);
+        let k = bands
+            .iter()
+            .take_while(|b| b.1 <= page_bottom + 0.5)
+            .count();
+        if bands.len() <= 1 {
+            let fits = self.fr(id).y + self.fr(id).h <= page_bottom + 0.5;
+            return if fits {
+                SplitResult::fits(id)
+            } else {
+                SplitResult::moves(id)
+            };
+        }
+        if k >= bands.len() {
+            return SplitResult::fits(id);
+        }
+        if k == 0 {
+            return SplitResult::moves(id);
+        }
+        let (head, tail) = self.split_at_band(id, bands[k].0, bands[k - 1].1);
+        SplitResult {
+            head: Some(self.frags.push(head)),
+            tail: Some(self.frags.push(tail)),
+            grow: Vec::new(),
+        }
+    }
+
+    /// Splits a table between two rows, or through the cells of the row at
+    /// the break. The header rows repeat on the tail.
+    fn split_table_for_page(&mut self, table: FragId, page_bottom: f64) -> SplitResult {
+        let rows = self.child_bands(table);
+        let (y, h) = (self.fr(table).y, self.fr(table).h);
+        if rows.is_empty() {
+            return if y + h <= page_bottom + 0.5 {
+                SplitResult::fits(table)
+            } else {
+                SplitResult::moves(table)
+            };
+        }
+        let k = rows.iter().take_while(|r| r.1 <= page_bottom + 0.5).count();
+        if k >= rows.len() {
+            return SplitResult::fits(table);
+        }
+        if let Some(res) = self.split_table_row_through_cells(table, rows[k], page_bottom) {
+            return res;
+        }
+        if k == 0 {
+            return SplitResult::moves(table);
+        }
+        let split_y = rows[k].0;
+        let (mut head, mut tail) = self.split_at_band(table, split_y, rows[k - 1].1);
+        (head.collapsed, tail.collapsed) =
+            split_collapsed_borders(&self.fr(table).collapsed, split_y);
+        let added = self.repeat_header_on_tail(table, &mut tail, split_y);
+        self.table_parts(table, head, tail, added)
+    }
+
+    fn table_parts(
+        &mut self,
+        table: FragId,
+        head: Fragment<'a>,
+        tail: Fragment<'a>,
+        added: f64,
+    ) -> SplitResult {
+        let at = self.fr(table).y + self.fr(table).h;
+        let grow = if added > 0.0 {
+            vec![SplitGrowth { at, dy: added }]
+        } else {
+            Vec::new()
+        };
+        SplitResult {
+            head: Some(self.frags.push(head)),
+            tail: Some(self.frags.push(tail)),
+            grow,
+        }
+    }
+
+    /// Splits the row at the break through its cells, if a cell can be
+    /// split.
+    fn split_table_row_through_cells(
+        &mut self,
+        table: FragId,
+        row: (f64, f64),
+        page_bottom: f64,
+    ) -> Option<SplitResult> {
+        let (mut head_cells, mut tail_cells) = (Vec::new(), Vec::new());
+        let mut split = false;
+        for c in self.in_flow_children(table) {
+            let (cy, ch) = (self.fr(c).y, self.fr(c).h);
+            if cy + ch <= row.0 + 0.5 {
+                head_cells.push(c);
+            } else if cy >= row.1 - 0.5 || !self.line_splittable(c) {
+                tail_cells.push(c);
+            } else {
+                match self.split_any_block_for_page(c, page_bottom, 0, 0).parts() {
+                    Some((h, t)) => {
+                        head_cells.push(h);
+                        tail_cells.push(t);
+                        split = true;
+                    }
+                    None => tail_cells.push(c),
+                }
+            }
+        }
+        if !split || head_cells.is_empty() {
+            return None;
+        }
+        let (y, h) = (self.fr(table).y, self.fr(table).h);
+        let (mut head, mut tail) = self.head_and_tail(table);
+        head.h = self.last_child_bottom(&head_cells) - y;
+        tail.y = self.first_child_top(&tail_cells);
+        tail.h = y + h - tail.y;
+        (head.children, tail.children) = (head_cells, tail_cells);
+        (head.collapsed, tail.collapsed) =
+            split_collapsed_borders(&self.fr(table).collapsed, page_bottom);
+        self.distribute_out_of_flow(table, &mut head, &mut tail, page_bottom);
+        let added = self.repeat_header_on_tail(table, &mut tail, page_bottom);
+        Some(self.table_parts(table, head, tail, added))
+    }
+
+    /// Puts a copy of the header rows of a table at the top of its tail.
+    /// Gives the height that the tail grew.
+    fn repeat_header_on_tail(
+        &mut self,
+        table: FragId,
+        tail: &mut Fragment<'a>,
+        split_y: f64,
+    ) -> f64 {
+        let (table_y, header_bottom) = (self.fr(table).y, self.fr(table).header_bottom);
+        if header_bottom <= table_y || split_y <= header_bottom + 0.5 {
+            return 0.0;
+        }
+        let children = self.fr(table).children.clone();
+        let is_caption = |e: &Engine, c: FragId| e.display_is(c, &[DisplayKind::TableCaption]);
+        // The header starts below a caption on top.
+        let mut header_top = table_y;
+        for &c in &children {
+            let bottom = self.fr(c).y + self.fr(c).h;
+            if is_caption(self, c) && bottom <= header_bottom + 0.5 && bottom > header_top {
+                header_top = bottom;
+            }
+        }
+        let mut repeated = Vec::new();
+        for &c in &children {
+            if !self.in_flow(c)
+                || is_caption(self, c)
+                || self.fr(c).y + self.fr(c).h > header_bottom + 0.5
+            {
+                continue;
+            }
+            let clone = self.clone_deep(c, &mut HashMap::new());
+            self.frags.translate(clone, 0.0, tail.y - header_top);
+            repeated.push(clone);
+        }
+        if repeated.is_empty() {
+            return 0.0;
+        }
+        let header_h = header_bottom - header_top;
+        self.frags.shift_all(&tail.children, header_h);
+        repeated.append(&mut tail.children);
+        tail.children = repeated;
+        for b in &mut tail.collapsed {
+            b.y_pt += header_h;
+        }
+        for b in &self.fr(table).collapsed {
+            let (mut top, mut bottom) = (b.y_pt, b.y_pt + b.h_pt);
+            if is_horizontal_strip(b) {
+                let mid = b.y_pt + b.h_pt / 2.0;
+                (top, bottom) = (mid, mid);
+                // The rule at the bottom of the header is in the tail.
+                if mid > header_bottom - 0.5 {
+                    continue;
+                }
+            }
+            if top < header_top - 0.5 || bottom > header_bottom + 0.5 {
+                continue;
+            }
+            tail.collapsed.push(BorderItem {
+                y_pt: b.y_pt + (tail.y - header_top),
+                ..b.clone()
+            });
+        }
+        tail.h += header_h;
+        tail.header_bottom = tail.y + header_h;
+        header_h
+    }
+
+    /// A copy of a fragment and of its subtree. A fragment that is in more
+    /// than one list is copied one time. The copy has its own glyph lists;
+    /// the background layers stay shared, as in Go.
+    pub(crate) fn clone_deep(&mut self, id: FragId, seen: &mut HashMap<FragId, FragId>) -> FragId {
+        if let Some(existing) = seen.get(&id) {
+            return *existing;
+        }
+        let mut cloned = self.fr(id).clone();
+        for line in &mut cloned.lines {
+            let own = line.glyphs.borrow().clone();
+            line.glyphs = Rc::new(RefCell::new(own));
+        }
+        let copy = self.frags.push(cloned);
+        seen.insert(id, copy);
+        let (children, floats, positioned) = {
+            let f = self.fr(id);
+            (f.children.clone(), f.floats.clone(), f.positioned.clone())
+        };
+        let children: Vec<FragId> = children
+            .into_iter()
+            .map(|c| self.clone_deep(c, seen))
+            .collect();
+        let floats: Vec<FragId> = floats
+            .into_iter()
+            .map(|c| self.clone_deep(c, seen))
+            .collect();
+        let positioned: Vec<FragId> = positioned
+            .into_iter()
+            .map(|c| self.clone_deep(c, seen))
+            .collect();
+        let f = &mut self.frags.0[copy];
+        (f.children, f.floats, f.positioned) = (children, floats, positioned);
+        copy
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "omnidoc-layout-paint"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Paints the items of a laid out page on a Device."
+
+[dependencies]
+omnidoc-layout = { path = "../layout" }
+omnidoc-render = { path = "../render" }
+omnidoc-font = { path = "../font" }
+omnidoc-raster = { path = "../raster" }
+omnidoc-filtereffects = { path = "../filtereffects" }
+omnidoc-svg-filter = { path = "../svg-filter" }
+
+[lints]
+workspace = true

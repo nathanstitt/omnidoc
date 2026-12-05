@@ -1,0 +1,326 @@
+//! Glyphs to lines. Port of Go `break.go` and `line.go`.
+
+use crate::bidi::{reorder, ParagraphDirection};
+use crate::grapheme::cluster_start;
+use crate::{Glyph, WordBreakMode};
+
+/// One line of glyphs with its measures.
+#[derive(Clone, Default)]
+pub struct Line {
+    pub glyphs: Vec<Glyph>,
+    /// The width with no trailing spaces.
+    pub width_pt: f64,
+    /// The largest ascent and descent of the text glyphs.
+    pub ascent_pt: f64,
+    pub descent_pt: f64,
+    /// The largest extent of the atomic boxes above and below the baseline.
+    pub atom_ascent_pt: f64,
+    pub atom_descent_pt: f64,
+    pub line_gap_pt: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+/// Where a line starts, and the width to add to each space (justify).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Placement {
+    pub start_x: f64,
+    pub extra_per_space: f64,
+}
+
+/// Places a line of width `width_pt` in `avail_width` from `origin_x`. The
+/// last line of a justified paragraph is not justified.
+pub fn place(
+    align: Align,
+    origin_x: f64,
+    avail_width: f64,
+    width_pt: f64,
+    space_count: usize,
+    last: bool,
+) -> Placement {
+    let mut p = Placement {
+        start_x: origin_x,
+        extra_per_space: 0.0,
+    };
+    match align {
+        Align::Right => p.start_x = origin_x + (avail_width - width_pt),
+        Align::Center => p.start_x = origin_x + (avail_width - width_pt) / 2.0,
+        Align::Justify if !last && space_count > 0 => {
+            p.extra_per_space = ((avail_width - width_pt) / space_count as f64).max(0.0);
+        }
+        _ => {}
+    }
+    p
+}
+
+/// A line of glyphs in logical order, with its measures.
+pub fn make_line(glyphs: Vec<Glyph>) -> Line {
+    let mut l = Line {
+        width_pt: visible_width(&glyphs),
+        ..Default::default()
+    };
+    for g in &glyphs {
+        if let Some(atomic) = &g.atomic {
+            l.atom_ascent_pt = l.atom_ascent_pt.max(atomic.baseline_pt);
+            l.atom_descent_pt = l.atom_descent_pt.max(atomic.height_pt - atomic.baseline_pt);
+            continue;
+        }
+        l.ascent_pt = l.ascent_pt.max(g.ascent_pt);
+        l.descent_pt = l.descent_pt.max(g.descent_pt);
+        l.line_gap_pt = l.line_gap_pt.max(g.line_gap_pt);
+    }
+    l.glyphs = glyphs;
+    l
+}
+
+/// [`make_line`], with the glyphs in visual order for the direction of the
+/// paragraph.
+pub fn make_visual_line(glyphs: Vec<Glyph>, dir: ParagraphDirection) -> Line {
+    let reordered = reorder(&glyphs, dir);
+    let mut l = make_line(glyphs);
+    if let Some(reordered) = reordered {
+        l.glyphs = reordered;
+    }
+    l
+}
+
+fn trailing_spaces_removed(glyphs: &[Glyph]) -> &[Glyph] {
+    let end = glyphs.iter().rposition(|g| !g.space).map_or(0, |i| i + 1);
+    &glyphs[..end]
+}
+
+/// The width of the glyphs with no trailing spaces.
+pub fn visible_width(glyphs: &[Glyph]) -> f64 {
+    let mut w = 0.0;
+    for g in trailing_spaces_removed(glyphs) {
+        w += g.advance;
+    }
+    w
+}
+
+/// The count of spaces that are not trailing spaces.
+pub fn count_spaces(glyphs: &[Glyph]) -> usize {
+    trailing_spaces_removed(glyphs)
+        .iter()
+        .filter(|g| g.space)
+        .count()
+}
+
+/// Running widths of a line: the total, and the trailing spaces.
+#[derive(Default)]
+struct Widths {
+    total: f64,
+    trail: f64,
+}
+
+impl Widths {
+    fn add(&mut self, g: &Glyph) {
+        self.total += g.advance;
+        self.trail = if g.space { self.trail + g.advance } else { 0.0 };
+    }
+
+    fn visible(&self) -> f64 {
+        self.total - self.trail
+    }
+}
+
+/// Breaks glyphs into lines. The first line has `first_width_pt`; the
+/// others have `max_width_pt`. A line breaks at its last space; text with
+/// no permitted break stays on its line and overflows. There is one line
+/// at least.
+pub fn break_lines(glyphs: Vec<Glyph>, max_width_pt: f64, first_width_pt: f64) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut avail = first_width_pt;
+    let mut cur: Vec<Glyph> = Vec::new();
+    let mut widths = Widths::default();
+    for g in glyphs {
+        if g.hard_break {
+            // A break on an empty line keeps its metrics for the line.
+            if cur.is_empty() {
+                cur.push(g);
+            }
+            lines.push(make_line(std::mem::take(&mut cur)));
+            widths = Widths::default();
+            avail = max_width_pt;
+            continue;
+        }
+        widths.add(&g);
+        cur.push(g);
+        if widths.visible() <= avail {
+            continue;
+        }
+        let Some((keep, drop_breaker)) = choose_break(&cur, cur.len() - 1) else {
+            continue;
+        };
+        let rest = cur.split_off(keep + usize::from(drop_breaker));
+        cur.truncate(keep);
+        lines.push(make_line(std::mem::replace(&mut cur, rest)));
+        widths = Widths::default();
+        cur.iter().for_each(|g| widths.add(g));
+        avail = max_width_pt;
+    }
+    if !cur.is_empty() {
+        lines.push(make_line(cur));
+    }
+    if lines.is_empty() {
+        lines.push(Line::default());
+    }
+    lines
+}
+
+/// The first line of the glyphs for a width, and the rest.
+pub fn break_next(glyphs: &[Glyph], width_pt: f64) -> (&[Glyph], &[Glyph]) {
+    break_next_wrap(glyphs, width_pt, true)
+}
+
+/// [`break_next`]; with `wrap` false the line ends only at a forced break.
+/// A forced break is not in the line and not in the rest, but a line that
+/// starts with one is that break.
+pub fn break_next_wrap(glyphs: &[Glyph], width_pt: f64, wrap: bool) -> (&[Glyph], &[Glyph]) {
+    let mut widths = Widths::default();
+    for (i, g) in glyphs.iter().enumerate() {
+        if g.hard_break {
+            return (&glyphs[..i.max(1)], &glyphs[i + 1..]);
+        }
+        if !wrap {
+            continue;
+        }
+        widths.add(g);
+        if widths.visible() <= width_pt {
+            continue;
+        }
+        if let Some((keep, drop_breaker)) = choose_break(&glyphs[..=i], i) {
+            return (&glyphs[..keep], &glyphs[keep + usize::from(drop_breaker)..]);
+        }
+    }
+    (glyphs, &[])
+}
+
+/// Where to break a line that overflows at glyph `idx`: the count of
+/// glyphs to keep, and whether the glyph at the break is dropped (a
+/// space). `None` if no break is permitted.
+fn choose_break(glyphs: &[Glyph], idx: usize) -> Option<(usize, bool)> {
+    let space = (0..=idx)
+        .rev()
+        .find(|&i| glyphs[i].space && !glyphs[i].no_wrap);
+    // `word-break: break-all` breaks between clusters after the last space.
+    let eager = last_cluster_break(glyphs, idx, WordBreakMode::eager);
+    match (eager, space) {
+        (Some(e), s) if s.is_none_or(|s| e > s) => Some((e, false)),
+        (_, Some(s)) => Some((s, true)),
+        (_, None) => {
+            last_cluster_break(glyphs, idx, WordBreakMode::last_resort).map(|b| (b, false))
+        }
+    }
+}
+
+/// The last glyph at or before `idx` that a line can break before, for
+/// glyphs whose mode passes `permits`.
+fn last_cluster_break(
+    glyphs: &[Glyph],
+    idx: usize,
+    permits: fn(WordBreakMode) -> bool,
+) -> Option<usize> {
+    let idx = idx.min(glyphs.len().saturating_sub(1));
+    (1..=idx).rev().find(|&i| {
+        !glyphs[i].no_wrap
+            && !glyphs[i - 1].no_wrap
+            && permits(glyphs[i].word_break)
+            && cluster_start(glyphs, i)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Glyphs of advance 10 for each character; a space is a space.
+    fn glyphs(text: &str) -> Vec<Glyph> {
+        text.chars()
+            .map(|c| Glyph {
+                advance: 10.0,
+                space: c == ' ',
+                hard_break: c == '\n',
+                runes: std::iter::once(c).collect(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn text(g: &[Glyph]) -> String {
+        g.iter().flat_map(|g| g.runes.as_slice().to_vec()).collect()
+    }
+
+    fn lines(src: &str, width: f64, mode: WordBreakMode) -> Vec<String> {
+        let mut g = glyphs(src);
+        g.iter_mut().for_each(|g| g.word_break = mode);
+        break_lines(g, width, width)
+            .iter()
+            .map(|l| text(&l.glyphs))
+            .collect()
+    }
+
+    // Go TestBreak*.
+    #[test]
+    fn breaks() {
+        assert_eq!(
+            lines("aa bb cc", 50.0, WordBreakMode::Normal),
+            ["aa bb", "cc"]
+        );
+        assert_eq!(
+            lines("aaaaaaa bb", 50.0, WordBreakMode::Normal),
+            ["aaaaaaa", "bb"]
+        );
+        assert_eq!(
+            lines("aaaaaaa bb", 50.0, WordBreakMode::Word),
+            ["aaaaa", "aa bb"]
+        );
+        assert_eq!(lines("aa bbbb", 50.0, WordBreakMode::All), ["aa bb", "bb"]);
+        assert_eq!(
+            lines("a\n\nb", 50.0, WordBreakMode::Normal),
+            ["a", "\n", "b"]
+        );
+        assert_eq!(lines("", 50.0, WordBreakMode::Normal), [""]);
+        // Trailing spaces do not count for the width.
+        assert_eq!(
+            lines("aaaaa   b", 50.0, WordBreakMode::Normal),
+            ["aaaaa  ", "b"]
+        );
+    }
+
+    // Go TestBreakNext*, TestVisibleWidth, TestCountSpaces, TestPlace.
+    #[test]
+    fn next_line_and_measures() {
+        let g = glyphs("aa bb cc");
+        let (line, rest) = break_next(&g, 50.0);
+        assert_eq!((text(line), text(rest)), ("aa bb".into(), "cc".into()));
+        let (line, rest) = break_next_wrap(&g, 50.0, false);
+        assert_eq!((line.len(), rest.len()), (8, 0));
+        let g = glyphs("\nab");
+        let (line, rest) = break_next(&g, 50.0);
+        assert_eq!((line.len(), text(rest)), (1, "ab".into()));
+        let g = glyphs("a b  ");
+        assert_eq!((visible_width(&g), count_spaces(&g)), (30.0, 1));
+        assert_eq!(
+            place(Align::Center, 5.0, 100.0, 40.0, 3, false).start_x,
+            35.0
+        );
+        assert_eq!(
+            place(Align::Justify, 0.0, 100.0, 40.0, 3, false).extra_per_space,
+            20.0
+        );
+        assert_eq!(
+            place(Align::Justify, 0.0, 100.0, 40.0, 3, true).extra_per_space,
+            0.0
+        );
+        let l = make_line(glyphs("ab"));
+        assert_eq!((l.width_pt, l.glyphs.len()), (20.0, 2));
+    }
+}

@@ -1,0 +1,53 @@
+[package]
+name = "omnidoc"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Open, render and convert documents: the public API of omnidoc."
+
+[dependencies]
+omnidoc-gostd = { path = "../gostd" }
+omnidoc-cfb = { path = "../cfb" }
+omnidoc-zip = { path = "../zip" }
+omnidoc-css = { path = "../css" }
+omnidoc-font = { path = "../font" }
+omnidoc-html = { path = "../html" }
+omnidoc-layout = { path = "../layout" }
+omnidoc-layout-css = { path = "../layout-css" }
+omnidoc-layout-font = { path = "../layout-font" }
+omnidoc-layout-paint = { path = "../layout-paint" }
+omnidoc-pdf = { path = "../pdf" }
+omnidoc-content = { path = "../content" }
+omnidoc-raster = { path = "../raster" }
+omnidoc-render = { path = "../render" }
+omnidoc-resource = { path = "../resource" }
+omnidoc-heif = { path = "../heif" }
+omnidoc-svg = { path = "../svg" }
+omnidoc-svg-draw = { path = "../svg-draw" }
+omnidoc-svgwrite = { path = "../svgwrite" }
+omnidoc-pdfwrite = { path = "../pdfwrite" }
+omnidoc-xlsx = { path = "../xlsx" }
+omnidoc-docx = { path = "../docx" }
+omnidoc-xls = { path = "../xls" }
+omnidoc-xml = { path = "../xml" }
+png = "0.18"
+zune-jpeg = "0.5"
+image-webp = "0.2"
+regex = { version = "1.13", default-features = false, features = ["std", "perf", "unicode-case"] }
+comrak = { version = "1.3", default-features = false }
+sha2 = "0.11.3"
+finl_unicode = { version = "1.5", default-features = false, features = ["categories"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[dev-dependencies]
+png = "0.18"
+omnidoc-layout-font = { path = "../layout-font" }
+base64 = "0.22"
+omnidoc-gostd = { path = "../gostd" }
+omnidoc-xlsx = { path = "../xlsx" }
+omnidoc-css = { path = "../css" }
+omnidoc-layout-css = { path = "../layout-css" }
+
+[lints]
+workspace = true

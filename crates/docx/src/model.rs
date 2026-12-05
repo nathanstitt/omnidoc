@@ -1,0 +1,573 @@
+//! The document model (Go `model.go`, `styles.go`, `numbering.go`,
+//! `footnotes.go`, `parts.go`). A Go `Has…` flag and its value are one
+//! `Option`; a Go struct with "exactly one field set" is an enum.
+
+use std::collections::BTreeMap;
+
+/// The WordprocessingML length unit: 1/20 point, 1/1440 inch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Twips(pub i64);
+
+impl Twips {
+    pub fn points(self) -> f64 {
+        self.0 as f64 / 20.0
+    }
+
+    pub fn inches(self) -> f64 {
+        self.0 as f64 / 1440.0
+    }
+}
+
+/// An RRGGBB colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Color {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// A parsed document. After the read it is not changed, except
+/// `extra_parts`, which a caller may change to carry its own data.
+#[derive(Debug, Clone, Default)]
+pub struct Document {
+    pub body: Vec<Block>,
+    /// `None` when the package has no styles part.
+    pub styles: Option<Styles>,
+    pub numbering: Option<Numbering>,
+    /// The relationships of the main part by id: internal targets are part
+    /// names, external targets are as written.
+    pub rels: BTreeMap<String, Relationship>,
+    /// The `word/media/` parts by part name.
+    pub media: BTreeMap<String, Vec<u8>>,
+    /// The header and footer parts by relationship id.
+    pub headers: BTreeMap<String, HeaderFooter>,
+    pub footers: BTreeMap<String, HeaderFooter>,
+    pub footnotes: Option<Notes>,
+    pub endnotes: Option<Notes>,
+    pub comments: Option<BTreeMap<i64, Comment>>,
+    /// The `customXml/` parts, kept as they are for a writer.
+    pub extra_parts: BTreeMap<String, Vec<u8>>,
+    /// The last (body) section; US Letter when the document has none.
+    pub section: SectionProps,
+    /// Each section in document order.
+    pub sections: Vec<SectionProps>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Comment {
+    pub id: i64,
+    pub author: String,
+    pub initials: String,
+    pub date: String,
+    pub body: Vec<Block>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Relationship {
+    pub id: String,
+    pub target: String,
+    pub external: bool,
+    /// The relationship type URI.
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Block {
+    Paragraph(Paragraph),
+    Table(Table),
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Paragraph {
+    pub props: ParagraphProps,
+    pub content: Vec<ParaChild>,
+}
+
+/// One inline member of a paragraph.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParaChild {
+    Run(Run),
+    Hyperlink(Hyperlink),
+    Drawing(Drawing),
+    /// A tracked change (`w:ins`, `w:del`) around inline content.
+    Revision(Revision),
+    /// The start of the range of a comment (`w:commentRangeStart`). A
+    /// marker in a hyperlink moves to just before the link.
+    CommentStart(i64),
+    /// The end of the range of a comment; in a hyperlink it moves to just
+    /// after the link.
+    CommentEnd(i64),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Revision {
+    pub kind: RevisionKind,
+    pub id: i64,
+    pub author: String,
+    pub date: String,
+    pub content: Vec<ParaChild>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RevisionKind {
+    Insert,
+    Delete,
+}
+
+/// The identity of a revision with no content: a cell mark, a property
+/// change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RevisionMark {
+    pub id: i64,
+    pub author: String,
+    pub date: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Hyperlink {
+    /// The `r:id` of an external target, or "".
+    pub rel_id: String,
+    /// The bookmark of an internal link, or "".
+    pub anchor: String,
+    /// The external URL, from the relationships.
+    pub target: String,
+    pub runs: Vec<Run>,
+}
+
+/// An image (`w:drawing` with an `a:blip`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Drawing {
+    pub rel_id: String,
+    /// 914400 EMU are one inch.
+    pub width_emu: i64,
+    pub height_emu: i64,
+    /// A floating `wp:anchor` (else `wp:inline`).
+    pub anchored: bool,
+    pub wrap: Option<Wrap>,
+    /// `wp:positionH/wp:align` ("left", "right", "center"), or "".
+    pub align_h: String,
+    /// The alt text (`wp:docPr` `descr`).
+    pub description: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrap {
+    Square,
+    TopAndBottom,
+    Tight,
+    Through,
+    None,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Table {
+    /// The `w:gridCol` widths.
+    pub grid: Vec<Twips>,
+    pub rows: Vec<TableRow>,
+    pub props: TableProps,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TableRow {
+    pub cells: Vec<TableCell>,
+    pub props: RowProps,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCell {
+    pub blocks: Vec<Block>,
+    /// `w:gridSpan`, 1 at least.
+    pub grid_span: i64,
+    pub v_merge: VMerge,
+    pub props: CellProps,
+    pub ins: Option<RevisionMark>,
+    pub del: Option<RevisionMark>,
+}
+
+impl Default for TableCell {
+    fn default() -> Self {
+        TableCell {
+            blocks: Vec::new(),
+            grid_span: 1,
+            v_merge: VMerge::None,
+            props: CellProps::default(),
+            ins: None,
+            del: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VMerge {
+    #[default]
+    None,
+    Restart,
+    Continue,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TableProps {
+    pub borders: BoxBorders,
+    pub shading: Option<Color>,
+    /// `w:tblW type="pct"`, in 1/50 percent; 0 is not set.
+    pub width_pct: i64,
+    /// `w:tblW type="dxa"`; 0 is not set.
+    pub width_dxa: Twips,
+    pub justify: Justify,
+    /// `w:tblLayout type="fixed"`.
+    pub layout_fixed: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowProps {
+    pub is_header: bool,
+    pub height: Twips,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CellProps {
+    pub borders: BoxBorders,
+    pub shading: Option<Color>,
+    /// `w:tcW type="dxa"`; 0 is not set.
+    pub width_dxa: Twips,
+    pub v_align: CellVAlign,
+    pub change: Option<Box<CellPropsChange>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CellPropsChange {
+    pub mark: RevisionMark,
+    pub previous: CellProps,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CellVAlign {
+    #[default]
+    Top,
+    Center,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoxBorders {
+    pub top: Border,
+    pub bottom: Border,
+    pub left: Border,
+    pub right: Border,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Border {
+    /// `val="nil"` or `"none"`.
+    pub none: bool,
+    /// The border style as written ("single", "dashed", …), "" for none.
+    pub style: String,
+    /// `w:sz`, in 1/8 point.
+    pub size_eighth_pt: i64,
+    pub color: Option<Color>,
+}
+
+/// A `w:r`. The reader makes one run for the text between two breaks or
+/// references, and one run for each break or reference.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Run {
+    pub props: RunProps,
+    pub content: RunContent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunContent {
+    /// The `w:t` and `w:delText` text, with `w:tab` as a tab.
+    Text(String),
+    Break(BreakKind),
+    FootnoteRef(i64),
+    EndnoteRef(i64),
+    /// A comment reference; the run shows nothing.
+    CommentRef(i64),
+    /// The separator of the reserved notes (ids -1 and 0).
+    NoteSep(NoteSep),
+}
+
+impl Default for RunContent {
+    fn default() -> Self {
+        RunContent::Text(String::new())
+    }
+}
+
+impl Run {
+    /// The text of a text run, or "".
+    pub fn text(&self) -> &str {
+        match &self.content {
+            RunContent::Text(t) => t,
+            _ => "",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteSep {
+    Separator,
+    Continuation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BreakKind {
+    Line,
+    Page,
+    Column,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Justify {
+    #[default]
+    Left,
+    Center,
+    Right,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VertAlign {
+    #[default]
+    Baseline,
+    Superscript,
+    Subscript,
+}
+
+/// How `w:spacing w:line` is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineRule {
+    /// A multiple of the natural line height, in 1/240 line.
+    #[default]
+    Auto,
+    Exact,
+    AtLeast,
+}
+
+/// The paragraph properties as written (`w:pPr`); `None` is not set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParagraphProps {
+    pub style_id: String,
+    pub justify: Option<Justify>,
+    pub spacing_before: Option<Twips>,
+    pub spacing_after: Option<Twips>,
+    pub line: Option<Twips>,
+    /// Set by `w:lineRule` also when `w:line` is not set.
+    pub line_rule: LineRule,
+    pub indent_left: Option<Twips>,
+    pub indent_right: Option<Twips>,
+    /// Negative for a hanging indent.
+    pub first_line: Option<Twips>,
+    pub page_break_before: bool,
+    pub borders: Option<Box<BoxBorders>>,
+    /// `w:numPr`: a paragraph with a `num_id` is a list item.
+    pub num_id: Option<i64>,
+    pub ilvl: i64,
+    pub tab_stops: Vec<TabStop>,
+    pub frame: Option<Box<FramePr>>,
+    pub change: Option<Box<ParaPropsChange>>,
+    /// The section that this paragraph ends (its `w:sectPr`).
+    pub sect_pr: Option<Box<SectionProps>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ParaPropsChange {
+    pub mark: RevisionMark,
+    pub previous: ParagraphProps,
+}
+
+/// A text frame (`w:framePr`), most often a drop cap.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FramePr {
+    pub drop_cap: String,
+    pub lines: i64,
+    pub wrap: String,
+    pub h_anchor: String,
+    pub v_anchor: String,
+    pub w: Twips,
+    pub h: Twips,
+    pub h_space: Twips,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TabStop {
+    pub pos: Twips,
+    /// "left" (or ""), "center", "right", "decimal", "clear".
+    pub align: String,
+}
+
+/// The run properties as written (`w:rPr`); `None` is not set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunProps {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub underline: Option<bool>,
+    /// In half points.
+    pub size_half_pts: Option<i64>,
+    pub color: Option<Color>,
+    /// `w:rFonts` `ascii`, else `hAnsi`.
+    pub family: Option<String>,
+    pub strike: Option<bool>,
+    pub vert_align: VertAlign,
+    pub highlight: Option<Color>,
+    /// The `w:highlight` name, for a writer.
+    pub highlight_name: String,
+    pub caps: Option<bool>,
+    pub small_caps: Option<bool>,
+    /// The `w:u` value ("single", "double", …), "" when not set or off.
+    pub underline_style: String,
+    pub underline_color: Option<Color>,
+    /// The character style (`w:rStyle`): identity only.
+    pub style_id: String,
+    /// The background (`w:shd`).
+    pub shading: Option<Color>,
+    pub change: Option<Box<RunPropsChange>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunPropsChange {
+    pub mark: RevisionMark,
+    pub previous: RunProps,
+}
+
+/// The page geometry of a `w:sectPr`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionProps {
+    pub page_w: Twips,
+    pub page_h: Twips,
+    pub margin_top: Twips,
+    pub margin_bottom: Twips,
+    pub margin_left: Twips,
+    pub margin_right: Twips,
+    pub header: Twips,
+    pub footer: Twips,
+    pub gutter: Twips,
+    /// The `r:id` of the default header and footer, or "".
+    pub header_ref_default: String,
+    pub footer_ref_default: String,
+}
+
+impl Default for SectionProps {
+    /// US Letter with 1 inch margins, Word's default.
+    fn default() -> Self {
+        SectionProps {
+            page_w: Twips(12240),
+            page_h: Twips(15840),
+            margin_top: Twips(1440),
+            margin_bottom: Twips(1440),
+            margin_left: Twips(1440),
+            margin_right: Twips(1440),
+            header: Twips(720),
+            footer: Twips(720),
+            gutter: Twips(0),
+            header_ref_default: String::new(),
+            footer_ref_default: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeaderFooter {
+    pub blocks: Vec<Block>,
+}
+
+/// A footnotes or endnotes part.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Notes {
+    pub by_id: BTreeMap<i64, Vec<Block>>,
+}
+
+impl Notes {
+    pub fn note(&self, id: i64) -> Option<&[Block]> {
+        self.by_id.get(&id).map(Vec::as_slice)
+    }
+}
+
+/// The style table (`word/styles.xml`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Styles {
+    pub doc_default_run: RunProps,
+    pub doc_default_para: ParagraphProps,
+    pub by_id: BTreeMap<String, Style>,
+    /// The paragraph style with `w:default="1"`, or "".
+    pub default_para_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Style {
+    pub id: String,
+    pub name: String,
+    /// "paragraph", "character", "table" or "numbering".
+    pub kind: String,
+    pub based_on: String,
+    pub run: RunProps,
+    pub para: ParagraphProps,
+}
+
+/// The list definitions (`word/numbering.xml`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Numbering {
+    /// The levels of each `w:abstractNum`, by `ilvl`.
+    pub abstract_nums: BTreeMap<i64, BTreeMap<i64, NumLevel>>,
+    /// The `w:num` instances by `numId`.
+    pub instances: BTreeMap<i64, NumInstance>,
+}
+
+impl Numbering {
+    /// The level of (`num_id`, `ilvl`).
+    pub fn level(&self, num_id: i64, ilvl: i64) -> Option<&NumLevel> {
+        let inst = self.instances.get(&num_id)?;
+        self.abstract_nums.get(&inst.abstract_id)?.get(&ilvl)
+    }
+
+    /// The first counter value: the `w:startOverride` of the instance, the
+    /// `w:start` of the level, else 1.
+    pub fn start_at(&self, num_id: i64, ilvl: i64) -> i64 {
+        let Some(inst) = self.instances.get(&num_id) else {
+            return 1;
+        };
+        if let Some(start) = inst.overrides.get(&ilvl).and_then(|o| o.start) {
+            return start;
+        }
+        self.abstract_nums
+            .get(&inst.abstract_id)
+            .and_then(|levels| levels.get(&ilvl))
+            .and_then(|l| l.start)
+            .unwrap_or(1)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumInstance {
+    /// -1 when the instance names none.
+    pub abstract_id: i64,
+    pub overrides: BTreeMap<i64, LevelOverride>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LevelOverride {
+    pub start: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NumLevel {
+    pub format: NumFmt,
+    /// The `w:lvlText` pattern ("%1.", "•").
+    pub text: String,
+    pub start: Option<i64>,
+    pub indent_left: Option<Twips>,
+    pub hanging: Option<Twips>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NumFmt {
+    #[default]
+    Decimal,
+    Bullet,
+    LowerRoman,
+    UpperRoman,
+    LowerLetter,
+    UpperLetter,
+    None,
+}

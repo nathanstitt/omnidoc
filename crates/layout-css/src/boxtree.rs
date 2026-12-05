@@ -1,0 +1,207 @@
+//! The box tree. Port of Go `pkg/internal/layout/cssbox`.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use omnidoc_css::ComputedStyle;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BoxKind {
+    #[default]
+    Block,
+    Inline,
+    /// An anonymous block around a run of inline content.
+    AnonBlock,
+    AnonInline,
+    AnonTablePart,
+    AnonFlexItem,
+    AnonGridItem,
+    /// An image, an inline SVG or a form control.
+    Replaced,
+    Text,
+}
+
+impl BoxKind {
+    pub fn is_block_level(self) -> bool {
+        matches!(
+            self,
+            BoxKind::Block
+                | BoxKind::AnonBlock
+                | BoxKind::AnonTablePart
+                | BoxKind::AnonFlexItem
+                | BoxKind::AnonGridItem
+        )
+    }
+
+    pub fn is_inline_level(self) -> bool {
+        matches!(
+            self,
+            BoxKind::Inline | BoxKind::AnonInline | BoxKind::Text | BoxKind::Replaced
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DisplayKind {
+    #[default]
+    Block,
+    Inline,
+    InlineBlock,
+    ListItem,
+    Table,
+    TableRowGroup,
+    TableHeaderGroup,
+    TableFooterGroup,
+    TableRow,
+    TableColumn,
+    TableColumnGroup,
+    TableCaption,
+    TableCell,
+    Flex,
+    InlineFlex,
+    Grid,
+    InlineGrid,
+    None,
+}
+
+impl DisplayKind {
+    /// Reports whether a box with the display is block-level in its parent.
+    pub(crate) fn is_block_level_outer(self) -> bool {
+        !matches!(
+            self,
+            DisplayKind::Inline
+                | DisplayKind::InlineBlock
+                | DisplayKind::InlineFlex
+                | DisplayKind::InlineGrid
+        )
+    }
+}
+
+/// The formatting context that a box makes for its children.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FormattingContext {
+    #[default]
+    Block,
+    Inline,
+    Table,
+    Flex,
+    Grid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatKind {
+    #[default]
+    None,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PositionKind {
+    #[default]
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+    /// `position: running(name)`: the box is taken out of the flow for a
+    /// page margin box.
+    Running,
+}
+
+/// The kind of a form control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ControlKind {
+    /// Not a control.
+    #[default]
+    None,
+    /// A text field: the text input types, and `<input>` with no type.
+    Text,
+    Password,
+    Checkbox,
+    Radio,
+    /// `<button>`, and `<input>` of type submit, button or reset.
+    Button,
+    Textarea,
+    Select,
+}
+
+/// The attribute of a replaced box that has the markup of an inline
+/// `<svg>`. It cannot be an HTML attribute name.
+pub const INLINE_SVG_ATTR: &str = "-inline-svg";
+
+/// The content of a replaced box.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReplacedContent {
+    /// The element name (`img`).
+    pub tag: String,
+    /// The attributes that the layout reads (`src`, `width`, `height`,
+    /// `alt`; for a control `type`, `value`, …).
+    pub attrs: BTreeMap<String, String>,
+    pub control: ControlKind,
+    /// The text that a control shows; empty for an image.
+    pub text: String,
+    /// For an inline `<svg>`: the index of its parent element in the HTML
+    /// document, so that the page CSS can reach the SVG content.
+    pub host_parent: Option<usize>,
+    /// For an inline `<svg>`: its ancestors in the HTML document, the
+    /// parent first, as the selectors of the page CSS see them.
+    pub host_ancestors: Vec<omnidoc_svg::cascade::HostElement>,
+}
+
+/// The marker of a list item.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MarkerContent {
+    pub text: String,
+    /// `list-style-position: outside`.
+    pub outside: bool,
+}
+
+/// One box. An anonymous box has the zero style (each value 0 or empty),
+/// but an anonymous inline, which has the style of the inline that was
+/// split.
+#[derive(Debug, Clone, Default)]
+pub struct BoxNode {
+    pub kind: BoxKind,
+    pub style: Arc<ComputedStyle>,
+    pub children: Vec<BoxNode>,
+    /// The text of a text box.
+    pub text: String,
+    pub replaced: Option<Box<ReplacedContent>>,
+    pub display: DisplayKind,
+    pub formatting: FormattingContext,
+    pub float: FloatKind,
+    pub position: PositionKind,
+    pub running_name: String,
+    /// `colspan` of a cell, or `span` of a column; 1 at least.
+    pub col_span: i64,
+    pub row_span: i64,
+    pub marker: Option<MarkerContent>,
+    /// The role of the element for a text or Markdown conversion (`p`,
+    /// `em`, `h2`); empty for none.
+    pub sem_tag: &'static str,
+    /// 1 to 6 for a heading.
+    pub heading_lvl: i64,
+    /// The `href` of a link.
+    pub href: String,
+}
+
+impl BoxNode {
+    /// Reports whether the box is block-level in its parent: an
+    /// inline-block, inline-flex and inline-grid box is not.
+    pub(crate) fn is_block_level_outer(&self) -> bool {
+        if matches!(
+            self.display,
+            DisplayKind::InlineBlock | DisplayKind::InlineFlex | DisplayKind::InlineGrid
+        ) {
+            return false;
+        }
+        if self.kind == BoxKind::Replaced {
+            return self.display.is_block_level_outer();
+        }
+        self.kind.is_block_level()
+    }
+
+    pub(crate) fn is_whitespace_text(&self) -> bool {
+        self.kind == BoxKind::Text && crate::anon::is_all_whitespace(&self.text)
+    }
+}

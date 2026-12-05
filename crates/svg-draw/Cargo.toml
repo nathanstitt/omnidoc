@@ -1,0 +1,19 @@
+[package]
+name = "omnidoc-svg-draw"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Draws an SVG scene on a Device."
+
+[dependencies]
+omnidoc-svg = { path = "../svg" }
+omnidoc-render = { path = "../render" }
+omnidoc-layout = { path = "../layout" }
+omnidoc-svg-filter = { path = "../svg-filter" }
+omnidoc-inline = { path = "../inline" }
+omnidoc-layout-font = { path = "../layout-font" }
+libm = "0.2"
+
+[lints]
+workspace = true

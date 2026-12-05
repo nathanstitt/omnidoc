@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/gostd", "crates/css", "crates/filtereffects", "crates/html", "crates/layout", "crates/layout-css", "crates/svg-filter", "crates/svg", "crates/svg-draw", "crates/hevc", "crates/heif", "crates/cfb", "crates/zip", "crates/xlsx", "crates/docx", "crates/xml", "crates/xls", "crates/omnidoc", "crates/omnidoc-cli", "crates/layout-paint", "crates/html-bench", "crates/inline", "crates/layout-font", "crates/resource", "crates/render", "crates/raster", "crates/filter", "crates/pdf", "crates/function", "crates/content", "crates/font", "crates/svgwrite", "crates/pdfwrite"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+debug = 1
+
+# The release archives (cargo-dist). `release` keeps line tables for
+# profiling; the archives do not.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+debug = false
+strip = true
+
+# `chunks_exact(N)` reads better than `as_chunks::<N>().0.iter()` in pixel loops.
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"

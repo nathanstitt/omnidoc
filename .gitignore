@@ -2,23 +2,18 @@
 /plans/
 
 # Build output
-/bin/
+/target/
 /dist/
-*.test
-*.out
 
-# Scratch render output (e.g. rasterize --out); regenerate, never commit.
+# Scratch render output; regenerate, never commit.
 /out/
-
-# Materialized test fixtures (see cmd/dumpfixtures); regenerate, never commit.
-/fixtures-out/
 
 # Editor / OS cruft
 .DS_Store
 .idea/
 .vscode/
 
-# Skill/tooling assets that are not part of this module.
+# Skill/tooling assets that are not part of this project.
 /agent/
 /.agents/
 /skills-lock.json
