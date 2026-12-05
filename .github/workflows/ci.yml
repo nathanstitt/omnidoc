@@ -44,7 +44,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test
-        run: cargo test --workspace --locked
+        # Without --no-fail-fast a run stops at the first test binary that
+        # fails, and hides the failures of the others.
+        run: cargo test --workspace --locked --no-fail-fast
 
   # The embedded target (armv7, 32-bit `usize`) must build. `ring` compiles C,
   # so the check needs a cross C compiler.

@@ -56,6 +56,25 @@ pub fn mkdir_all(path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    /// The form of the text on each OS: the op, the path, the OS text with a
+    /// small first letter, and no `(os error N)`.
+    #[test]
+    fn path_error_form() {
+        let missing = std::env::temp_dir()
+            .join(format!("gostd-os-form-{}", std::process::id()))
+            .join("missing.txt");
+        let missing = missing.to_string_lossy().into_owned();
+        let text = read_file(&missing).unwrap_err();
+        let os_text = text
+            .strip_prefix(&format!("open {missing}: "))
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(!os_text.contains("(os error"), "{text}");
+        assert!(os_text.starts_with(|c: char| c.is_lowercase()), "{text}");
+    }
+
+    /// The texts are the C `strerror` texts of macOS and Linux. Windows has
+    /// its own texts, as in Go.
+    #[cfg(unix)]
     #[test]
     fn go_texts() {
         let dir = std::env::temp_dir().join(format!("gostd-os-{}", std::process::id()));
