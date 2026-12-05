@@ -1,22 +1,22 @@
 //! A document opened from a file finds the fonts that are installed (Go
-//! does not: rule `os-fonts-with-dir` of `tests/document.rs`), and with
+//! does not: rule `os-fonts-with-dir` in `docs/port/PORTING.md`), and with
 //! bundled fonts it does not. A font in the directory of the document is
 //! found in each mode. The test uses the first of some common families that
-//! is installed; with none, it is skipped.
+//! is installed and that has no bundled substitute; with none, it is skipped.
 
 use std::sync::{Arc, Mutex};
 
 use omnidoc::{Document, OpenOptions};
-use omnidoc_font::Provider;
+use omnidoc_font::{standard, Provider};
 use omnidoc_layout_font::OsFontProvider;
 
 const FAMILIES: [&str; 6] = [
     "Menlo",
-    "Helvetica",
-    "Arial",
     "DejaVu Sans",
     "Liberation Sans",
     "Noto Sans",
+    "Tahoma",
+    "Trebuchet MS",
 ];
 
 fn log_of(path: &str, opts: OpenOptions) -> String {
@@ -33,7 +33,10 @@ fn log_of(path: &str, opts: OpenOptions) -> String {
 
 #[test]
 fn installed_family_is_found_for_a_file() {
+    // A family with a bundled substitute (Arial, Helvetica) has a face in
+    // the bundled mode too, so the test cannot use it.
     let Some((family, data)) = FAMILIES.into_iter().find_map(|f| {
+        assert!(standard::lookup_styled(f, false, false).is_none(), "{f}");
         OsFontProvider::new()
             .load_styled(f, false, false)
             .map(|d| (f, d))

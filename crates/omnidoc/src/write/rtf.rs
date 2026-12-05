@@ -438,7 +438,7 @@ impl Writer<'_> {
     }
 
     /// The runs of a cell; the blocks of a cell are separated by `\line`
-    /// (Go joins their text, rule `rtf-cell-blocks` of `tests/write.rs`).
+    /// (Go joins their text, rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
     fn cell_runs(&self, cell: &BoxNode) -> Vec<StyledRun> {
         if has_inline_content(cell) {
             return self.inline_runs(cell);

@@ -7,7 +7,7 @@ use omnidoc_gostd::quote;
 ///
 /// Go splits at each `x` and drops the empty fields, so "x20x30" and
 /// "20xx30" are 20 × 30. Rust takes exactly one separator (rule
-/// `crop-size-strict` of `tests/cli.rs`).
+/// `crop-size-strict`, `docs/port/PORTING.md`).
 fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
     let q = quote(s);
     let parts: Vec<&str> = s.split(['x', 'X']).collect();

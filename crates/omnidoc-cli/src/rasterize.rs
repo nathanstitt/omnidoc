@@ -356,7 +356,7 @@ fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
 ///
 /// Go formats the pattern with `fmt.Sprintf`, so another verb in the name
 /// gives text such as "%!s(MISSING)", and "%%" gives "%". Rust replaces
-/// "%d" only (rule `output-pattern` of `tests/cli.rs`).
+/// "%d" only (rule `output-pattern`, `docs/port/PORTING.md`).
 pub(crate) fn output_path(pattern: &str, index: usize) -> String {
     pattern.replace("%d", &(index + 1).to_string())
 }

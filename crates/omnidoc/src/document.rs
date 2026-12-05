@@ -883,7 +883,7 @@ fn pdf_page(doc: &omnidoc_pdf::Document, index: usize) -> Result<&omnidoc_pdf::P
 ///
 /// Go installs the directory provider in place of the operating system
 /// fonts, so an HTML, Markdown or DOCX file never finds an installed font
-/// (rule `os-fonts-with-dir` of `tests/document.rs`).
+/// (rule `os-fonts-with-dir`, `docs/port/PORTING.md`).
 fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvider>> {
     let mut chain: Vec<Arc<dyn SystemFontProvider>> = Vec::new();
     if let Some(dir) = &opts.doc_font_dir {

@@ -1,7 +1,7 @@
 //! The Go error text of an image that cannot be decoded, for the checks
 //! that Go does before the compressed data: the signature, the header and
 //! the container of each format. An error in the compressed data has the
-//! text of the Rust decoder (rule `decoder-detail` of `tests/images.rs`),
+//! text of the Rust decoder (rule `decoder-detail`, `docs/port/PORTING.md`),
 //! except a cut JPEG or WebP file, which has the Go text "unexpected EOF".
 
 use omnidoc_gostd::quote_bytes;

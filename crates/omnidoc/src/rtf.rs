@@ -10,7 +10,7 @@
 //! document in UTF-8 reads correctly; `\ansicpg` is not read).
 //!
 //! Go defects that the port does not copy (each has a rule in
-//! `tests/rtf.rs`): a parameter saturates (Go wraps); `\u` out of the
+//! `docs/port/PORTING.md`): a parameter saturates (Go wraps); `\u` out of the
 //! range of a character is U+FFFD (Go truncates to 32 bits); `\binN` data
 //! is skipped (Go reads it as RTF); the `\u` alternative characters are
 //! skipped in each destination (Go: only in the body); a font name is

@@ -70,7 +70,7 @@ fn caption_text(table: &BoxNode) -> String {
 }
 
 /// A character that XML 1.0 allows. Go writes the others, and Excel then
-/// cannot read the part (rule xml-chars of `tests/write.rs`).
+/// cannot read the part (rule `xml-chars`, `docs/port/PORTING.md`).
 fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }

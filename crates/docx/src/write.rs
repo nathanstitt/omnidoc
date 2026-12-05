@@ -45,8 +45,8 @@ fn invalid(detail: impl std::fmt::Display) -> Error {
 }
 
 /// A character that XML 1.0 allows (the production `Char`). Go writes
-/// the others, and a consumer then cannot read the part (rule xml-chars of
-/// `tests/write.rs`); the escapes drop them.
+/// the others, and a consumer then cannot read the part (rule `xml-chars`,
+/// `docs/port/PORTING.md`); the escapes drop them.
 pub(crate) fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }
