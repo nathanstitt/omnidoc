@@ -2274,8 +2274,21 @@ SVG scene (Go quirks kept):
     (`Shader` is `Sync`). The PNG of the dashboard page is byte-equal before and after, and
     `raster-bench` on the 984 recorded pages has the same result. On a batch of pages that are
     rendered in parallel, a large shading starts more threads than cores for a short time.
-  - Not measured: the board (armv7, 3 cores, no NEON path in `fearless_simd`). The figures above
-    do not transfer to it.
+  - **Measured on the board (2026-12-05).** Luckfox board (`armv7l`, 3 cores, 466 MB), the
+    dashboard service stopped. Full page with its SVG, 1920x480, median of 15 frames. Rust: a
+    static `armv7-unknown-linux-musleabihf` build (`zig cc` as C compiler and linker,
+    `-C link-self-contained=no -C target-cpu=cortex-a7`). Go: `GOARM=7`, `CGO_ENABLED=0`.
+
+    | | parse + boxes + layout | paint + raster | frame | peak RSS |
+    | --- | --- | --- | --- | --- |
+    | Go (`TestBenchHTMLFile`) | 361 ms | 4010 ms | 4367 ms | 218 MB (test binary) |
+    | Rust (`html-bench`) | 186 ms | 1079 ms | 1268 ms | 147 MB |
+
+    Rust is 3.4 times faster on the board, with the scalar path of `fearless_simd`. Rust used
+    161 % CPU (the shading rows on each core); Go used 111 %. The PNG from the board is equal
+    to the PNG from the host (0 pixels differ). `html-bench --by-kind` on the board: the 10
+    gradient backgrounds take 1026 of 1145 ms (90 %), the 229 glyphs 79 ms, the shadows 84 ms.
+    The next work for speed is the gradient evaluation (see "Next candidates").
   - Next candidates, in the order of the profile: a cheaper evaluation of a radial or axial
     gradient for each row (slight variation: needs the rule of the contract); SVG content, which
     the page needs and which is not ported.
@@ -2284,6 +2297,15 @@ SVG scene (Go quirks kept):
     again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
     for each group.
 - Fix the two image defects above (soft-mask colours, 16-bit samples).
+
+- **`DirLoader` with the base `.` rejects every relative reference (Go defect, copied; found
+  2026-12-05).** `filepath.Join(".", "fonts/a.ttf")` is `fonts/a.ttf`, which does not start
+  with `./`, so the check that the reference is in the base fails. Thus `Document::open` (and
+  the CLI) of a document in the current directory by a relative name (`page.html`) loads no
+  fonts, images or style sheets, and gives no error: the page uses a fallback font. Go and
+  Rust give the same wrong output. Seen with the dashboard page: `omnidoc convert
+  dashboard.html` and the absolute path give different PNGs. `html-bench` with a relative path
+  has the same fault (an empty base, cleaned to `.`).
 
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
   local branch with a commit for each leaf.
