@@ -1,0 +1,436 @@
+//! The box tree of the structure (Go `lower.go`). The writers walk it as
+//! they walk the tree of an HTML document: a heading is a block with a
+//! semantic tag and a level, a list item has a marker, a table has rows and
+//! cells with spans, and a picture is an `<img>` in a paragraph.
+
+use std::sync::Arc;
+
+use omnidoc_css::ComputedStyle;
+use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, MarkerContent};
+use omnidoc_pdf::Document;
+
+use super::blocks::{order_blocks, Block, BlockKind};
+use super::collect::{collect, ImageBudget, PageContent};
+use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
+use super::tables::{detect, Table};
+use super::words::{body_font_size, build_lines, Grouping, Line};
+use super::{log, Logf};
+
+/// Where a line is part of a table.
+const SNAP_TOL: f64 = 3.0;
+
+/// Go `Lower`: the box tree of the document. A root block holds a body
+/// block, which holds the blocks of each page in order.
+pub(crate) fn lower(doc: &Arc<Document>, logf: &Logf, grouping: Grouping) -> BoxNode {
+    let mut body = block_box(FormattingContext::Block);
+    let mut budget = ImageBudget::default();
+    for i in 0..doc.page_count() {
+        let pc = collect(doc, i, logf, &mut budget);
+        body.children.extend(lower_page(pc, logf, grouping));
+    }
+    let mut root = block_box(FormattingContext::Block);
+    root.children = vec![body];
+    root
+}
+
+pub(crate) fn initial_style() -> ComputedStyle {
+    ComputedStyle::initial()
+}
+
+/// Go `lowerPage`: the blocks of a page, with its table and pictures in
+/// reading order.
+fn lower_page(pc: PageContent, logf: &Logf, grouping: Grouping) -> Vec<BoxNode> {
+    let mut lines = build_lines(&pc.glyphs, grouping);
+    let mut imgs: Vec<ImageRef> = Vec::new();
+    for im in pc.images {
+        let Some(im) = im.cropped() else {
+            log(logf, || {
+                "extract: dropping an image its clip path hides entirely".into()
+            });
+            continue;
+        };
+        if im.keep() {
+            imgs.push(im);
+        } else {
+            log(logf, || {
+                format!(
+                    "extract: dropping {:.1}x{:.1}pt image below the {MIN_IMAGE_PT:.0}pt content floor",
+                    im.x1 - im.x0,
+                    im.y1 - im.y0
+                )
+            });
+        }
+    }
+    if lines.is_empty() {
+        let mut slots = place_images(&[], imgs);
+        return image_boxes(slots.remove(&0).unwrap_or_default(), logf);
+    }
+    let body_size = body_font_size(&lines);
+
+    let log_line = |s: &str| log(logf, || s.to_string());
+    let table = detect(&lines, &pc.rules, &log_line);
+    if let Some(t) = &table {
+        lines = remove_table_lines(lines, t);
+    }
+    let mut table = table.map(|t| (t.y_top, lower_table(&t)));
+
+    let blocks = order_blocks(&lines, pc.width, body_size);
+    let mut slots = place_images(&blocks, imgs);
+    let mut out = Vec::new();
+    for (i, b) in blocks.iter().enumerate() {
+        out.extend(image_boxes(slots.remove(&i).unwrap_or_default(), logf));
+        if table.as_ref().is_some_and(|(top, _)| block_top(b) >= *top) {
+            out.extend(table.take().map(|(_, t)| t));
+        }
+        out.push(lower_block(b));
+    }
+    // A table below all the blocks.
+    out.extend(table.map(|(_, t)| t));
+    out.extend(image_boxes(
+        slots.remove(&blocks.len()).unwrap_or_default(),
+        logf,
+    ));
+    group_list_items(out)
+}
+
+/// Go `groupListItems`: each run of list items in an `ol` or a `ul` block,
+/// by the marker of its first item.
+fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
+    let mut out = Vec::new();
+    let mut run: Option<BoxNode> = None;
+    for b in boxes {
+        if b.display == DisplayKind::ListItem {
+            let list = run.get_or_insert_with(|| {
+                let mut c = block_box(FormattingContext::Block);
+                c.sem_tag = list_tag(&b);
+                c
+            });
+            list.children.push(b);
+        } else {
+            out.extend(run.take());
+            out.push(b);
+        }
+    }
+    out.extend(run);
+    out
+}
+
+/// Go `listTag`: "ol" for a marker that ends in "." or ")".
+fn list_tag(item: &BoxNode) -> &'static str {
+    let ordered = item.marker.as_ref().is_some_and(|m| {
+        let t = m.text.trim();
+        !t.is_empty() && (t.ends_with('.') || t.ends_with(')'))
+    });
+    if ordered {
+        "ol"
+    } else {
+        "ul"
+    }
+}
+
+/// Go `removeTableLines`: the lines outside the table (with the snap
+/// distance).
+fn remove_table_lines(lines: Vec<Line>, t: &Table) -> Vec<Line> {
+    lines
+        .into_iter()
+        .filter(|l| !(l.y >= t.y_top - SNAP_TOL && l.y <= t.y_bottom + SNAP_TOL))
+        .collect()
+}
+
+fn lower_block(b: &Block) -> BoxNode {
+    let mut bx = block_box(FormattingContext::Inline);
+    let size = b.lines[0].size;
+    let mut st = (*bx.style).clone();
+    match b.kind {
+        BlockKind::Heading => {
+            bx.sem_tag = HEADING_TAGS[usize::from(b.level.clamp(1, 6)) - 1];
+            bx.heading_lvl = i64::from(b.level);
+            st.font_size_pt = size;
+            // A heading is bold: the writers read the bold of the style.
+            st.bold = true;
+            bx.children = vec![text_box(&b.text(), &st)];
+        }
+        BlockKind::ListItem => {
+            bx.display = DisplayKind::ListItem;
+            st.display = "list-item".into();
+            bx.marker = Some(MarkerContent {
+                text: b.marker.clone(),
+                outside: true,
+            });
+            if size > 0.0 {
+                st.font_size_pt = size;
+            }
+            bx.children = vec![text_box(&b.marker, &st), text_box(&b.text(), &st)];
+        }
+        BlockKind::Paragraph => {
+            bx.sem_tag = "p";
+            if size > 0.0 {
+                st.font_size_pt = size;
+            }
+            // Go `blockEmphasis` reads the bold and italic of the glyphs,
+            // which its interpreter never sets: a paragraph is not bold or
+            // italic.
+            bx.children = vec![text_box(&b.text(), &st)];
+        }
+    }
+    bx.style = Arc::new(st);
+    bx
+}
+
+const HEADING_TAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
+
+/// Go `lowerTable`: a table of rows; a cell that a span covers has no box.
+fn lower_table(t: &Table) -> BoxNode {
+    let mut table_style = initial_style();
+    table_style.display = "table".into();
+    let mut cell_style = initial_style();
+    cell_style.display = "table-cell".into();
+    let cell_style = Arc::new(cell_style);
+    let row_style = Arc::new(initial_style());
+    let rows = t
+        .rows
+        .iter()
+        .map(|row| BoxNode {
+            kind: BoxKind::Block,
+            display: DisplayKind::TableRow,
+            formatting: FormattingContext::Table,
+            style: row_style.clone(),
+            children: row
+                .iter()
+                .filter(|c| c.occupied)
+                .map(|c| BoxNode {
+                    kind: BoxKind::Block,
+                    display: DisplayKind::TableCell,
+                    formatting: FormattingContext::Inline,
+                    style: cell_style.clone(),
+                    col_span: i64::from(c.col_span),
+                    row_span: i64::from(c.row_span),
+                    children: vec![text_box(c.text.trim(), &cell_style)],
+                    ..BoxNode::default()
+                })
+                .collect(),
+            ..BoxNode::default()
+        })
+        .collect();
+    BoxNode {
+        kind: BoxKind::Block,
+        display: DisplayKind::Table,
+        formatting: FormattingContext::Table,
+        style: Arc::new(table_style),
+        children: rows,
+        ..BoxNode::default()
+    }
+}
+
+/// Go `blockBox`: a block with the initial style and `display: block`.
+pub(crate) fn block_box(formatting: FormattingContext) -> BoxNode {
+    let mut st = initial_style();
+    st.display = "block".into();
+    BoxNode {
+        kind: BoxKind::Block,
+        display: DisplayKind::Block,
+        formatting,
+        style: Arc::new(st),
+        ..BoxNode::default()
+    }
+}
+
+/// Go `textBox`: text with the style of its parent, inline.
+fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
+    let mut st = parent.clone();
+    st.display = "inline".into();
+    BoxNode {
+        kind: BoxKind::Text,
+        display: DisplayKind::Inline,
+        text: text.to_string(),
+        style: Arc::new(st),
+        ..BoxNode::default()
+    }
+}
+
+fn image_boxes(imgs: Vec<ImageRef>, logf: &Logf) -> Vec<BoxNode> {
+    imgs.iter().filter_map(|im| lower_image(im, logf)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extract::words::tests::glyph_string;
+    use crate::extract::Rule;
+
+    fn page(glyphs: Vec<crate::extract::Glyph>, rules: Vec<Rule>) -> PageContent {
+        PageContent {
+            glyphs,
+            rules,
+            images: Vec::new(),
+            width: 612.0,
+        }
+    }
+
+    fn sized(s: &str, x0: f64, y: f64, size: f64) -> Vec<crate::extract::Glyph> {
+        let mut gs = glyph_string(s, x0, y, size * 0.5, 0.0);
+        for g in &mut gs {
+            g.size = size;
+        }
+        gs
+    }
+
+    fn shape(b: &BoxNode, depth: usize, out: &mut Vec<String>) {
+        let mut s = format!("{}{:?} {}", "  ".repeat(depth), b.display, b.sem_tag);
+        if b.kind == BoxKind::Text {
+            s += &format!(" {:?}", b.text);
+        }
+        if let Some(m) = &b.marker {
+            s += &format!(" marker={:?}", m.text);
+        }
+        if b.col_span > 0 {
+            s += &format!(" span={},{}", b.col_span, b.row_span);
+        }
+        out.push(s);
+        for c in &b.children {
+            shape(c, depth + 1, out);
+        }
+    }
+
+    fn shapes(bs: &[BoxNode]) -> Vec<String> {
+        let mut out = Vec::new();
+        for b in bs {
+            shape(b, 0, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn page_shape() {
+        let mut gs = sized("Title", 50.0, 80.0, 20.0);
+        gs.extend(sized("Body", 50.0, 120.0, 10.0));
+        gs.extend(sized("-", 50.0, 150.0, 10.0));
+        gs.extend(sized("item", 60.0, 150.0, 10.0));
+        gs.extend(sized("1.", 50.0, 162.0, 10.0));
+        gs.extend(sized("first", 65.0, 162.0, 10.0));
+        let out = lower_page(page(gs, Vec::new()), &None, Grouping::Baseline);
+        assert_eq!(
+            shapes(&out),
+            [
+                "Block h1",
+                "  Inline  \"Title\"",
+                "Block p",
+                "  Inline  \"Body\"",
+                "Block ul",
+                "  ListItem  marker=\"- \"",
+                "    Inline  \"- \"",
+                "    Inline  \"item\"",
+                "  ListItem  marker=\"1. \"",
+                "    Inline  \"1. \"",
+                "    Inline  \"first\"",
+            ]
+        );
+        assert!(out[0].style.bold);
+        assert_eq!(out[0].heading_lvl, 1);
+        assert_eq!(out[0].style.font_size_pt, 20.0);
+    }
+
+    #[test]
+    fn table_goes_in_reading_order() {
+        let mut gs = sized("Before", 50.0, 50.0, 10.0);
+        gs.extend(sized("a", 70.0, 115.0, 10.0));
+        gs.extend(sized("b", 170.0, 115.0, 10.0));
+        gs.extend(sized("c", 70.0, 135.0, 10.0));
+        gs.extend(sized("d", 170.0, 135.0, 10.0));
+        gs.extend(sized("After", 50.0, 200.0, 10.0));
+        let mut rules = Vec::new();
+        for y in [100.0, 120.0, 140.0] {
+            rules.push(Rule {
+                horizontal: true,
+                a: y,
+                b0: 50.0,
+                b1: 250.0,
+            });
+        }
+        for x in [50.0, 150.0, 250.0] {
+            rules.push(Rule {
+                horizontal: false,
+                a: x,
+                b0: 100.0,
+                b1: 140.0,
+            });
+        }
+        let out = lower_page(page(gs, rules), &None, Grouping::Baseline);
+        assert_eq!(
+            shapes(&out),
+            [
+                "Block p",
+                "  Inline  \"Before\"",
+                "Table ",
+                "  TableRow ",
+                "    TableCell  span=1,1",
+                "      Inline  \"a\"",
+                "    TableCell  span=1,1",
+                "      Inline  \"b\"",
+                "  TableRow ",
+                "    TableCell  span=1,1",
+                "      Inline  \"c\"",
+                "    TableCell  span=1,1",
+                "      Inline  \"d\"",
+                "Block p",
+                "  Inline  \"After\"",
+            ]
+        );
+        // A table below all the blocks goes last.
+        let mut gs = sized("Before", 50.0, 50.0, 10.0);
+        gs.extend(sized("a", 70.0, 115.0, 10.0));
+        gs.extend(sized("b", 170.0, 115.0, 10.0));
+        gs.extend(sized("c", 70.0, 135.0, 10.0));
+        gs.extend(sized("d", 170.0, 135.0, 10.0));
+        let mut rules = Vec::new();
+        for y in [100.0, 120.0, 140.0] {
+            rules.push(Rule {
+                horizontal: true,
+                a: y,
+                b0: 50.0,
+                b1: 250.0,
+            });
+        }
+        for x in [50.0, 150.0, 250.0] {
+            rules.push(Rule {
+                horizontal: false,
+                a: x,
+                b0: 100.0,
+                b1: 140.0,
+            });
+        }
+        let out = lower_page(page(gs, rules), &None, Grouping::Baseline);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].display, DisplayKind::Table);
+    }
+
+    #[test]
+    fn list_runs_are_split_by_other_blocks() {
+        let item = |m: &str| {
+            let mut b = block_box(FormattingContext::Inline);
+            b.display = DisplayKind::ListItem;
+            b.marker = Some(MarkerContent {
+                text: m.into(),
+                outside: true,
+            });
+            b
+        };
+        let para = block_box(FormattingContext::Inline);
+        let out = group_list_items(vec![
+            item("- "),
+            item("- "),
+            para.clone(),
+            item("a) "),
+            item("- "),
+        ]);
+        let tags: Vec<(&str, usize)> = out.iter().map(|b| (b.sem_tag, b.children.len())).collect();
+        assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2)]);
+        assert_eq!(list_tag(&item(" ")), "ul");
+        assert_eq!(list_tag(&para), "ul");
+    }
+
+    #[test]
+    fn empty_page_has_no_boxes() {
+        assert!(lower_page(page(Vec::new(), Vec::new()), &None, Grouping::Baseline).is_empty());
+    }
+}

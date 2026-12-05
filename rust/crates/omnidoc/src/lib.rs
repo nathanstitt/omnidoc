@@ -6,6 +6,7 @@ mod document;
 mod docx;
 mod epub;
 mod error;
+mod extract;
 mod format;
 mod frontends;
 mod gzip;
@@ -42,6 +43,27 @@ pub mod differential {
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
     pub use crate::markdown::to_html as markdown_to_html;
     pub use crate::xlsx::{workbook_html, xls_workbook_html};
+
+    /// The structure of a PDF (Go `extract.Lower`); the text of a parse
+    /// error.
+    /// `go_lines` groups the glyphs into lines as Go does.
+    pub fn extract(
+        data: Vec<u8>,
+        logf: Option<crate::Logf>,
+        go_lines: bool,
+    ) -> Result<omnidoc_layout_css::BoxNode, String> {
+        let doc = omnidoc_pdf::Document::parse(data).map_err(|e| e.to_string())?;
+        let grouping = if go_lines {
+            crate::extract::Grouping::Go
+        } else {
+            crate::extract::Grouping::Baseline
+        };
+        Ok(crate::extract::lower(
+            &std::sync::Arc::new(doc),
+            &logf,
+            grouping,
+        ))
+    }
 
     /// `Document::write_pdf` where a band of a cut page is not clipped and
     /// paints each item of the page, as Go does.

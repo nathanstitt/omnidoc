@@ -241,8 +241,12 @@ pub struct PageResult {
 }
 
 enum Renderer {
+    /// `root` is the structure of the PDF, found the first time a writer
+    /// asks for it; `logf` is the log function of the open options.
     Pdf {
         doc: Arc<omnidoc_pdf::Document>,
+        logf: Option<Logf>,
+        root: std::sync::OnceLock<BoxNode>,
     },
     /// `root` is the box tree that the writers read; an SVG document has
     /// none.
@@ -273,7 +277,8 @@ impl Document {
     pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
         match &self.renderer {
             Renderer::Reflow { loader, .. } => loader.as_deref(),
-            Renderer::Pdf { .. } => None,
+            // The extraction puts the images of a PDF in `data:` URIs.
+            Renderer::Pdf { .. } => Some(&DataUriLoader),
         }
     }
 
@@ -286,11 +291,22 @@ impl Document {
                 ErrorKind::NoStructure,
                 format!("omnidoc: {writer}: document has no convertible structure"),
             )),
-            Renderer::Pdf { .. } => Err(Error::new(
-                ErrorKind::NotPorted,
-                format!("omnidoc: {writer}: the structure extraction of a PDF is not ported"),
-            )),
+            Renderer::Pdf { doc, logf, root } => Ok(root.get_or_init(|| {
+                crate::extract::lower(doc, logf, crate::extract::Grouping::Baseline)
+            })),
         }
+    }
+}
+
+/// Go `dataURILoader`: loads `data:` URIs only.
+struct DataUriLoader;
+
+impl ResourceLoader for DataUriLoader {
+    fn load(
+        &self,
+        reference: &str,
+    ) -> Result<omnidoc_resource::Resource, omnidoc_resource::LoadError> {
+        omnidoc_resource::load_data_url(reference)
     }
 }
 
@@ -390,7 +406,7 @@ impl Document {
     /// Go `PageCount`.
     pub fn page_count(&self) -> usize {
         match &self.renderer {
-            Renderer::Pdf { doc } => doc.page_count(),
+            Renderer::Pdf { doc, .. } => doc.page_count(),
             Renderer::Reflow { pages, .. } => pages.pages.len(),
         }
     }
@@ -408,7 +424,7 @@ impl Document {
 
     fn renderer_page_size(&self, index: usize) -> Result<(f64, f64), Error> {
         match &self.renderer {
-            Renderer::Pdf { doc } => {
+            Renderer::Pdf { doc, .. } => {
                 let page = pdf_page(doc, index)?;
                 let (mut w, mut h) = (page.media_box.width(), page.media_box.height());
                 if !(w > 0.0 && h > 0.0) || w == f64::INFINITY || h == f64::INFINITY {
@@ -518,7 +534,7 @@ impl Document {
 
     fn render_page(&self, index: usize, opts: &RasterOptions) -> Result<Pixmap, Error> {
         match &self.renderer {
-            Renderer::Pdf { doc } => {
+            Renderer::Pdf { doc, .. } => {
                 let page = pdf_page(doc, index)?;
                 omnidoc_raster::render_page(
                     doc,
@@ -716,7 +732,7 @@ impl Document {
         opts: &SvgOptions,
     ) -> Result<(), Error> {
         match &self.renderer {
-            Renderer::Pdf { doc } => {
+            Renderer::Pdf { doc, .. } => {
                 let page = pdf_page(doc, index)?;
                 let raster = RasterOptions {
                     logf: opts.logf.clone(),
@@ -817,7 +833,11 @@ fn open_detected(
         Format::Pdf => {
             let doc = omnidoc_pdf::Document::parse(data).map_err(|e| Error::other(e.to_string()))?;
             Ok(Document {
-                renderer: Renderer::Pdf { doc: Arc::new(doc) },
+                renderer: Renderer::Pdf {
+                    doc: Arc::new(doc),
+                    logf: opts.logf.clone(),
+                    root: std::sync::OnceLock::new(),
+                },
                 format: Format::Pdf,
             })
         }

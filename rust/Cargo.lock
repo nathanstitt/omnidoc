@@ -469,6 +469,8 @@ dependencies = [
  "byteorder-lite",
  "moxcms",
  "num-traits",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -629,8 +631,11 @@ version = "0.0.0"
 dependencies = [
  "base64",
  "comrak",
+ "finl_unicode",
+ "image",
  "image-webp",
  "omnidoc-cfb",
+ "omnidoc-content",
  "omnidoc-css",
  "omnidoc-docx",
  "omnidoc-font",

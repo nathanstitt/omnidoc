@@ -127,6 +127,7 @@ pub fn run_page(
         dict: page.resources.clone(),
         logf: opts.logf.clone(),
         provider: opts.font_provider.clone(),
+        prefix: "raster",
     };
     let logf = opts.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
     let interp_opts = omnidoc_content::Options {
@@ -159,6 +160,8 @@ pub struct PageResources {
     dict: Arc<Dict>,
     logf: Logf,
     provider: Option<Arc<dyn Provider>>,
+    /// The start of the font and form log lines (Go `pageres` `logPrefix`).
+    prefix: &'static str,
 }
 
 impl PageResources {
@@ -173,7 +176,14 @@ impl PageResources {
             dict,
             logf,
             provider,
+            prefix: "raster",
         }
+    }
+
+    /// The start of the font and form log lines; "raster" by default.
+    pub fn with_log_prefix(mut self, prefix: &'static str) -> Self {
+        self.prefix = prefix;
+        self
     }
 
     fn child(&self, dict: Arc<Dict>) -> Arc<dyn Resources> {
@@ -182,6 +192,7 @@ impl PageResources {
             dict,
             logf: self.logf.clone(),
             provider: self.provider.clone(),
+            prefix: self.prefix,
         })
     }
 
@@ -207,7 +218,7 @@ impl PageResources {
         let data = match doc.decoded_stream(&s) {
             Ok((data, _)) => data.into_owned(),
             Err(e) => {
-                log(&self.logf, || format!("raster: {desc}: {e}"));
+                log(&self.logf, || format!("{}: {desc}: {e}", self.prefix));
                 return None;
             }
         };
@@ -302,7 +313,9 @@ impl Resources for PageResources {
         match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref(), logf) {
             Ok(font) => Some(font),
             Err(e) => {
-                log(&self.logf, || format!("raster: font {name:?}: {e}"));
+                log(&self.logf, || {
+                    format!("{}: font {name:?}: {e}", self.prefix)
+                });
                 None
             }
         }

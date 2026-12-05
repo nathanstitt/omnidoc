@@ -77,6 +77,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
+| `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -1498,8 +1499,7 @@ the pixel cap were added).
 
 `crates/omnidoc/src/write/`. A reflow document now keeps its box tree (`Renderer::Reflow { root }`,
 Go `reflowRenderer.root`); an SVG document has none and a writer gives `ErrorKind::NoStructure`.
-The structure of a PDF comes from extraction (`pkg/internal/extract`, not ported yet): a writer
-on a PDF gives `ErrorKind::NotPorted`.
+The structure of a PDF comes from extraction (see "PDF structure extraction").
 
 - CSV and TSV (`csv.rs`): the field rules of Go `encoding/csv` (quotes for the separator, a
   quote, a line end, a white space first, and `\.`).
@@ -1748,6 +1748,73 @@ them; the others are branches that no document reaches (the log of the first sam
 only, a dash pattern of zeros, a near-singular shading, a raster mask, an even-odd clip, a
 filter).
 
+## PDF structure extraction
+
+`crates/omnidoc/src/extract/` (Go `pkg/internal/extract`): the structure of a PDF as a box tree
+for the structure writers. The first writer that asks for the tree of a PDF document makes it
+(`Renderer::Pdf { root }`, a `OnceLock`, Go `extractOnce`), with the log function of the open
+options. Each page runs through the content interpreter with a device that paints nothing
+(`NullDevice`: it keeps the images and the box of the clip) and with the text and graphics sinks.
+The resources are the raster `PageResources` with the log prefix "extract", with no shadings,
+patterns, graphics states or color spaces (Go `pageResources`). Then: glyphs to words and lines
+(`words.rs`), right-to-left words to reading order (`bidi.rs`), one table for each page by the
+lattice (ruling lines) or the stream (whitespace columns) strategy (`tables.rs`), reading order by
+XY-cut and the kind of each block (`blocks.rs`), and the images, cropped to their clip and made
+upright, as `<img>` elements with `data:` URIs (PNG, or JPEG of quality 90 if less than half the
+size; `images.rs`). The writers load these images with `DataUriLoader` (Go `dataURILoader`).
+`unicode.IsLetter` and `unicode.IsDigit` are `finl_unicode` categories; the JPEG encoder is
+`image` (JPEG feature only).
+
+Differences from Go (named rules in `tests/extract.rs`):
+
+- `extract-line-grouping` (a Go defect): Go sorts the glyphs with a comparison that treats two
+  baselines within the line tolerance as equal. That is not an order, so near lines are mixed
+  (the heading of `testdata/htmldoc` over a line of smaller text gives "TA sinhgle deocumRent
+  tehat..."). And a glyph joins a line only when its baseline is near enough for the size of the
+  glyph before it, so a small glyph after a large one cuts the line (`run-props`: "ALLo" and
+  "ffchanged..."). Rust sorts by baseline and then x, and a glyph joins the line when its baseline
+  is within the tolerance of the largest size of the line. `Grouping::Go` (a port of Go
+  `sort.SliceStable` and the Go tolerance) is a test hook
+  (`omnidoc::differential::extract(.., go_lines)`): its result must be the same as Go for each
+  document, and a document whose two Rust results differ counts under the rule.
+- `extract-grid-limit` (memory): Go makes a table of any ruling grid and keeps a list for each of
+  its cells. Rust refuses a grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) with a log
+  line, and makes no table (`raw/big-grid`: 329 × 329).
+- Memory (no case in the corpus; unit tests): the images that the extraction of a document keeps
+  have a budget of 512 MiB of RGBA pixels; an image past it is dropped, with one log line. An
+  image made upright has at most 4096 × 4096 pixels (Go: 8192 × 8192).
+- `deflate-text`: the text of a corrupt deflate stream (see the filter notes).
+- `jpeg-decode`: an image of a PDF with JPEG data is compared by luma (`PARITY-CONTRACT.md`).
+
+Go behaviour kept: one table for each page (the stream strategy looks at all the lines of the
+page); a run of list items is one list with the tag of its first marker (`- a` then `1. b` is
+one `ul`); a cell that a span covers keeps its text in the grid (the box is not written); a page
+with `/Rotate` is read in the rotated frame, so text that the content does not turn reads down
+the page; the glyph sinks of the content interpreter never set bold or italic, so a paragraph is
+never bold or italic (Go `blockEmphasis` reads flags that are always false; Rust does not carry
+them).
+
+`tests/extract.rs` against `TestRecordExtract` (`pkg/omnidoc/portextract_test.go`): 340
+documents (crafted raw PDFs for the parts that the files do not reach: a clip that hides or crops
+an image, bad content, `/Rotate` 90, 180 and 270, a 329 × 329 ruling grid, an inline image; the
+external PDFs; the PDFs of the content tests; crafted HTML written by Go `WritePDF` (lattice and
+stream tables, columns, lists, right-to-left text, images); the documents of the structure-writer
+recorder written by Go `WritePDF`): **340 documents, 0 differ** (rules: `plain-text` 82,
+`extract-line-grouping` 8, `extract-grid-limit` 1, `deflate-text` 1, `jpeg-decode` 1). The test
+compares the box tree line by line (kind, display, style, text, the attributes of a replaced
+element; an image by its pixels: at most 1 % of the pixels differ by more than 4) and the log
+lines in order. For the 326 documents that Go opens, it also compares the outputs of the
+structure writers on the PDF (Markdown, plain text, an HTML fragment, CSV, the part names of the
+DOCX) with their log lines, with each `data:` URI replaced by a mark; the plain text of a document
+with a table or an image is not compared (the rule `plain-text` of the write test).
+
+Mutations: 51 in `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `collect.rs`, `images.rs` and
+`lower.rs`, 51 detected. 10 were first missed by the documents and are detected by unit tests: a
+non-ASCII left-to-right letter, a Roman marker with `l`, `c`, `d` or `m`, the cell of a word near
+a column boundary, a gap between 1.5 and 3 font sizes, a word that crosses a boundary by 1 point,
+a slanted segment, the second control point of a curve, a nested save of the clip, the JPEG size
+rule, an image 2 points below the top of a block.
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1860,6 +1927,8 @@ Wrong output (fix):
   and use `encoding_rs` as it is.
 - XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
   back as text.
+- PDF extraction: a run of list items with different markers is one list with the tag of the
+  first; text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
   the text "\n" is a line break; `firstRelOfType` order.
 
