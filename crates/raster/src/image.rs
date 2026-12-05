@@ -53,11 +53,10 @@ pub(crate) fn resolve_image_cs(doc: &Document, cs: Option<&Object>) -> Result<Im
     resolve_cs_depth(doc, cs, 0)
 }
 
-/// The colour space of a shading, as [`resolve_image_cs`]. Its fallbacks
-/// to RGB are not logged: Go resolves a shading space with no logger.
+/// The colour space of a shading, as [`resolve_image_cs`]. (Go resolved a
+/// shading space with no logger, so its fallbacks to RGB were not logged.)
 pub(crate) fn resolve_shading_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, String> {
-    let quiet = tracing::subscriber::NoSubscriber::default();
-    tracing::subscriber::with_default(quiet, || resolve_cs_depth(doc, cs, 0))
+    resolve_cs_depth(doc, cs, 0)
 }
 
 fn resolve_cs_depth(doc: &Document, cs: Option<&Object>, depth: usize) -> Result<ImageCs, String> {

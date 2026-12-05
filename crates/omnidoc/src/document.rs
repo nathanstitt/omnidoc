@@ -1020,13 +1020,10 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         ),
         running: Some(&running),
     };
-    // Go recovers a panic of the layout as one empty page. Go lays out a
-    // DOCX with no logger, so the layout is silent here too.
+    // Go recovers a panic of the layout as one empty page. (Go laid out a
+    // DOCX with no logger, so its layout warnings were lost.)
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let quiet = tracing::subscriber::NoSubscriber::default();
-        tracing::subscriber::with_default(quiet, || {
-            Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
-        })
+        Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
     }));
     let pages = laid.unwrap_or_else(|_| Pages {
         pages: vec![omnidoc_layout::Page {
