@@ -1,53 +1,46 @@
 //! Background values. Port of Go `background.go`.
 
 use crate::gradient::{parse_gradient, Gradient};
-use crate::port::{go_enum, go_struct};
 use crate::text::{shared, Text};
 use crate::util::{has_fold_prefix, split_components, split_top_level_commas, take_func, unquote};
 use crate::value::{first_length, Length, LengthUnit};
 
-go_struct! {
-    /// A position in a box. A percentage is of the free space on the axis.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct BackgroundPos {
-        pub x: Length = "X",
-        pub y: Length = "Y",
-    }
+/// A position in a box. A percentage is of the free space on the axis.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BackgroundPos {
+    pub x: Length,
+    pub y: Length,
 }
 
-go_enum! {
-    pub enum BackgroundSizeKind {
-        Auto,
-        Cover,
-        Contain,
-        /// `w` and `h` are set; each can be `auto`.
-        Explicit,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum BackgroundSizeKind {
+    #[default]
+    Auto,
+    Cover,
+    Contain,
+    /// `w` and `h` are set; each can be `auto`.
+    Explicit,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct BackgroundSize {
-        pub kind: BackgroundSizeKind = "Kind",
-        pub w: Length = "W",
-        pub h: Length = "H",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BackgroundSize {
+    pub kind: BackgroundSizeKind,
+    pub w: Length,
+    pub h: Length,
 }
 
-go_struct! {
-    /// One layer of a background.
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct BackgroundLayer {
-        /// The `url()` reference; empty if the layer has none.
-        pub image: Text = "Image",
-        pub gradient: Option<Box<Gradient>> = "Gradient",
-        pub repeat: Text = "Repeat",
-        pub position: BackgroundPos = "Position",
-        pub size: BackgroundSize = "Size",
-        pub origin: Text = "Origin",
-        pub clip: Text = "Clip",
-        pub attach: Text = "Attach",
-    }
+/// One layer of a background.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BackgroundLayer {
+    /// The `url()` reference; empty if the layer has none.
+    pub image: Text,
+    pub gradient: Option<Box<Gradient>>,
+    pub repeat: Text,
+    pub position: BackgroundPos,
+    pub size: BackgroundSize,
+    pub origin: Text,
+    pub clip: Text,
+    pub attach: Text,
 }
 
 impl BackgroundLayer {

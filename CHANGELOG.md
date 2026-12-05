@@ -112,6 +112,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   one with no limit; the count is now computed and limited to 100 000 tracks).
 - CSS: `css-shorthand-invalid` (`border: 1px bogus red` ignored `bogus`, and other shorthands set
   part of their longhands from a bad value; such a declaration is now ignored as a whole).
+- CSS: `css-no-probe` (a declaration with `var()` whose value was equal to a probe value, such as
+  `z-index: 24415` or `font-weight: bold`, was dropped; a property now reports whether it
+  accepts a value).
 
 ## [1.1.2] — 2026-10-29
 

@@ -1,34 +1,29 @@
 //! `@font-face` rules. Port of Go `fontface.go`.
 
 use crate::parse::{Declaration, UnsupportedSelector};
-use crate::port::go_struct;
 use crate::util::{split_top_level, take_func, unquote};
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct FontFace {
-        /// The `font-family` descriptor, with no quotes.
-        pub family: String = "Family",
-        /// The `src` list, in fallback order.
-        pub sources: Vec<FontSource> = "Sources",
-        /// The `font-weight` descriptor (`normal`, `bold`, `700`); empty if
-        /// there is none.
-        pub weight: String = "Weight",
-        /// The `font-style` descriptor; empty if there is none.
-        pub style: String = "Style",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FontFace {
+    /// The `font-family` descriptor, with no quotes.
+    pub family: String,
+    /// The `src` list, in fallback order.
+    pub sources: Vec<FontSource>,
+    /// The `font-weight` descriptor (`normal`, `bold`, `700`); empty if
+    /// there is none.
+    pub weight: String,
+    /// The `font-style` descriptor; empty if there is none.
+    pub style: String,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct FontSource {
-        /// The `url()` reference; empty for a `local()` source.
-        pub url: String = "URL",
-        /// The `local()` family name; empty for a `url()` source.
-        pub local: String = "Local",
-        /// The `format()` hint, lowercase; empty if there is none.
-        pub format: String = "Format",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FontSource {
+    /// The `url()` reference; empty for a `local()` source.
+    pub url: String,
+    /// The `local()` family name; empty for a `url()` source.
+    pub local: String,
+    /// The `format()` hint, lowercase; empty if there is none.
+    pub format: String,
 }
 
 /// A face from the declarations of an `@font-face` block, and a record for

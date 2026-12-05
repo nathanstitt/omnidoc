@@ -2,34 +2,31 @@
 
 use std::borrow::Cow;
 
-use crate::port::{go_enum, go_struct};
 use crate::token::{Token, TokenKind, Tokenizer};
 
-go_enum! {
-    /// The unit of a [`Length`].
-    pub enum LengthUnit {
-        Px,
-        Pt,
-        Em,
-        Percent,
-        /// The `auto` keyword, so that width and margin can have it.
-        Auto,
-        /// The `content` keyword of `flex-basis`.
-        Content,
-        /// A number with no unit. It is valid for a few properties only
-        /// (`line-height`).
-        Number,
-    }
+/// The unit of a [`Length`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LengthUnit {
+    #[default]
+    Px,
+    Pt,
+    Em,
+    Percent,
+    /// The `auto` keyword, so that width and margin can have it.
+    Auto,
+    /// The `content` keyword of `flex-basis`.
+    Content,
+    /// A number with no unit. It is valid for a few properties only
+    /// (`line-height`).
+    Number,
 }
 
-go_struct! {
-    /// A CSS length: a magnitude and its unit. Percentages and `auto` are
-    /// lengths too. The layout engine resolves em and percent.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct Length {
-        pub value: f64 = "Value",
-        pub unit: LengthUnit = "Unit",
-    }
+/// A CSS length: a magnitude and its unit. Percentages and `auto` are
+/// lengths too. The layout engine resolves em and percent.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Length {
+    pub value: f64,
+    pub unit: LengthUnit,
 }
 
 impl Length {

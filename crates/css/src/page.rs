@@ -5,40 +5,39 @@ use std::collections::BTreeMap;
 use crate::number::{number_len, parse_number};
 
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
-use crate::port::{go_enum, go_struct};
 use crate::util::expand_box;
 
-go_enum! {
-    /// The pseudo-class of an `@page` selector.
-    pub enum PagePseudo {
-        None,
-        First,
-        Left,
-        Right,
-        Blank,
-    }
+/// The pseudo-class of an `@page` selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PagePseudo {
+    #[default]
+    None,
+    First,
+    Left,
+    Right,
+    Blank,
 }
 
-go_enum! {
-    /// The 16 margin boxes of a page, clockwise from the top-left corner.
-    pub enum MarginBoxSlot {
-        TopLeftCorner,
-        TopLeft,
-        TopCenter,
-        TopRight,
-        TopRightCorner,
-        RightTop,
-        RightMiddle,
-        RightBottom,
-        BottomRightCorner,
-        BottomRight,
-        BottomCenter,
-        BottomLeft,
-        BottomLeftCorner,
-        LeftBottom,
-        LeftMiddle,
-        LeftTop,
-    }
+/// The 16 margin boxes of a page, clockwise from the top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MarginBoxSlot {
+    #[default]
+    TopLeftCorner,
+    TopLeft,
+    TopCenter,
+    TopRight,
+    TopRightCorner,
+    RightTop,
+    RightMiddle,
+    RightBottom,
+    BottomRightCorner,
+    BottomRight,
+    BottomCenter,
+    BottomLeft,
+    BottomLeftCorner,
+    LeftBottom,
+    LeftMiddle,
+    LeftTop,
 }
 
 impl MarginBoxSlot {
@@ -66,27 +65,23 @@ impl MarginBoxSlot {
     }
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct PageRule {
-        /// The page name, lowercase; empty for `@page` with no name.
-        pub name: String = "Name",
-        pub pseudo: PagePseudo = "Pseudo",
-        /// `size`, the margins, and each other declaration of the page box.
-        pub decls: Vec<Declaration> = "Decls",
-        /// The margin box rules (`@top-left` to `@bottom-right`).
-        pub margin: Vec<MarginBoxRule> = "Margin",
-        /// The position among the `@page` rules of the sheet.
-        pub order: i64 = "Order",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageRule {
+    /// The page name, lowercase; empty for `@page` with no name.
+    pub name: String,
+    pub pseudo: PagePseudo,
+    /// `size`, the margins, and each other declaration of the page box.
+    pub decls: Vec<Declaration>,
+    /// The margin box rules (`@top-left` to `@bottom-right`).
+    pub margin: Vec<MarginBoxRule>,
+    /// The position among the `@page` rules of the sheet.
+    pub order: i64,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct MarginBoxRule {
-        pub slot: MarginBoxSlot = "Box",
-        pub decls: Vec<Declaration> = "Decls",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MarginBoxRule {
+    pub slot: MarginBoxSlot,
+    pub decls: Vec<Declaration>,
 }
 
 pub(crate) fn parse_page_rule(prelude: &str, body: &str, order: i64) -> PageRule {
@@ -149,42 +144,38 @@ fn parse_page_body(body: &str) -> (Vec<Declaration>, Vec<MarginBoxRule>) {
     (decls, boxes)
 }
 
-go_struct! {
-    /// One margin box of a used page.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct UsedMarginBox {
-        pub slot: MarginBoxSlot = "Slot",
-        /// The text of the `content` property
-        /// (`counter(page) " / " counter(pages)`).
-        pub content: String = "Content",
-        /// All the declarations; the layout reads font, colour and alignment.
-        pub decls: Vec<Declaration> = "Decls",
-    }
+/// One margin box of a used page.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UsedMarginBox {
+    pub slot: MarginBoxSlot,
+    /// The text of the `content` property
+    /// (`counter(page) " / " counter(pages)`).
+    pub content: String,
+    /// All the declarations; the layout reads font, colour and alignment.
+    pub decls: Vec<Declaration>,
 }
 
-go_struct! {
-    /// The page box that the `@page` rules give for one page. Lengths are in
-    /// CSS pixels.
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct UsedPage {
-        pub width_pt: f64 = "WidthPt",
-        pub height_pt: f64 = "HeightPt",
-        pub margin_top: f64 = "MarginTop",
-        pub margin_right: f64 = "MarginRight",
-        pub margin_bottom: f64 = "MarginBottom",
-        pub margin_left: f64 = "MarginLeft",
-        /// In slot order. (Go gives them in map order.)
-        pub margin_boxes: Vec<UsedMarginBox> = "MarginBoxes",
-        /// A `size` was resolved.
-        pub has_size: bool = "HasSize",
-        /// One `@page` rule or more matched.
-        pub has_rule: bool = "HasRule",
-        /// `marks`: `crop`, `cross` or `crop cross`, lowercase; empty for
-        /// none.
-        pub marks: String = "Marks",
-        /// `bleed`.
-        pub bleed: f64 = "Bleed",
-    }
+/// The page box that the `@page` rules give for one page. Lengths are in
+/// CSS pixels.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UsedPage {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub margin_top: f64,
+    pub margin_right: f64,
+    pub margin_bottom: f64,
+    pub margin_left: f64,
+    /// In slot order. (Go gives them in map order.)
+    pub margin_boxes: Vec<UsedMarginBox>,
+    /// A `size` was resolved.
+    pub has_size: bool,
+    /// One `@page` rule or more matched.
+    pub has_rule: bool,
+    /// `marks`: `crop`, `cross` or `crop cross`, lowercase; empty for
+    /// none.
+    pub marks: String,
+    /// `bleed`.
+    pub bleed: f64,
 }
 
 impl Stylesheet {

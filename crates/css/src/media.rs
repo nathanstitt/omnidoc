@@ -1,16 +1,14 @@
 //! Media types. Port of Go `media.go`.
 
-use crate::port::go_enum;
-
-go_enum! {
-    /// A media type. Only the type is used: a media query with a feature
-    /// test matches if its type matches.
-    pub enum Media {
-        /// Each context; the value of a top-level rule and of `@media all`.
-        All,
-        Screen,
-        Print,
-    }
+/// A media type. Only the type is used: a media query with a feature test
+/// matches if its type matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Media {
+    /// Each context; the value of a top-level rule and of `@media all`.
+    #[default]
+    All,
+    Screen,
+    Print,
 }
 
 /// The media type of the text after `@media`: the first `print`, `screen` or

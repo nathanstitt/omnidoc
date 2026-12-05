@@ -1,29 +1,26 @@
 //! `transform`. Port of Go `transform.go`.
 
 use crate::color::parse_color_number;
-use crate::port::go_struct;
 use crate::util::split_top_level_commas;
 use crate::value::{first_length, LengthUnit};
 use crate::varsubst::match_paren;
 
-go_struct! {
-    /// A 2D transform: the matrix (a, b, c, d, e, f) and a translation in
-    /// fractions of the box (`pct_x` of the width, `pct_y` of the height),
-    /// which the layout resolves.
-    ///
-    /// The default value is all zeros (the Go zero value), not the
-    /// identity: an anonymous box has that style.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct Transform {
-        pub a: f64 = "A",
-        pub b: f64 = "B",
-        pub c: f64 = "C",
-        pub d: f64 = "D",
-        pub e: f64 = "E",
-        pub f: f64 = "F",
-        pub pct_x: f64 = "PctX",
-        pub pct_y: f64 = "PctY",
-    }
+/// A 2D transform: the matrix (a, b, c, d, e, f) and a translation in
+/// fractions of the box (`pct_x` of the width, `pct_y` of the height), which
+/// the layout resolves.
+///
+/// The default value is all zeros (the Go zero value), not the identity: an
+/// anonymous box has that style.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Transform {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub e: f64,
+    pub f: f64,
+    pub pct_x: f64,
+    pub pct_y: f64,
 }
 
 impl Transform {

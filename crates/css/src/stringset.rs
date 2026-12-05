@@ -1,23 +1,20 @@
 //! `string-set` (CSS Generated Content for Paged Media). Port of Go
 //! `stringset.go`.
 
-use crate::port::go_struct;
 use crate::util::unquote;
 
-go_struct! {
-    /// One named string: literal text before and after the text of the
-    /// element.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct StringSetEntry {
-        /// The name, lowercase.
-        pub name: String = "Name",
-        /// The literal text before `content()`.
-        pub prefix: String = "Prefix",
-        /// The literal text after `content()`.
-        pub suffix: String = "Suffix",
-        /// The value has `content()`: the text of the element.
-        pub use_content: bool = "UseContent",
-    }
+/// One named string: literal text before and after the text of the
+/// element.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StringSetEntry {
+    /// The name, lowercase.
+    pub name: String,
+    /// The literal text before `content()`.
+    pub prefix: String,
+    /// The literal text after `content()`.
+    pub suffix: String,
+    /// The value has `content()`: the text of the element.
+    pub use_content: bool,
 }
 
 /// The entries of a `string-set` value: `name <content-list>` with commas

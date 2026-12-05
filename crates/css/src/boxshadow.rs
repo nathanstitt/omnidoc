@@ -3,22 +3,19 @@
 use omnidoc_render::Rgba8;
 
 use crate::color::parse_color_token;
-use crate::port::go_struct;
 use crate::token::{TokenKind, Tokenizer};
 use crate::value::{parse_length, Length, LengthUnit};
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct BoxShadow {
-        pub offset_x: Length = "OffsetX",
-        pub offset_y: Length = "OffsetY",
-        pub blur: Length = "Blur",
-        pub spread: Length = "Spread",
-        pub color: Rgba8 = "Color",
-        /// The shadow has a colour; if not, it uses the text colour.
-        pub has_color: bool = "HasColor",
-        pub inset: bool = "Inset",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BoxShadow {
+    pub offset_x: Length,
+    pub offset_y: Length,
+    pub blur: Length,
+    pub spread: Length,
+    pub color: Rgba8,
+    /// The shadow has a colour; if not, it uses the text colour.
+    pub has_color: bool,
+    pub inset: bool,
 }
 
 /// The shadows of a `box-shadow` value. `None` for `none` and for a value

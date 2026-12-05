@@ -3,32 +3,29 @@
 
 use std::collections::BTreeMap;
 
-use crate::port::{go_enum, go_struct, Perturb};
 use crate::token::{Token, TokenKind, Tokenizer};
 use crate::util::split_slash_parts;
 use crate::value::{parse_length, Length, LengthUnit};
 
-go_enum! {
-    pub enum TrackKind {
-        Length,
-        /// An `fr` value.
-        Flex,
-        Auto,
-        MinContent,
-        MaxContent,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TrackKind {
+    #[default]
+    Length,
+    /// An `fr` value.
+    Flex,
+    Auto,
+    MinContent,
+    MaxContent,
 }
 
-go_struct! {
-    /// One sizing function of a track.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct SizingFn {
-        pub kind: TrackKind = "Kind",
-        /// For [`TrackKind::Length`].
-        pub len: Length = "Len",
-        /// For [`TrackKind::Flex`].
-        pub fr: f64 = "Fr",
-    }
+/// One sizing function of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SizingFn {
+    pub kind: TrackKind,
+    /// For [`TrackKind::Length`].
+    pub len: Length,
+    /// For [`TrackKind::Flex`].
+    pub fr: f64,
 }
 
 impl SizingFn {
@@ -47,43 +44,37 @@ impl SizingFn {
     }
 }
 
-go_struct! {
-    /// The size of one track: a minimum and a maximum.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct TrackSize {
-        pub min: SizingFn = "Min",
-        pub max: SizingFn = "Max",
-    }
+/// The size of one track: a minimum and a maximum.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrackSize {
+    pub min: SizingFn,
+    pub max: SizingFn,
 }
 
 /// The limit of tracks from one `repeat()` and of a line number.
 const MAX_GRID_TRACKS: i64 = 100_000;
 
-go_enum! {
-    enum RepeatKind {
-        Fixed,
-        AutoFill,
-        AutoFit,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+enum RepeatKind {
+    #[default]
+    Fixed,
+    AutoFill,
+    AutoFit,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    struct RepeatRun {
-        kind: RepeatKind = "kind",
-        /// For [`RepeatKind::Fixed`].
-        count: i64 = "count",
-        inner: Vec<TrackSize> = "inner",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+struct RepeatRun {
+    kind: RepeatKind,
+    /// For [`RepeatKind::Fixed`].
+    count: i64,
+    inner: Vec<TrackSize>,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    struct TrackEntry {
-        is_repeat: bool = "isRepeat",
-        single: TrackSize = "single",
-        rep: RepeatRun = "rep",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+struct TrackEntry {
+    is_repeat: bool,
+    single: TrackSize,
+    rep: RepeatRun,
 }
 
 /// A track list as written: tracks and `repeat()` runs. An automatic repeat
@@ -91,11 +82,6 @@ go_struct! {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrackList {
     entries: Vec<TrackEntry>,
-}
-
-/// Go does not change the list (its field is private).
-impl Perturb for TrackList {
-    fn perturb(&mut self, _: bool) {}
 }
 
 impl TrackList {
@@ -370,60 +356,52 @@ fn parse_repeat(tz: &mut Tokenizer) -> Option<RepeatRun> {
     Some(RepeatRun { kind, count, inner })
 }
 
-go_struct! {
-    /// The named areas of `grid-template-areas`, as line numbers from 1
-    /// (ends are the last row and column of the area).
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridAreas {
-        pub named: BTreeMap<String, GridRect> = "Named",
-        pub rows: i64 = "Rows",
-        pub cols: i64 = "Cols",
-    }
+/// The named areas of `grid-template-areas`, as line numbers from 1
+/// (ends are the last row and column of the area).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridAreas {
+    pub named: BTreeMap<String, GridRect>,
+    pub rows: i64,
+    pub cols: i64,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    pub struct GridRect {
-        pub row_start: i64 = "RowStart",
-        pub row_end: i64 = "RowEnd",
-        pub col_start: i64 = "ColStart",
-        pub col_end: i64 = "ColEnd",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GridRect {
+    pub row_start: i64,
+    pub row_end: i64,
+    pub col_start: i64,
+    pub col_end: i64,
 }
 
-go_enum! {
-    pub enum LineKind {
-        Auto,
-        /// A line number.
-        Num,
-        /// `span n`.
-        Span,
-        /// An area name or a line name.
-        Name,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LineKind {
+    #[default]
+    Auto,
+    /// A line number.
+    Num,
+    /// `span n`.
+    Span,
+    /// An area name or a line name.
+    Name,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridLine {
-        pub kind: LineKind = "Kind",
-        /// The line number or the span count.
-        pub n: i64 = "N",
-        pub name: String = "Name",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridLine {
+    pub kind: LineKind,
+    /// The line number or the span count.
+    pub n: i64,
+    pub name: String,
 }
 
-go_struct! {
-    /// Where a grid item is placed.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridPlacement {
-        pub col_start: GridLine = "ColStart",
-        pub col_end: GridLine = "ColEnd",
-        pub row_start: GridLine = "RowStart",
-        pub row_end: GridLine = "RowEnd",
-        /// `grid-area: name`.
-        pub area_name: String = "AreaName",
-    }
+/// Where a grid item is placed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridPlacement {
+    pub col_start: GridLine,
+    pub col_end: GridLine,
+    pub row_start: GridLine,
+    pub row_end: GridLine,
+    /// `grid-area: name`.
+    pub area_name: String,
 }
 
 /// `grid-template-areas`: one string for each row. Each row must have the

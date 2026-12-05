@@ -1,16 +1,15 @@
 //! The cascade: the declarations that match an element, in order, applied
 //! to the inherited style. Port of the resolver of Go `cascade.go`.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
-use std::sync::OnceLock;
 
 use crate::apply::apply_declaration;
-use crate::customprop::{is_custom_property, CustomProps};
+use crate::customprop::is_custom_property;
 use crate::dom::Node;
 use crate::hints::{dir_auto_requested, presentational_hints};
 use crate::media::Media;
 use crate::parse::{parse_declarations, Declaration, Stylesheet};
-use crate::port::Perturb;
 use crate::selector::Specificity;
 use crate::style::ComputedStyle;
 use crate::value::resolve_rem;
@@ -220,34 +219,45 @@ impl Resolver {
         important.sort_by_key(|m| (important_rank(m.origin), m.spec, m.order));
         ordered.extend(important.iter().map(|m| m.decl));
 
+        // The value of each declaration, with each `var()` substituted;
+        // `None` if the substitution is not possible or gives nothing.
+        let values: Vec<Option<Cow<'_, str>>> = ordered
+            .iter()
+            .map(|d| {
+                if custom(d) || !contains_var(&d.value) {
+                    return Some(Cow::Borrowed(d.value.as_str()));
+                }
+                substitute_vars(&d.value, &cs.custom_props)
+                    .filter(|v| !v.trim().is_empty())
+                    .map(Cow::Owned)
+            })
+            .collect();
+
         // A declaration with a `var()` that is invalid at computed-value
         // time makes its property behave as `unset`: the declarations
-        // before it do not apply. A later valid one applies again.
-        let mut invalidated: Option<HashSet<&str>> = None;
-        for d in ordered
-            .iter()
-            .filter(|d| !custom(d) && contains_var(&d.value))
-        {
-            if !decl_survives_substitution(d, &cs.custom_props, rem) {
-                invalidated
-                    .get_or_insert_with(HashSet::new)
-                    .insert(&d.property);
-            } else if let Some(set) = &mut invalidated {
-                set.remove(d.property.as_str());
+        // before it do not apply. A later valid one applies again. It is
+        // valid if the property accepts the substituted value.
+        let mut invalidated: HashSet<&str> = HashSet::new();
+        for (d, value) in ordered.iter().zip(&values) {
+            if custom(d) || !contains_var(&d.value) {
+                continue;
+            }
+            let valid = value
+                .as_deref()
+                .is_some_and(|v| apply_with_rem(&mut cs.clone(), &d.property, v, rem));
+            if valid {
+                invalidated.remove(d.property.as_str());
+            } else {
+                invalidated.insert(&d.property);
             }
         }
 
-        for d in ordered {
-            if invalidated
-                .as_ref()
-                .is_some_and(|set| set.contains(d.property.as_str()))
-            {
+        for (d, value) in ordered.iter().zip(&values) {
+            if invalidated.contains(d.property.as_str()) {
                 continue;
             }
-            if !contains_var(&d.value) {
-                apply_with_rem(&mut cs, &d.property, &d.value, rem);
-            } else if let Some(value) = substitute_vars(&d.value, &cs.custom_props) {
-                apply_with_rem(&mut cs, &d.property, &value, rem);
+            if let Some(value) = value {
+                apply_with_rem(&mut cs, &d.property, value, rem);
             }
         }
         cs
@@ -272,13 +282,13 @@ impl RemBase {
 }
 
 /// [`apply_declaration`] with each `rem` of the value resolved.
-fn apply_with_rem(cs: &mut ComputedStyle, property: &str, value: &str, rem: RemBase) {
+fn apply_with_rem(cs: &mut ComputedStyle, property: &str, value: &str, rem: RemBase) -> bool {
     let base = if matches!(property, "font-size" | "font") {
         rem.font
     } else {
         rem.other
     };
-    apply_declaration(cs, property, &resolve_rem(value, base));
+    apply_declaration(cs, property, &resolve_rem(value, base))
 }
 
 /// The style of a page margin box: the declarations applied to a base
@@ -290,44 +300,6 @@ pub fn compute_margin_box(decls: &[Declaration], base: &ComputedStyle) -> Comput
         apply_with_rem(&mut cs, &d.property, &d.value, rem);
     }
     cs
-}
-
-/// The two probe styles: the initial style with each field changed to a
-/// value that a declaration does not normally give (see [`Perturb`]).
-fn probes() -> &'static [ComputedStyle; 2] {
-    static PROBES: OnceLock<[ComputedStyle; 2]> = OnceLock::new();
-    PROBES.get_or_init(|| {
-        [false, true].map(|alt| {
-            let mut cs = ComputedStyle::initial();
-            cs.perturb(alt);
-            cs
-        })
-    })
-}
-
-/// Reports whether a declaration with a `var()` is valid after
-/// substitution: the substitution is possible, its result is not empty, and
-/// the property accepts the result.
-///
-/// "The property accepts the result" is measured: the declaration is
-/// applied to a probe style, and it is accepted if the probe changes. Go
-/// uses one probe whose enumeration fields have values out of range; here
-/// two probes have two different variants, and a change of one of them is
-/// a change. The other fields of the two probes are those of Go, so a
-/// declaration that sets a field to the probe value (for example
-/// `z-index: 24415`) is "not accepted", as in Go.
-fn decl_survives_substitution(d: &Declaration, props: &CustomProps, rem: RemBase) -> bool {
-    let Some(value) = substitute_vars(&d.value, props) else {
-        return false;
-    };
-    if value.trim().is_empty() {
-        return false;
-    }
-    probes().iter().any(|before| {
-        let mut probe = before.clone();
-        apply_with_rem(&mut probe, &d.property, &value, rem);
-        probe != *before
-    })
 }
 
 #[cfg(test)]
@@ -496,14 +468,19 @@ mod tests {
         );
         let cs = r.compute_root(&el("div", "", "", &[]));
         assert_eq!((cs.color, cs.width.value), (Rgba8::new(0, 0, 0, 255), 2.0));
-        // The probe value of Go: `z-index: 24415` through a `var()` is
-        // "not accepted".
+        // A value is valid if the property accepts it, whatever the value
+        // (Go dropped the values that were equal to its probe, 24415).
         let r = resolver(
             "",
-            "div { --z: 24415; --y: 24416; z-index: var(--z); order: var(--y) }",
+            "div { --z: 24415; --y: 24416; z-index: var(--z); order: var(--y); \
+             font-weight: var(--b); --b: bold; color: red; color: var(--c); --c: bogus }",
         );
         let cs = r.compute_root(&el("div", "", "", &[]));
-        assert_eq!((cs.z_index, cs.z_index_auto, cs.order), (0, true, 24416));
+        assert_eq!(
+            (cs.z_index, cs.z_index_auto, cs.order, cs.bold),
+            (24415, false, 24416, true)
+        );
+        assert_eq!(cs.color, Rgba8::new(0, 0, 0, 255));
     }
 
     // CSS Values 4 §6.1.1: `rem` is the font size of the root element. On

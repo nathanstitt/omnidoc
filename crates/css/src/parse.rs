@@ -3,60 +3,51 @@
 use crate::fontface::{parse_font_face, FontFace};
 use crate::media::{media_from_prelude, Media};
 use crate::page::{parse_page_rule, PageRule};
-use crate::port::go_struct;
 use crate::selector::{parse_selector_list, Selector};
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::has_fold_prefix;
 
-go_struct! {
-    /// One `property: value` of a rule body. The value is text; the cascade
-    /// reads it, so a property that is not known is kept.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct Declaration {
-        pub property: String = "Property",
-        pub value: String = "Value",
-        pub important: bool = "Important",
-    }
+/// One `property: value` of a rule body. The value is text; the cascade
+/// reads it, so a property that is not known is kept.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Declaration {
+    pub property: String,
+    pub value: String,
+    pub important: bool,
 }
 
-go_struct! {
-    /// A style rule: selectors and declarations, and the media type of the
-    /// `@media` block that it is in.
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct Rule {
-        pub selectors: Vec<Selector> = "Selectors",
-        pub declarations: Vec<Declaration> = "Declarations",
-        pub media: Media = "Media",
-    }
+/// A style rule: selectors and declarations, and the media type of the
+/// `@media` block that it is in.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Rule {
+    pub selectors: Vec<Selector>,
+    pub declarations: Vec<Declaration>,
+    pub media: Media,
 }
 
-go_struct! {
-    /// A selector that was dropped, or an `@font-face` descriptor that has
-    /// no effect, because this engine does not have the construct.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct UnsupportedSelector {
-        /// A short name of the CSS feature, for a log message.
-        pub construct: String = "Construct",
-        /// The source text.
-        pub selector: String = "Selector",
-        /// A descriptor, not a selector: the rule stays in effect.
-        pub descriptor: bool = "Descriptor",
-    }
+/// A selector that was dropped, or an `@font-face` descriptor that has no
+/// effect, because this engine does not have the construct.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UnsupportedSelector {
+    /// A short name of the CSS feature, for a log message.
+    pub construct: String,
+    /// The source text.
+    pub selector: String,
+    /// A descriptor, not a selector: the rule stays in effect.
+    pub descriptor: bool,
 }
 
-go_struct! {
-    /// A parsed stylesheet, in source order (the cascade uses the order).
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct Stylesheet {
-        pub rules: Vec<Rule> = "Rules",
-        pub font_faces: Vec<FontFace> = "FontFaces",
-        pub pages: Vec<PageRule> = "Pages",
-        /// The constructs that made a selector of this sheet be dropped;
-        /// each (construct, selector) one time, 64 at most. A dropped
-        /// selector never matches, with no other sign, so a caller with a
-        /// logger reports these.
-        pub unsupported: Vec<UnsupportedSelector> = "Unsupported",
-    }
+/// A parsed stylesheet, in source order (the cascade uses the order).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Stylesheet {
+    pub rules: Vec<Rule>,
+    pub font_faces: Vec<FontFace>,
+    pub pages: Vec<PageRule>,
+    /// The constructs that made a selector of this sheet be dropped; each
+    /// (construct, selector) one time, 64 at most. A dropped selector never
+    /// matches, with no other sign, so a caller with a logger reports
+    /// these.
+    pub unsupported: Vec<UnsupportedSelector>,
 }
 
 const MAX_UNSUPPORTED_SELECTORS: usize = 64;

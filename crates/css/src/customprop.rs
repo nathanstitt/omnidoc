@@ -3,8 +3,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::port::Perturb;
-
 /// The custom properties of an element, by their full name with the `--`.
 /// They are inherited, their values are text that is not parsed until it is
 /// substituted, and their names are case-sensitive. An element shares the
@@ -34,11 +32,6 @@ impl CustomProps {
         Arc::make_mut(self.map.get_or_insert_with(Default::default))
             .insert(name.to_string(), value.to_string());
     }
-}
-
-/// Go does not change the map (its field is private).
-impl Perturb for CustomProps {
-    fn perturb(&mut self, _: bool) {}
 }
 
 /// Reports whether a declaration name is a custom property. `--` alone is

@@ -85,41 +85,20 @@ fn raw(value: &str) -> Text {
     keyword(value, &COMMON).unwrap_or_else(|| shared(value))
 }
 
-/// Sets `dst` if `value` is one of `keywords`.
-fn set_keyword(dst: &mut Text, value: &str, keywords: &[&'static str]) {
-    if let Some(k) = keyword(value, keywords) {
-        *dst = k;
-    }
-}
-
-fn set_length(dst: &mut Length, value: &str) {
-    if let Some(l) = first_length(value) {
-        *dst = l;
-    }
-}
-
 /// `max-width` and `max-height`: `none` is no maximum.
-fn set_max_length(dst: &mut Length, value: &str) {
+fn max_length(value: &str) -> Option<Length> {
     if value == "none" {
-        *dst = Length::AUTO;
-    } else {
-        set_length(dst, value);
+        return Some(Length::AUTO);
     }
+    first_length(value)
 }
 
 /// `letter-spacing` and `word-spacing`: `normal` is zero.
-fn set_spacing_length(dst: &mut Length, value: &str) {
+fn spacing_length(value: &str) -> Option<Length> {
     if value.trim() == "normal" {
-        *dst = Length::ZERO;
-    } else {
-        set_length(dst, value);
+        return Some(Length::ZERO);
     }
-}
-
-fn set_color(dst: &mut Rgba8, value: &str) {
-    if let Some(c) = parse_color(value) {
-        *dst = c;
-    }
+    first_length(value)
 }
 
 /// A length that is not `auto`.
@@ -213,22 +192,25 @@ fn clean_family_list(value: &str) -> Text {
     }
 }
 
-/// Applies one declaration.
-pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &str) {
-    if is_custom_property(property) {
-        return; // the cascade keeps custom properties itself
-    }
+/// Applies one declaration. Returns `false`, and leaves the style as it
+/// was, if the property is not known or does not accept the value.
+pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &str) -> bool {
+    // The cascade keeps custom properties itself.
+    !is_custom_property(property) && apply_known(cs, property, value).is_some()
+}
+
+/// [`apply_declaration`] for a property that is not a custom property.
+fn apply_known(cs: &mut ComputedStyle, property: &str, value: &str) -> Option<()> {
     match property {
         "display" => cs.display = raw(value),
-        "color" => set_color(&mut cs.color, value),
-        "background-color" => set_color(&mut cs.background_color, value),
+        "color" => cs.color = parse_color(value)?,
+        "background-color" => cs.background_color = parse_color(value)?,
         "background-image" => {
-            if let Some(layers) = parse_background_image_list(value) {
-                // `none` is a layer with no image, so there is a first layer.
-                let first = layers.first().cloned().unwrap_or_default();
-                (cs.background_image, cs.background_gradient) = (first.image, first.gradient);
-                cs.background_layers = layers;
-            }
+            let layers = parse_background_image_list(value)?;
+            // `none` is a layer with no image, so there is a first layer.
+            let first = layers.first().cloned().unwrap_or_default();
+            (cs.background_image, cs.background_gradient) = (first.image, first.gradient);
+            cs.background_layers = layers;
         }
         // The value is kept as text; the filter grammar is in the layout.
         "filter" => {
@@ -239,196 +221,144 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
                 shared(v)
             };
         }
-        "background-repeat" => set_keyword(
-            &mut cs.background_repeat,
-            &value.trim().to_ascii_lowercase(),
-            &["repeat", "repeat-x", "repeat-y", "no-repeat"],
-        ),
-        "background-position" => {
-            if let Some(p) = parse_background_position(value) {
-                cs.background_position = p;
-            }
+        "background-repeat" => {
+            cs.background_repeat = keyword(
+                &value.trim().to_ascii_lowercase(),
+                &["repeat", "repeat-x", "repeat-y", "no-repeat"],
+            )?
         }
-        "background-size" => {
-            if let Some(s) = parse_background_size(value) {
-                cs.background_size = s;
-            }
+        "background-position" => cs.background_position = parse_background_position(value)?,
+        "background-size" => cs.background_size = parse_background_size(value)?,
+        "background-origin" => cs.background_origin = normalize_box_value(value)?,
+        "background-clip" => cs.background_clip = normalize_box_value(value)?,
+        "background-attachment" => {
+            cs.background_attach = keyword(
+                &value.trim().to_ascii_lowercase(),
+                &["scroll", "local", "fixed"],
+            )?
         }
-        "background-origin" => {
-            if let Some(v) = normalize_box_value(value) {
-                cs.background_origin = v;
-            }
-        }
-        "background-clip" => {
-            if let Some(v) = normalize_box_value(value) {
-                cs.background_clip = v;
-            }
-        }
-        "background-attachment" => set_keyword(
-            &mut cs.background_attach,
-            &value.trim().to_ascii_lowercase(),
-            &["scroll", "local", "fixed"],
-        ),
         // `none` and a value that is not valid give no shadow.
         "box-shadow" => cs.box_shadow = parse_box_shadow(value).unwrap_or_default(),
-        "background" => apply_background(cs, value),
-        "font" => {
-            if let Some(font) = parse_font(value, cs.font_size_pt) {
-                font.apply(cs);
-            }
-        }
+        "background" => apply_background(cs, value)?,
+        "font" => parse_font(value, cs.font_size_pt)?.apply(cs),
         "font-family" => cs.font_family = clean_family_list(value),
         // The number is kept with no regard to its unit; the layout resolves
         // em and percent.
-        "font-size" => {
-            if let Some(l) = length_not_auto(value) {
-                cs.font_size_pt = l.value;
-            }
-        }
+        "font-size" => cs.font_size_pt = length_not_auto(value)?.value,
         "font-weight" => cs.bold = is_bold_weight(value),
         "font-style" => cs.italic = matches!(value, "italic" | "oblique"),
-        "line-height" => {
-            if let Some(l) = line_height_value(value, cs.font_size_pt) {
-                cs.line_height = l;
+        "line-height" => cs.line_height = line_height_value(value, cs.font_size_pt)?,
+        "text-align" => {
+            cs.text_align = match value {
+                "match-parent" => "start".into(),
+                _ => keyword(
+                    value,
+                    &["left", "right", "center", "justify", "start", "end"],
+                )?,
             }
         }
-        "text-align" => match value {
-            "match-parent" => cs.text_align = "start".into(),
-            _ => set_keyword(
-                &mut cs.text_align,
-                value,
-                &["left", "right", "center", "justify", "start", "end"],
-            ),
-        },
-        "text-indent" => set_length(&mut cs.text_indent, value),
+        "text-indent" => cs.text_indent = first_length(value)?,
         "text-decoration" | "text-decoration-line" => {
-            if let Some(line) = parse_text_decoration(value, property == "text-decoration") {
-                cs.text_decoration_line = line.into();
+            cs.text_decoration_line =
+                parse_text_decoration(value, property == "text-decoration")?.into()
+        }
+        "text-transform" => {
+            cs.text_transform = keyword(value, &["uppercase", "lowercase", "capitalize", "none"])?
+        }
+        "transform" => {
+            cs.transform = match parse_transform(value, cs.font_size_pt) {
+                Some(t) => t,
+                None if value.trim().eq_ignore_ascii_case("none") => Transform::IDENTITY,
+                None => return None,
             }
         }
-        "text-transform" => set_keyword(
-            &mut cs.text_transform,
-            value,
-            &["uppercase", "lowercase", "capitalize", "none"],
-        ),
-        "transform" => match parse_transform(value, cs.font_size_pt) {
-            Some(t) => cs.transform = t,
-            None if value.trim().eq_ignore_ascii_case("none") => cs.transform = Transform::IDENTITY,
-            None => {}
-        },
-        "white-space" => set_keyword(
-            &mut cs.white_space,
-            value,
-            &["normal", "nowrap", "pre", "pre-wrap", "pre-line"],
-        ),
-        "overflow-wrap" | "word-wrap" => set_keyword(
-            &mut cs.overflow_wrap,
-            value,
-            &["normal", "break-word", "anywhere"],
-        ),
-        "word-break" => set_keyword(
-            &mut cs.word_break,
-            value,
-            &["normal", "break-all", "keep-all"],
-        ),
-        "letter-spacing" => set_spacing_length(&mut cs.letter_spacing, value),
-        "word-spacing" => set_spacing_length(&mut cs.word_spacing, value),
+        "white-space" => {
+            cs.white_space = keyword(value, &["normal", "nowrap", "pre", "pre-wrap", "pre-line"])?
+        }
+        "overflow-wrap" | "word-wrap" => {
+            cs.overflow_wrap = keyword(value, &["normal", "break-word", "anywhere"])?
+        }
+        "word-break" => cs.word_break = keyword(value, &["normal", "break-all", "keep-all"])?,
+        "letter-spacing" => cs.letter_spacing = spacing_length(value)?,
+        "word-spacing" => cs.word_spacing = spacing_length(value)?,
         "list-style-type" => cs.list_style_type = raw(value.trim()),
-        "list-style-position" => {
-            set_keyword(&mut cs.list_style_position, value, &["outside", "inside"])
-        }
+        "list-style-position" => cs.list_style_position = keyword(value, &["outside", "inside"])?,
         "list-style" => {
-            if let Some((position, list_type)) = parse_list_style(value) {
-                (cs.list_style_position, cs.list_style_type) = (position, list_type);
-            }
+            (cs.list_style_position, cs.list_style_type) = parse_list_style(value)?;
         }
         "counter-reset" => cs.counter_reset = parse_counter_ops(value, 0),
         "counter-increment" => cs.counter_increment = parse_counter_ops(value, 1),
         "counter-set" => cs.counter_set = parse_counter_ops(value, 0),
         "content" => cs.content = parse_content(value),
-        "margin-top" => set_length(&mut cs.margin_top, value),
-        "margin-right" => set_length(&mut cs.margin_right, value),
-        "margin-bottom" => set_length(&mut cs.margin_bottom, value),
-        "margin-left" => set_length(&mut cs.margin_left, value),
+        "margin-top" => cs.margin_top = first_length(value)?,
+        "margin-right" => cs.margin_right = first_length(value)?,
+        "margin-bottom" => cs.margin_bottom = first_length(value)?,
+        "margin-left" => cs.margin_left = first_length(value)?,
         "margin" => {
-            if let Some([t, r, b, l]) = box_lengths(value, first_length) {
-                (
-                    cs.margin_top,
-                    cs.margin_right,
-                    cs.margin_bottom,
-                    cs.margin_left,
-                ) = (t, r, b, l);
-            }
+            (
+                cs.margin_top,
+                cs.margin_right,
+                cs.margin_bottom,
+                cs.margin_left,
+            ) = box_lengths(value, first_length)?.into();
         }
-        "padding-top" => set_length(&mut cs.padding_top, value),
-        "padding-right" => set_length(&mut cs.padding_right, value),
-        "padding-bottom" => set_length(&mut cs.padding_bottom, value),
-        "padding-left" => set_length(&mut cs.padding_left, value),
+        "padding-top" => cs.padding_top = first_length(value)?,
+        "padding-right" => cs.padding_right = first_length(value)?,
+        "padding-bottom" => cs.padding_bottom = first_length(value)?,
+        "padding-left" => cs.padding_left = first_length(value)?,
         "padding" => {
-            if let Some([t, r, b, l]) = box_lengths(value, length_not_auto) {
-                (
-                    cs.padding_top,
-                    cs.padding_right,
-                    cs.padding_bottom,
-                    cs.padding_left,
-                ) = (t, r, b, l);
-            }
+            (
+                cs.padding_top,
+                cs.padding_right,
+                cs.padding_bottom,
+                cs.padding_left,
+            ) = box_lengths(value, length_not_auto)?.into();
         }
-        "width" => set_length(&mut cs.width, value),
-        "height" => set_length(&mut cs.height, value),
-        "min-width" => set_length(&mut cs.min_width, value),
-        "max-width" => set_max_length(&mut cs.max_width, value),
-        "min-height" => set_length(&mut cs.min_height, value),
-        "max-height" => set_max_length(&mut cs.max_height, value),
-        "box-sizing" => set_keyword(&mut cs.box_sizing, value, &["content-box", "border-box"]),
-        "object-fit" => set_keyword(
-            &mut cs.object_fit,
-            value,
-            &["fill", "contain", "cover", "none", "scale-down"],
-        ),
+        "width" => cs.width = first_length(value)?,
+        "height" => cs.height = first_length(value)?,
+        "min-width" => cs.min_width = first_length(value)?,
+        "max-width" => cs.max_width = max_length(value)?,
+        "min-height" => cs.min_height = first_length(value)?,
+        "max-height" => cs.max_height = max_length(value)?,
+        "box-sizing" => cs.box_sizing = keyword(value, &["content-box", "border-box"])?,
+        "object-fit" => {
+            cs.object_fit = keyword(value, &["fill", "contain", "cover", "none", "scale-down"])?
+        }
         "object-position" => {
-            if let Some((x, y)) = parse_object_position(value) {
-                (cs.object_position_x, cs.object_position_y) = (x, y);
-            }
+            (cs.object_position_x, cs.object_position_y) = parse_object_position(value)?;
         }
-        "overflow" => {
-            if let Some(v) = parse_overflow_shorthand(value) {
-                cs.overflow = v;
-            }
-        }
-        "text-overflow" => set_keyword(&mut cs.text_overflow, value, &["clip", "ellipsis"]),
+        "overflow" => cs.overflow = parse_overflow_shorthand(value)?,
+        "text-overflow" => cs.text_overflow = keyword(value, &["clip", "ellipsis"])?,
         "-webkit-line-clamp" | "line-clamp" => {
-            if value == "none" {
-                cs.line_clamp = 0;
-            } else if let Some(n) = parse_integer(value.trim()).filter(|&n| n > 0) {
-                cs.line_clamp = n;
+            cs.line_clamp = if value == "none" {
+                0
+            } else {
+                parse_integer(value.trim()).filter(|&n| n > 0)?
             }
         }
         "-webkit-box-orient" => cs.box_orient = raw(value),
         // One axis only sets the style if it clips: the style has one value
         // for the two axes.
         "overflow-x" | "overflow-y" => {
-            if let Some(v) = overflow_keyword(value).filter(|v| *v != "visible") {
+            let v = overflow_keyword(value)?;
+            if v != "visible" {
                 cs.overflow = v;
             }
         }
-        "break-before" | "page-break-before" => {
-            set_keyword(&mut cs.break_before, value, &BREAK_OUTSIDE)
+        "break-before" | "page-break-before" => cs.break_before = keyword(value, &BREAK_OUTSIDE)?,
+        "break-after" | "page-break-after" => cs.break_after = keyword(value, &BREAK_OUTSIDE)?,
+        "break-inside" | "page-break-inside" => {
+            cs.break_inside = keyword(
+                value,
+                &[
+                    "auto",
+                    "avoid",
+                    "avoid-page",
+                    "avoid-column",
+                    "avoid-region",
+                ],
+            )?
         }
-        "break-after" | "page-break-after" => {
-            set_keyword(&mut cs.break_after, value, &BREAK_OUTSIDE)
-        }
-        "break-inside" | "page-break-inside" => set_keyword(
-            &mut cs.break_inside,
-            value,
-            &[
-                "auto",
-                "avoid",
-                "avoid-page",
-                "avoid-column",
-                "avoid-region",
-            ],
-        ),
         "page" => {
             cs.page = if value.eq_ignore_ascii_case("auto") {
                 Text::EMPTY
@@ -437,320 +367,236 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
             }
         }
         "string-set" => cs.string_set = parse_string_set(value),
-        "widows" => {
-            if let Some(n) = parse_integer(value.trim()).filter(|&n| n >= 1) {
-                cs.widows = n;
-            }
-        }
-        "orphans" => {
-            if let Some(n) = parse_integer(value.trim()).filter(|&n| n >= 1) {
-                cs.orphans = n;
-            }
-        }
-        "border-collapse" => set_keyword(&mut cs.border_collapse, value, &["separate", "collapse"]),
-        "border-spacing" => apply_border_spacing(cs, value),
-        "table-layout" => set_keyword(&mut cs.table_layout, value, &["auto", "fixed"]),
-        "vertical-align" => set_keyword(
-            &mut cs.vertical_align,
-            value,
-            &[
-                "baseline",
-                "top",
-                "middle",
-                "bottom",
-                "sub",
-                "super",
-                "text-top",
-                "text-bottom",
-            ],
-        ),
-        "caption-side" => set_keyword(&mut cs.caption_side, value, &["top", "bottom"]),
-        "empty-cells" => set_keyword(&mut cs.empty_cells, value, &["show", "hide"]),
-        "direction" => set_keyword(&mut cs.direction, value, &["ltr", "rtl"]),
-        // The SVG 1.1 values are horizontal.
-        "writing-mode" => match value {
-            "horizontal-tb" | "lr" | "lr-tb" | "rl" | "rl-tb" => {
-                cs.writing_mode = "horizontal-tb".into()
-            }
-            _ => set_keyword(&mut cs.writing_mode, value, &["vertical-rl", "vertical-lr"]),
-        },
-        "text-orientation" => match value {
-            "sideways-right" => cs.text_orientation = "sideways".into(),
-            _ => set_keyword(
-                &mut cs.text_orientation,
+        "widows" => cs.widows = parse_integer(value.trim()).filter(|&n| n >= 1)?,
+        "orphans" => cs.orphans = parse_integer(value.trim()).filter(|&n| n >= 1)?,
+        "border-collapse" => cs.border_collapse = keyword(value, &["separate", "collapse"])?,
+        "border-spacing" => apply_border_spacing(cs, value)?,
+        "table-layout" => cs.table_layout = keyword(value, &["auto", "fixed"])?,
+        "vertical-align" => {
+            cs.vertical_align = keyword(
                 value,
-                &["mixed", "upright", "sideways"],
-            ),
-        },
-        "unicode-bidi" => set_keyword(
-            &mut cs.unicode_bidi,
-            value,
-            &[
-                "normal",
-                "embed",
-                "isolate",
-                "bidi-override",
-                "isolate-override",
-                "plaintext",
-            ],
-        ),
-        "float" => set_keyword(&mut cs.float, value, &["left", "right", "none"]),
-        "clear" => set_keyword(&mut cs.clear, value, &["left", "right", "both", "none"]),
+                &[
+                    "baseline",
+                    "top",
+                    "middle",
+                    "bottom",
+                    "sub",
+                    "super",
+                    "text-top",
+                    "text-bottom",
+                ],
+            )?
+        }
+        "caption-side" => cs.caption_side = keyword(value, &["top", "bottom"])?,
+        "empty-cells" => cs.empty_cells = keyword(value, &["show", "hide"])?,
+        "direction" => cs.direction = keyword(value, &["ltr", "rtl"])?,
+        // The SVG 1.1 values are horizontal.
+        "writing-mode" => {
+            cs.writing_mode = match value {
+                "horizontal-tb" | "lr" | "lr-tb" | "rl" | "rl-tb" => "horizontal-tb".into(),
+                _ => keyword(value, &["vertical-rl", "vertical-lr"])?,
+            }
+        }
+        "text-orientation" => {
+            cs.text_orientation = match value {
+                "sideways-right" => "sideways".into(),
+                _ => keyword(value, &["mixed", "upright", "sideways"])?,
+            }
+        }
+        "unicode-bidi" => {
+            cs.unicode_bidi = keyword(
+                value,
+                &[
+                    "normal",
+                    "embed",
+                    "isolate",
+                    "bidi-override",
+                    "isolate-override",
+                    "plaintext",
+                ],
+            )?
+        }
+        "float" => cs.float = keyword(value, &["left", "right", "none"])?,
+        "clear" => cs.clear = keyword(value, &["left", "right", "both", "none"])?,
         "position" => {
             let v = value.trim();
-            if let Some(name) = parse_running(v) {
-                (cs.position, cs.running_name) = ("running".into(), Text::from(name));
-            } else if let Some(k) = keyword(v, &["static", "relative", "absolute", "fixed"]) {
-                (cs.position, cs.running_name) = (k, Text::EMPTY);
-            }
+            (cs.position, cs.running_name) = match parse_running(v) {
+                Some(name) => ("running".into(), Text::from(name)),
+                None => (
+                    keyword(v, &["static", "relative", "absolute", "fixed"])?,
+                    Text::EMPTY,
+                ),
+            };
         }
-        "top" => set_length(&mut cs.top, value),
-        "right" => set_length(&mut cs.right, value),
-        "bottom" => set_length(&mut cs.bottom, value),
-        "left" => set_length(&mut cs.left, value),
+        "top" => cs.top = first_length(value)?,
+        "right" => cs.right = first_length(value)?,
+        "bottom" => cs.bottom = first_length(value)?,
+        "left" => cs.left = first_length(value)?,
         "z-index" => {
             if value == "auto" {
                 cs.z_index_auto = true;
-            } else if let Some(n) = parse_int(value) {
-                (cs.z_index, cs.z_index_auto) = (n, false);
+            } else {
+                (cs.z_index, cs.z_index_auto) = (parse_int(value)?, false);
             }
         }
-        "border-top-width" => set_length(&mut cs.border_top_width, value),
-        "border-right-width" => set_length(&mut cs.border_right_width, value),
-        "border-bottom-width" => set_length(&mut cs.border_bottom_width, value),
-        "border-left-width" => set_length(&mut cs.border_left_width, value),
-        "border-top-color" => set_color(&mut cs.border_top_color, value),
-        "border-right-color" => set_color(&mut cs.border_right_color, value),
-        "border-bottom-color" => set_color(&mut cs.border_bottom_color, value),
-        "border-left-color" => set_color(&mut cs.border_left_color, value),
+        "border-top-width" => cs.border_top_width = first_length(value)?,
+        "border-right-width" => cs.border_right_width = first_length(value)?,
+        "border-bottom-width" => cs.border_bottom_width = first_length(value)?,
+        "border-left-width" => cs.border_left_width = first_length(value)?,
+        "border-top-color" => cs.border_top_color = parse_color(value)?,
+        "border-right-color" => cs.border_right_color = parse_color(value)?,
+        "border-bottom-color" => cs.border_bottom_color = parse_color(value)?,
+        "border-left-color" => cs.border_left_color = parse_color(value)?,
         "border-top-style" => cs.border_top_style = raw(value),
         "border-right-style" => cs.border_right_style = raw(value),
         "border-bottom-style" => cs.border_bottom_style = raw(value),
         "border-left-style" => cs.border_left_style = raw(value),
         "border-width" => {
-            if let Some([t, r, b, l]) = box_lengths(value, length_not_auto) {
-                (
-                    cs.border_top_width,
-                    cs.border_right_width,
-                    cs.border_bottom_width,
-                    cs.border_left_width,
-                ) = (t, r, b, l);
-            }
+            (
+                cs.border_top_width,
+                cs.border_right_width,
+                cs.border_bottom_width,
+                cs.border_left_width,
+            ) = box_lengths(value, length_not_auto)?.into();
         }
         "border-style" => {
-            if let Some(sides) = expand_box(&split_components(value)) {
-                if sides
-                    .iter()
-                    .all(|s| BORDER_STYLES.contains(&s.to_ascii_lowercase().as_str()))
-                {
-                    let [t, r, b, l] = sides.map(|s| raw(&s));
-                    (
-                        cs.border_top_style,
-                        cs.border_right_style,
-                        cs.border_bottom_style,
-                        cs.border_left_style,
-                    ) = (t, r, b, l);
-                }
+            let sides = expand_box(&split_components(value))?;
+            if !sides
+                .iter()
+                .all(|s| BORDER_STYLES.contains(&s.to_ascii_lowercase().as_str()))
+            {
+                return None;
             }
+            (
+                cs.border_top_style,
+                cs.border_right_style,
+                cs.border_bottom_style,
+                cs.border_left_style,
+            ) = sides.map(|s| raw(&s)).into();
         }
         "border-color" => {
-            let colors =
-                expand_box(&split_components(value)).map(|sides| sides.map(|s| parse_color(&s)));
-            if let Some([Some(t), Some(r), Some(b), Some(l)]) = colors {
-                (
-                    cs.border_top_color,
-                    cs.border_right_color,
-                    cs.border_bottom_color,
-                    cs.border_left_color,
-                ) = (t, r, b, l);
-            }
+            let [t, r, b, l] = expand_box(&split_components(value))?;
+            (
+                cs.border_top_color,
+                cs.border_right_color,
+                cs.border_bottom_color,
+                cs.border_left_color,
+            ) = (
+                parse_color(&t)?,
+                parse_color(&r)?,
+                parse_color(&b)?,
+                parse_color(&l)?,
+            );
         }
         "border" => {
-            if let Some((width, style, color)) = border_side(cs, value) {
-                (
-                    cs.border_top_width,
-                    cs.border_top_style,
-                    cs.border_top_color,
-                ) = (width, style.clone(), color);
-                (
-                    cs.border_right_width,
-                    cs.border_right_style,
-                    cs.border_right_color,
-                ) = (width, style.clone(), color);
-                (
-                    cs.border_bottom_width,
-                    cs.border_bottom_style,
-                    cs.border_bottom_color,
-                ) = (width, style.clone(), color);
-                (
-                    cs.border_left_width,
-                    cs.border_left_style,
-                    cs.border_left_color,
-                ) = (width, style, color);
-            }
+            let (width, style, color) = border_side(cs, value)?;
+            (
+                cs.border_top_width,
+                cs.border_top_style,
+                cs.border_top_color,
+            ) = (width, style.clone(), color);
+            (
+                cs.border_right_width,
+                cs.border_right_style,
+                cs.border_right_color,
+            ) = (width, style.clone(), color);
+            (
+                cs.border_bottom_width,
+                cs.border_bottom_style,
+                cs.border_bottom_color,
+            ) = (width, style.clone(), color);
+            (
+                cs.border_left_width,
+                cs.border_left_style,
+                cs.border_left_color,
+            ) = (width, style, color);
         }
         "border-top" => {
-            if let Some(side) = border_side(cs, value) {
-                (
-                    cs.border_top_width,
-                    cs.border_top_style,
-                    cs.border_top_color,
-                ) = side;
-            }
+            (
+                cs.border_top_width,
+                cs.border_top_style,
+                cs.border_top_color,
+            ) = border_side(cs, value)?;
         }
         "border-right" => {
-            if let Some(side) = border_side(cs, value) {
-                (
-                    cs.border_right_width,
-                    cs.border_right_style,
-                    cs.border_right_color,
-                ) = side;
-            }
+            (
+                cs.border_right_width,
+                cs.border_right_style,
+                cs.border_right_color,
+            ) = border_side(cs, value)?;
         }
         "border-bottom" => {
-            if let Some(side) = border_side(cs, value) {
-                (
-                    cs.border_bottom_width,
-                    cs.border_bottom_style,
-                    cs.border_bottom_color,
-                ) = side;
-            }
+            (
+                cs.border_bottom_width,
+                cs.border_bottom_style,
+                cs.border_bottom_color,
+            ) = border_side(cs, value)?;
         }
         "border-left" => {
-            if let Some(side) = border_side(cs, value) {
-                (
-                    cs.border_left_width,
-                    cs.border_left_style,
-                    cs.border_left_color,
-                ) = side;
-            }
+            (
+                cs.border_left_width,
+                cs.border_left_style,
+                cs.border_left_color,
+            ) = border_side(cs, value)?;
         }
         "border-radius" => {
-            if let Some([tl, tr, br, bl]) = parse_border_radius(value) {
-                (cs.border_top_left_radius, cs.border_top_right_radius) = (tl, tr);
-                (cs.border_bottom_right_radius, cs.border_bottom_left_radius) = (br, bl);
-            }
+            let [tl, tr, br, bl] = parse_border_radius(value)?;
+            (cs.border_top_left_radius, cs.border_top_right_radius) = (tl, tr);
+            (cs.border_bottom_right_radius, cs.border_bottom_left_radius) = (br, bl);
         }
-        "border-top-left-radius" => set_corner(&mut cs.border_top_left_radius, value),
-        "border-top-right-radius" => set_corner(&mut cs.border_top_right_radius, value),
-        "border-bottom-right-radius" => set_corner(&mut cs.border_bottom_right_radius, value),
-        "border-bottom-left-radius" => set_corner(&mut cs.border_bottom_left_radius, value),
-        "flex-direction" => set_keyword(&mut cs.flex_direction, value, &FLEX_DIRECTIONS),
-        "flex-wrap" => set_keyword(&mut cs.flex_wrap, value, &FLEX_WRAPS),
+        "border-top-left-radius" => cs.border_top_left_radius = parse_corner_radius(value)?,
+        "border-top-right-radius" => cs.border_top_right_radius = parse_corner_radius(value)?,
+        "border-bottom-right-radius" => cs.border_bottom_right_radius = parse_corner_radius(value)?,
+        "border-bottom-left-radius" => cs.border_bottom_left_radius = parse_corner_radius(value)?,
+        "flex-direction" => cs.flex_direction = keyword(value, &FLEX_DIRECTIONS)?,
+        "flex-wrap" => cs.flex_wrap = keyword(value, &FLEX_WRAPS)?,
         // Each of the two that the value does not give is its initial value.
-        "flex-flow" => {
-            if let Some((direction, wrap)) = parse_flex_flow(value) {
-                (cs.flex_direction, cs.flex_wrap) = (direction, wrap);
-            }
-        }
+        "flex-flow" => (cs.flex_direction, cs.flex_wrap) = parse_flex_flow(value)?,
         "justify-content" | "align-items" | "align-self" | "justify-items" | "justify-self"
         | "align-content" => {
-            if let Some(k) = keyword(value, alignment_keywords(property)) {
-                *alignment_field(cs, property) = k;
-            }
+            *alignment_field(cs, property) = keyword(value, alignment_keywords(property))?
         }
-        "column-gap" => {
-            if let Some(l) = parse_gap_length(value) {
-                cs.column_gap = l;
-            }
-        }
-        "row-gap" => {
-            if let Some(l) = parse_gap_length(value) {
-                cs.row_gap = l;
-            }
-        }
-        "flex-grow" => {
-            if let Some(v) = parse_non_neg_number(value) {
-                cs.flex_grow = v;
-            }
-        }
-        "flex-shrink" => {
-            if let Some(v) = parse_non_neg_number(value) {
-                cs.flex_shrink = v;
-            }
-        }
-        "flex-basis" => {
-            if let Some(l) = parse_flex_basis(value) {
-                cs.flex_basis = l;
-            }
-        }
-        "order" => {
-            if let Some(n) = parse_int(value) {
-                cs.order = n;
-            }
-        }
-        "flex" => apply_flex_shorthand(cs, value),
+        "column-gap" => cs.column_gap = parse_gap_length(value)?,
+        "row-gap" => cs.row_gap = parse_gap_length(value)?,
+        "flex-grow" => cs.flex_grow = parse_non_neg_number(value)?,
+        "flex-shrink" => cs.flex_shrink = parse_non_neg_number(value)?,
+        "flex-basis" => cs.flex_basis = parse_flex_basis(value)?,
+        "order" => cs.order = parse_int(value)?,
+        "flex" => apply_flex_shorthand(cs, value)?,
         "gap" => {
             let fields = split_components(value);
-            let gaps = match fields.as_slice() {
-                [both] => parse_gap_length(both).map(|g| (g, g)),
-                [row, column] => parse_gap_length(row).zip(parse_gap_length(column)),
-                _ => None,
+            (cs.row_gap, cs.column_gap) = match fields.as_slice() {
+                [both] => {
+                    let g = parse_gap_length(both)?;
+                    (g, g)
+                }
+                [row, column] => (parse_gap_length(row)?, parse_gap_length(column)?),
+                _ => return None,
             };
-            if let Some((row, column)) = gaps {
-                (cs.row_gap, cs.column_gap) = (row, column);
-            }
         }
-        "grid-template-columns" => {
-            if let Some(tl) = parse_track_list(value) {
-                cs.grid_template_columns = tl;
-            }
-        }
-        "grid-template-rows" => {
-            if let Some(tl) = parse_track_list(value) {
-                cs.grid_template_rows = tl;
-            }
-        }
-        "grid-template-areas" => {
-            if let Some(areas) = parse_template_areas(value) {
-                cs.grid_template_areas = areas;
-            }
-        }
-        "grid-auto-columns" => {
-            if let Some(tl) = parse_track_list(value) {
-                cs.grid_auto_columns = tl.expand(0.0);
-            }
-        }
-        "grid-auto-rows" => {
-            if let Some(tl) = parse_track_list(value) {
-                cs.grid_auto_rows = tl.expand(0.0);
-            }
-        }
-        "grid-auto-flow" => {
-            if let Some(v) = normalize_auto_flow(value) {
-                cs.grid_auto_flow = v.into();
-            }
-        }
+        "grid-template-columns" => cs.grid_template_columns = parse_track_list(value)?,
+        "grid-template-rows" => cs.grid_template_rows = parse_track_list(value)?,
+        "grid-template-areas" => cs.grid_template_areas = parse_template_areas(value)?,
+        "grid-auto-columns" => cs.grid_auto_columns = parse_track_list(value)?.expand(0.0),
+        "grid-auto-rows" => cs.grid_auto_rows = parse_track_list(value)?.expand(0.0),
+        "grid-auto-flow" => cs.grid_auto_flow = normalize_auto_flow(value)?.into(),
         "grid-column" => {
-            if let Some((start, end)) = parse_grid_column_row(value) {
-                (cs.grid_placement.col_start, cs.grid_placement.col_end) = (start, end);
-            }
+            (cs.grid_placement.col_start, cs.grid_placement.col_end) =
+                parse_grid_column_row(value)?;
         }
         "grid-row" => {
-            if let Some((start, end)) = parse_grid_column_row(value) {
-                (cs.grid_placement.row_start, cs.grid_placement.row_end) = (start, end);
-            }
+            (cs.grid_placement.row_start, cs.grid_placement.row_end) =
+                parse_grid_column_row(value)?;
         }
-        "grid-area" => {
-            if let Some(p) = parse_grid_area(value) {
-                cs.grid_placement = p;
-            }
-        }
-        "place-items" => apply_place_pair(cs, value, "align-items", "justify-items"),
-        "place-content" => apply_place_pair(cs, value, "align-content", "justify-content"),
-        "place-self" => apply_place_pair(cs, value, "align-self", "justify-self"),
-        "grid-template" => {
-            if let Some(t) = parse_grid_template(value) {
-                t.apply(cs);
-            }
-        }
-        "grid" => {
-            if let Some(g) = parse_grid_shorthand(value) {
-                g.apply(cs);
-            }
-        }
-        _ => {}
+        "grid-area" => cs.grid_placement = parse_grid_area(value)?,
+        "place-items" => apply_place_pair(cs, value, "align-items", "justify-items")?,
+        "place-content" => apply_place_pair(cs, value, "align-content", "justify-content")?,
+        "place-self" => apply_place_pair(cs, value, "align-self", "justify-self")?,
+        "grid-template" => parse_grid_template(value)?.apply(cs),
+        "grid" => parse_grid_shorthand(value)?.apply(cs),
+        _ => return None,
     }
+    Some(())
 }
 
 const BREAK_OUTSIDE: [&str; 9] = [
@@ -767,12 +613,6 @@ const BREAK_OUTSIDE: [&str; 9] = [
 const FLEX_DIRECTIONS: [&str; 4] = ["row", "row-reverse", "column", "column-reverse"];
 const FLEX_WRAPS: [&str; 3] = ["nowrap", "wrap", "wrap-reverse"];
 
-fn set_corner(dst: &mut crate::CornerRadius, value: &str) {
-    if let Some(c) = parse_corner_radius(value) {
-        *dst = c;
-    }
-}
-
 /// One to four lengths as the four sides.
 fn box_lengths(value: &str, parse: fn(&str) -> Option<Length>) -> Option<[Length; 4]> {
     let [t, r, b, l] = expand_box(&split_components(value))?;
@@ -781,7 +621,7 @@ fn box_lengths(value: &str, parse: fn(&str) -> Option<Length>) -> Option<[Length
 
 /// `border-spacing`: one or two lengths that are not `auto` and not a
 /// percentage.
-fn apply_border_spacing(cs: &mut ComputedStyle, value: &str) {
+fn apply_border_spacing(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     let mut tz = Tokenizer::new(value);
     let mut lens = Vec::new();
     loop {
@@ -791,18 +631,16 @@ fn apply_border_spacing(cs: &mut ComputedStyle, value: &str) {
             TokenKind::Whitespace => continue,
             _ => {}
         }
-        match crate::value::parse_length(&tok) {
-            Some(l) if !matches!(l.unit, LengthUnit::Auto | LengthUnit::Percent) => {
-                lens.push(l.value)
-            }
-            _ => return,
-        }
+        let l = crate::value::parse_length(&tok)
+            .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Percent))?;
+        lens.push(l.value);
     }
-    match lens.as_slice() {
-        [both] => (cs.border_spacing_h, cs.border_spacing_v) = (*both, *both),
-        [h, v] => (cs.border_spacing_h, cs.border_spacing_v) = (*h, *v),
-        _ => {}
-    }
+    (cs.border_spacing_h, cs.border_spacing_v) = match lens.as_slice() {
+        [both] => (*both, *both),
+        [h, v] => (*h, *v),
+        _ => return None,
+    };
+    Some(())
 }
 
 /// The width, style and colour of a `border` or `border-<side>` shorthand,
@@ -937,7 +775,7 @@ fn parse_text_decoration(value: &str, shorthand: bool) -> Option<&'static str> {
 
 /// `flex`: `none`, `auto`, `initial`, or one to three components (grow,
 /// shrink, basis). With components, a part that is not given is 1, 1, 0 %.
-fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) {
+fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     let v = value.trim();
     let preset = match v {
         "none" => Some((0.0, 0.0)),
@@ -947,13 +785,13 @@ fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) {
     };
     if let Some((grow, shrink)) = preset {
         (cs.flex_grow, cs.flex_shrink, cs.flex_basis) = (grow, shrink, Length::AUTO);
-        return;
+        return Some(());
     }
     let fields = split_components(v);
     if fields.is_empty() || fields.len() > 3 {
-        return;
+        return None;
     }
-    let mut basis = Length::percent(0.0);
+    let mut basis = None;
     let mut nums = Vec::new();
     for f in &fields {
         // A basis is a keyword, a dimension or a percentage; a number with
@@ -963,17 +801,22 @@ fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) {
                 Tokenizer::new(f).next().kind,
                 TokenKind::Dimension | TokenKind::Percent
             );
+        let n = parse_non_neg_number(f);
         match parse_flex_basis(f).filter(|_| is_basis_token) {
-            Some(b) => basis = b,
-            None => match parse_non_neg_number(f) {
-                Some(n) => nums.push(n),
-                None => return,
-            },
+            Some(b) => set_once(&mut basis, b)?,
+            // CSS Flexbox 1 §7.2: a unitless zero after the two factors is
+            // the basis (`flex: 1 1 0`).
+            None if nums.len() == 2 && n == Some(0.0) => set_once(&mut basis, Length::ZERO)?,
+            None => nums.push(n?),
         }
+    }
+    if nums.len() > 2 {
+        return None;
     }
     cs.flex_grow = nums.first().copied().unwrap_or(1.0);
     cs.flex_shrink = nums.get(1).copied().unwrap_or(1.0);
-    cs.flex_basis = basis;
+    cs.flex_basis = basis.unwrap_or(Length::percent(0.0));
+    Some(())
 }
 
 /// The keywords of an alignment property.
@@ -1063,19 +906,18 @@ fn alignment_field<'a>(cs: &'a mut ComputedStyle, property: &str) -> &'a mut Tex
 
 /// `place-items`, `place-content`, `place-self`: the align value, then the
 /// justify value (the same if one is given). Both must be valid.
-fn apply_place_pair(cs: &mut ComputedStyle, value: &str, align: &str, justify: &str) {
+fn apply_place_pair(cs: &mut ComputedStyle, value: &str, align: &str, justify: &str) -> Option<()> {
     let fields = split_components(value);
     let (first, last) = match fields.as_slice() {
         [one] => (one, one),
         [first, last] => (first, last),
-        _ => return,
+        _ => return None,
     };
-    let a = keyword(first, alignment_keywords(align));
-    let j = keyword(last, alignment_keywords(justify));
-    if let (Some(a), Some(j)) = (a, j) {
-        *alignment_field(cs, align) = a;
-        *alignment_field(cs, justify) = j;
-    }
+    let a = keyword(first, alignment_keywords(align))?;
+    let j = keyword(last, alignment_keywords(justify))?;
+    *alignment_field(cs, align) = a;
+    *alignment_field(cs, justify) = j;
+    Some(())
 }
 
 /// A track list, or `none` (no explicit tracks).
@@ -1245,17 +1087,15 @@ struct BackgroundShorthand {
 
 /// `background`: layers with commas between them. Only the last layer can
 /// have a colour. The longhands of the first layer are set too.
-fn apply_background(cs: &mut ComputedStyle, value: &str) {
+fn apply_background(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     let parts = split_top_level_commas(value);
     let mut layers = Vec::with_capacity(parts.len());
     let mut color = Rgba8::default();
     for (i, part) in parts.iter().enumerate() {
-        let Some(parsed) = parse_background_shorthand(part) else {
-            return;
-        };
+        let parsed = parse_background_shorthand(part)?;
         let last = i == parts.len() - 1;
         if parsed.has_color && !last {
-            return;
+            return None;
         }
         if last {
             color = parsed.color;
@@ -1271,7 +1111,7 @@ fn apply_background(cs: &mut ComputedStyle, value: &str) {
             attach: parsed.attach,
         });
     }
-    let first = layers[0].clone();
+    let first = layers.first()?.clone();
     cs.background_color = color;
     cs.background_layers = layers;
     cs.background_image = first.image;
@@ -1282,6 +1122,7 @@ fn apply_background(cs: &mut ComputedStyle, value: &str) {
     cs.background_origin = first.origin;
     cs.background_clip = first.clip;
     cs.background_attach = first.attach;
+    Some(())
 }
 
 fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
@@ -1787,6 +1628,13 @@ mod tests {
         assert_eq!(
             (cs.flex_grow, cs.flex_shrink, cs.flex_basis),
             (1.0, 1.0, Length::percent(0.0))
+        );
+        // A unitless zero after two factors is the basis; a third factor
+        // or a second basis is not valid.
+        let cs = style(&[("flex", "3 2 0"), ("flex", "1 1 1"), ("flex", "1 0 5px 0")]);
+        assert_eq!(
+            (cs.flex_grow, cs.flex_shrink, cs.flex_basis),
+            (3.0, 2.0, Length::ZERO)
         );
         let cs = style(&[
             ("flex", "none"),

@@ -1,43 +1,38 @@
 //! Counters and generated content. Port of Go `counter_format.go`.
 
 use crate::number::parse_integer;
-use crate::port::{go_enum, go_struct};
 use crate::util::unquote;
 
-go_struct! {
-    /// One counter of `counter-reset`, `counter-increment` or `counter-set`.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct CounterOp {
-        pub name: String = "Name",
-        pub value: i64 = "Value",
-    }
+/// One counter of `counter-reset`, `counter-increment` or `counter-set`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CounterOp {
+    pub name: String,
+    pub value: i64,
 }
 
-go_enum! {
-    pub enum ContentKind {
-        /// A string.
-        String,
-        /// `counter(name, style)`.
-        Counter,
-        /// `counters(name, separator, style)`.
-        Counters,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ContentKind {
+    /// A string.
+    #[default]
+    String,
+    /// `counter(name, style)`.
+    Counter,
+    /// `counters(name, separator, style)`.
+    Counters,
 }
 
-go_struct! {
-    /// One piece of a `content` value.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct ContentPart {
-        pub kind: ContentKind = "Kind",
-        /// The text of a string.
-        pub text: String = "Text",
-        /// The counter name.
-        pub name: String = "Name",
-        /// The separator of `counters()`.
-        pub sep: String = "Sep",
-        /// The counter style; `decimal` if none is given.
-        pub style: String = "Style",
-    }
+/// One piece of a `content` value.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContentPart {
+    pub kind: ContentKind,
+    /// The text of a string.
+    pub text: String,
+    /// The counter name.
+    pub name: String,
+    /// The separator of `counters()`.
+    pub sep: String,
+    /// The counter style; `decimal` if none is given.
+    pub style: String,
 }
 
 /// The counters of a value: names, each with an optional integer after it.

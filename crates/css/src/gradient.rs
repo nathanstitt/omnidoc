@@ -5,68 +5,63 @@ use omnidoc_render::Rgba8;
 
 use crate::background::{parse_background_position, BackgroundPos};
 use crate::color::parse_color;
-use crate::port::{go_enum, go_struct};
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{has_fold_prefix, split_components, split_top_level, take_func};
 use crate::value::{first_length, Length, LengthUnit};
 
-go_enum! {
-    pub enum GradientKind {
-        Linear,
-        Radial,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    Radial,
 }
 
-go_enum! {
-    pub enum RadialShape {
-        Ellipse,
-        Circle,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RadialShape {
+    #[default]
+    Ellipse,
+    Circle,
 }
 
-go_enum! {
-    /// The size of a radial gradient.
-    pub enum RadialExtent {
-        FarthestCorner,
-        ClosestSide,
-        FarthestSide,
-        ClosestCorner,
-        /// `explicit_r1` and `explicit_r2` are set.
-        Explicit,
-    }
+/// The size of a radial gradient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RadialExtent {
+    #[default]
+    FarthestCorner,
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    /// `explicit_r1` and `explicit_r2` are set.
+    Explicit,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct GradientStop {
-        pub color: Rgba8 = "Color",
-        pub pos: Length = "Pos",
-        /// The stop has a position; if not, it is placed between its
-        /// neighbours.
-        pub has_pos: bool = "HasPos",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GradientStop {
+    pub color: Rgba8,
+    pub pos: Length,
+    /// The stop has a position; if not, it is placed between its
+    /// neighbours.
+    pub has_pos: bool,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct Gradient {
-        pub kind: GradientKind = "Kind",
-        pub repeating: bool = "Repeating",
-        /// Linear: the direction in degrees, clockwise from "to top".
-        pub angle_deg: f64 = "AngleDeg",
-        /// Linear, to a corner (`to top left`): the signs of the corner.
-        /// The angle then depends on the box.
-        pub corner_x: f64 = "CornerX",
-        pub corner_y: f64 = "CornerY",
-        pub has_corner: bool = "HasCorner",
-        pub shape: RadialShape = "Shape",
-        pub extent: RadialExtent = "Extent",
-        pub explicit_r1: Length = "ExplicitR1",
-        pub explicit_r2: Length = "ExplicitR2",
-        /// Radial: the centre.
-        pub center: BackgroundPos = "Center",
-        pub stops: Vec<GradientStop> = "Stops",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    pub repeating: bool,
+    /// Linear: the direction in degrees, clockwise from "to top".
+    pub angle_deg: f64,
+    /// Linear, to a corner (`to top left`): the signs of the corner.
+    /// The angle then depends on the box.
+    pub corner_x: f64,
+    pub corner_y: f64,
+    pub has_corner: bool,
+    pub shape: RadialShape,
+    pub extent: RadialExtent,
+    pub explicit_r1: Length,
+    pub explicit_r2: Length,
+    /// Radial: the centre.
+    pub center: BackgroundPos,
+    pub stops: Vec<GradientStop>,
 }
 
 /// Parses a gradient function. `None` for other text and for a gradient
@@ -320,13 +315,11 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     shape_set || extent_set || !sizes.is_empty() || !pos_comps.is_empty()
 }
 
-go_struct! {
-    /// A stop with its position as a fraction of the gradient line.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct ResolvedStop {
-        pub pos: f64 = "Pos",
-        pub color: Rgba8 = "Color",
-    }
+/// A stop with its position as a fraction of the gradient line.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ResolvedStop {
+    pub pos: f64,
+    pub color: Rgba8,
 }
 
 /// The stops with positions as fractions of a gradient line of length

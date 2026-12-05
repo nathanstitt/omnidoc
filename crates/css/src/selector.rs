@@ -3,7 +3,6 @@
 
 use crate::dom::Node;
 use crate::number::parse_integer;
-use crate::port::go_struct;
 
 /// A specificity (ids, classes, types). The derived order compares the
 /// three in that order.
@@ -14,16 +13,14 @@ pub struct Specificity {
     pub types: i64,
 }
 
-go_struct! {
-    /// A structural `:nth-*()` test: position p (from 1) matches if
-    /// p = a·k + b for an integer k of 0 or more.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub(crate) struct NthTest {
-        a: i64 = "a",
-        b: i64 = "b",
-        from_end: bool = "fromEnd",
-        of_type: bool = "ofType",
-    }
+/// A structural `:nth-*()` test: position p (from 1) matches if
+/// p = a·k + b for an integer k of 0 or more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NthTest {
+    a: i64,
+    b: i64,
+    from_end: bool,
+    of_type: bool,
 }
 
 impl NthTest {
@@ -36,28 +33,24 @@ impl NthTest {
     }
 }
 
-go_struct! {
-    /// One element test: an optional type, and class, id and pseudo-class
-    /// qualifiers.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub(crate) struct SimpleSelector {
-        /// Empty for each element.
-        tag: String = "tag",
-        id: String = "id",
-        classes: Vec<String> = "classes",
-        /// Pseudo-class names, lowercase, with no `:`.
-        pseudos: Vec<String> = "pseudos",
-        nths: Vec<NthTest> = "nths",
-    }
+/// One element test: an optional type, and class, id and pseudo-class
+/// qualifiers.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct SimpleSelector {
+    /// Empty for each element.
+    tag: String,
+    id: String,
+    classes: Vec<String>,
+    /// Pseudo-class names, lowercase, with no `:`.
+    pseudos: Vec<String>,
+    nths: Vec<NthTest>,
 }
 
-go_struct! {
-    /// Compound selectors from the ancestor to the subject. The last one is
-    /// the element that the selector matches.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct Selector {
-        parts: Vec<SimpleSelector> = "parts",
-    }
+/// Compound selectors from the ancestor to the subject. The last one is
+/// the element that the selector matches.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Selector {
+    parts: Vec<SimpleSelector>,
 }
 
 impl Selector {

@@ -400,10 +400,10 @@ Design differences from Go:
 - `UsedPage::margin_boxes` is in slot order. Go gives map order.
 - `compute_margin_box` is a function; in Go it is a method of `Stylesheet` that does not use the
   sheet.
-- The declaration probe (`decl_survives_substitution`): Go changes each field of a style by
-  reflection and applies the declaration; an enumeration gets a value out of range. Rust uses
-  two probes with two different enum variants. The result is the same, including the cases
-  where a declared value is equal to a probe value.
+- Validity of a declaration with `var()`: Go applies it to a probe style (each field changed by
+  reflection) and calls it valid if the probe changes. Rust has no probe: `apply_declaration`
+  returns whether the property accepts the value, and leaves the style as it was if not (see
+  `css-no-probe`).
 - Limits where Go has none (its stack grows): `color-mix()` nested above 64 levels is not a
   colour; an `@media` block nested above 64 levels is ignored.
 - Input is `&str`. Go accepts bytes that are not UTF-8; the caller of the Rust crate converts.
@@ -412,7 +412,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
 
 - After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
   later declaration with a valid `var()` makes the property valid again.
-- A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
 
 For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
@@ -2275,7 +2274,17 @@ Go defects that the port copied, then fixed. The tests are in
   `place-*`, `grid-template` and `grid` now parse the whole value first (each component one
   time) and set their longhands only if it is valid. Components that the grammar has but the
   style does not model (`small-caps`, a decoration colour, a list image) are valid. Test:
-  `shorthands_with_an_unknown_component_are_invalid` in `crates/css/src/apply.rs`.
+  `shorthands_with_an_unknown_component_are_invalid` in `crates/css/src/apply.rs`. The `flex`
+  shorthand with three factors, or with two bases, is invalid too; a unitless zero after the two
+  factors is the basis (`flex: 1 1 0`, CSS Flexbox 1 §7.2). Test: `flex` cases in `others`.
+- `css-no-probe`: a declaration with `var()` was valid if it changed a probe style (the initial
+  style with each field changed: text with a suffix, an integer with bits flipped, …). A value
+  equal to the probe value was "not accepted", so `z-index: var(--z)` with `--z: 24415` was
+  dropped, and `font-weight: var(--w)` with `bold` too (the probe was bold). Now
+  `apply_declaration` returns whether the property accepts the value, and leaves the style as
+  it was if not; the cascade asks it directly. The probe, the `Perturb` trait and the
+  `go_struct!` and `go_enum!` macros (with the Go field names) are removed; the types use plain
+  derives. Test: `custom_properties` in `crates/css/src/cascade.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2291,8 +2300,7 @@ Wrong output (fix):
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
-- CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
-  value equal to the probe 24415 is dropped.
+- CSS: after `color: var(--invalid)` a later valid `color` does not apply.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background
