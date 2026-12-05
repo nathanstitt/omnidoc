@@ -107,6 +107,9 @@ func portWriteHTML() map[string]string {
 
   line2
 </pre><hr><ol><li>one<ul><li>sub</li></ul></li><li><input type="checkbox" checked> done</li></ol><p style="text-align:right">r</p><p style="text-align:justify">j</p><h1>Pics</h1><p><img alt="q &quot;x&quot; &lt;" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="2000" height="10"> <img alt="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="0" height="x"> <img alt="a &amp; &quot;b&quot;" src=""> <img alt="bad" src="data:,x"> <b> </b></p><p><b>x</b><img alt="mid" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="><i>y</i></p><table><caption style="text-align:center">Cap</caption></table><p>pending</p><table><thead><tr><th colspan="2">h</th></tr></thead><tr><td rowspan="2">a <a href="x">l</a></td><td>b</td></tr><tr><td>c &lt;d&gt;</td></tr><tr><td>short</td></tr></table>`,
+		"epub-chapters": `<p>pre</p><div><h1>  One <b>bold</b> </h1><p>a</p></div><h2>sub</h2><h1><img alt="x" src="data:,y"></h1><p>b <img alt="d" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></p><h1>A &amp; "B" &lt;C&gt;</h1><hr><table><tr><td>t</td></tr></table>`,
+		"epub-empty":    ``,
+		"epub-control":  `<h1>c&#1;t</h1><p>x</p>`,
 		"docx-img-link": `<p><a href="https://x.example/"><img alt="i" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> after</a> <a href="https://y.example/"><img src="data:,bad" alt="alt in link"> and text</a></p>`,
 		"docx-borders":  `<table><tr><td style="border:1px hidden red">h</td><td style="border-top:0.7px solid blue;border-left:0.1em dashed">e</td></tr></table>`,
 		"zero-gif":      `<p><img alt="z" src="data:image/gif;base64,R0lGODlhAAAAAAAAAAA7"></p>`,
@@ -184,7 +187,7 @@ func portWriteCases(t *testing.T) []portWriteCase {
 		add("dir/htmldoc/index.html", FormatHTML, b)
 	}
 	add("dir/htmldoc/images.html", FormatHTML, []byte(`<p>jpeg <img src="img/photo.jpg" alt="j"> heic <img src="img/quad.heic"> webp <img src="img/quad.webp" width="7"> png <img src="img/tile.png" width="10" height="0"> gif <img src="img/icon.gif" height="+3"></p>`+
-		`<p>missing <img src="none.png" alt="gone"> outside <img src="../../go.mod" alt="up"> text <img src="index.html" alt="html"></p>`))
+		`<p>missing <img src="none.png" alt="gone"> outside <img src="../../go.mod" alt="up"> text <img src="index.html" alt="html"> again <img src="img/tile.png" alt="again"></p>`))
 	glob("../../*.md", FormatMarkdown)
 	glob("../../docs/*.md", FormatMarkdown)
 	glob("../../testdata/svg/*.svg", FormatSVG)
@@ -464,9 +467,13 @@ func portDocxOut(data []byte) string {
 		return "bad zip"
 	}
 	var b strings.Builder
+	// The EPUB mimetype entry is first and stored.
+	if len(data) >= 38 && string(data[30:38]) == "mimetype" {
+		fmt.Fprintf(&b, "first mimetype method %d\n", int(data[8])|int(data[9])<<8)
+	}
 	for _, p := range parts {
 		switch {
-		case strings.HasSuffix(p[0], ".xml") || strings.HasSuffix(p[0], ".rels"):
+		case strings.HasSuffix(p[0], ".xml") || strings.HasSuffix(p[0], ".rels") || strings.HasSuffix(p[0], ".xhtml") || strings.HasSuffix(p[0], ".opf") || p[0] == "mimetype":
 			fmt.Fprintf(&b, "part %s\n%s\n", p[0], p[1])
 		case strings.HasSuffix(p[0], ".png"):
 			fmt.Fprintf(&b, "part %s %s\n", p[0], portPNGPixels([]byte(p[1])))
@@ -587,6 +594,18 @@ var portWriters = []struct {
 		out.WriteString(portDocxOut(b.Bytes()))
 		return err
 	}, portPPTXSkip},
+	{"epub", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteEPUB(context.Background(), &b, EPUBOptions{Logf: logf})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
+	{"epub-title", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WriteEPUB(context.Background(), &b, EPUBOptions{Logf: logf, Title: `T & "x" <y>`})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, nil},
 	{"md-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		dir, err := os.MkdirTemp("", "portimg")
 		if err != nil {

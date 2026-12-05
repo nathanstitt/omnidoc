@@ -11,6 +11,7 @@ const DIRECTORY_END_SIGNATURE: u32 = 0x0605_4b50;
 const VERSION: u16 = 20;
 const FLAG_DATA_DESCRIPTOR: u16 = 0x8;
 const FLAG_UTF8: u16 = 0x800;
+const METHOD_STORE: u16 = 0;
 const METHOD_DEFLATE: u16 = 8;
 
 /// Writes the entries of an archive in order, then the central directory.
@@ -78,6 +79,35 @@ impl Writer {
                 uncompressed: data.len() as u64,
             },
             &packed,
+        )
+    }
+
+    /// Go `CreateHeader` with `Store`, then `Write(data)`: the entry with
+    /// its bytes as they are (the EPUB `mimetype` entry).
+    pub fn add_stored(
+        &mut self,
+        name: &[u8],
+        data: &[u8],
+        time: u16,
+        date: u16,
+    ) -> Result<(), Error> {
+        let flags = if !name.is_ascii() && std::str::from_utf8(name).is_ok() {
+            FLAG_UTF8
+        } else {
+            0
+        };
+        self.entry(
+            &Entry {
+                name,
+                flags,
+                method: METHOD_STORE,
+                time,
+                date,
+                crc32: crc32::checksum(data),
+                compressed: data.len() as u64,
+                uncompressed: data.len() as u64,
+            },
+            data,
         )
     }
 
@@ -183,5 +213,22 @@ mod tests {
         assert_eq!(b.read(&b.files[1], 1 << 20).unwrap(), b"");
         assert_eq!((b.files[0].modified_time, b.files[0].modified_date), (t, d));
         assert_eq!(a.read(&a.files[0], 1 << 20).unwrap(), b"<a/>");
+    }
+
+    #[test]
+    fn stored() {
+        let mut w = Writer::new();
+        let (t, d) = dos_time(2000, 1, 1, 0, 0, 0);
+        w.add_stored(b"mimetype", b"application/epub+zip", t, d)
+            .unwrap();
+        let out = w.finish().unwrap();
+        // The bytes follow the 30-byte local header and the name.
+        assert_eq!(&out[38..58], b"application/epub+zip");
+        let a = Archive::new(&out).unwrap();
+        assert_eq!(a.files[0].method, 0);
+        assert_eq!(
+            a.read(&a.files[0], 1 << 10).unwrap(),
+            b"application/epub+zip"
+        );
     }
 }

@@ -70,6 +70,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
 | `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
@@ -1525,6 +1526,12 @@ on a PDF gives `ErrorKind::NotPorted`.
 - PPTX (`pptx.rs`): each `h1` and `h2` starts a slide with the heading as its title; the blocks
   after it are a text box, a native table or a picture. The runs of a table cell are made when
   the slide is written, as in Go, so the log lines of a cell come in the same order.
+- EPUB (`epub.rs`): chapters at each `h1`, a `nav.xhtml`, and the chapters written by the HTML
+  writer in its XHTML form. As in Go, each chapter is written from a new container box that holds
+  the blocks of the chapter; Rust has to copy the blocks into it (`BoxNode` owns its children),
+  so the peak memory is the tree and one chapter (follow-up: let the HTML writer take a list of
+  blocks). The bodies and the text that the EPUB writer escapes have no character that XML does
+  not allow (rule `xml-chars`).
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1579,7 +1586,7 @@ on a PDF gives `ErrorKind::NotPorted`.
   its bytes.
 
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
-with bundled fonts (61 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+with bundled fonts (64 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
 files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
 recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
 `<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
@@ -1590,9 +1597,11 @@ file), RTF with three page settings (pictures as above), and DOCX with three pag
 transcripts show the document body and the media only), XLSX (the parts; the `fixed/`
 transcripts show the sheet list and the sheet data only), and PPTX with four slide sizes (the
 default, 300.03 x 60.5, and one side 0 for each side; the `fixed/` transcripts show the shape
-tree of each slide and the media). A case named `dir/PATH` is opened
+tree of each slide and the media), and EPUB with and without a title (the parts, and the method
+of a first `mimetype` entry; the `fixed/` transcripts show the list of the table of contents and
+the body of each chapter). A case named `dir/PATH` is opened
 with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
-WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **281 cases (97 with
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **284 cases (98 with
 CSV output, 7 fixed, 26 XML error texts by rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
@@ -1612,7 +1621,10 @@ it in any case), and the check for an empty line of a code block (an empty run, 
 package writer drops).
 XLSX 34, 34 detected. PPTX 59, 57 detected; the 2 others are equivalent: the `\n` trimmed from
 the end of a code block (an empty line is skipped in any case), and `emu` with `round` (the
-values are not negative).
+values are not negative). EPUB 24, 21 detected; the 3 others cannot occur: an `h6` that is not
+taken whole (it has inline content, so the last test takes it), a list item outside a list (its
+parent is a list container), and an inline box with inline content at block level (box
+generation puts it in an anonymous block).
 
 ## Paint (items to Device calls)
 
@@ -1680,6 +1692,10 @@ the content; fix after the port with a named rule):
 
 - `boxwalk.IsListContainer` is true for a block with one list item child, and the list writers
   skip the other children: `<p>x</p><li>y</li>` loses "x" in each writer.
+- The blocks of a table cell are only its direct children: the blocks in a wrapper
+  (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) are one block with nothing between
+  them ("twothree") in the CSV, Markdown, text, HTML, RTF and EPUB writers. The PPTX writer does
+  not copy it (rule `pptx-cell-blocks`).
 - An image that is a direct child of a block that also holds blocks is dropped by each writer
   (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
   `testdata/htmldoc/index.html`.

@@ -4,6 +4,7 @@
 pub(crate) mod boxwalk;
 mod csv;
 mod docx;
+mod epub;
 mod html;
 mod imageconv;
 mod images;
@@ -14,6 +15,7 @@ mod xlsx;
 
 pub use csv::CsvOptions;
 pub use docx::DocxOptions;
+pub use epub::EpubOptions;
 pub use html::HtmlWriteOptions;
 pub use markdown::MarkdownOptions;
 pub use pptx::PptxOptions;

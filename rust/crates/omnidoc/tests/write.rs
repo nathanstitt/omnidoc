@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use omnidoc::{
-    CsvOptions, Document, DocxOptions, Format, HtmlWriteOptions, MarkdownOptions, OpenOptions,
-    PptxOptions, RtfOptions, XlsxOptions,
+    CsvOptions, Document, DocxOptions, EpubOptions, Format, HtmlWriteOptions, MarkdownOptions,
+    OpenOptions, PptxOptions, RtfOptions, XlsxOptions,
 };
 use omnidoc_gostd::quote;
 use sha2::{Digest, Sha256};
@@ -196,12 +196,22 @@ fn docx_out(data: &[u8]) -> String {
             .collect()
     };
     let mut out = String::new();
+    // The EPUB mimetype entry is first and stored.
+    if data.get(30..38) == Some(b"mimetype") {
+        let method = u16::from_le_bytes([data[8], data[9]]);
+        let _ = writeln!(out, "first mimetype method {method}");
+    }
     for f in &zip.files {
         let name = String::from_utf8_lossy(&f.name).into_owned();
         let Ok(body) = zip.read(f, 1 << 30) else {
             return "bad zip".into();
         };
-        if name.ends_with(".xml") || name.ends_with(".rels") {
+        if name.ends_with(".xml")
+            || name.ends_with(".rels")
+            || name.ends_with(".xhtml")
+            || name.ends_with(".opf")
+            || name == "mimetype"
+        {
             let _ = write!(out, "part {name}\n{}\n", String::from_utf8_lossy(&body));
         } else if name.ends_with(".png") {
             let _ = writeln!(out, "part {name} {}", png_pixels(&body, &hash));
@@ -237,7 +247,23 @@ fn pptx(
     r
 }
 
-const WRITERS: [(&str, WriteFn); 20] = [
+fn epub(
+    d: &Document,
+    out: &mut Vec<u8>,
+    title: &str,
+    logf: omnidoc::Logf,
+) -> Result<(), omnidoc::Error> {
+    let mut b = Vec::new();
+    let opts = EpubOptions {
+        title: title.into(),
+        logf: Some(logf),
+    };
+    let r = d.write_epub(&mut b, &opts);
+    out.extend_from_slice(docx_out(&b).as_bytes());
+    r
+}
+
+const WRITERS: [(&str, WriteFn); 22] = [
     ("csv", |d, out, logf| {
         d.write_csv(out, &CsvOptions { logf: Some(logf) })
     }),
@@ -326,6 +352,10 @@ const WRITERS: [(&str, WriteFn); 20] = [
     ("pptx-size", |d, out, logf| pptx(d, out, 300.03, 60.5, logf)),
     ("pptx-half", |d, out, logf| pptx(d, out, 0.0, 300.0, logf)),
     ("pptx-flat", |d, out, logf| pptx(d, out, 300.0, 0.0, logf)),
+    ("epub", |d, out, logf| epub(d, out, "", logf)),
+    ("epub-title", |d, out, logf| {
+        epub(d, out, r#"T & "x" <y>"#, logf)
+    }),
     ("md-img", md_img),
 ];
 fn transcript(name: &str, format: Format, data: &[u8], sheets: &[String]) -> String {
@@ -401,6 +431,10 @@ pptx-size <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:
 pptx-size log "pptxwrite: slide content overflows its frame (clipped visually; content preserved)"
 pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>y</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>y</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <tbody>\n    <tr>\n      <td colspan=\"1000\" rowspan=\"65534\">x</td>\n    </tr>\n    <tr>\n      <td>y</td>\n    </tr>\n  </tbody>\n</table>\n</body>
 md-img "|  |\n| --- |\n| y |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -442,6 +476,10 @@ pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:
 pptx-half log "pptxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>Cap </a:t></a:r><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>b</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"3\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"819150\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"5486400\"/><a:gridCol w=\"5486400\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>H_1</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>wide header</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>a</a:t></a:r><a:r><a:rPr lang=\"en-US\"/><a:t>|b</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>c</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"4\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"1701800\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>a_b [c]</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>
 pptx-flat log "pptxwrite: decoding image \"data:,x\": image: unknown format; keeping alt text"
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br/>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"/></p>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <caption>Cap <strong>b</strong></caption>\n  <thead>\n    <tr>\n      <th>H_1</th>\n      <th>wide header</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><strong>a</strong>|b<br/>c</td>\n    </tr>\n  </tbody>\n</table>\n<p><img src=\"data:,x\" alt=\"a_b [c]\"/></p>\n</body>
 md-img "**Cap **b****\n\n| H\\_1 | wide header |\n| --- | --- |\n| **a**\\|b <br> c |  |\n\n![a\\_b \\[c\\]](imgs/2d711642b726.img)\nfile 2d711642b726.img 1 2d711642\n"
 "#,
         ),
@@ -484,6 +522,10 @@ pptx-half log "pptxwrite: slide content overflows its frame (clipped visually; c
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\" descr=\"w\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rId100\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"101206216686\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree>
 pptx-flat part ppt/media/image1.png png 1x1 185768be
 pptx-flat log "pptxwrite: slide content overflows its frame (clipped visually; content preserved)"
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"w\"/></p>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<p><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"w\"/></p>\n</body>
 md-img "![w](imgs/6b7fa434f92a.png)\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
@@ -526,6 +568,10 @@ pptx-size <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:
 pptx-size log "pptxwrite: slide content overflows its frame (clipped visually; content preserved)"
 pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>abcdefghijklmnopqrstuvwxyzabcdé</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"3\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"819150\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>1</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"4\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"1346200\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>abcdefghijklmnopqrstuvwxyzabcdé</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"5\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"1822450\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>2</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"6\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"2349500\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>'quoted'</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"7\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"2825750\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>3</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"8\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"3352800\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>ct</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"9\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"3829050\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>4</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"10\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"4356100\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t></a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"11\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"4832350\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>5</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>abcdefghijklmnopqrstuvwxyzabcdé</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"3\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"819150\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>1</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"4\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"1346200\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>abcdefghijklmnopqrstuvwxyzabcdé</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"5\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"1822450\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>2</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"6\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"2349500\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>'quoted'</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"7\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"2825750\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>3</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"8\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"3352800\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>ct</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"9\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"3829050\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>4</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:sp><p:nvSpPr><p:cNvPr id=\"10\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"609600\" y=\"4356100\"/><a:ext cx=\"10972800\" cy=\"304800\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t></a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"11\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"4832350\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>5</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>2</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>'quoted'</caption>\n  <tbody>\n    <tr>\n      <td>3</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>ct</caption>\n  <tbody>\n    <tr>\n      <td>4</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption></caption>\n  <tbody>\n    <tr>\n      <td>5</td>\n    </tr>\n  </tbody>\n</table>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>1</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>abcdefghijklmnopqrstuvwxyzabcdé</caption>\n  <tbody>\n    <tr>\n      <td>2</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>'quoted'</caption>\n  <tbody>\n    <tr>\n      <td>3</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption>ct</caption>\n  <tbody>\n    <tr>\n      <td>4</td>\n    </tr>\n  </tbody>\n</table>\n<table>\n  <caption></caption>\n  <tbody>\n    <tr>\n      <td>5</td>\n    </tr>\n  </tbody>\n</table>\n</body>
 md-img "**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 1 |\n| --- |\n\n**abcdefghijklmnopqrstuvwxyzabcdé**\n\n| 2 |\n| --- |\n\n**'quoted'**\n\n| 3 |\n| --- |\n\n**c\x01t**\n\n| 4 |\n| --- |\n\n**\x01**\n\n| 5 |\n| --- |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 md-img log "markdown table: no header row; promoting first row to GFM header"
@@ -561,6 +607,10 @@ pptx-size <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:
 pptx-size log "pptxwrite: slide content overflows its frame (clipped visually; content preserved)"
 pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"3657600\"/><a:gridCol w=\"3657600\"/><a:gridCol w=\"3657600\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>a</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>big</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc gridSpan=\"2\"><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>w</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc hMerge=\"1\"><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"3657600\"/><a:gridCol w=\"3657600\"/><a:gridCol w=\"3657600\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>a</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>big</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc gridSpan=\"2\"><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>w</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc hMerge=\"1\"><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p/></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <tbody>\n    <tr>\n      <td>a</td>\n      <td colspan=\"2\" rowspan=\"2\">big</td>\n    </tr>\n    <tr>\n      <td colspan=\"2\">w</td>\n    </tr>\n  </tbody>\n</table>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <tbody>\n    <tr>\n      <td>a</td>\n      <td colspan=\"2\" rowspan=\"2\">big</td>\n    </tr>\n    <tr>\n      <td colspan=\"2\">w</td>\n    </tr>\n  </tbody>\n</table>\n</body>
 md-img "| a | big | big |\n| --- | --- | --- |\n| w | w | big |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -590,6 +640,10 @@ pptx <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/
 pptx-size <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"190519\" y=\"38418\"/><a:ext cx=\"3429343\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"1714671\"/><a:gridCol w=\"1714671\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>one</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>two</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>three</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
 pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"5486400\"/><a:gridCol w=\"5486400\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>one</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>two</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>three</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"355600\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"5486400\"/><a:gridCol w=\"5486400\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>one</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>two</a:t></a:r></a:p><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\"/><a:t>three</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree>
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <tbody>\n    <tr>\n      <td>one<br/>twothree</td>\n      <td></td>\n    </tr>\n  </tbody>\n</table>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <tbody>\n    <tr>\n      <td>one<br/>twothree</td>\n      <td></td>\n    </tr>\n  </tbody>\n</table>\n</body>
 md-img "| one <br> twothree |  |\n| --- | --- |\n"
 md-img log "markdown table: no header row; promoting first row to GFM header"
 "#,
@@ -623,6 +677,10 @@ pptx-half <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:
 pptx-half part ppt/media/image1.png png 1x1 185768be
 pptx-flat <p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"609600\" y=\"342900\"/><a:ext cx=\"10972800\" cy=\"711200\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"10972800\"/></a:tblGrid><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr><a:r><a:rPr lang=\"en-US\" b=\"1\"/><a:t>h</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc></a:tr><a:tr h=\"355600\"><a:tc><a:txBody><a:bodyPr/><a:p><a:pPr><a:buNone/></a:pPr></a:p></a:txBody><a:tcPr/></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame><p:pic><p:nvPicPr><p:cNvPr id=\"3\" name=\"Picture\" descr=\"p\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rId100\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"609600\" y=\"1225550\"/><a:ext cx=\"9525\" cy=\"9525\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree>
 pptx-flat part ppt/media/image1.png png 1x1 185768be
+epub <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub <body>\n<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"/></td>\n    </tr>\n  </tbody>\n</table>\n</body>
+epub-title <ol>\n<li><a href=\"chap1.xhtml\">Chapter 1</a></li>\n</ol>
+epub-title <body>\n<table>\n  <thead>\n    <tr>\n      <th>h</th>\n    </tr>\n  </thead>\n  <tbody>\n    <tr>\n      <td><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\" alt=\"p\"/></td>\n    </tr>\n  </tbody>\n</table>\n</body>
 md-img "| h |\n| --- |\n| ![p](imgs/6b7fa434f92a.png) |\nfile 6b7fa434f92a.png 70 6b7fa434\n"
 "#,
         ),
@@ -647,7 +705,9 @@ const WANT_RULES: [(&str, WantRule); 3] = [
 fn package_lines(want: &str, f: impl Fn(&str) -> String) -> String {
     want.lines()
         .map(|l| {
-            let pkg = l.starts_with("docx") || l.starts_with("xlsx ") || l.starts_with("pptx");
+            let pkg = ["docx", "xlsx ", "pptx", "epub"]
+                .iter()
+                .any(|p| l.starts_with(p));
             let l = if pkg && !l.contains(" log ") {
                 f(l)
             } else {
@@ -771,11 +831,34 @@ fn docx_view(tr: &str) -> String {
             out.push('\n');
             continue;
         };
-        if !(writer.starts_with("docx") || writer == "xlsx" || writer.starts_with("pptx"))
+        if !["docx", "xlsx", "pptx", "epub"]
+            .iter()
+            .any(|p| writer.starts_with(p))
             || !rest.starts_with('"')
         {
             out.push_str(line);
             out.push('\n');
+            continue;
+        }
+        if writer.starts_with("epub") && rest.starts_with('"') {
+            let mut parts = rest;
+            while let Some(i) = parts.find("part OEBPS/").and_then(|k| {
+                parts[k..]
+                    .find("<ol>")
+                    .or(parts[k..].find("<body>"))
+                    .map(|j| k + j)
+            }) {
+                let close = if parts[i..].starts_with("<ol>") {
+                    "</ol>"
+                } else {
+                    "</body>"
+                };
+                let end = parts[i..]
+                    .find(close)
+                    .map_or(parts.len(), |j| i + j + close.len());
+                let _ = writeln!(out, "{writer} {}", &parts[i..end]);
+                parts = &parts[end..];
+            }
             continue;
         }
         if writer.starts_with("pptx") && rest.starts_with('"') {
