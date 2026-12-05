@@ -192,15 +192,27 @@ fn clean_family_list(value: &str) -> Text {
     }
 }
 
-/// Applies one declaration. Returns `false`, and leaves the style as it
-/// was, if the property is not known or does not accept the value.
-pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &str) -> bool {
+/// Applies one declaration. `parent_font_size` is the computed font size of
+/// the parent, which `em`, percentages, `larger` and `smaller` in a font
+/// size are of. Returns `false`, and leaves the style as it was, if the
+/// property is not known or does not accept the value.
+pub(crate) fn apply_declaration(
+    cs: &mut ComputedStyle,
+    property: &str,
+    value: &str,
+    parent_font_size: f64,
+) -> bool {
     // The cascade keeps custom properties itself.
-    !is_custom_property(property) && apply_known(cs, property, value).is_some()
+    !is_custom_property(property) && apply_known(cs, property, value, parent_font_size).is_some()
 }
 
 /// [`apply_declaration`] for a property that is not a custom property.
-fn apply_known(cs: &mut ComputedStyle, property: &str, value: &str) -> Option<()> {
+fn apply_known(
+    cs: &mut ComputedStyle,
+    property: &str,
+    value: &str,
+    parent_font_size: f64,
+) -> Option<()> {
     match property {
         "display" => cs.display = raw(value),
         "color" => cs.color = parse_color(value)?,
@@ -240,11 +252,9 @@ fn apply_known(cs: &mut ComputedStyle, property: &str, value: &str) -> Option<()
         // `none` and a value that is not valid give no shadow.
         "box-shadow" => cs.box_shadow = parse_box_shadow(value).unwrap_or_default(),
         "background" => apply_background(cs, value)?,
-        "font" => parse_font(value, cs.font_size_pt)?.apply(cs),
+        "font" => parse_font(value, parent_font_size)?.apply(cs),
         "font-family" => cs.font_family = clean_family_list(value),
-        // The number is kept with no regard to its unit; the layout resolves
-        // em and percent.
-        "font-size" => cs.font_size_pt = length_not_auto(value)?.value,
+        "font-size" => cs.font_size_pt = font_size_value(value, parent_font_size)?,
         "font-weight" => cs.bold = is_bold_weight(value),
         "font-style" => cs.italic = matches!(value, "italic" | "oblique"),
         "line-height" => cs.line_height = line_height_value(value, cs.font_size_pt)?,
@@ -1258,12 +1268,25 @@ fn parse_object_position(value: &str) -> Option<(f64, f64)> {
     Some((fraction(p.x)?, fraction(p.y)?))
 }
 
-/// A `font-size`: a length, or a size keyword.
-fn font_size_value(s: &str) -> Option<f64> {
+/// The ratio of `larger` and `smaller` (CSS Fonts 4 §2.5 suggests 1.2).
+const RELATIVE_SIZE_RATIO: f64 = 1.2;
+
+/// A computed `font-size` (CSS Fonts 4 §2.5): a length that is not
+/// negative, a percentage, an absolute-size keyword, or `larger` or
+/// `smaller`. `em`, percentages and the relative keywords are of `parent`,
+/// the computed font size of the parent. The number of a px or pt length
+/// is kept (the style reads px as pt).
+fn font_size_value(s: &str, parent: f64) -> Option<f64> {
     if let Some(l) = length_not_auto(s) {
-        return Some(l.value);
+        let size = match l.unit {
+            LengthUnit::Em => l.value * parent,
+            LengthUnit::Percent => l.value / 100.0 * parent,
+            _ => l.value,
+        };
+        return (size >= 0.0).then_some(size);
     }
-    Some(match s {
+    // The absolute sizes for a `medium` of 16px, as in browsers.
+    Some(match s.to_ascii_lowercase().as_str() {
         "xx-small" => 9.0,
         "x-small" => 10.0,
         "small" => 13.0,
@@ -1271,6 +1294,9 @@ fn font_size_value(s: &str) -> Option<f64> {
         "large" => 18.0,
         "x-large" => 24.0,
         "xx-large" => 32.0,
+        "xxx-large" => 48.0,
+        "larger" => parent * RELATIVE_SIZE_RATIO,
+        "smaller" => parent / RELATIVE_SIZE_RATIO,
         _ => return None,
     })
 }
@@ -1314,8 +1340,9 @@ impl FontShorthand {
 /// family` (CSS Fonts 4 §2.8). The size is the first component that is a
 /// size. Each part that the value does not give is its initial value. The
 /// variant and the width are valid and not modelled. `None` if a component
-/// is not valid.
-fn parse_font(value: &str, font_size_pt: f64) -> Option<FontShorthand> {
+/// is not valid. A relative size is of `parent_font_size`; `em` and
+/// percentages in the line height are of the size that the value gives.
+fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
     const WIDTHS: [&str; 8] = [
         "ultra-condensed",
         "extra-condensed",
@@ -1327,7 +1354,9 @@ fn parse_font(value: &str, font_size_pt: f64) -> Option<FontShorthand> {
         "ultra-expanded",
     ];
     let comps = background_components(value);
-    let size_idx = comps.iter().position(|c| font_size_value(c).is_some())?;
+    let size_idx = comps
+        .iter()
+        .position(|c| font_size_value(c, parent_font_size).is_some())?;
     let (mut style, mut variant, mut weight, mut width) = (None, None, None, None);
     if size_idx > 4 {
         return None;
@@ -1347,11 +1376,11 @@ fn parse_font(value: &str, font_size_pt: f64) -> Option<FontShorthand> {
             _ => return None,
         }
     }
-    let size = font_size_value(&comps[size_idx])?;
+    let size = font_size_value(&comps[size_idx], parent_font_size)?;
     let mut rest = &comps[size_idx + 1..];
     let mut line_height = Length::AUTO;
     if rest.first().map(String::as_str) == Some("/") {
-        line_height = line_height_value(rest.get(1)?, font_size_pt)?;
+        line_height = line_height_value(rest.get(1)?, size)?;
         rest = &rest[2..];
     }
     if rest.is_empty() || rest.iter().any(|c| c == "/") {
@@ -1370,10 +1399,12 @@ fn parse_font(value: &str, font_size_pt: f64) -> Option<FontShorthand> {
 mod tests {
     use super::*;
 
+    const INITIAL_FONT_SIZE: f64 = 16.0;
+
     fn style(decls: &[(&str, &str)]) -> ComputedStyle {
         let mut cs = ComputedStyle::initial();
         for (p, v) in decls {
-            apply_declaration(&mut cs, p, v);
+            apply_declaration(&mut cs, p, v, INITIAL_FONT_SIZE);
         }
         cs
     }
@@ -1415,7 +1446,7 @@ mod tests {
             ("place-items", "center bogus"),
         ] {
             let mut cs = initial.clone();
-            apply_declaration(&mut cs, property, value);
+            apply_declaration(&mut cs, property, value, INITIAL_FONT_SIZE);
             assert!(cs == initial, "{property}: {value}");
         }
         // The components that the grammar has but the style does not model

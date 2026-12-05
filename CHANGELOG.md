@@ -117,6 +117,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   accepts a value).
 - CSS: `css-var-invalid-later` (after `color: var(--invalid)` a later `color: red` did not
   apply; each declaration after an invalid `var()` now applies as usual).
+- CSS: `css-font-size-relative` (`font-size: 2em` was 2 px and `150%` was 150 px; `em`,
+  percentages, `larger` and `smaller` are now of the parent's font size, and a negative size is
+  invalid).
 
 ## [1.1.2] — 2026-10-29
 

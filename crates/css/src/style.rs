@@ -20,8 +20,9 @@ use crate::value::Length;
 /// file gives no list, the text is the declared value as written.
 ///
 /// Conventions: a length with the unit `Auto` is `auto` (for `max-*`,
-/// `none`; for `line-height`, `normal`). `font_size_pt` is the declared
-/// number (px is read as pt). A colour with alpha 0 is transparent or not
+/// `none`; for `line-height`, `normal`). `font_size_pt` is the computed font
+/// size, with `em` and percentages resolved (px is read as pt). A colour
+/// with alpha 0 is transparent or not
 /// set.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComputedStyle {

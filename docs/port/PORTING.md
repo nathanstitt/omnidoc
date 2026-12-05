@@ -2290,6 +2290,16 @@ Go defects that the port copied, then fixed. The tests are in
   apply, and each later one applies as usual. The cascade now keeps, for each property, the
   position of the last invalid declaration, and skips only the declarations up to it. Test:
   `custom_properties` in `crates/css/src/cascade.rs`.
+- `css-font-size-relative`: `font-size` kept the declared number with no regard to its unit, so
+  `2em` was 2 and `150%` was 150 (the layout resolves the `em` of the other properties with the
+  font size, but nothing resolved the font size itself). CSS Fonts 4 §2.5: `em` and percentages
+  in `font-size` are of the computed font size of the parent (on the root, of the initial font
+  size), as are `larger` and `smaller` (ratio 1.2); a negative size is invalid. The keywords
+  are now ASCII case-insensitive, and `xxx-large` (48) is added. `apply_declaration` takes the
+  font size of the parent; in the `font` shorthand, `em` and percentages of the line height are
+  of the size that the shorthand gives. In a page margin box, the base style is the parent.
+  Test: `font_size_is_relative_to_the_parent` in `crates/css/src/cascade.rs`. No snapshot
+  changes: no corpus file has a relative font size.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2301,8 +2311,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - `font-size` in `em` or `%` is not resolved against the parent font size: the declared number
-    is kept.
   - `parse_int` wraps on overflow, as Go did (`z-index`, `order`).
   - Page, `string-set` and running names are lower-cased; a custom ident is case-sensitive.
   - `font-weight` and `font-style` accept any value (`font-style: bogus` sets non-italic).

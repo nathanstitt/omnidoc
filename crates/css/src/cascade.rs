@@ -96,13 +96,14 @@ impl Resolver {
     pub fn compute_root<'a, N: Node<'a>>(&self, n: N) -> ComputedStyle {
         let initial = ComputedStyle::initial();
         let initial_rem = initial.root_font_size_pt;
-        let mut cs = self.cascade(n, &initial, RemBase::all(initial_rem));
+        let mut cs = self.cascade(n, &initial, FontBase::of(&initial));
         if cs.font_size_pt != initial_rem {
-            let rem = RemBase {
-                font: initial_rem,
-                other: cs.font_size_pt,
+            let base = FontBase {
+                rem_font: initial_rem,
+                rem_other: cs.font_size_pt,
+                parent: initial.font_size_pt,
             };
-            cs = self.cascade(n, &initial, rem);
+            cs = self.cascade(n, &initial, base);
         }
         cs.root_font_size_pt = cs.font_size_pt;
         cs
@@ -110,14 +111,14 @@ impl Resolver {
 
     /// The style of an element whose parent has the style `parent`.
     pub fn compute<'a, N: Node<'a>>(&self, n: N, parent: &ComputedStyle) -> ComputedStyle {
-        self.cascade(n, parent, RemBase::all(parent.root_font_size_pt))
+        self.cascade(n, parent, FontBase::of(parent))
     }
 
     fn cascade<'a, N: Node<'a>>(
         &self,
         n: N,
         parent: &ComputedStyle,
-        rem: RemBase,
+        base: FontBase,
     ) -> ComputedStyle {
         let mut cs = ComputedStyle::inherit_from(parent);
 
@@ -246,7 +247,7 @@ impl Resolver {
             }
             let valid = value
                 .as_deref()
-                .is_some_and(|v| apply_with_rem(&mut cs.clone(), &d.property, v, rem));
+                .is_some_and(|v| apply_with_base(&mut cs.clone(), &d.property, v, base));
             if !valid {
                 unset_through.insert(&d.property, i);
             }
@@ -260,47 +261,54 @@ impl Resolver {
                 continue;
             }
             if let Some(value) = value {
-                apply_with_rem(&mut cs, &d.property, value, rem);
+                apply_with_base(&mut cs, &d.property, value, base);
             }
         }
         cs
     }
 }
 
-/// The font size that `rem` is: for the font size itself, and for the other
-/// properties. They differ on the root element only.
+/// The font sizes that relative font units are of. `rem` is the font size
+/// of the root: for the font size itself (`rem_font`) and for the other
+/// properties (`rem_other`); they differ on the root element only. `em`
+/// and percentages in a font size are of the font size of the parent
+/// (`parent`).
 #[derive(Debug, Clone, Copy)]
-struct RemBase {
-    font: f64,
-    other: f64,
+struct FontBase {
+    rem_font: f64,
+    rem_other: f64,
+    parent: f64,
 }
 
-impl RemBase {
-    fn all(px: f64) -> RemBase {
-        RemBase {
-            font: px,
-            other: px,
+impl FontBase {
+    /// The bases of a child of an element with the style `parent`.
+    fn of(parent: &ComputedStyle) -> FontBase {
+        FontBase {
+            rem_font: parent.root_font_size_pt,
+            rem_other: parent.root_font_size_pt,
+            parent: parent.font_size_pt,
         }
     }
 }
 
 /// [`apply_declaration`] with each `rem` of the value resolved.
-fn apply_with_rem(cs: &mut ComputedStyle, property: &str, value: &str, rem: RemBase) -> bool {
-    let base = if matches!(property, "font-size" | "font") {
-        rem.font
+fn apply_with_base(cs: &mut ComputedStyle, property: &str, value: &str, base: FontBase) -> bool {
+    let rem = if matches!(property, "font-size" | "font") {
+        base.rem_font
     } else {
-        rem.other
+        base.rem_other
     };
-    apply_declaration(cs, property, &resolve_rem(value, base))
+    apply_declaration(cs, property, &resolve_rem(value, rem), base.parent)
 }
 
 /// The style of a page margin box: the declarations applied to a base
-/// style, in order, with no cascade.
+/// style, in order, with no cascade. A relative font size is of the font
+/// size of the base style.
 pub fn compute_margin_box(decls: &[Declaration], base: &ComputedStyle) -> ComputedStyle {
     let mut cs = base.clone();
-    let rem = RemBase::all(base.root_font_size_pt);
+    let font_base = FontBase::of(base);
     for d in decls {
-        apply_with_rem(&mut cs, &d.property, &d.value, rem);
+        apply_with_base(&mut cs, &d.property, &d.value, font_base);
     }
     cs
 }
@@ -530,6 +538,56 @@ mod tests {
         );
         let root = r.compute_root(&el("q", "", "", &[]));
         assert_eq!(root.font_size_pt, 32.0);
+    }
+
+    // CSS Fonts 4 §2.5 and CSS Values 4 §6.1.1: `em` and percentages in
+    // `font-size` are of the parent's computed font size, as are `larger`
+    // and `smaller`; on the root, of the initial font size.
+    #[test]
+    fn font_size_is_relative_to_the_parent() {
+        let r = resolver(
+            "",
+            "html { font-size: 20px } p { font-size: 2em; font-size: 2EM } q { font-size: 150% } \
+             b { font-size: larger } i { font-size: smaller } s { font: 2em/1.5em serif } \
+             u { font-size: X-LARGE; line-height: 2em } a { font-size: xxx-large } \
+             em { font-size: -1em } div { font-size: 2em }",
+        );
+        let html = el("html", "", "", &[]);
+        let root = r.compute_root(&html);
+        let html: &'static El = Box::leak(Box::new(html));
+        let size = |tag: &'static str| {
+            let mut child = el(tag, "", "", &[]);
+            child.parent = Some(html);
+            r.compute(&child, &root)
+        };
+        assert_eq!(
+            [
+                size("p").font_size_pt,
+                size("q").font_size_pt,
+                size("b").font_size_pt,
+                size("i").font_size_pt,
+                size("a").font_size_pt,
+                size("em").font_size_pt,
+            ],
+            [40.0, 30.0, 24.0, 20.0 / 1.2, 48.0, 20.0]
+        );
+        let s = size("s");
+        assert_eq!(
+            (s.font_size_pt, s.line_height),
+            (40.0, Length::new(60.0, LengthUnit::Pt))
+        );
+        let u = size("u");
+        assert_eq!(
+            (u.font_size_pt, u.line_height),
+            (24.0, Length::new(48.0, LengthUnit::Pt))
+        );
+        // On the root, of the initial font size.
+        assert_eq!(r.compute_root(&el("div", "", "", &[])).font_size_pt, 32.0);
+        // In a margin box, of the font size of its base style.
+        let mut base = ComputedStyle::initial();
+        base.font_size_pt = 10.0;
+        let decls = parse_declarations("font-size: 3em");
+        assert_eq!(compute_margin_box(&decls, &base).font_size_pt, 30.0);
     }
 
     #[test]
