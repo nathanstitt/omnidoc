@@ -62,47 +62,80 @@ pub(crate) const INITIAL_POSITION: BackgroundPos = BackgroundPos {
     y: Length::percent(0.0),
 };
 
-/// One or two components: keywords (`left`, `center`, …) and lengths. A
-/// keyword for an axis sets that axis; the other components fill x, then y.
+/// One component of a position.
+enum PositionPart {
+    Left,
+    Center,
+    Right,
+    Top,
+    Bottom,
+    Length(Length),
+}
+
+impl PositionPart {
+    fn parse(comp: &str) -> Option<PositionPart> {
+        Some(match comp.to_ascii_lowercase().as_str() {
+            "left" => PositionPart::Left,
+            "center" => PositionPart::Center,
+            "right" => PositionPart::Right,
+            "top" => PositionPart::Top,
+            "bottom" => PositionPart::Bottom,
+            _ => PositionPart::Length(
+                first_length(comp)
+                    .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content))?,
+            ),
+        })
+    }
+
+    /// The value as a horizontal component: `left`, `center`, `right` or a
+    /// length.
+    fn x(&self) -> Option<Length> {
+        match self {
+            PositionPart::Left => Some(Length::percent(0.0)),
+            PositionPart::Center => Some(Length::percent(50.0)),
+            PositionPart::Right => Some(Length::percent(100.0)),
+            PositionPart::Length(l) => Some(*l),
+            _ => None,
+        }
+    }
+
+    /// The value as a vertical component: `top`, `center`, `bottom` or a
+    /// length.
+    fn y(&self) -> Option<Length> {
+        match self {
+            PositionPart::Top => Some(Length::percent(0.0)),
+            PositionPart::Center => Some(Length::percent(50.0)),
+            PositionPart::Bottom => Some(Length::percent(100.0)),
+            PositionPart::Length(l) => Some(*l),
+            _ => None,
+        }
+    }
+}
+
+/// A `<position>` of one or two components (CSS Values 4 §9.1). One
+/// keyword sets its axis, and the other axis is `center`; one length is x.
+/// Of two components, the first is horizontal and the second vertical; two
+/// keywords can be in the other order (`top left`). The three and four
+/// component forms (offsets from an edge) are not supported.
 pub(crate) fn parse_background_position(value: &str) -> Option<BackgroundPos> {
-    let comps = split_components(value);
-    if comps.is_empty() || comps.len() > 2 {
-        return None;
-    }
-    let lower: Vec<String> = comps.iter().map(|c| c.to_ascii_lowercase()).collect();
-    let mut pos = BackgroundPos {
-        x: Length::percent(50.0),
-        y: Length::percent(50.0),
-    };
-    let (mut x_set, mut y_set) = (false, false);
-    for c in &lower {
-        match c.as_str() {
-            "left" => (pos.x, x_set) = (Length::percent(0.0), true),
-            "right" => (pos.x, x_set) = (Length::percent(100.0), true),
-            "top" => (pos.y, y_set) = (Length::percent(0.0), true),
-            "bottom" => (pos.y, y_set) = (Length::percent(100.0), true),
-            _ => {}
-        }
-    }
-    for (c, original) in lower.iter().zip(&comps) {
-        match c.as_str() {
-            "left" | "right" | "top" | "bottom" => {}
-            // `center` is 50 %, which the axis has already.
-            "center" if !x_set => x_set = true,
-            "center" => y_set = true,
-            _ => {
-                let l = first_length(original).filter(|l| l.unit != LengthUnit::Auto)?;
-                if !x_set {
-                    (pos.x, x_set) = (l, true);
-                } else if !y_set {
-                    (pos.y, y_set) = (l, true);
-                } else {
-                    return None;
-                }
+    let parts = split_components(value)
+        .iter()
+        .map(|c| PositionPart::parse(c))
+        .collect::<Option<Vec<_>>>()?;
+    let center = Length::percent(50.0);
+    let (x, y) = match parts.as_slice() {
+        [one @ (PositionPart::Top | PositionPart::Bottom)] => (center, one.y()?),
+        [one] => (one.x()?, center),
+        [a, b] => match (a.x(), b.y()) {
+            (Some(x), Some(y)) => (x, y),
+            _ if !matches!(a, PositionPart::Length(_)) && !matches!(b, PositionPart::Length(_)) => {
+                (b.x()?, a.y()?)
             }
-        }
-    }
-    Some(pos)
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(BackgroundPos { x, y })
 }
 
 pub(crate) fn parse_background_size(value: &str) -> Option<BackgroundSize> {
@@ -192,10 +225,20 @@ mod tests {
         assert_eq!(pos("RIGHT"), Some((100.0, Percent, 50.0, Percent)));
         assert_eq!(pos("bottom left"), Some((0.0, Percent, 100.0, Percent)));
         assert_eq!(pos("10px 20%"), Some((10.0, Px, 20.0, Percent)));
-        assert_eq!(pos("top 5px"), Some((5.0, Px, 0.0, Percent)));
         assert_eq!(pos("left 5px"), Some((0.0, Percent, 5.0, Px)));
-        assert_eq!(pos("left right"), Some((100.0, Percent, 50.0, Percent)));
         assert_eq!(pos("left top 5px"), None);
+        // CSS Values 4 §9.1: with two values and a length, the first is
+        // horizontal and the second vertical; two keywords can swap.
+        assert_eq!(pos("right 25%"), Some((100.0, Percent, 25.0, Percent)));
+        assert_eq!(pos("10px Bottom"), Some((10.0, Px, 100.0, Percent)));
+        assert_eq!(pos("center top"), Some((50.0, Percent, 0.0, Percent)));
+        assert_eq!(pos("top center"), Some((50.0, Percent, 0.0, Percent)));
+        assert_eq!(pos("top"), Some((50.0, Percent, 0.0, Percent)));
+        assert_eq!(pos("5px"), Some((5.0, Px, 50.0, Percent)));
+        assert_eq!(pos("top 5px"), None);
+        assert_eq!(pos("5px left"), None);
+        assert_eq!(pos("left right"), None);
+        assert_eq!(pos("top bottom"), None);
         assert_eq!(pos("auto"), None);
         assert_eq!(pos(""), None);
         let size = |v: &str| parse_background_size(v).map(|s| (s.kind, s.w.unit, s.h.unit));

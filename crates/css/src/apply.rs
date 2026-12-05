@@ -1209,31 +1209,12 @@ fn parse_overflow_shorthand(value: &str) -> Option<Text> {
     }
 }
 
-/// `object-position` as fractions (x, y): keywords and percentages. A
-/// length is not supported.
+/// `object-position` as fractions (x, y): a `<position>` of keywords and
+/// percentages. A length is not supported.
 fn parse_object_position(value: &str) -> Option<(f64, f64)> {
-    let comps = split_components(value);
-    if comps.is_empty() || comps.len() > 2 {
-        return None;
-    }
-    let (mut x, mut y) = (0.5, 0.5);
-    let mut percentages = 0;
-    for c in &comps {
-        match c.as_str() {
-            "left" => x = 0.0,
-            "right" => x = 1.0,
-            "top" => y = 0.0,
-            "bottom" => y = 1.0,
-            "center" => {}
-            _ => {
-                let l = first_length(c).filter(|l| l.unit == LengthUnit::Percent)?;
-                // The first percentage is x, each later one is y.
-                *(if percentages == 0 { &mut x } else { &mut y }) = l.value / 100.0;
-                percentages += 1;
-            }
-        }
-    }
-    Some((x, y))
+    let p = parse_background_position(value)?;
+    let fraction = |l: Length| (l.unit == LengthUnit::Percent).then_some(l.value / 100.0);
+    Some((fraction(p.x)?, fraction(p.y)?))
 }
 
 /// A `font-size`: a length, or a size keyword.
@@ -1614,15 +1595,23 @@ mod tests {
             ("z-index", " 7 "),
             ("position", "running( Header )"),
         ]);
-        // The first percentage is x, also after a keyword for x (as in Go).
+        // CSS Values 4 §9.1: `right 25%` is x = right, y = 25 %.
         assert_eq!(
             (
                 cs.overflow.as_str(),
                 cs.object_position_x,
                 cs.object_position_y
             ),
-            ("hidden", 0.25, 0.5)
+            ("hidden", 1.0, 0.25)
         );
+        let position = |v: &str| {
+            let cs = style(&[("object-position", v)]);
+            (cs.object_position_x, cs.object_position_y)
+        };
+        assert_eq!(position("bottom LEFT"), (0.0, 1.0));
+        assert_eq!(position("top"), (0.5, 0.0));
+        assert_eq!(position("top 25%"), (0.5, 0.5)); // invalid
+        assert_eq!(position("10% 20%"), (0.1, 0.2));
         assert_eq!(
             (
                 cs.z_index,

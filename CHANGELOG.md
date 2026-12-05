@@ -104,6 +104,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `inset`; they are now ASCII case-insensitive, and `page: Auto` is the keyword `auto`).
 - CSS: `css-number-grammar` (numbers followed the Go float syntax, so `1_000`, `0x1p3`, `inf`
   and `nan` were numbers, and `1e3px` was not 1000 px; they now follow CSS Syntax 3).
+- CSS: `css-position-keywords` (`object-position: right 25%` gave x = 25 %; it is now x = right,
+  y = 25 %, and `background-position: top 5px` is invalid, as CSS Values 4 says).
 
 ## [1.1.2] — 2026-10-29
 

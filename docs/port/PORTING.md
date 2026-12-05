@@ -415,7 +415,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
 - A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
 - In the `background` shorthand all the text after `/` is the size, so
   `url(a) top / cover fixed` is invalid.
-- `object-position: right 25%` gives x = 25 %.
 - `border: 1px bogus red` ignores the component that is not known.
 - `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
@@ -2250,6 +2249,14 @@ Go defects that the port copied, then fixed. The tests are in
   in `crates/css/src/apply.rs`, `grammar` in `crates/css/src/number.rs`, `numbers` in
   `crates/css/src/token.rs`, `filter_lengths_use_the_css_number_grammar` in
   `crates/layout-css/src/engine.rs`.
+- `css-position-keywords`: `object-position` took the first percentage as x also after a
+  horizontal keyword (`right 25%` gave x = 25 %, y = 50 %), and `background-position` (also the
+  `background` shorthand and the `at` of a radial gradient) accepted `top 5px` (x = 5px) and
+  `left right` (x = 100 %). CSS Values 4 §9.1: of two components, the first is horizontal
+  (`left`, `center`, `right` or a length) and the second vertical (`top`, `center`, `bottom` or
+  a length); only two keywords can swap. `right 25%` is now x = 100 %, y = 25 %; `top 5px` and
+  `left right` are invalid. The two properties share one parser. Tests: `positions_and_sizes`
+  in `crates/css/src/background.rs`, `others` in `crates/css/src/apply.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2267,7 +2274,7 @@ Wrong output (fix):
 
 - CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
-  `object-position: right 25%` gives x = 25 %; `border: 1px bogus red` ignores `bogus`.
+  `border: 1px bogus red` ignores `bogus`.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background
