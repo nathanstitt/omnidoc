@@ -1,0 +1,2 @@
+svg: ignoring stroke-linecap="miter": unparseable
+svg: ignoring stroke-miterlimit="20%": unparseable

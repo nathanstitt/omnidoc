@@ -1,0 +1,6 @@
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"

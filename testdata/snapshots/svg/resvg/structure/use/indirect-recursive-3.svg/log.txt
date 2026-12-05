@@ -1,0 +1,3 @@
+svg: <use> reference is cyclic; treating as unresolved
+svg: <use> reference is cyclic; treating as unresolved
+svg: <use> reference is cyclic; treating as unresolved

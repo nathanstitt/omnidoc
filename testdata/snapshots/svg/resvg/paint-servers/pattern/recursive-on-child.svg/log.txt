@@ -1,0 +1,2 @@
+svg: <pattern> tile references itself; treating the reference as unpainted
+svg: <pattern> tile references itself; treating the reference as unpainted

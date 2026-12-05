@@ -1,0 +1,1 @@
+svg: dominant-baseline="no-change" needs OS/2 or BASE table metrics that are not read; using the alphabetic baseline

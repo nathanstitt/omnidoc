@@ -1,0 +1,1 @@
+svg: ignoring opacity="0.1mm": unparseable

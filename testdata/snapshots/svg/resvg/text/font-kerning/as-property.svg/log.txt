@@ -1,0 +1,1 @@
+svg: font-kerning="none" ignored: no GPOS kerning-pair pass runs for simple scripts, so there is nothing to disable or override
