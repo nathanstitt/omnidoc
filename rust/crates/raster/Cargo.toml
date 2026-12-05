@@ -17,8 +17,5 @@ hayro-jbig2 = "0.4"
 zune-jpeg = "0.5"
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
 
-[dev-dependencies]
-omnidoc-odr = { path = "../odr" }
-
 [lints]
 workspace = true

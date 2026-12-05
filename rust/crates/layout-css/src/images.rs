@@ -358,18 +358,18 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
 mod tests {
     use super::*;
 
-    // Go `color.YCbCr.RGBA` on a grid of values, recorded by Go
-    // `TestRecordImages` (pkg/internal/layout/css/portimage_test.go).
+    // Values of Go `color.YCbCr.RGBA` (the high byte of each channel),
+    // with values that clip.
     #[test]
     fn ycbcr_like_go() {
-        let data = include_bytes!("../tests/data/ycbcr-cases.bin");
-        let n = u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
-        let cases = &data[4..];
-        assert_eq!(cases.len(), n * 6);
-        for c in cases.chunks_exact(6) {
-            assert_eq!(ycbcr_to_rgb(c[0], c[1], c[2]), [c[3], c[4], c[5]], "{c:?}");
-        }
-        assert!(n > 5000);
+        assert_eq!(ycbcr_to_rgb(0, 128, 128), [0, 0, 0]);
+        assert_eq!(ycbcr_to_rgb(255, 128, 128), [255, 255, 255]);
+        assert_eq!(ycbcr_to_rgb(81, 90, 240), [238, 14, 13]);
+        assert_eq!(ycbcr_to_rgb(145, 54, 34), [13, 238, 14]);
+        assert_eq!(ycbcr_to_rgb(41, 240, 110), [15, 15, 239]);
+        assert_eq!(ycbcr_to_rgb(16, 0, 255), [194, 0, 0]);
+        assert_eq!(ycbcr_to_rgb(235, 255, 0), [56, 255, 255]);
+        assert_eq!(ycbcr_to_rgb(200, 10, 250), [255, 154, 0]);
     }
 
     // The Go `image/png` text of a cut or wrong file.

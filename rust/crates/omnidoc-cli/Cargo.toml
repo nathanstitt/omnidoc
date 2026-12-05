@@ -15,10 +15,7 @@ omnidoc = { path = "../omnidoc" }
 omnidoc-gostd = { path = "../gostd" }
 
 [dev-dependencies]
-omnidoc-zip = { path = "../zip" }
 png = "0.18"
-zune-jpeg = "0.5"
-image-webp = "0.2"
 
 [lints]
 workspace = true

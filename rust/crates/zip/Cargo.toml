@@ -11,6 +11,3 @@ miniz_oxide = "0.8"
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-omnidoc-gostd = { path = "../gostd" }

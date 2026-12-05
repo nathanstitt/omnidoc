@@ -15,10 +15,5 @@ omnidoc-inline = { path = "../inline" }
 omnidoc-layout-font = { path = "../layout-font" }
 libm = "0.2"
 
-[dev-dependencies]
-omnidoc-odr = { path = "../odr" }
-omnidoc-raster = { path = "../raster" }
-omnidoc-layout-paint = { path = "../layout-paint" }
-
 [lints]
 workspace = true

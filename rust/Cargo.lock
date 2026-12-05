@@ -832,20 +832,15 @@ dependencies = [
 name = "omnidoc-cli"
 version = "0.0.0"
 dependencies = [
- "image-webp",
  "omnidoc",
  "omnidoc-gostd",
- "omnidoc-zip",
  "png",
- "zune-jpeg",
 ]
 
 [[package]]
 name = "omnidoc-content"
 version = "0.0.0"
 dependencies = [
- "omnidoc-font",
- "omnidoc-odr",
  "omnidoc-pdf",
  "omnidoc-render",
 ]
@@ -990,25 +985,12 @@ dependencies = [
 name = "omnidoc-layout-paint"
 version = "0.0.0"
 dependencies = [
- "omnidoc-css",
  "omnidoc-filtereffects",
  "omnidoc-font",
- "omnidoc-html",
  "omnidoc-layout",
- "omnidoc-layout-css",
- "omnidoc-layout-font",
- "omnidoc-odr",
  "omnidoc-raster",
  "omnidoc-render",
- "omnidoc-resource",
  "omnidoc-svg-filter",
-]
-
-[[package]]
-name = "omnidoc-odr"
-version = "0.0.0"
-dependencies = [
- "omnidoc-render",
 ]
 
 [[package]]
@@ -1041,7 +1023,6 @@ dependencies = [
  "omnidoc-font",
  "omnidoc-function",
  "omnidoc-gostd",
- "omnidoc-odr",
  "omnidoc-pdf",
  "omnidoc-render",
  "vello_cpu",
@@ -1085,9 +1066,6 @@ dependencies = [
  "omnidoc-inline",
  "omnidoc-layout",
  "omnidoc-layout-font",
- "omnidoc-layout-paint",
- "omnidoc-odr",
- "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-svg",
  "omnidoc-svg-filter",
@@ -1143,7 +1121,6 @@ name = "omnidoc-zip"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
- "omnidoc-gostd",
 ]
 
 [[package]]
@@ -1307,16 +1284,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
-]
-
-[[package]]
-name = "raster-bench"
-version = "0.0.0"
-dependencies = [
- "omnidoc-odr",
- "omnidoc-raster",
- "omnidoc-render",
- "png",
 ]
 
 [[package]]

@@ -14,13 +14,5 @@ omnidoc-raster = { path = "../raster" }
 omnidoc-filtereffects = { path = "../filtereffects" }
 omnidoc-svg-filter = { path = "../svg-filter" }
 
-[dev-dependencies]
-omnidoc-odr = { path = "../odr" }
-omnidoc-css = { path = "../css" }
-omnidoc-html = { path = "../html" }
-omnidoc-layout-css = { path = "../layout-css" }
-omnidoc-layout-font = { path = "../layout-font" }
-omnidoc-resource = { path = "../resource" }
-
 [lints]
 workspace = true

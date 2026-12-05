@@ -1,8 +1,9 @@
-//! Tests of the interpreter paths that the differential test (`interp.rs`)
-//! does not reach, because its resources give fonts, forms and ExtGState
-//! values only: images, shadings, patterns, tint transforms, soft masks, the
-//! operator limit and the sinks. Ported from Go `interp_test.go` and
-//! `sink_test.go` (the tests of the same subjects), with a fake `Resources`.
+//! Tests of the interpreter paths for images, shadings, patterns, tint
+//! transforms, soft masks, the operator limit and the sinks. Ported from Go
+//! `interp_test.go` and `sink_test.go`, with a fake `Resources`.
+
+#[path = "support/recorder.rs"]
+mod recorder;
 
 use std::sync::Arc;
 
@@ -10,9 +11,9 @@ use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Options, Resources, SoftMask, TintTransform,
     VectorKind, VectorOp,
 };
-use omnidoc_odr::{Op, Recorder};
 use omnidoc_pdf::Dict;
 use omnidoc_render::{AlphaKind, BlendMode, Matrix, Pixmap, Rgba8, Shader};
+use recorder::{Op, Recorder};
 
 struct Const(Rgba8);
 

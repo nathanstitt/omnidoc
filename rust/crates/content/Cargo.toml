@@ -10,9 +10,5 @@ description = "PDF content-stream interpreter: operators to Device calls."
 omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 
-[dev-dependencies]
-omnidoc-odr = { path = "../odr" }
-omnidoc-font = { path = "../font" }
-
 [lints]
 workspace = true

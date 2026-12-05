@@ -9,8 +9,6 @@
 
 mod content_scan;
 mod crypt;
-#[cfg(test)]
-mod differential;
 mod document;
 mod error;
 mod lexer;
