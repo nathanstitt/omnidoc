@@ -887,6 +887,44 @@ differences**; 78 damaged inputs: 75 with the result and the pixels of Go, no pa
 check: 9 changes, 8 detected, 1 equivalent (the version byte of the GIF sniff: the `gif` crate
 rejects the file).
 
+### Error text of an image that cannot be decoded (2026-12-05)
+
+The decode error is in the log (`-v`: `css layout: decode image ... failed: <text>`). The text
+was the text of the Rust decoders. `crates/layout-css/src/decode_errors.rs` now does the Go
+checks before the compressed data, with the Go text: the PNG signature, the JPEG SOI marker,
+the GIF header, version and global colour table, and the RIFF container and the chunk order of
+WebP (Go `x/image/riff` and `x/image/webp` `decode`). A cut JPEG or WebP image chunk gives
+"unexpected EOF". An empty PNG gave "EOF"; Go `png.Decode` gives "unexpected EOF" (fixed).
+
+Decode differences that the new cases found and that are fixed:
+
+- A JPEG file with no EOI marker after its last scan: Go fails ("unexpected EOF"); `zune-jpeg`
+  decoded it. `jpeg_has_end` checks for the marker.
+- A WebP file with other chunks before its image chunk (no `VP8X`): Go decodes it;
+  `image-webp` failed. A lossless image in a `VP8X` file without the alpha flag, or with the
+  `alpha_is_used` bit of its header clear: Go keeps the alpha of the data; `image-webp` gave
+  alpha 255. Rust now decodes a file of the image chunk only (`simple_webp`), with the alpha bit
+  set for a lossless chunk.
+
+`TestRecordImages` also records the error text, with 18 inputs for the decoders (no data, one
+byte, text), 25 RIFF and chunk-order cases, 5 cut JPEG files, and damaged variants of the PNG
+and JPEG fixtures. `tests/images.rs`: **83 inputs, 0 differences; 332 errors of both, 0 with
+other text** (rules: `decoder-detail` 69, `webp-animated-sniff` 1); 294 damaged inputs, 290 with
+the result and the pixels of Go.
+
+- `decoder-detail`: a damaged or cut file that fails inside its compressed data has the text of
+  the Rust decoder; the Go decoders are not ported. The test accepts it only when the Rust text
+  is not a text of the container checks (which are the Go checks), and not for a cut file for
+  which Go gives "unexpected EOF". Go decodes the data of an `ALPH` chunk at that chunk, before
+  it checks the chunks after it; Rust decodes it with the image, so a damaged WebP file with an
+  `ALPH` chunk can fail a later chunk check in Rust and the alpha data in Go.
+- `webp-animated-sniff`: Go `image.Decode` (no content type) gives "webp: invalid format" for an
+  animated WebP; Rust gives the text of the WebP content type, "webp: animated images are not
+  supported".
+
+Mutations: 30, 29 detected, 1 equivalent (an EOF error of the WebP decoder, which the flag of a
+cut image chunk already covers; the branch was removed).
+
 `rust/scripts/record.sh` records all the Go results in one directory (CI uses it). CI recorded
 the Device calls in the top directory, but the tests and `raster-bench` read `<dir>/odr`; fixed.
 
@@ -2016,12 +2054,6 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   layout of the whole document. Measure on the armv7 board first.
 - The PDF writer keeps the content of all pages, and then the whole file, in memory before it
   writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
-
-### Log text of image decode errors
-
-`crates/layout-css` `decode_image_bytes` logs the error text of the `png`, `zune-jpeg`, GIF, WebP
-and HEIF decoders. Only the PNG errors of a short or wrong file have the Go text. A damaged
-JPEG, GIF or WebP image logs other text than Go with `-v`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

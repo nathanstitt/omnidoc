@@ -18,6 +18,7 @@ mod boxtree;
 mod build;
 mod control;
 mod counters;
+mod decode_errors;
 mod engine;
 mod fixup;
 mod flex;

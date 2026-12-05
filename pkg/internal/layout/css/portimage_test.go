@@ -3,6 +3,7 @@ package css
 // Differential cases for the Rust port (rust/crates/layout-css, images.rs):
 // decodeImageBytes on GIF and WebP files (the fixtures, generated images and
 // damaged variants), and on PNG and JPEG files with an empty content type.
+// A decode that fails records its error text.
 //
 //	OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/internal/layout/css -run TestRecordImages
 
@@ -104,7 +105,19 @@ func TestRecordImages(t *testing.T) {
 		add("generated/heic-10bit-alpha", "image/heif", f.Build())
 	}
 	for _, p := range []string{"testdata/htmldoc/img/quad.png", "testdata/htmldoc/img/photo.jpg"} {
-		add(p+"#sniff", "application/octet-stream", read(filepath.Join(root, p)))
+		data := read(filepath.Join(root, p))
+		add(p+"#sniff", "application/octet-stream", data)
+		ct := "image/png"
+		if filepath.Ext(p) == ".jpg" {
+			ct = "image/jpeg"
+		}
+		add(p, ct, data)
+	}
+	// Each decoder on no data, one byte, and data of another format.
+	for _, ct := range []string{"image/png", "image/jpeg", "image/gif", "image/webp", "image/heic", ""} {
+		add("generated/empty "+ct, ct, nil)
+		add("generated/one-byte "+ct, ct, []byte{0x89})
+		add("generated/text "+ct, ct, []byte("this is not an image, it is text"))
 	}
 
 	// Generated images: a palette with a transparent index, frames that do
@@ -162,6 +175,93 @@ func TestRecordImages(t *testing.T) {
 		v[5] = 'b'
 		add("generated/gif-bad-version#sniff", "", v)
 	}
+	// RIFF containers: each check of x/image/riff and of the chunk order
+	// of x/image/webp.
+	{
+		chunks := map[string][]byte{}
+		lossyAlpha := read(filepath.Join(root, "pkg/internal/webp/testdata/still-lossy-alpha.webp"))
+		for at := 12; at+8 <= len(lossyAlpha); {
+			n := int(binary.LittleEndian.Uint32(lossyAlpha[at+4:]))
+			chunks[string(lossyAlpha[at:at+4])] = lossyAlpha[at+8 : at+8+n]
+			at += 8 + n + n&1
+		}
+		var lossless bytes.Buffer
+		m := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+		if err := webp.Encode(&lossless, m); err != nil {
+			t.Fatal(err)
+		}
+		chunks["VP8L"] = lossless.Bytes()[20:]
+		// The alpha_is_used bit of the VP8L header clear: Go ignores it.
+		clearAlphaBit := append([]byte(nil), chunks["VP8L"]...)
+		clearAlphaBit[4] &^= 0x10
+		chunk := func(id string, payload []byte) []byte {
+			b := append([]byte(id), 0, 0, 0, 0)
+			binary.LittleEndian.PutUint32(b[4:], uint32(len(payload)))
+			b = append(b, payload...)
+			if len(payload)%2 == 1 {
+				b = append(b, 0)
+			}
+			return b
+		}
+		riff := func(form string, parts ...[]byte) []byte {
+			body := []byte(form)
+			for _, p := range parts {
+				body = append(body, p...)
+			}
+			b := append([]byte("RIFF"), 0, 0, 0, 0)
+			binary.LittleEndian.PutUint32(b[4:], uint32(len(body)))
+			return append(b, body...)
+		}
+		withLen := func(b []byte, n uint32) []byte {
+			b = append([]byte(nil), b...)
+			binary.LittleEndian.PutUint32(b[4:], n)
+			return b
+		}
+		vp8x := func(flags byte) []byte {
+			return chunk("VP8X", []byte{flags, 0, 0, 0, 3, 0, 0, 3, 0, 0})
+		}
+		alpha := chunk("VP8X", chunks["VP8X"])
+		good := riff("WEBP", chunk("VP8L", chunks["VP8L"]))
+		for _, c := range []struct {
+			name string
+			data []byte
+		}{
+			{"riff-len-2", withLen(riff("WEBP"), 2)},
+			{"riff-short-form", []byte("RIFF\x10\x00\x00\x00WE")},
+			{"riff-no-chunks", riff("WEBP")},
+			{"riff-len-short-header", withLen(good, 8)},
+			{"riff-cut-header", good[:16]},
+			{"riff-chunk-too-long", withLen(good, uint32(len(good)-10))},
+			{"riff-odd-chunk-no-pad", riff("WEBP", chunk("XYZW", []byte{1}))[:21]},
+			{"riff-odd-chunk-at-end", withLen(riff("WEBP", chunk("XYZW", []byte{1})), 13)},
+			{"riff-unknown-cut", riff("WEBP", chunk("XYZW", make([]byte, 40)), chunk("VP8L", chunks["VP8L"]))[:40]},
+			{"riff-unknown-then-vp8l", riff("WEBP", chunk("XYZW", []byte{1, 2, 3}), chunk("VP8L", chunks["VP8L"]))},
+			{"riff-unknown-then-vp8", riff("WEBP", chunk("XYZW", []byte{1, 2, 3}), chunk("VP8 ", chunks["VP8 "]))},
+			{"webp-vp8l-alpha-bit-clear", riff("WEBP", chunk("VP8L", clearAlphaBit))},
+			{"webp-alph-first", riff("WEBP", chunk("ALPH", chunks["ALPH"]), chunk("VP8 ", chunks["VP8 "]))},
+			{"webp-alph-empty", riff("WEBP", alpha, chunk("ALPH", nil), chunk("VP8 ", chunks["VP8 "]))},
+			{"webp-vp8-wants-alpha", riff("WEBP", alpha, chunk("VP8 ", chunks["VP8 "]))},
+			{"webp-vp8l-after-alph", riff("WEBP", alpha, chunk("ALPH", chunks["ALPH"]), chunk("VP8L", chunks["VP8L"]))},
+			{"webp-vp8x-twice", riff("WEBP", vp8x(0), vp8x(0), chunk("VP8L", chunks["VP8L"]))},
+			{"webp-vp8x-len-9", riff("WEBP", chunk("VP8X", make([]byte, 9)), chunk("VP8L", chunks["VP8L"]))},
+			{"webp-vp8x-no-data", withLen(riff("WEBP", vp8x(0)), 22)[:20]},
+			{"webp-vp8x-cut", withLen(riff("WEBP", vp8x(0)), 22)[:25]},
+			{"webp-vp8x-then-vp8l", riff("WEBP", vp8x(0), chunk("VP8L", chunks["VP8L"]))},
+			{"webp-alpha-vp8", riff("WEBP", alpha, chunk("ALPH", chunks["ALPH"]), chunk("VP8 ", chunks["VP8 "]))},
+			{"webp-alph-cut", riff("WEBP", alpha, chunk("ALPH", chunks["ALPH"]))[:40]},
+			{"webp-vp8l-cut", good[:len(good)-6]},
+			{"webp-vp8-cut", riff("WEBP", chunk("VP8 ", chunks["VP8 "]))[:60]},
+		} {
+			add("generated/"+c.name, "image/webp", c.data)
+		}
+	}
+	// Cut JPEG files: the Go decoder reports "unexpected EOF".
+	{
+		photo := read(filepath.Join(root, "testdata/htmldoc/img/photo.jpg"))
+		for _, n := range []int{3, 20, 200, len(photo) / 2, len(photo) - 2} {
+			add(fmt.Sprintf("generated/jpeg-cut-%d", n), "image/jpeg", photo[:n])
+		}
+	}
 	add("generated/unknown", "", []byte("not an image at all"))
 	add("generated/empty", "image/gif", nil)
 	add("generated/riff-not-webp", "image/webp", []byte("RIFF\x04\x00\x00\x00WAVE"))
@@ -174,7 +274,7 @@ func TestRecordImages(t *testing.T) {
 	}
 	base := len(inputs)
 	for _, in := range inputs[:base] {
-		if in.contentType != "image/gif" && in.contentType != "image/webp" && in.contentType != "image/heic" || len(in.data) < 16 {
+		if in.contentType == "" || in.contentType == "application/octet-stream" || len(in.data) < 16 {
 			continue
 		}
 		for v := 0; v < 6; v++ {
@@ -235,6 +335,7 @@ func TestRecordImages(t *testing.T) {
 		img, err := decodeImageBytes(in.data, in.contentType)
 		if err != nil {
 			put(uint8(0))
+			str([]byte(err.Error()))
 			continue
 		}
 		ok++

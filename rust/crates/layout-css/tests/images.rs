@@ -6,6 +6,22 @@
 //!     OMNIDOC_RECORD_DIR=/abs/dir go test ./pkg/internal/layout/css -run TestRecordImages
 //!     OMNIDOC_RECORD_DIR=/abs/dir cargo test -p omnidoc-layout-css --test images -- --nocapture
 //!
+//! A decode that fails in both must give the Go error text, with two rules:
+//!
+//! - `decoder-detail`: a damaged or cut file that fails inside its
+//!   compressed data has the text of the Rust decoder. The Go texts come
+//!   from the Go decoders, which are not ported. The checks before the
+//!   compressed data (the signature, the header, the container) are the Go
+//!   checks, so a Rust text that is not one of their texts shows that the
+//!   file passed them. A cut file for which Go gives "unexpected EOF" must
+//!   give it in Rust too. Go decodes the data of an `ALPH` chunk at that
+//!   chunk, before it checks the chunks after it; Rust decodes it with the
+//!   image. So a damaged WebP file with an `ALPH` chunk can fail a later
+//!   check in Rust and the alpha data in Go.
+//! - `webp-animated-sniff`: Go `image.Decode` (no content type) gives
+//!   "webp: invalid format" for an animated WebP; Rust gives the text of
+//!   the WebP content type, "webp: animated images are not supported".
+//!
 //! With no `OMNIDOC_RECORD_DIR` the test does nothing.
 
 use omnidoc_layout_css::decode_image_bytes;
@@ -40,6 +56,27 @@ fn luma_difference(a: &[u8], b: &[u8]) -> f64 {
         / n.max(1) as f64
 }
 
+/// A cut file: the recorder cuts the even damaged variants.
+fn is_cut(name: &str) -> bool {
+    name.contains("jpeg-cut")
+        || ["#damaged0", "#damaged2", "#damaged4"]
+            .iter()
+            .any(|d| name.ends_with(d))
+}
+
+/// A Go error text of the checks before the compressed data.
+fn is_container_text(text: &str) -> bool {
+    text.starts_with("riff:")
+        || text.starts_with("gif: reading header")
+        || text.starts_with("gif: can't recognize format")
+        || [
+            "webp: invalid format",
+            "invalid JPEG format: missing SOI marker",
+            "png: invalid format: not a PNG file",
+        ]
+        .contains(&text)
+}
+
 #[test]
 fn images() {
     let Some(dir) = std::env::var_os("OMNIDOC_RECORD_DIR") else {
@@ -51,22 +88,47 @@ fn images() {
     let mut r = Reader(&data);
     let (mut valid, mut decoded, mut differences) = (0, 0, Vec::new());
     let (mut damaged, mut damaged_same_class, mut damaged_same_pixels) = (0, 0, 0);
+    let (mut texts, mut text_differences) = (0, Vec::new());
+    let (mut decoder_detail, mut animated_sniff) = (0, 0);
     for _ in 0..r.u32() {
         let name = std::str::from_utf8(r.bytes()).unwrap();
         let content_type = std::str::from_utf8(r.bytes()).unwrap();
         let src = r.bytes();
         let is_damaged = r.take(1)[0] == 1;
-        let want = (r.take(1)[0] == 1).then(|| {
+        let (want, want_err) = if r.take(1)[0] == 1 {
             let (w, h) = (r.u32(), r.u32());
-            (w, h, r.take(w as usize * h as usize * 4).to_vec())
-        });
-        let got = decode_image_bytes(src, content_type).ok();
+            (
+                Some((w, h, r.take(w as usize * h as usize * 4).to_vec())),
+                None,
+            )
+        } else {
+            (
+                None,
+                Some(std::str::from_utf8(r.bytes()).unwrap().to_string()),
+            )
+        };
+        let result = decode_image_bytes(src, content_type);
+        if let (Some(want), Err(got)) = (&want_err, &result) {
+            texts += 1;
+            if want == got {
+            } else if (name.contains("#damaged") || name.contains("jpeg-cut"))
+                && !(is_cut(name) && want == "unexpected EOF")
+                && (!is_container_text(got) || src.windows(4).any(|w| w == b"ALPH"))
+            {
+                decoder_detail += 1;
+            } else if name.ends_with(".webp#sniff") && got.contains("animated") {
+                animated_sniff += 1;
+            } else {
+                text_differences.push(format!("{name}: go {want:?}, rust {got:?}"));
+            }
+        }
+        let got = result.ok();
         let same_class = want.is_some() == got.is_some();
         let same = match (&want, &got) {
             (Some((w, h, px)), Some(img)) => {
                 let size = (*w, *h) == (img.width, img.height);
                 // JPEG: the chroma interpolation differs (PARITY-CONTRACT.md).
-                if name.ends_with(".jpg#sniff") {
+                if name.contains(".jpg") {
                     size && luma_difference(px, &img.data) <= 3.0
                 } else {
                     size && *px == img.data
@@ -106,6 +168,18 @@ fn images() {
     for d in &differences {
         eprintln!("  {d}");
     }
+    eprintln!(
+        "images: {texts} errors of both, {} with other text; rules: decoder-detail {decoder_detail}, webp-animated-sniff {animated_sniff}",
+        text_differences.len()
+    );
+    for d in &text_differences {
+        eprintln!("  {d}");
+    }
+    assert!(
+        text_differences.is_empty(),
+        "{} error texts differ from Go",
+        text_differences.len()
+    );
     assert!(
         differences.is_empty(),
         "{} images differ from Go",
