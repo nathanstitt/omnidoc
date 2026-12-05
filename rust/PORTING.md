@@ -52,7 +52,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/cfb` | `crates/cfb` | Ported |
 | Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
 | `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
-| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF, and `OpenURL` (`Document::open_url`). Not yet: the other frontends, `RasterizePageRegion`, cancellation |
+| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF, and `OpenURL` (`Document::open_url`). `RasterizePageRegion` and cancellation are not ported (owner decisions; see "Region rendering" and "Cancellation") |
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
@@ -158,7 +158,7 @@ that `crates/pdf/src/differential.rs` compares.
 - `Path.Clone` on nil and `TransformPath(nil)` have no equivalent: a path is not optional.
 - `RasterDevice::new` returns `None` above 65535 px on a side (`vello_cpu` limit). Go had no limit.
 - The device is deferred. Pixels exist only after `finish()`; Go painted into a caller-owned image.
-- `NewRegion` / `WriteBounds` (sub-region render) are not ported.
+- `NewRegion` / `WriteBounds` (sub-region render) are not ported (see "Region rendering").
 - `SetLogf` is not ported. The Go device logs no degradation on these paths today.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
@@ -1516,7 +1516,8 @@ changes the place of the ids such as "rId1x", which the rule does not compare.
 - Go functional options (`WithPageSize`, …) are the builder `OpenOptions`; `RasterOptions` is a
   struct, as in Go.
 - No `context.Context`: an open or a raster cannot be cancelled (see "Cancellation").
-- `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported. All the frontends
+- `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported (see "Region
+  rendering"). All the frontends
   are ported (later leaves), and `ErrorKind::NotPorted` was removed with the HTTP loader.
 - A panic in the layout is caught and logged, and the document is one empty page, as in Go.
 - The text of an error of the file system is the Rust text (`No such file or directory (os
@@ -2053,6 +2054,16 @@ Mutations: 73 in `url.rs`, `proxy.rs` and `http.rs`, and 1 in `Document::open_ur
 path, opaque `x:/a/b`, NO_PROXY CIDR prefixes over 32 and IP addresses with a port, and the unit
 test of URLs that no parse gives. Removed as dead code: the socks5 default port, `PathUnescape`,
 `PathEscape`, `QueryEscape` and their escape modes.
+
+## Region rendering
+
+Not ported (owner decision, 2026-12-01, confirmed 2026-12-05): Go `Document.RasterizePageRegion`,
+`ErrRegionUnsupported`, `raster.NewRegion` and `WriteBounds`. The Go API goes at cut-over.
+
+- The upnexty dashboard is the only caller. It calls it only when `fb.Bands > 1`; the default is
+  1, and the strips caused a fault on the board (not examined).
+- For more than one core, use the multi-thread mode of `vello_cpu` or strips in Rust, after a
+  measurement on the armv7 board.
 
 ## Cancellation
 
