@@ -81,27 +81,26 @@ pub struct DirLoader {
 impl ResourceLoader for DirLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
         let not_found = || LoadError::NotFound(format!("{reference:?}"));
-        let mut base = self.base.to_string_lossy().into_owned();
-        if !base.starts_with('/') {
-            // Go defect not copied (rule `dir-relative-base`): Go tests a
-            // relative base as text. The base `.` then takes no reference (a
-            // cleaned relative path has no `./` prefix), and the base `..`
-            // takes `../../x`, which is outside it. The test is on the
-            // absolute path, as Go gives for the absolute form of the base.
-            let cwd =
-                std::env::current_dir().map_err(|e| LoadError::Io(reference.to_string(), e))?;
-            base = format!("{}/{base}", cwd.to_string_lossy());
-        }
-        let base = clean(&base);
+        // Go defect not copied (rule `dir-relative-base`): Go tests a
+        // relative base as text. The base `.` then takes no reference (a
+        // cleaned relative path has no `./` prefix), and the base `..` takes
+        // `../../x`, which is outside it. The test is on the absolute path,
+        // as Go gives for the absolute form of the base.
+        let base =
+            std::path::absolute(&self.base).map_err(|e| LoadError::Io(reference.to_string(), e))?;
+        let base = separators(&base.to_string_lossy());
+        let reference_path = separators(reference);
+        let (volume, base) = split_volume(&base);
+        let base = clean(base);
         let inside = |full: &str| {
             full == base || full.starts_with(&format!("{}/", base.trim_end_matches('/')))
         };
-        let mut full = clean(&format!("{base}/{reference}"));
+        let mut full = clean(&format!("{base}/{reference_path}"));
         if !inside(&full) {
             // A document below the base can refer to `../x`. Such a
             // reference is read from the base: the leading `../` parts are
             // removed.
-            let mut trimmed = reference;
+            let mut trimmed = reference_path.as_str();
             while let Some(rest) = trimmed
                 .strip_prefix("../")
                 .or_else(|| trimmed.strip_prefix("..\\"))
@@ -113,7 +112,7 @@ impl ResourceLoader for DirLoader {
                 return Err(not_found());
             }
         }
-        match std::fs::read(&full) {
+        match std::fs::read(format!("{volume}{full}")) {
             Ok(data) => Ok(Resource {
                 data,
                 content_type: content_type_by_ext(reference).to_string(),
@@ -135,6 +134,38 @@ fn content_type_by_ext(reference: &str) -> &'static str {
         Some(".html" | ".htm") => "text/html",
         _ => "",
     }
+}
+
+/// The path with `/` separators. On Windows `\` is also a separator; without
+/// this change, `clean` does not see the `..` of `sub\..\..\x`, and the
+/// read goes outside the base.
+fn separators(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    }
+}
+
+/// On Windows, the volume of an absolute path with `/` separators (`C:` or
+/// `//server/share`) and the rest, which starts with `/`. Elsewhere the
+/// volume is empty.
+fn split_volume(path: &str) -> (&str, &str) {
+    if !cfg!(windows) {
+        return ("", path);
+    }
+    let b = path.as_bytes();
+    if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+        return path.split_at(2);
+    }
+    if let Some(rest) = path.strip_prefix("//") {
+        let end = rest
+            .match_indices('/')
+            .nth(1)
+            .map_or(path.len(), |(i, _)| i + 2);
+        return path.split_at(end);
+    }
+    ("", path)
 }
 
 /// Go `filepath.Clean` for a path with `/` separators: no `.` element, no
@@ -227,6 +258,17 @@ mod tests {
             .load("sub/../../secret.txt")
             .unwrap_err()
             .is_not_found());
+        // On Windows `\` is a separator, and the same limits apply.
+        #[cfg(windows)]
+        {
+            assert_eq!(loader.load("sub\\..\\a.CSS").unwrap().data, b"a");
+            assert_eq!(loader.load("..\\..\\sub\\b.html").unwrap().data, b"b");
+            assert!(loader
+                .load("sub\\..\\..\\secret.txt")
+                .unwrap_err()
+                .is_not_found());
+            assert!(loader.load("..\\secret.txt").unwrap_err().is_not_found());
+        }
         assert!(loader.load("missing.css").unwrap_err().is_not_found());
         assert!(!loader.load("sub").unwrap_err().is_not_found());
         std::fs::remove_dir_all(&dir).unwrap();
