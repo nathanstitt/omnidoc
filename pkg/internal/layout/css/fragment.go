@@ -1222,9 +1222,29 @@ func (f *Fragment) appendBand(dst []layout.Item, band []positionedEntry, filterC
 // which flattens each page's shallow-cloned root wrapper. It feeds the same
 // paint.PaintPage path as the flat (DOCX) engine's output.
 func (f *Fragment) Page(widthPt, heightPt float64) layout.Page {
+	// One item per glyph dominates a text page, and an Item is large. Sizing the
+	// slice from the glyph count up front spares the copies append would make
+	// while growing it: on a long document those were most of what layout allocated.
 	return layout.Page{
 		WidthPt:  widthPt,
 		HeightPt: heightPt,
-		Items:    f.AppendItems(nil),
+		Items:    f.AppendItems(make([]layout.Item, 0, f.glyphCount()+f.glyphCount()/8+16)),
 	}
+}
+
+// glyphCount is the number of glyphs in the fragment tree rooted at f, a lower
+// bound for the items Page flattens it to.
+func (f *Fragment) glyphCount() int {
+	n := 0
+	for i := range f.Lines {
+		n += len(f.Lines[i].Glyphs)
+	}
+	for _, list := range [][]*Fragment{f.Children, f.Floats, f.Positioned} {
+		for _, c := range list {
+			if c != nil {
+				n += c.glyphCount()
+			}
+		}
+	}
+	return n
 }
