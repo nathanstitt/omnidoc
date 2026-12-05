@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use omnidoc_gostd::parse_float;
+use crate::number::{number_len, parse_number};
 
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
 use crate::port::{go_enum, go_struct};
@@ -335,11 +335,8 @@ fn parse_abs_length_px(tok: &str) -> Option<f64> {
     if tok.is_empty() {
         return None;
     }
-    let split = tok
-        .bytes()
-        .position(|c| !(c.is_ascii_digit() || matches!(c, b'.' | b'+' | b'-')))
-        .unwrap_or(tok.len());
-    let num = parse_float(&tok[..split])?;
+    let split = number_len(tok.as_bytes());
+    let num = parse_number(&tok[..split])?;
     match tok[split..].to_ascii_lowercase().as_str() {
         "px" => Some(num),
         "" => (num == 0.0).then_some(num),

@@ -3,9 +3,9 @@
 //! `colorspace.go` and `colormix.go`. The SVG crate uses it too, so the
 //! engine has one definition of a valid colour.
 
-use omnidoc_gostd::parse_float;
 use omnidoc_render::Rgba8;
 
+use crate::number::parse_number;
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{has_fold_prefix, split_top_level_commas, trim_func};
 
@@ -307,9 +307,9 @@ fn parse_functional_color(s: &str) -> Option<Rgba8> {
     ))
 }
 
-/// A number in the Go float syntax; not NaN and not infinite.
+/// A CSS number, with white space around it.
 pub(crate) fn parse_color_number(s: &str) -> Option<f64> {
-    parse_float(s.trim()).filter(|v| v.is_finite())
+    parse_number(s.trim())
 }
 
 /// `50%` as 0.5 × `scale`, or a number as it is.

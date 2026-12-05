@@ -1,6 +1,8 @@
 //! The tokenizer: a subset of CSS Syntax §4 that is sufficient for selectors
 //! and declarations. Port of Go `token.go`.
 
+use crate::number::number_len;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     Eof,
@@ -77,9 +79,9 @@ fn is_name_char(c: u8) -> bool {
     is_name_start(c) || c.is_ascii_digit()
 }
 
-/// A CSS number; 0 for malformed input and for a literal that is out of
-/// range (an infinite value makes, for example, the flex loop never end).
-fn parse_number(s: &str) -> f64 {
+/// The value of a number token; 0 for a literal that is out of range (an
+/// infinite value makes, for example, the flex loop never end).
+fn number_value(s: &str) -> f64 {
     match s.parse::<f64>() {
         Ok(v) if v.is_finite() => v,
         _ => 0.0,
@@ -139,11 +141,11 @@ impl<'a> Tokenizer<'a> {
                     Token::new(TokenKind::Hash, self.take_while(is_name_char))
                 }
                 b'"' | b'\'' => self.read_string(c),
-                b'-' if next.is_some_and(|n| n.is_ascii_digit() || n == b'.') => {
+                b'+' | b'-' | b'.' | b'0'..=b'9'
+                    if number_len(&self.src.as_bytes()[self.pos..]) > 0 =>
+                {
                     self.read_numeric()
                 }
-                _ if c.is_ascii_digit() => self.read_numeric(),
-                b'.' if next.is_some_and(|n| n.is_ascii_digit()) => self.read_numeric(),
                 _ if is_name_start(c) => {
                     Token::new(TokenKind::Ident, self.take_while(is_name_char))
                 }
@@ -187,12 +189,9 @@ impl<'a> Tokenizer<'a> {
 
     fn read_numeric(&mut self) -> Token<'a> {
         let start = self.pos;
-        if self.byte(self.pos) == Some(b'-') {
-            self.pos += 1;
-        }
-        self.take_while(|c| c.is_ascii_digit() || c == b'.');
+        self.pos += number_len(&self.src.as_bytes()[start..]);
         let num_end = self.pos;
-        let num = parse_number(&self.src[start..num_end]);
+        let num = number_value(&self.src[start..num_end]);
         let (kind, unit) = match self.byte(self.pos) {
             Some(b'%') => {
                 self.pos += 1;
@@ -262,17 +261,27 @@ mod tests {
 
     #[test]
     fn numbers() {
-        let mut tz = Tokenizer::new("1.5em .5 -3 1.2.3px 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 -.");
+        let mut tz = Tokenizer::new("1.5em .5 -3 1.2.3px 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999 -. +1e2px 1e");
         let t = tz.next_non_whitespace();
         assert_eq!((t.kind, t.num, t.unit), (TokenKind::Dimension, 1.5, "em"));
         assert_eq!(tz.next_non_whitespace().num, 0.5);
         assert_eq!(tz.next_non_whitespace().num, -3.0);
-        // Malformed and out of range numbers are 0.
+        // CSS Syntax 3 §4.3.12: a number has one point at most.
         let t = tz.next_non_whitespace();
-        assert_eq!((t.num, t.unit, t.text), (0.0, "px", "1.2.3px"));
+        assert_eq!((t.kind, t.num, t.text), (TokenKind::Number, 1.2, "1.2"));
+        let t = tz.next_non_whitespace();
+        assert_eq!((t.num, t.unit, t.text), (0.3, "px", ".3px"));
+        // An out of range number is 0.
         assert_eq!(tz.next_non_whitespace().num, 0.0);
+        // `-.` is no number.
         let t = tz.next_non_whitespace();
-        assert_eq!((t.kind, t.text, t.num), (TokenKind::Number, "-.", 0.0));
+        assert_eq!((t.kind, t.text), (TokenKind::Ident, "-"));
+        assert_eq!(tz.next_non_whitespace().kind, TokenKind::Delim);
+        let t = tz.next_non_whitespace();
+        assert_eq!((t.kind, t.num, t.unit), (TokenKind::Dimension, 100.0, "px"));
+        // `e` with no digits is the unit.
+        let t = tz.next_non_whitespace();
+        assert_eq!((t.kind, t.num, t.unit), (TokenKind::Dimension, 1.0, "e"));
     }
 
     #[test]

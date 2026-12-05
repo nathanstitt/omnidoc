@@ -102,6 +102,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   string or a block).
 - CSS: `css-keyword-ascii-case` (keywords matched with Unicode folding, so `in\u{17F}et` was
   `inset`; they are now ASCII case-insensitive, and `page: Auto` is the keyword `auto`).
+- CSS: `css-number-grammar` (numbers followed the Go float syntax, so `1_000`, `0x1p3`, `inf`
+  and `nan` were numbers, and `1e3px` was not 1000 px; they now follow CSS Syntax 3).
 
 ## [1.1.2] — 2026-10-29
 

@@ -1,9 +1,8 @@
 //! Selectors: compound selectors joined by the descendant combinator. Port
 //! of Go `selector.go`.
 
-use omnidoc_gostd::atoi;
-
 use crate::dom::Node;
+use crate::number::parse_integer;
 use crate::port::go_struct;
 
 /// A specificity (ids, classes, types). The derived order compares the
@@ -315,12 +314,12 @@ fn parse_an_plus_b(src: &str) -> Option<(i64, i64)> {
         _ => {}
     }
     let Some(n) = s.find('n') else {
-        return Some((0, atoi(&s)?));
+        return Some((0, parse_integer(&s)?));
     };
     let a = match s[..n].trim() {
         "" | "+" => 1,
         "-" => -1,
-        coef => atoi(coef)?,
+        coef => parse_integer(coef)?,
     };
     let rest = s[n + 1..].trim();
     if rest.is_empty() {
@@ -332,7 +331,7 @@ fn parse_an_plus_b(src: &str) -> Option<(i64, i64)> {
         _ => return None,
     };
     // The sign is separate: `2n+-3` is invalid.
-    let v = atoi(rest[1..].trim()).filter(|&v| v >= 0)?;
+    let v = parse_integer(rest[1..].trim()).filter(|&v| v >= 0)?;
     Some((a, sign * v))
 }
 

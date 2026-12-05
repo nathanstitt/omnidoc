@@ -93,7 +93,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
-| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
+| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd`; in CSS, `crates/css/src/number.rs` and the ASCII case functions of `str` | Reproduced where other crates use it. CSS text no longer uses it: the CSS number grammar and ASCII case (rules `css-number-grammar`, `css-keyword-ascii-case`) |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
 | Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
@@ -2239,6 +2239,17 @@ Go defects that the port copied, then fixed. The tests are in
   and in the CSS values that `crates/layout-css` reads (filter lengths, `currentcolor`, margin
   box `element()` and `string()` names). `page: Auto` is now the keyword `auto` (it was the
   page name `auto`). Test: `keywords_are_ascii_case_insensitive` in `crates/css/src/apply.rs`.
+- `css-number-grammar`: CSS numbers were read with Go `strconv.ParseFloat` and `strconv.Atoi`,
+  so `1_000`, `0x1p3`, `inf` and `nan` were numbers, and the tokenizer read `1e3px` as 1 with
+  the unit `e3px`, `+5px` as a delimiter and a dimension, and `1.2.3px` as one malformed
+  number. `crates/css/src/number.rs` has the grammar of CSS Syntax 3 §4.3.12 (`[+-]? digits?
+  (. digits)? ([eE] [+-]? digits)?`); the tokenizer, the colour and transform numbers,
+  `flex-grow`/`flex-shrink`, the integers (`widows`, `orphans`, `line-clamp`, counters, An+B,
+  the HTML hints), `@page` sizes and the filter lengths of `crates/layout-css` use it.
+  `crates/css` no longer depends on `omnidoc-gostd`. Tests: `numbers_follow_the_css_grammar`
+  in `crates/css/src/apply.rs`, `grammar` in `crates/css/src/number.rs`, `numbers` in
+  `crates/css/src/token.rs`, `filter_lengths_use_the_css_number_grammar` in
+  `crates/layout-css/src/engine.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

@@ -21,6 +21,7 @@ mod gradient;
 mod grid;
 mod hints;
 mod media;
+mod number;
 mod page;
 mod parse;
 mod port;
@@ -51,6 +52,7 @@ pub use grid::{
     TrackSize,
 };
 pub use media::Media;
+pub use number::parse_number;
 pub use page::{MarginBoxRule, MarginBoxSlot, PagePseudo, PageRule, UsedMarginBox, UsedPage};
 pub use parse::{parse_declarations, Declaration, Rule, Stylesheet, UnsupportedSelector};
 pub use radius::CornerRadius;

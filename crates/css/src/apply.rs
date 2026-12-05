@@ -6,7 +6,6 @@
 //! shorthand with one component that is not valid is dropped whole, unless
 //! a comment says that Go does less.
 
-use omnidoc_gostd::{atoi, parse_float};
 use omnidoc_render::Rgba8;
 
 use crate::background::{
@@ -22,6 +21,7 @@ use crate::gradient::Gradient;
 use crate::grid::{
     parse_grid_area, parse_grid_column_row, parse_template_areas, parse_track_list, GridAreas,
 };
+use crate::number::{parse_integer, parse_number};
 use crate::radius::{parse_border_radius, parse_corner_radius};
 use crate::stringset::parse_string_set;
 use crate::style::ComputedStyle;
@@ -146,9 +146,9 @@ fn parse_int(s: &str) -> Option<i64> {
     Some(if negative { n.wrapping_neg() } else { n })
 }
 
-/// A number that is 0 or more, in the Go float syntax.
+/// A number that is 0 or more.
 fn parse_non_neg_number(s: &str) -> Option<f64> {
-    parse_float(s.trim()).filter(|v| v.is_finite() && *v >= 0.0)
+    parse_number(s.trim()).filter(|v| *v >= 0.0)
 }
 
 /// `column-gap` and `row-gap`: a length (not `auto`), or `normal` for 0.
@@ -409,7 +409,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         "-webkit-line-clamp" | "line-clamp" => {
             if value == "none" {
                 cs.line_clamp = 0;
-            } else if let Some(n) = atoi(value.trim()).filter(|&n| n > 0) {
+            } else if let Some(n) = parse_integer(value.trim()).filter(|&n| n > 0) {
                 cs.line_clamp = n;
             }
         }
@@ -447,12 +447,12 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         }
         "string-set" => cs.string_set = parse_string_set(value),
         "widows" => {
-            if let Some(n) = atoi(value.trim()).filter(|&n| n >= 1) {
+            if let Some(n) = parse_integer(value.trim()).filter(|&n| n >= 1) {
                 cs.widows = n;
             }
         }
         "orphans" => {
-            if let Some(n) = atoi(value.trim()).filter(|&n| n >= 1) {
+            if let Some(n) = parse_integer(value.trim()).filter(|&n| n >= 1) {
                 cs.orphans = n;
             }
         }
@@ -1440,6 +1440,33 @@ mod tests {
         assert_eq!(cs.filter.as_str(), "\u{212A}");
         let cs = style(&[("position", "running(\u{212A})")]);
         assert_eq!(cs.running_name.as_str(), "\u{212A}");
+    }
+
+    // CSS Syntax 3 §4.3.12: a number is `[+-]? digits? (. digits)?
+    // ([eE] [+-]? digits)?`. The Go float syntax (`1_000`, `0x1p3`, `inf`,
+    // `nan`) is not CSS.
+    #[test]
+    fn numbers_follow_the_css_grammar() {
+        let grow = |v: &str| style(&[("flex-grow", v)]).flex_grow;
+        assert_eq!(
+            [grow("1e2"), grow("+2"), grow(".5"), grow("2E-1")],
+            [100.0, 2.0, 0.5, 0.2]
+        );
+        for bad in [
+            "1_000", "0x1p3", "inf", "Infinity", "nan", "5.", "1e", "--1", "1 2",
+        ] {
+            assert_eq!(grow(bad), 0.0, "{bad}");
+        }
+        let cs = style(&[("width", "1e3px"), ("height", "+5px"), ("widows", "+3")]);
+        assert_eq!((cs.width, cs.height, cs.widows), (px(1000.0), px(5.0), 3));
+        let cs = style(&[("widows", "1_0"), ("orphans", "0x5"), ("line-clamp", "+2")]);
+        assert_eq!((cs.widows, cs.orphans, cs.line_clamp), (2, 2, 2));
+        assert_eq!(parse_color("rgb(1_0, 0, 0)"), None);
+        assert_eq!(
+            parse_color("rgb(1e1, 0, 0)"),
+            Some(Rgba8::new(10, 0, 0, 255))
+        );
+        assert_eq!(parse_color("rgb(inf, 0, 0)"), None);
     }
 
     // Go TestApplyDeclaration* for flex and grid.

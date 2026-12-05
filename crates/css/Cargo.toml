@@ -8,7 +8,6 @@ description = "CSS engine: tokenizer, parser, selectors, cascade and computed st
 
 [dependencies]
 omnidoc-render = { path = "../render" }
-omnidoc-gostd = { path = "../gostd" }
 libm = "0.2"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 

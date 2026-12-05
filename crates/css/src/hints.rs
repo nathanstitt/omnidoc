@@ -2,10 +2,9 @@
 //! `cellpadding`, …) as declarations. They are above the user-agent sheet
 //! and below each author rule. Port of Go `hints.go`.
 
-use omnidoc_gostd::atoi;
-
 use crate::color::parse_color;
 use crate::dom::Node;
+use crate::number::parse_integer;
 use crate::parse::Declaration;
 
 fn decl(property: &str, value: impl Into<String>) -> Declaration {
@@ -194,7 +193,7 @@ fn append_table_chrome<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &s
 
 /// `type`, `start` and `value` of lists and list items.
 fn append_list_hints<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
-    let int = |attr: &str| n.attr(attr).and_then(|v| atoi(v.trim()));
+    let int = |attr: &str| n.attr(attr).and_then(|v| parse_integer(v.trim()));
     let list_type = |list_tag: &str| n.attr("type").and_then(|v| legacy_list_type(v, list_tag));
     match tag {
         "ol" | "ul" => {
@@ -264,7 +263,7 @@ fn legacy_number(v: &str) -> Option<i64> {
         .bytes()
         .position(|c| !c.is_ascii_digit())
         .unwrap_or(s.len());
-    atoi(&s[..end])
+    parse_integer(&s[..end])
 }
 
 /// Digits with one optional point.
@@ -301,7 +300,7 @@ fn legacy_font_size_px(v: &str) -> Option<i64> {
         b'-' => (-1, &s[1..]),
         _ => (0, s),
     };
-    let n = atoi(num)?;
+    let n = parse_integer(num)?;
     let level = if relative != 0 {
         3i64.wrapping_add(n.wrapping_mul(relative))
     } else {

@@ -1,7 +1,6 @@
 //! Counters and generated content. Port of Go `counter_format.go`.
 
-use omnidoc_gostd::atoi;
-
+use crate::number::parse_integer;
 use crate::port::{go_enum, go_struct};
 use crate::util::unquote;
 
@@ -54,7 +53,7 @@ pub(crate) fn parse_counter_ops(value: &str, default_value: i64) -> Vec<CounterO
             continue;
         }
         let mut v = default_value;
-        if let Some(n) = fields.get(i).and_then(|f| atoi(f)) {
+        if let Some(n) = fields.get(i).and_then(|f| parse_integer(f)) {
             v = n;
             i += 1;
         }

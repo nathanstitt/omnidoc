@@ -931,7 +931,7 @@ fn filter_length(token: &str, font_size_pt: f64, root_font_size_pt: f64) -> Opti
         font_size_pt
     };
     let lower = token.to_ascii_lowercase();
-    let number = |s: &str| omnidoc_gostd::parse_float(s.trim()).filter(|v| v.is_finite());
+    let number = |s: &str| omnidoc_css::parse_number(s.trim());
     let units = [
         ("rem", rem),
         ("em", font_size_pt),
@@ -981,4 +981,20 @@ pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
     }
     Arc::make_mut(&mut source.style).background_color = Rgba8::default();
     bg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_length;
+
+    // A filter length is a CSS number and a unit (CSS Syntax 3 §4.3.12),
+    // not a Go float.
+    #[test]
+    fn filter_lengths_use_the_css_number_grammar() {
+        assert_eq!(filter_length("1e1PX", 16.0, 0.0), Some(10.0));
+        assert_eq!(filter_length("2rem", 16.0, 10.0), Some(20.0));
+        for bad in ["1_0px", "0x1p3px", "infpx", "nanpx", "1.px"] {
+            assert_eq!(filter_length(bad, 16.0, 0.0), None, "{bad}");
+        }
+    }
 }
