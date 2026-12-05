@@ -106,24 +106,6 @@ fn length_not_auto(value: &str) -> Option<Length> {
     first_length(value).filter(|l| l.unit != LengthUnit::Auto)
 }
 
-/// An integer: an optional sign and digits. A value out of range wraps, as
-/// in Go.
-fn parse_int(s: &str) -> Option<i64> {
-    let s = s.trim();
-    let (negative, digits) = match s.as_bytes().first()? {
-        b'-' => (true, &s[1..]),
-        b'+' => (false, &s[1..]),
-        _ => (false, s),
-    };
-    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let n = digits.bytes().fold(0i64, |n, c| {
-        n.wrapping_mul(10).wrapping_add(i64::from(c - b'0'))
-    });
-    Some(if negative { n.wrapping_neg() } else { n })
-}
-
 /// A number that is 0 or more.
 fn parse_non_neg_number(s: &str) -> Option<f64> {
     parse_number(s.trim()).filter(|v| *v >= 0.0)
@@ -446,7 +428,7 @@ fn apply_known(
             if value == "auto" {
                 cs.z_index_auto = true;
             } else {
-                (cs.z_index, cs.z_index_auto) = (parse_int(value)?, false);
+                (cs.z_index, cs.z_index_auto) = (parse_integer(value.trim())?, false);
             }
         }
         "border-top-width" => cs.border_top_width = first_length(value)?,
@@ -571,7 +553,7 @@ fn apply_known(
         "flex-grow" => cs.flex_grow = parse_non_neg_number(value)?,
         "flex-shrink" => cs.flex_shrink = parse_non_neg_number(value)?,
         "flex-basis" => cs.flex_basis = parse_flex_basis(value)?,
-        "order" => cs.order = parse_int(value)?,
+        "order" => cs.order = parse_integer(value.trim())?,
         "flex" => apply_flex_shorthand(cs, value)?,
         "gap" => {
             let fields = split_components(value);
@@ -1872,11 +1854,26 @@ mod tests {
             ),
             ("blur(2px)", 0, 0)
         );
-        assert_eq!(parse_int("+12"), Some(12));
-        assert_eq!(parse_int("99999999999999999999"), Some(7766279631452241919));
+    }
+
+    // CSS Values 4 §5.2: an integer out of the supported range is clamped
+    // to it (Go wrapped it, so 99999999999999999999 was
+    // 7766279631452241919).
+    #[test]
+    fn integers_are_clamped() {
+        let cs = style(&[
+            ("z-index", "99999999999999999999"),
+            ("order", "-99999999999999999999"),
+            ("widows", "99999999999999999999"),
+            ("orphans", "+12"),
+        ]);
         assert_eq!(
-            (parse_int("-"), parse_int("1.5"), parse_int("")),
-            (None, None, None)
+            (cs.z_index, cs.order, cs.widows, cs.orphans),
+            (i64::MAX, i64::MIN, i64::MAX, 12)
         );
+        let cs = style(&[("z-index", "-"), ("order", "1.5"), ("order", "")]);
+        assert_eq!((cs.z_index, cs.z_index_auto, cs.order), (0, true, 0));
+        let cs = style(&[("counter-increment", "c 99999999999999999999")]);
+        assert_eq!(cs.counter_increment[0].value, i64::MAX);
     }
 }

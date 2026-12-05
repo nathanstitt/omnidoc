@@ -120,6 +120,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-font-size-relative` (`font-size: 2em` was 2 px and `150%` was 150 px; `em`,
   percentages, `larger` and `smaller` are now of the parent's font size, and a negative size is
   invalid).
+- CSS: `css-integer-clamp` (`z-index: 99999999999999999999` wrapped to 7766279631452241919, and
+  the other integers out of range were invalid; CSS integers are now clamped to the supported
+  range, and counters and `:nth-*()` tests do not wrap).
 
 ## [1.1.2] — 2026-10-29
 

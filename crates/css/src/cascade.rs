@@ -443,6 +443,10 @@ mod tests {
             (cs.padding_left.value, cs.border_left_width.value, cs.width),
             (4.0, 1.0, Length::AUTO)
         );
+        // The counter starts at start − 1, clamped, not wrapped.
+        let ol = el("ol", "", "", &[("start", "-9223372036854775808")]);
+        let cs = r.compute_root(&ol);
+        assert_eq!(cs.counter_reset[0].value, i64::MIN);
     }
 
     // Go TestCustomProperties*, TestVarInvalidAtComputedValueTime*.

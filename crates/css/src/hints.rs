@@ -203,7 +203,7 @@ fn append_list_hints<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str
             if let Some(start) = int("start") {
                 ds.push(decl(
                     "counter-reset",
-                    format!("list-item {}", start.wrapping_sub(1)),
+                    format!("list-item {}", start.saturating_sub(1)),
                 ));
             }
         }
@@ -302,7 +302,7 @@ fn legacy_font_size_px(v: &str) -> Option<i64> {
     };
     let n = parse_integer(num)?;
     let level = if relative != 0 {
-        3i64.wrapping_add(n.wrapping_mul(relative))
+        3i64.saturating_add(n.saturating_mul(relative))
     } else {
         n
     };
@@ -344,6 +344,14 @@ mod tests {
         assert_eq!(
             (legacy_font_size_px("++1"), legacy_font_size_px("")),
             (Some(18), None)
+        );
+        // An integer out of range is clamped, and 3 + n does not wrap.
+        assert_eq!(
+            (
+                legacy_font_size_px("+9223372036854775807"),
+                legacy_font_size_px("-99999999999999999999")
+            ),
+            (Some(48), Some(10))
         );
         assert_eq!(legacy_list_type("A", "ol"), Some("upper-alpha".into()));
         assert_eq!(

@@ -42,14 +42,16 @@ pub fn parse_number(s: &str) -> Option<f64> {
     s.parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
-/// `s` as a CSS integer (`[+-]? digits`), if all of it is one and it is in
-/// range.
+/// `s` as a CSS integer (`[+-]? digits`), if all of it is one. A value out
+/// of the range of `i64` is clamped to it (CSS Values 4 §5.2).
 pub(crate) fn parse_integer(s: &str) -> Option<i64> {
     let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
     if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    s.strip_prefix('+').unwrap_or(s).parse().ok()
+    let negative = s.starts_with('-');
+    let clamped = if negative { i64::MIN } else { i64::MAX };
+    Some(s.strip_prefix('+').unwrap_or(s).parse().unwrap_or(clamped))
 }
 
 #[cfg(test)]
@@ -81,7 +83,10 @@ mod tests {
         }
         assert_eq!(parse_integer("+12"), Some(12));
         assert_eq!(parse_integer("-0"), Some(0));
-        for bad in ["", "+", "1.0", "1e2", "99999999999999999999", "+-1", " 1"] {
+        assert_eq!(parse_integer("99999999999999999999"), Some(i64::MAX));
+        assert_eq!(parse_integer("-9223372036854775808"), Some(i64::MIN));
+        assert_eq!(parse_integer("-9223372036854775809"), Some(i64::MIN));
+        for bad in ["", "+", "1.0", "1e2", "+-1", " 1"] {
             assert_eq!(parse_integer(bad), None, "{bad}");
         }
     }

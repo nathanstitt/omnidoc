@@ -2300,6 +2300,17 @@ Go defects that the port copied, then fixed. The tests are in
   of the size that the shorthand gives. In a page margin box, the base style is the parent.
   Test: `font_size_is_relative_to_the_parent` in `crates/css/src/cascade.rs`. No snapshot
   changes: no corpus file has a relative font size.
+- `css-integer-clamp`: `z-index` and `order` read an integer with wrapping arithmetic, as Go did,
+  so `99999999999999999999` was 7766279631452241919; the other integers (`widows`, `orphans`,
+  `line-clamp`, counters, An+B, the HTML hints) were invalid out of the `i64` range. CSS Values
+  4 §5.2: an integer out of the supported range is clamped to it. `parse_integer` now clamps to
+  the `i64` range, and `z-index` and `order` use it. The arithmetic on those integers does not
+  wrap either: a counter stays at the end of the range (`saturating_add`), `:nth-*()` computes
+  p − b in i128, `<ol start>` − 1 and the `<font size>` level saturate. Tests:
+  `integers_are_clamped` in `crates/css/src/apply.rs`, `grammar` in `crates/css/src/number.rs`,
+  `an_plus_b` in `crates/css/src/selector.rs`, `legacy_values` in `crates/css/src/hints.rs`,
+  `inheritance_and_hints` in `crates/css/src/cascade.rs`, `counters_do_not_wrap` in
+  `crates/layout-css/src/counters.rs`. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2311,7 +2322,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - `parse_int` wraps on overflow, as Go did (`z-index`, `order`).
   - Page, `string-set` and running names are lower-cased; a custom ident is case-sensitive.
   - `font-weight` and `font-style` accept any value (`font-style: bogus` sets non-italic).
   - The tokenizer has no escapes and no url token.

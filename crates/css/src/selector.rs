@@ -28,8 +28,9 @@ impl NthTest {
         if self.a == 0 {
             return p == self.b;
         }
-        let d = p.wrapping_sub(self.b);
-        d.wrapping_rem(self.a) == 0 && d.wrapping_div(self.a) >= 0
+        // In i128, so that p − b (b is clamped to the i64 range) is exact.
+        let (d, a) = (i128::from(p) - i128::from(self.b), i128::from(self.a));
+        d % a == 0 && d / a >= 0
     }
 }
 
@@ -487,5 +488,22 @@ mod tests {
             of_type: false,
         };
         assert!(t.matches_pos(1) && t.matches_pos(3) && !t.matches_pos(4));
+        // CSS Values 4 §5.2: an integer out of range is clamped, and the
+        // test does not wrap: p − b of `n-99999999999999999999` is above
+        // the i64 range, and of `-2n+9223372036854775807` is near it.
+        assert_eq!(
+            parse_an_plus_b("n-99999999999999999999"),
+            Some((1, -i64::MAX))
+        );
+        let t = |a, b| NthTest {
+            a,
+            b,
+            from_end: false,
+            of_type: false,
+        };
+        assert!(t(1, -i64::MAX).matches_pos(5));
+        assert!(t(1, i64::MIN).matches_pos(5));
+        assert!(!t(-2, i64::MAX).matches_pos(2) && t(-2, i64::MAX).matches_pos(1));
+        assert!(!t(i64::MIN, 1).matches_pos(i64::MAX));
     }
 }
