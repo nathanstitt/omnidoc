@@ -1939,8 +1939,25 @@ result) and unit tests (base prefixes, the usage layout, `Rel`) detect 22. 4 are
 branch of `underscore_ok` for a character that is not a digit (only digits reach it), quotes on
 the default of the list flag (it has no default), `Rel` for stdout (the writers clean the link,
 so "./imgs" and "imgs" give the same text), and the number of pages rendered at a time (memory
-only). 1 shows a defect: `--bundled-fonts` changes nothing for an HTML input, because the system
-fonts are not found (see "Follow-ups").
+only). 1 showed a defect: `--bundled-fonts` changed nothing for an HTML input, because the
+system fonts were not found (fixed: see "System fonts for a document file").
+
+## System fonts for a document file
+
+Go defect not copied (rule `os-fonts-with-dir`, found 2026-12-05). Go `openReflowFrontend` and
+`OpenHTMLFile` install `DirFontProvider` (the fonts in the directory of the document) as the
+system font provider. That replaces the fonts of the operating system, so an HTML, Markdown,
+DOCX or other reflow file never finds an installed family (`font: no face for "Menlo";
+substituting bundled serif`), and `--bundled-fonts` has no effect. Rust
+(`document.rs` `default_font_provider`) asks the directory fonts first, then the installed fonts
+(`ChainFontProvider` in `crates/layout-font`); with `bundled_fonts`, the directory fonts only.
+A provider that the caller gives is used as it is.
+
+`tests/document.rs`: a file case whose transcript differs is opened again with the directory
+fonts only (as Go) and must then be equal: 1 case (`showcase`, a page height that changes by
+22.5 pt). `tests/os_fonts.rs`: a file finds an installed family and a font beside it; with
+bundled fonts it finds the font beside it only. `ChainFontProvider` has a unit test. Mutations: 6,
+6 detected.
 
 ## Paint (items to Device calls)
 
@@ -1999,17 +2016,6 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   layout of the whole document. Measure on the armv7 board first.
 - The PDF writer keeps the content of all pages, and then the whole file, in memory before it
   writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
-
-### System fonts in the HTML pipeline (found 2026-12-05)
-
-In system font mode (the default, no `--bundled-fonts`), an HTML family that is installed is not
-found: `font: no face for "Menlo"; substituting bundled serif` for `Menlo`, `Avenir`,
-`Apple Chancery`, `Papyrus` (`/System/Library/Fonts` and `Supplemental`), also through
-`@font-face { src: local(...) }`. Go and Rust give the same output with and without
-`--bundled-fonts`, so the documented default ("uses installed system fonts") has no effect for
-HTML, DOCX and the other reflow inputs. A PDF input is not affected (its font provider finds the
-system fonts). Find the cause in `crates/layout-font` (`OsFontProvider`, `FaceCache`) and fix it
-with a named rule.
 
 ### Log text of image decode errors
 

@@ -9,7 +9,9 @@ use omnidoc_css::Media;
 use omnidoc_gostd::{format_g, quote};
 use omnidoc_layout::Pages;
 use omnidoc_layout_css::{build, propagate_canvas_background, BoxNode, Engine, PagedConfig};
-use omnidoc_layout_font::{DiskFontProvider, FaceCache, OsFontProvider, SystemFontProvider};
+use omnidoc_layout_font::{
+    ChainFontProvider, DiskFontProvider, FaceCache, OsFontProvider, SystemFontProvider,
+};
 use omnidoc_layout_paint::paint_page;
 use omnidoc_raster::RasterDevice;
 use omnidoc_render::{Matrix, Pixmap, Rgba8};
@@ -43,6 +45,9 @@ pub struct OpenOptions {
     sys: Option<Arc<dyn SystemFontProvider>>,
     bundled_fonts: bool,
     fallback_font_dir: Option<String>,
+    /// The directory of a document that was opened from a file: its fonts
+    /// are found before the fonts of the operating system.
+    doc_font_dir: Option<String>,
     logf: Option<Logf>,
     media: Media,
     /// Go `WithSheets`: the sheets of an XLSX input.
@@ -71,6 +76,7 @@ impl Default for OpenOptions {
             sys: None,
             bundled_fonts: false,
             fallback_font_dir: None,
+            doc_font_dir: None,
             logf: None,
             media: Media::Screen,
             sheets: Vec::new(),
@@ -850,6 +856,34 @@ fn pdf_page(doc: &omnidoc_pdf::Document, index: usize) -> Result<&omnidoc_pdf::P
     })
 }
 
+/// The font provider when the caller gives none: the fonts in the
+/// directory of the document, then (unless `bundled_fonts`) the fonts of
+/// the operating system.
+///
+/// Go installs the directory provider in place of the operating system
+/// fonts, so an HTML, Markdown or DOCX file never finds an installed font
+/// (rule `os-fonts-with-dir` of `tests/document.rs`).
+fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvider>> {
+    let mut chain: Vec<Arc<dyn SystemFontProvider>> = Vec::new();
+    if let Some(dir) = &opts.doc_font_dir {
+        chain.push(Arc::new(DiskFontProvider { dir: dir.into() }));
+    }
+    if !opts.bundled_fonts {
+        chain.push(Arc::new(match &opts.logf {
+            Some(logf) => {
+                let logf = logf.clone();
+                OsFontProvider::with_logf(Box::new(move |m: &str| logf(m)))
+            }
+            None => OsFontProvider::new(),
+        }));
+    }
+    match chain.len() {
+        0 => None,
+        1 => chain.pop(),
+        _ => Some(Arc::new(ChainFontProvider(chain))),
+    }
+}
+
 /// The loader and font provider of a directory, before the options of the
 /// caller (Go `openReflowFrontend`, `OpenHTMLFile`).
 fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
@@ -857,7 +891,7 @@ fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
         opts.loader = Some(Arc::new(DirLoader { base: dir.into() }));
     }
     if opts.sys.is_none() {
-        opts.sys = Some(Arc::new(DiskFontProvider { dir: dir.into() }));
+        opts.doc_font_dir = Some(dir.into());
     }
     opts
 }
@@ -1037,16 +1071,9 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
     let layout_logf: Option<omnidoc_layout_css::Logf> = opts.logf.clone();
     let mut tree = build(&doc, loader.as_deref(), opts.media, layout_logf.clone());
     let canvas = propagate_canvas_background(&mut tree.root);
-    let sys = match (&opts.sys, opts.bundled_fonts) {
-        (Some(s), _) => Some(s.clone()),
-        (None, true) => None,
-        (None, false) => Some(Arc::new(match &opts.logf {
-            Some(logf) => {
-                let logf = logf.clone();
-                OsFontProvider::with_logf(Box::new(move |m: &str| logf(m)))
-            }
-            None => OsFontProvider::new(),
-        }) as Arc<dyn SystemFontProvider>),
+    let sys = match &opts.sys {
+        Some(s) => Some(s.clone()),
+        None => default_font_provider(&opts),
     };
     let font_logf = opts
         .logf

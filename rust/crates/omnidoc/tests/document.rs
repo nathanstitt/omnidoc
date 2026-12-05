@@ -19,6 +19,11 @@
 //! - An image page in a raster of fewer than 2500 pixels (a scale of about
 //!   1/20): the image resampling differs. The larger rasters of the same
 //!   pages are compared.
+//! - `os-fonts-with-dir` (Go defect not copied): Go opens a file with the
+//!   fonts of its directory in place of the fonts of the operating system,
+//!   so a family that is installed is not found. Rust finds the directory
+//!   fonts, then the installed ones. A file case whose transcript differs
+//!   is opened again with the directory fonts only, and must then be equal.
 //! - Translucent canvas: Go writes the straight colour of a translucent
 //!   canvas into its premultiplied image (an invalid pixel such as
 //!   (0,0,255,128)); Rust writes the premultiplied colour. A Go pixel with a
@@ -188,6 +193,7 @@ fn document() {
     let n = r.u32();
     let (mut differences, mut compared, mut over) = (0, 0, 0);
     let (mut small, mut jpegs, mut translucent, mut resampled) = (0, 0, 0, 0);
+    let mut os_fonts = 0;
     let mut worst = (0.0f64, String::new());
     for _ in 0..n {
         let name = r.text();
@@ -203,14 +209,24 @@ fn document() {
                 (w, h, r.bytes())
             })
             .collect();
-        let doc = match kind.as_str() {
-            "bytes" => Document::open_bytes(input, opts),
+        let open = |opts: OpenOptions| match kind.as_str() {
+            "bytes" => Document::open_bytes(input.clone(), opts),
             "html-bytes" => Document::open_html_bytes(&input, opts),
             "html-file" => Document::open_html_file(&path, opts),
             "open" => Document::open(&path, opts),
             k => panic!("kind {k}"),
         };
-        let (got, rasters) = transcript(doc);
+        let (mut got, mut rasters) = transcript(open(opts.clone()));
+        if got != want && matches!(kind.as_str(), "html-file" | "open") {
+            let dir = std::path::Path::new(&path).parent().unwrap().to_path_buf();
+            let go_fonts = opts.system_font_provider(std::sync::Arc::new(
+                omnidoc_layout_font::DiskFontProvider { dir },
+            ));
+            (got, rasters) = transcript(open(go_fonts));
+            if got == want {
+                os_fonts += 1;
+            }
+        }
         if got != want {
             differences += 1;
             let line = got
@@ -263,7 +279,7 @@ fn document() {
         }
     }
     eprintln!(
-        "document: {n} cases, {differences} transcript differences; {compared} rasters, {over} with a mean difference above 3 (worst {:.2}: {}); rules: {small} under 64 pixels, {jpegs} JPEG, {resampled} small image rasters, {translucent} translucent canvas",
+        "document: {n} cases, {differences} transcript differences; {compared} rasters, {over} with a mean difference above 3 (worst {:.2}: {}); rules: {small} under 64 pixels, {jpegs} JPEG, {resampled} small image rasters, {translucent} translucent canvas, {os_fonts} os-fonts-with-dir",
         worst.0,
         worst.1
     );

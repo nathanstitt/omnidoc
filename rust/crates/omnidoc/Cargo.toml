@@ -41,6 +41,7 @@ finl_unicode = { version = "1.5", default-features = false, features = ["categor
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
+omnidoc-layout-font = { path = "../layout-font" }
 base64 = "0.22"
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-xlsx = { path = "../xlsx" }

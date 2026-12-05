@@ -91,6 +91,29 @@ impl SystemFontProvider for DiskFontProvider {
     }
 }
 
+/// Several providers, asked in order: the first that has a font gives it.
+/// The family lookup asks each provider that has one.
+pub struct ChainFontProvider(pub Vec<std::sync::Arc<dyn SystemFontProvider>>);
+
+impl Provider for ChainFontProvider {
+    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+        self.0
+            .iter()
+            .filter_map(|p| p.as_provider())
+            .find_map(|p| p.load_styled(family, bold, italic))
+    }
+}
+
+impl SystemFontProvider for ChainFontProvider {
+    fn load_local(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.iter().find_map(|p| p.load_local(name))
+    }
+
+    fn as_provider(&self) -> Option<&dyn Provider> {
+        Some(self)
+    }
+}
+
 /// The fonts that are installed on the system. The font list is made at
 /// the first lookup, one time for each process.
 #[derive(Default)]
@@ -249,6 +272,32 @@ pub(crate) fn family_matches(declared: &str, want: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_asks_in_order() {
+        let root = std::env::temp_dir().join(format!("omnidoc-chain-{}", std::process::id()));
+        let (one, two) = (root.join("one"), root.join("two"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        std::fs::write(one.join("Both.ttf"), b"one").unwrap();
+        std::fs::write(two.join("Both.ttf"), b"two").unwrap();
+        std::fs::write(two.join("Second-Bold.ttf"), b"bold").unwrap();
+        let chain = ChainFontProvider(vec![
+            std::sync::Arc::new(DiskFontProvider { dir: one }),
+            std::sync::Arc::new(DiskFontProvider { dir: two }),
+        ]);
+        assert_eq!(chain.load_local("both").as_deref(), Some(&b"one"[..]));
+        assert_eq!(
+            chain
+                .as_provider()
+                .unwrap()
+                .load_styled("Second", true, false)
+                .as_deref(),
+            Some(&b"bold"[..])
+        );
+        assert_eq!(chain.load_local("none"), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     // Go TestFamilyMatches, TestNormalizeFamilyName.
     #[test]
