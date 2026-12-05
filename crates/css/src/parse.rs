@@ -5,6 +5,7 @@ use crate::media::{media_from_prelude, Media};
 use crate::page::{parse_page_rule, PageRule};
 use crate::port::go_struct;
 use crate::selector::{parse_selector_list, Selector};
+use crate::token::{TokenKind, Tokenizer};
 use crate::util::has_fold_prefix;
 
 go_struct! {
@@ -234,40 +235,49 @@ impl RuleScanner<'_> {
     }
 }
 
-/// The text with each comment removed. A comment with no end removes the
-/// rest of the text.
-fn strip_comments(src: &str) -> std::borrow::Cow<'_, str> {
-    if !src.contains("/*") {
-        return src.into();
-    }
-    let mut out = String::new();
-    let mut rest = src;
+/// The declarations of a list as text, with the comments removed: the list
+/// is split at each `;` that is not in a string, a function or a block
+/// (CSS Syntax 3 §5.4.5, "consume a list of declarations").
+fn split_declarations(body: &str) -> Vec<String> {
+    let mut tz = Tokenizer::new(body);
+    let mut chunks = Vec::new();
+    let mut chunk = String::new();
+    // The closing token of each open block, innermost last.
+    let mut open: Vec<&str> = Vec::new();
     loop {
-        let Some(start) = rest.find("/*") else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let Some(end) = rest[start + 2..].find("*/") else {
-            break;
-        };
-        rest = &rest[start + 2 + end + 2..];
+        let tok = tz.next();
+        match tok.kind {
+            TokenKind::Eof => break,
+            TokenKind::Semicolon if open.is_empty() => {
+                chunks.push(std::mem::take(&mut chunk));
+                continue;
+            }
+            TokenKind::LParen => open.push(")"),
+            TokenKind::LBrace => open.push("}"),
+            TokenKind::Delim if tok.text == "[" => open.push("]"),
+            TokenKind::RParen | TokenKind::RBrace | TokenKind::Delim
+                if open.last() == Some(&tok.text) =>
+            {
+                open.pop();
+            }
+            _ => {}
+        }
+        chunk.push_str(&body[tz.start..tz.pos]);
     }
-    out.into()
+    chunks.push(chunk);
+    chunks
 }
 
 /// Parses a declaration list: the body of a rule or the value of a `style`
 /// attribute. A declaration with no colon, no property or no value is
 /// dropped; the others stay.
 ///
-/// The list is split at each `;`, also in a `url(...)` (an accepted limit
-/// of this engine). `!important` is recognized as the end of the value, in
-/// each case; `! important` is not.
+/// `!important` is recognized as the end of the value, in each case;
+/// `! important` is not.
 pub fn parse_declarations(body: &str) -> Vec<Declaration> {
     const BANG: &str = "!important";
-    let body = strip_comments(body);
     let mut out = Vec::new();
-    for chunk in body.split(';') {
+    for chunk in split_declarations(body) {
         let Some((prop, val)) = chunk.trim().split_once(':') else {
             continue;
         };
@@ -332,6 +342,27 @@ mod tests {
         assert_eq!(
             parse_declarations("a:url(x!important.png)"),
             [decl("a", "url(x!important.png)", false)]
+        );
+    }
+
+    // CSS Syntax 3 §5.4.5: a `;` in a string, a function or a block does not
+    // end the declaration. A comment in a string is text.
+    #[test]
+    fn declarations_split_at_top_level_semicolons() {
+        assert_eq!(
+            parse_declarations(
+                "background: url(a;b.png) red; content: \"x;/*y*/\"; c: f(g; h) [i;j] {k;l}; d:e"
+            ),
+            [
+                decl("background", "url(a;b.png) red", false),
+                decl("content", "\"x;/*y*/\"", false),
+                decl("c", "f(g; h) [i;j] {k;l}", false),
+                decl("d", "e", false)
+            ]
+        );
+        assert_eq!(
+            parse_declarations("a: b/*;*/c; d: 'e;"),
+            [decl("a", "bc", false), decl("d", "'e;", false)]
         );
     }
 

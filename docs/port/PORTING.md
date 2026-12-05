@@ -417,7 +417,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
   `url(a) top / cover fixed` is invalid.
 - `object-position: right 25%` gives x = 25 %.
 - `page: Auto` is the page name `auto`.
-- A declaration list is split at each `;`, also in `url(...)`.
 - `border: 1px bogus red` ignores the component that is not known.
 - `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
@@ -2227,6 +2226,12 @@ Go defects that the port copied, then fixed. The tests are in
   which the style now carries (`root_font_size_pt`, inherited). On the root element, `font-size`
   in `rem` uses the initial font size, and the other properties use the root's own font size.
   Test: `rem_is_the_root_font_size` in `crates/css/src/cascade.rs`.
+- `css-declaration-split`: a declaration list was split at each `;`, also in a `url(...)`, a
+  string or a block, and comments were removed before the split, also in strings. The list is
+  now split with the tokenizer, at a `;` that is not in a string, a function or a block (CSS
+  Syntax 3 §5.4.5); a comment is removed only where it is a comment. This also applies to the
+  `style` attribute of SVG. Test: `declarations_split_at_top_level_semicolons` in
+  `crates/css/src/parse.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2244,8 +2249,7 @@ Wrong output (fix):
 
 - CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
-  `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
-  `border: 1px bogus red` ignores `bogus`.
+  `object-position: right 25%` gives x = 25 %; `border: 1px bogus red` ignores `bogus`.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background

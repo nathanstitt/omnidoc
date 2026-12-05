@@ -59,6 +59,8 @@ impl<'a> Token<'a> {
 pub(crate) struct Tokenizer<'a> {
     pub src: &'a str,
     pub pos: usize,
+    /// The start of the last token (after the comments before it).
+    pub start: usize,
 }
 
 pub(crate) fn is_whitespace(c: u8) -> bool {
@@ -86,7 +88,11 @@ fn parse_number(s: &str) -> f64 {
 
 impl<'a> Tokenizer<'a> {
     pub fn new(src: &'a str) -> Tokenizer<'a> {
-        Tokenizer { src, pos: 0 }
+        Tokenizer {
+            src,
+            pos: 0,
+            start: 0,
+        }
     }
 
     /// The input that is not yet consumed.
@@ -114,6 +120,7 @@ impl<'a> Tokenizer<'a> {
 
     pub fn next(&mut self) -> Token<'a> {
         loop {
+            self.start = self.pos;
             let Some(c) = self.byte(self.pos) else {
                 return Token::new(TokenKind::Eof, "");
             };
