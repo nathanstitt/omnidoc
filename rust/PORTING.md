@@ -78,6 +78,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
+| `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input gives `ErrorKind::NotPorted` until the HTTP loader is ported. Cancellation by context is not ported |
+| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `omnidoc_gostd::os` | Reproduced: the error texts of omnidoc hold it |
 | `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
 | `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
 | `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
@@ -1817,6 +1819,34 @@ non-ASCII left-to-right letter, a Roman marker with `l`, `c`, `d` or `m`, the ce
 a column boundary, a gap between 1.5 and 3 font sizes, a word that crosses a boundary by 1 point,
 a slanted segment, the second control point of a curve, a nested save of the clip, the JPEG size
 rule, an image 2 points below the top of a block.
+
+## Conversion entry points
+
+`crates/omnidoc/src/convert.rs` (Go `convert.go`). `convert` and `convert_file` find the formats,
+check the pair with `can_convert` before any layout, open the input with the conversion's options
+(the caller's `open` options win: a log function that the caller did not set, bundled fonts, and
+print media when `pdf.print` is set for a PDF output) and call `Document::write`, which checks the
+pair again against the document's format and gives each writer its options with the conversion's
+log function and bundled fonts. `convert_file` writes through a buffer and gives a flush error
+only when the conversion succeeded (Go: the close error). The file errors have the Go text
+(`open <path>: no such file or directory`, `omnidoc_gostd::os`); `Document::open` and
+`open_html_file` use it too.
+
+`tests/convert.rs` against `TestRecordConvert` (`pkg/omnidoc/portconvert_test.go`): `Convert` of 15
+inputs (each input format, the PDF and DOCX made by the Go generators), each with its format and
+with the format found from the content, and a byte string with no format, to 18 targets (each
+format and `Unknown`); `ConvertFile` with the formats found from the paths and its errors (no
+extension, a missing file, a missing output directory, the same format, an http(s) input, an HTML
+file with an image next to it); an image or SVG page out of range, `Document.Write` to the same
+format: **579 runs, 0 differ** (rules of `write.rs`: `docx-data-uri` 4, `plain-text` 2;
+`http-not-ported` 1). Each run compares the error text, or the output (the text of a Markdown,
+plain-text, CSV or TSV output; HTML with each `data:` URI replaced; else the detected format with
+the part names of a ZIP or the size of an image), and the log lines.
+
+Mutations: 19 in `convert.rs`, `with_convert_defaults` and `omnidoc_gostd::os`, 19 detected. 7 were
+first missed and are detected by the cases above that were added for them and by unit tests (print
+media for a PDF output only, the caller's log function first, the bundled fonts of an image
+output).
 
 ## Crop and image output
 

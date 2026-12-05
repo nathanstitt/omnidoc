@@ -264,6 +264,38 @@ pub struct Document {
     format: Format,
 }
 
+impl OpenOptions {
+    /// Go `ConvertOptions.inputOptions`: the options of a conversion first,
+    /// then the caller's (which win): a log function that the caller did
+    /// not set, bundled fonts, and print media for a PDF output that asks
+    /// for it.
+    pub(crate) fn with_convert_defaults(
+        mut self,
+        logf: Option<Logf>,
+        bundled_fonts: bool,
+        print: bool,
+    ) -> OpenOptions {
+        if self.logf.is_none() {
+            self.logf = logf;
+        }
+        self.bundled_fonts |= bundled_fonts;
+        if print {
+            self.media = Media::Print;
+        }
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_print_media(&self) -> bool {
+        self.media == Media::Print
+    }
+
+    #[cfg(test)]
+    pub(crate) fn log_function(&self) -> Option<Logf> {
+        self.logf.clone()
+    }
+}
+
 impl Document {
     fn with_format(mut self, format: Format) -> Document {
         self.format = format;
@@ -317,16 +349,17 @@ fn page_out_of_range(index: usize, count: usize) -> Error {
     )
 }
 
-fn is_http_url(path: &str) -> bool {
+pub(crate) fn is_http_url(path: &str) -> bool {
     path.starts_with("http://") || path.starts_with("https://")
 }
 
-fn read_file(path: &str) -> Result<Vec<u8>, Error> {
-    std::fs::read(path).map_err(|e| Error::other(format!("omnidoc: open {}: {e}", quote(path))))
+pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, Error> {
+    omnidoc_gostd::os::read_file(path)
+        .map_err(|e| Error::other(format!("omnidoc: open {}: {e}", quote(path))))
 }
 
 /// Go `filepath.Dir`.
-fn dir_of(path: &str) -> String {
+pub(crate) fn dir_of(path: &str) -> String {
     match Path::new(path).parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_string_lossy().into_owned(),
         _ => ".".into(),
@@ -388,7 +421,7 @@ impl Document {
     /// Go `OpenHTMLFile`: linked resources and fonts come from the
     /// directory of the file (options can replace them).
     pub fn open_html_file(path: &str, opts: OpenOptions) -> Result<Document, Error> {
-        let data = std::fs::read(path)
+        let data = omnidoc_gostd::os::read_file(path)
             .map_err(|e| Error::other(format!("omnidoc: open html {}: {e}", quote(path))))?;
         html_document(&data, with_dir(opts, &dir_of(path)))
     }
@@ -575,9 +608,9 @@ impl Document {
 
 /// Go `PDFOptions`.
 ///
-/// Go also has `Print` and `BundledFonts`; they have no effect on
-/// `WritePDF` (the layout is made when the document opens), so they are
-/// options of [`OpenOptions`] only.
+/// Go also has `BundledFonts`; it has no effect on `WritePDF` (the layout
+/// is made when the document opens), so it is an option of [`OpenOptions`]
+/// only.
 #[derive(Clone, Default)]
 pub struct PdfOptions {
     /// The page size in points. When it is 0 or less, each page has the
@@ -593,6 +626,10 @@ pub struct PdfOptions {
     /// The threads that paint the pages; the number of processors if 0.
     pub workers: usize,
     pub logf: Option<Logf>,
+    /// Read only by a conversion ([`crate::convert`]): the input is laid
+    /// out for print media (`@media print`). [`Document::write_pdf`] does
+    /// not read it (the layout is made when the document opens).
+    pub print: bool,
 }
 
 impl Document {
@@ -651,6 +688,9 @@ pub struct SvgOptions {
     pub background: Option<Rgba8>,
     /// The root `<title>`.
     pub title: String,
+    /// The page that a conversion writes (an output holds one SVG
+    /// document). [`Document::write_svg`] takes its page as a parameter.
+    pub page: usize,
     pub logf: Option<Logf>,
     /// The fonts of the glyph outlines, as in [`RasterOptions`].
     pub font_provider: Option<Arc<dyn omnidoc_font::Provider>>,
@@ -823,7 +863,7 @@ fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
 }
 
 /// Go `openDetected`.
-fn open_detected(
+pub(crate) fn open_detected(
     format: Format,
     data: Vec<u8>,
     dir: &str,

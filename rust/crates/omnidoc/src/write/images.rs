@@ -58,7 +58,7 @@ impl ImageExporter {
             Err(e) => return keep(&e),
         };
         if !*self.made.borrow() {
-            if let Err(e) = std::fs::create_dir_all(&self.dir) {
+            if let Err(e) = omnidoc_gostd::os::mkdir_all(&self.dir.to_string_lossy()) {
                 return keep(&e);
             }
             *self.made.borrow_mut() = true;
@@ -66,7 +66,9 @@ impl ImageExporter {
         let sum = Sha256::digest(&res.data);
         let hex: String = sum[..6].iter().map(|b| format!("{b:02x}")).collect();
         let name = format!("{hex}{}", extension(&res.content_type));
-        if let Err(e) = std::fs::write(self.dir.join(&name), &res.data) {
+        if let Err(e) =
+            omnidoc_gostd::os::write_file(&self.dir.join(&name).to_string_lossy(), &res.data)
+        {
             return keep(&e);
         }
         let reference = omnidoc_gostd::path::join(&[&self.reference, &name]);

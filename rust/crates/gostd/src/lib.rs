@@ -3,6 +3,7 @@
 //! It is used where a Go function decides what the input means, so that the
 //! same input gives the same result.
 
+pub mod os;
 pub mod path;
 pub mod sniff;
 pub mod time;

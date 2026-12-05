@@ -1,6 +1,7 @@
 //! The public API of omnidoc: open, render and convert documents. Port of
 //! Go `pkg/omnidoc`.
 
+mod convert;
 pub mod crop;
 mod detect;
 mod document;
@@ -19,6 +20,7 @@ mod rtf;
 mod write;
 mod xlsx;
 
+pub use convert::{convert, convert_file, ConvertOptions};
 pub use detect::detect_format;
 pub use document::{
     Document, Logf, OpenOptions, PageResult, PdfOptions, RasterOptions, SvgOptions,
