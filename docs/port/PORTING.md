@@ -410,8 +410,6 @@ Design differences from Go:
 
 Quirks kept (each is Go behaviour that the recording has; candidates for follow-ups):
 
-- After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
-  later declaration with a valid `var()` makes the property valid again.
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
 
 For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
@@ -2285,6 +2283,13 @@ Go defects that the port copied, then fixed. The tests are in
   it was if not; the cascade asks it directly. The probe, the `Perturb` trait and the
   `go_struct!` and `go_enum!` macros (with the Go field names) are removed; the types use plain
   derives. Test: `custom_properties` in `crates/css/src/cascade.rs`.
+- `css-var-invalid-later`: after a declaration with a `var()` that is invalid at computed-value
+  time, the property was skipped until a later declaration with a valid `var()`, so
+  `color: var(--invalid); color: red` was not red. CSS Variables 1 §3.1: the invalid declaration
+  makes the property `unset` in its place in the cascade; the declarations before it do not
+  apply, and each later one applies as usual. The cascade now keeps, for each property, the
+  position of the last invalid declaration, and skips only the declarations up to it. Test:
+  `custom_properties` in `crates/css/src/cascade.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2299,8 +2304,6 @@ Wrong output (fix):
   image is ignored (ISO 32000-1 8.9.5.2).
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
-
-- CSS: after `color: var(--invalid)` a later valid `color` does not apply.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background

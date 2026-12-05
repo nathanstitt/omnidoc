@@ -2,7 +2,7 @@
 //! to the inherited style. Port of the resolver of Go `cascade.go`.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::apply::apply_declaration;
 use crate::customprop::is_custom_property;
@@ -234,26 +234,29 @@ impl Resolver {
             .collect();
 
         // A declaration with a `var()` that is invalid at computed-value
-        // time makes its property behave as `unset`: the declarations
-        // before it do not apply. A later valid one applies again. It is
-        // valid if the property accepts the substituted value.
-        let mut invalidated: HashSet<&str> = HashSet::new();
-        for (d, value) in ordered.iter().zip(&values) {
+        // time (CSS Variables 1 §3.1) makes its property behave as `unset`:
+        // the declarations of the property before it do not apply, and
+        // those after it apply as usual. It is valid if the property
+        // accepts the substituted value. A declaration with no `var()`
+        // that is not valid changes nothing (it is invalid at parse time).
+        let mut unset_through: HashMap<&str, usize> = HashMap::new();
+        for (i, (d, value)) in ordered.iter().zip(&values).enumerate() {
             if custom(d) || !contains_var(&d.value) {
                 continue;
             }
             let valid = value
                 .as_deref()
                 .is_some_and(|v| apply_with_rem(&mut cs.clone(), &d.property, v, rem));
-            if valid {
-                invalidated.remove(d.property.as_str());
-            } else {
-                invalidated.insert(&d.property);
+            if !valid {
+                unset_through.insert(&d.property, i);
             }
         }
 
-        for (d, value) in ordered.iter().zip(&values) {
-            if invalidated.contains(d.property.as_str()) {
+        for (i, (d, value)) in ordered.iter().zip(&values).enumerate() {
+            if unset_through
+                .get(d.property.as_str())
+                .is_some_and(|&last| i <= last)
+            {
                 continue;
             }
             if let Some(value) = value {
@@ -459,15 +462,20 @@ mod tests {
             (cs.color, cs.width),
             (Rgba8::new(0, 0, 0, 255), Length::AUTO)
         );
-        // Only a later declaration with a valid `var()` makes the property
-        // valid again; a later declaration with no `var()` does not (as in
-        // Go).
+        // A later declaration applies as usual, with or without `var()`
+        // (Go applied only a later one with a valid `var()`). A later one
+        // that is not valid leaves the property unset.
         let r = resolver(
             "",
-            "div { color: var(--none); color: red; width: var(--none); width: var(--none, 2px) }",
+            "div { color: var(--none); color: red; width: var(--none); width: var(--none, 2px); \
+             height: 3px; height: var(--none); height: bogus; margin-top: var(--none); \
+             margin-top: 4px; margin-top: var(--none) }",
         );
         let cs = r.compute_root(&el("div", "", "", &[]));
-        assert_eq!((cs.color, cs.width.value), (Rgba8::new(0, 0, 0, 255), 2.0));
+        assert_eq!(
+            (cs.color, cs.width.value, cs.height, cs.margin_top.value),
+            (Rgba8::new(255, 0, 0, 255), 2.0, Length::AUTO, 0.0)
+        );
         // A value is valid if the property accepts it, whatever the value
         // (Go dropped the values that were equal to its probe, 24415).
         let r = resolver(

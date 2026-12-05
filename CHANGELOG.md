@@ -115,6 +115,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-no-probe` (a declaration with `var()` whose value was equal to a probe value, such as
   `z-index: 24415` or `font-weight: bold`, was dropped; a property now reports whether it
   accepts a value).
+- CSS: `css-var-invalid-later` (after `color: var(--invalid)` a later `color: red` did not
+  apply; each declaration after an invalid `var()` now applies as usual).
 
 ## [1.1.2] — 2026-10-29
 
