@@ -7,7 +7,7 @@ use crate::util::unquote;
 /// element.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StringSetEntry {
-    /// The name, lowercase.
+    /// The name, a custom ident: case-sensitive.
     pub name: String,
     /// The literal text before `content()`.
     pub prefix: String,
@@ -27,7 +27,7 @@ pub(crate) fn parse_string_set(value: &str) -> Vec<StringSetEntry> {
             continue;
         };
         let mut e = StringSetEntry {
-            name: name.to_ascii_lowercase(),
+            name: name.clone(),
             ..Default::default()
         };
         for tok in list {
@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("title", "Ch. ", " end", true),
+                ("Title", "Ch. ", " end", true),
                 ("other", "x", "", false),
                 ("'q'", "", "", true)
             ]

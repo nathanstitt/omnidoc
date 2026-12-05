@@ -13,14 +13,15 @@ use crate::engine::Engine;
 use crate::geom::Rect;
 use crate::paginate::{PageGeom, PageStrings};
 
-/// The name of `element(name)`, lowercase; `None` for other content.
+/// The name of `element(name)`, as written (a custom ident is
+/// case-sensitive); `None` for other content.
 fn margin_element_name(content: &str) -> Option<String> {
     let name = content
         .trim()
         .strip_prefix("element(")?
         .strip_suffix(')')?
         .trim();
-    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// The components of a `content` value: strings and functions.
@@ -101,7 +102,7 @@ pub(crate) fn resolve_margin_content(
         } else if comp.starts_with("string(") {
             let (name, keyword) = args(comp, "string(");
             let keyword = keyword.map(|k| k.to_ascii_lowercase()).unwrap_or_default();
-            out.push_str(strings.value(&name.to_ascii_lowercase(), &keyword));
+            out.push_str(strings.value(&name, &keyword));
         }
     }
     out
@@ -395,7 +396,14 @@ mod tests {
         );
         assert_eq!(
             margin_element_name(" element( Header ) "),
-            Some("header".into())
+            Some("Header".into())
+        );
+        // A string name is a custom ident: case-sensitive.
+        let strings = PageStrings::with_last(&[("Title", "x")]);
+        let text = |c: &str| resolve_margin_content(c, 1, 1, &strings);
+        assert_eq!(
+            (text("string(Title)"), text("string(title)")),
+            ("x".to_string(), String::new())
         );
         assert_eq!(margin_element_name("element()"), None);
     }

@@ -2311,6 +2311,15 @@ Go defects that the port copied, then fixed. The tests are in
   `an_plus_b` in `crates/css/src/selector.rs`, `legacy_values` in `crates/css/src/hints.rs`,
   `inheritance_and_hints` in `crates/css/src/cascade.rs`, `counters_do_not_wrap` in
   `crates/layout-css/src/counters.rs`. No snapshot changes.
+- `css-custom-ident-case`: page names (`page`, `@page <name>`), `string-set` names (and the
+  name in `string()`) and running element names (`running()`, `element()`) were lower-cased,
+  as in Go, so `@page Chapter` matched `page: CHAPTER`, and `string(Title)` read the string
+  `title`. CSS Values 4 §4.2: a custom ident is case-sensitive. The names now keep their case,
+  and a page rule matches a page name only if it is equal. `page: auto` is still the keyword
+  (ASCII case-insensitive). Tests: `keywords_are_ascii_case_insensitive` and `others` in
+  `crates/css/src/apply.rs`, `page_rules` in `crates/css/src/page.rs`, `string_set` in
+  `crates/css/src/stringset.rs`, `margin_content` in `crates/layout-css/src/marginbox.rs`. No
+  snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2322,7 +2331,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - Page, `string-set` and running names are lower-cased; a custom ident is case-sensitive.
   - `font-weight` and `font-style` accept any value (`font-style: bogus` sets non-italic).
   - The tokenizer has no escapes and no url token.
   - Positions of 3 and 4 values are not supported.

@@ -123,6 +123,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-integer-clamp` (`z-index: 99999999999999999999` wrapped to 7766279631452241919, and
   the other integers out of range were invalid; CSS integers are now clamped to the supported
   range, and counters and `:nth-*()` tests do not wrap).
+- CSS: `css-custom-ident-case` (page names, `string-set` names and running element names were
+  lower-cased, so `@page Chapter` matched `page: CHAPTER`; they are custom idents and now keep
+  their case).
 
 ## [1.1.2] — 2026-10-29
 

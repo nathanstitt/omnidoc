@@ -127,10 +127,11 @@ fn parse_flex_basis(s: &str) -> Option<Length> {
     }
 }
 
-/// `position: running(name)`; the name in lowercase.
+/// `position: running(name)`; the name as written (a custom ident is
+/// case-sensitive).
 fn parse_running(v: &str) -> Option<String> {
     let name = v.trim().strip_prefix("running(")?.strip_suffix(')')?.trim();
-    (!name.is_empty()).then(|| name.to_ascii_lowercase())
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// `grid-auto-flow`: `row` or `column`, with an optional `dense`.
@@ -355,7 +356,8 @@ fn apply_known(
             cs.page = if value.eq_ignore_ascii_case("auto") {
                 Text::EMPTY
             } else {
-                Text::from(value.to_ascii_lowercase())
+                // A page name is a custom ident: case-sensitive.
+                shared(value)
             }
         }
         "string-set" => cs.string_set = parse_string_set(value),
@@ -1571,8 +1573,10 @@ mod tests {
     // ASCII letter (U+017F long s, U+212A Kelvin sign) is not that letter.
     #[test]
     fn keywords_are_ascii_case_insensitive() {
+        // A page name is a custom ident, which is case-sensitive (CSS
+        // Values 4 §4.2).
         let cs = style(&[("page", "AUTO"), ("page", "Chapter")]);
-        assert_eq!(cs.page.as_str(), "chapter");
+        assert_eq!(cs.page.as_str(), "Chapter");
         let cs = style(&[("page", "chapter"), ("page", "Auto")]);
         assert_eq!(cs.page.as_str(), "");
         assert!(parse_box_shadow("INSET 1px 1px").is_some_and(|s| s[0].inset));
@@ -1826,7 +1830,7 @@ mod tests {
                 cs.position.as_str(),
                 cs.running_name.as_str()
             ),
-            (7, false, "running", "header")
+            (7, false, "running", "Header")
         );
         let cs = style(&[
             ("overflow-x", "visible"),

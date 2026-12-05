@@ -132,6 +132,18 @@ impl PageStrings {
         };
         found.map_or("", String::as_str)
     }
+
+    /// Strings whose value at the end of the page is `last`.
+    #[cfg(test)]
+    pub(crate) fn with_last(last: &[(&str, &str)]) -> PageStrings {
+        PageStrings {
+            last: last
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            ..Default::default()
+        }
+    }
 }
 
 /// The text of a box and its subtree.

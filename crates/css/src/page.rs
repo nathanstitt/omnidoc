@@ -67,7 +67,8 @@ impl MarginBoxSlot {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PageRule {
-    /// The page name, lowercase; empty for `@page` with no name.
+    /// The page name, as written (a custom ident is case-sensitive); empty
+    /// for `@page` with no name.
     pub name: String,
     pub pseudo: PagePseudo,
     /// `size`, the margins, and each other declaration of the page box.
@@ -113,7 +114,7 @@ fn parse_page_selector(prelude: &str) -> (String, PagePseudo) {
         ),
         None => (s, PagePseudo::None),
     };
-    (name.to_ascii_lowercase(), pseudo)
+    (name.to_string(), pseudo)
 }
 
 /// The body of an `@page` rule: declarations, with nested margin box rules
@@ -212,7 +213,7 @@ impl Stylesheet {
         let mut out: Vec<&PageRule> = self
             .pages
             .iter()
-            .filter(|pr| pr.name.is_empty() || pr.name.eq_ignore_ascii_case(name))
+            .filter(|pr| pr.name.is_empty() || pr.name == name)
             .filter(|pr| match pr.pseudo {
                 PagePseudo::None => true,
                 PagePseudo::First => i == 0,
@@ -379,7 +380,7 @@ mod tests {
         assert_eq!(sheet.pages.len(), 3);
         assert_eq!(
             (sheet.pages[2].name.as_str(), sheet.pages[2].pseudo),
-            ("chapter", PagePseudo::Left)
+            ("Chapter", PagePseudo::Left)
         );
         assert_eq!(sheet.pages[0].decls.len(), 3);
 
@@ -403,9 +404,11 @@ mod tests {
             ]
         );
 
-        let second = sheet.resolve_page(1, "CHAPTER", false);
+        let second = sheet.resolve_page(1, "Chapter", false);
         assert_eq!((second.margin_top, second.marks.as_str()), (96.0, "crop"));
-        assert_eq!(sheet.resolve_page(2, "chapter", false).marks, "");
+        assert_eq!(sheet.resolve_page(2, "Chapter", false).marks, "");
+        // A page name is a custom ident: case-sensitive (CSS Values 4 §4.2).
+        assert_eq!(sheet.resolve_page(1, "CHAPTER", false).marks, "");
         assert!(!Stylesheet::parse("p{}").resolve_page(0, "", false).has_rule);
     }
 }
