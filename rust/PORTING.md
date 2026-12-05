@@ -1516,8 +1516,8 @@ changes the place of the ids such as "rId1x", which the rule does not compare.
 - Go functional options (`WithPageSize`, …) are the builder `OpenOptions`; `RasterOptions` is a
   struct, as in Go.
 - No `context.Context`: an open or a raster cannot be cancelled yet (follow-up).
-- Formats other than HTML and PDF give `ErrorKind::NotPorted` until their frontends are ported.
-  `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported.
+- `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported. All the frontends
+  are ported (later leaves), and `ErrorKind::NotPorted` was removed with the HTTP loader.
 - A panic in the layout is caught and logged, and the document is one empty page, as in Go.
 - The text of an error of the file system is the Rust text (`No such file or directory (os
   error 2)`), not the Go text.
