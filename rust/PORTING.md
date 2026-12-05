@@ -165,7 +165,7 @@ that `crates/pdf/src/differential.rs` compares.
 - An image edge is antialiased; Go tested the pixel center.
 - Raster: JPEG chroma is interpolated (see the contract).
 - Raster: `render_page` after a panic gives the background only (Go gives the page as painted up
-  to the fault; the vello backend paints nothing before the end). Cancellation is not ported.
+  to the fault; the vello backend paints nothing before the end). Cancellation is not ported (see "Cancellation").
 - Raster: an image above the pixel limit is an error before allocation, also for a stencil mask.
 - Raster: an `/Alternate` chain of an ICCBased space stops at 16 levels (Go has no limit).
 - Raster: a JBIG2 stream that is a complete file is read as embedded segments, because
@@ -491,7 +491,7 @@ Go tests of the package are ported as unit tests with the same fixture fonts.
 
 Differences from Go:
 
-- `ResourceLoader::load` has no context. Cancellation will come with the pipeline that needs it.
+- `ResourceLoader::load` has no context (see "Cancellation").
 - `DirLoader` cleans paths with `/` only (Unix). Go uses the separator of the platform.
 - A directory is read in name order (Go `os.ReadDir` gives that order).
 - `OsFontProvider` uses `fontdb`: the family name must be equal (no case), and the weight and
@@ -527,7 +527,7 @@ Design differences from Go:
 - A glyph has `Runes` (no allocation for one character), `Arc` for its face, inline box and
   atomic item. `AtomicItem::reference` is a number; in Go it is `any`.
 - `truncate_with_ellipsis` gives `None` if the line fits; Go gives the line and `false`.
-- `shape` has no context parameter; cancellation comes with the pipeline.
+- `shape` has no context parameter (see "Cancellation").
 - The grapheme, pictograph, mirror and vertical script tables are written from the Go tables,
   so the two have the same Unicode data.
 
@@ -628,7 +628,7 @@ Design differences from Go:
 - `Fragment::bg_images` only: Go has `BgImage` too, which is the last layer.
 - `propagate_canvas_background` is a function for the caller (it changes the style of a box);
   in Go it is in `Layout`.
-- No cancellation and no panic recovery in `layout`.
+- No cancellation (see "Cancellation") and no panic recovery in `layout`.
 - A copy of a fragment (a part of a split block, the root and body of a page) shares its
   children by index, and its background layers and glyph lists by `Rc<RefCell<…>>`, as the
   shallow copies of Go share them by pointer. So `Engine` and `Frags` are not `Send`; the pages
@@ -1151,7 +1151,7 @@ Intended divergences:
 - `gostd::to_upper` keeps a character whose upper case has more than one character (Go
   `unicode.ToUpper` does the same; `str::to_uppercase` does not).
 - Cancellation: Go `OpenBytes` takes a context and checks it between sheets. The Rust reader
-  has no context yet (the same state as the other leaves).
+  has no context (see "Cancellation").
 
 Tests: Go `TestRecordXLSX` (`pkg/xlsx/portxlsx_test.go`) records 564 workbooks: the 12
 sample files, the generator fixtures and the fixtures of the Go tests, 60 crafted workbooks
@@ -1204,7 +1204,7 @@ Intended divergences:
 - A part with no root element: Go panics (a nil pointer); Rust gives the zero value of a read
   and an error from a change (rule "Go panic").
 - `set_date` takes a UTC time (`DateTime`); Go converts any zone to UTC first.
-- No cancellation (Go `Save` takes a context), the same state as the other leaves.
+- No cancellation (Go `Save` takes a context; see "Cancellation").
 - Go `reflect.DeepEqual` tells a nil slice from an empty one, so a typed filter column or rule
   that was read and changed from nil to empty (or back) does not match its raw form in Go. A
   Rust `Vec` has one empty value; the harness never makes this difference.
@@ -1282,8 +1282,8 @@ from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the fo
   U+FFFD.
 - The Go Latin-1 fallback of `decodeBytes` is not ported: the `x/text` decoders that it wraps
   never return an error.
-- No cancellation: Go checks the context before each sheet and every 4096 records. It comes with
-  the cancellation leaf.
+- No cancellation: Go checks the context before each sheet and every 4096 records. Not ported
+  (see "Cancellation").
 
 Quirks kept: font index 4 reads record 3 (the Go `ifnt >= 4` test); a cell outside the grid of
 the XFs keeps its own `style_id`; a padding cell with an XF past the table gets XF 0; a LABEL
@@ -1515,7 +1515,7 @@ changes the place of the ids such as "rId1x", which the rule does not compare.
 
 - Go functional options (`WithPageSize`, …) are the builder `OpenOptions`; `RasterOptions` is a
   struct, as in Go.
-- No `context.Context`: an open or a raster cannot be cancelled yet (follow-up).
+- No `context.Context`: an open or a raster cannot be cancelled (see "Cancellation").
 - `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported. All the frontends
   are ported (later leaves), and `ErrorKind::NotPorted` was removed with the HTTP loader.
 - A panic in the layout is caught and logged, and the document is one empty page, as in Go.
@@ -1560,7 +1560,7 @@ The structure of a PDF comes from extraction (see "PDF structure extraction").
 - HTML (`html.rs`): spans are attributes of the cell, so no occupancy grid is made.
 - RTF (`rtf.rs`): images are `\pict` PNG or JPEG data; GIF, HEIC and WebP are decoded and
   written as PNG (`imageconv.rs`). A cancel of Go `ctx` between blocks is not ported
-  (cancellation is a later item).
+  (see "Cancellation").
 - DOCX (`docx.rs`): the walk builds an `omnidoc_docx::Document` (curated styles, a bullet and a
   decimal list definition, one numbering instance for each ordered list) and writes it with
   `to_bytes`. PNG, JPEG and GIF are embedded as they are; HEIC and WebP are written as PNG.
@@ -2028,7 +2028,7 @@ Intended divergences:
 - The `Referer` of a redirect has no fragment (RFC 9110 10.1.3); Go sends the fragment. Not
   measured: the test servers do not read the header.
 - The time limit is 30 s for each request, as Go `defaultRequestTimeout`; cancellation by a context is
-  not ported (follow-up).
+  not ported (see "Cancellation").
 
 `tests/http.rs` against `TestRecordHTTP` (`pkg/resource/porthttp_test.go`):
 
@@ -2053,6 +2053,23 @@ Mutations: 73 in `url.rs`, `proxy.rs` and `http.rs`, and 1 in `Document::open_ur
 path, opaque `x:/a/b`, NO_PROXY CIDR prefixes over 32 and IP addresses with a port, and the unit
 test of URLs that no parse gives. Removed as dead code: the socks5 default port, `PathUnescape`,
 `PathEscape`, `QueryEscape` and their escape modes.
+
+## Cancellation
+
+Not ported (owner decision, 2026-12-05). The Rust API has no context, token or deadline.
+
+- The Go library never cancels by itself. It only checks a `context.Context` that the caller
+  gives. The one internal `WithCancel` is in the HEIF grid decoder: it stops the other tile
+  workers after one tile fails. The Rust decoder does the tiles in series, so it does not need it.
+- The Go library makes no internal timeout. The HTTP time limit is the client timeout (30 s,
+  `defaultRequestTimeout`), and `HttpLoader` has it.
+- The Go CLI always passes `context.Background()`. The only known caller that cancels is the
+  upnexty dashboard (a 30 s timeout on open and raster); it will be written again in Rust.
+- The Go checks are partial: no check in the PDF parse, the `@font-face` fetch
+  (`context.Background()` in `layout/font/cache.go`), the margin-box running elements, or the
+  paint of one page.
+- Add a cancel token when a Rust caller needs it. The useful check points: between the children
+  of a block in layout, between pages, and in the resource loader.
 
 ## Paint (items to Device calls)
 
