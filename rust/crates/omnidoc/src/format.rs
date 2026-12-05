@@ -6,8 +6,9 @@ use crate::error::{Error, ErrorKind};
 
 /// A document format. Go `Format` is a string type; `Unknown` is the
 /// empty string.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Format {
+    #[default]
     Unknown,
     Pdf,
     Docx,

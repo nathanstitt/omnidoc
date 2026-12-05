@@ -1,6 +1,7 @@
 //! The public API of omnidoc: open, render and convert documents. Port of
 //! Go `pkg/omnidoc`.
 
+pub mod crop;
 mod detect;
 mod document;
 mod docx;
@@ -11,6 +12,7 @@ mod format;
 mod frontends;
 mod gzip;
 mod image_config;
+mod image_out;
 mod markdown;
 mod pptx;
 mod rtf;
@@ -23,7 +25,8 @@ pub use document::{
 };
 pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
-pub use omnidoc_render::{Pixmap, Rgba8};
+pub use image_out::{encode_image, encode_image_rect, ImageOptions};
+pub use omnidoc_render::{AlphaKind, Pixmap, Rgba8};
 pub use write::{
     CsvOptions, DocxOptions, EpubOptions, HtmlWriteOptions, MarkdownOptions, PptxOptions,
     RtfOptions, XlsxOptions,

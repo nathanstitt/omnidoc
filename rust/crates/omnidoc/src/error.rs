@@ -21,6 +21,9 @@ pub enum ErrorKind {
     RegionUnsupported,
     /// `ErrSheetNotFound` (the same value as `xlsx.ErrSheetNotFound`).
     SheetNotFound,
+    /// Go `crop.ErrInvalidSize`: a crop size or rectangle that is not
+    /// valid, or (not in Go) a crop over a size limit.
+    InvalidSize,
     /// A path of Go that the port does not have yet.
     NotPorted,
     /// Any other error (a parse error, a read error).

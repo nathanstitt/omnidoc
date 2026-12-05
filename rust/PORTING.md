@@ -78,6 +78,9 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
+| `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
+| `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
+| `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
@@ -1814,6 +1817,46 @@ non-ASCII left-to-right letter, a Roman marker with `l`, `c`, `d` or `m`, the ce
 a column boundary, a gap between 1.5 and 3 font sizes, a word that crosses a boundary by 1 point,
 a slanted segment, the second control point of a curve, a nested save of the clip, the JPEG size
 rule, an image 2 points below the top of a block.
+
+## Crop and image output
+
+`crates/omnidoc/src/crop.rs` (Go `pkg/crop`) and `crates/omnidoc/src/image_out.rs` (Go
+`image_backend.go`). The crop rectangle is the largest window of the target aspect, placed at the
+centre, against an edge, at a rectangle that the caller gives, or where the mean saliency score
+(Sobel edges, saturation, a skin box, a centre prior) is highest. The window is resized with the
+Catmull-Rom kernel of `x/image/draw`, with the same weights and the same order of the sums, so the
+pixels are the same as Go's. Go makes the horizontal pass into a buffer of `dw` × `sh` pixels (32
+bytes each); Rust adds each source row to the destination rows whose kernel range holds it and
+keeps only the open rows (a unit test compares the two). The encoders are PNG (RGB if opaque, else
+RGBA with straight alpha, as Go), JPEG (the premultiplied colours, as Go) and lossless WebP.
+
+Differences from Go:
+
+- Memory (not in Go): an output of more than 2^24 pixels (`crop::MAX_OUTPUT_PIXELS`) and a
+  saliency crop of an image of more than 2^24 pixels (`MAX_SALIENCY_PIXELS`; the scores take 24
+  bytes for each pixel) give `ErrorKind::InvalidSize`. Go has no limit.
+- The saliency scan: Go scores the rows on several threads, and on a tie between two windows
+  other than the centred one keeps the one whose thread finishes first. Rust scans in order and
+  keeps the first (no case in the recording has such a tie).
+- `unsigned-size`: the sizes are `u32`, so a negative Go size is 0 in Rust and its error text
+  has 0 (10 runs).
+- `jpeg-encode`: another JPEG encoder. Compared decoded: luma mean difference 3 at most, or the
+  Rust file is as near to the source as the Go file (a 3 × 1 image at quality 30: the sum of the
+  channel errors is 66 for each pixel in Go, 31 in Rust).
+
+`tests/image.rs` against `TestRecordImage` (`pkg/omnidoc/portimage_test.go`): 10 source images (6
+synthetic: a gradient, a flat image with detail and a skin patch, transparency, 1 × 1, 3 × 1, a
+straight-alpha image; the first page of 4 external PDFs at 24 DPI) × 15 crop option sets (each
+strategy, an output larger than the source, 1 × 1000, saliency with weights off, a rectangle out
+of the image, a size of 0), the same sources × 7 encode option sets (PNG, JPEG, JPEG quality 30,
+WebP, a format that is not an image, WebP with a saliency crop, a bad crop), and `WriteImageRect`
+on the 4 PDFs: **224 runs, 0 differ** (rules: `jpeg-encode` 17, `unsigned-size` 10). The crops
+are compared by rectangle, error text and pixels (equal); PNG and WebP files decoded (equal
+pixels, the same PNG colour type).
+
+Mutations: 34 in `crop.rs` and `image_out.rs`, 32 detected. One was first missed and is detected
+by a unit test (the summed-area mean). 2 are equivalent: `>=` for `>` in the window aspect (an
+equal aspect gives the same window either way) and no skip of a weight of 0 (it adds 0).
 
 ## Paint (items to Device calls)
 
