@@ -2232,6 +2232,8 @@ differential test.
 
 Wrong output (fix):
 
+- Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
+  image is ignored (ISO 32000-1 8.9.5.2).
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
