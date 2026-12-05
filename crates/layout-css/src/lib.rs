@@ -39,7 +39,7 @@ pub use boxtree::{
     BoxKind, BoxNode, ControlKind, DisplayKind, FloatKind, FormattingContext, MarkerContent,
     PositionKind, ReplacedContent, INLINE_SVG_ATTR,
 };
-pub use build::{build, BoxTree, Logf};
+pub use build::{build, BoxTree};
 pub use control::ControlContent;
 pub use engine::{propagate_canvas_background, Engine};
 pub use fragment::{

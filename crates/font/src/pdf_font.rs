@@ -64,9 +64,6 @@ pub trait Provider: Send + Sync {
     fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>>;
 }
 
-/// A debug logger.
-pub type Logf<'a> = Option<&'a (dyn Fn(&str) + Sync)>;
-
 const FONT_FLAG_SYMBOLIC: i64 = 1 << 2;
 const FONT_FLAG_ITALIC: i64 = 1 << 6;
 const FONT_FLAG_FORCE_BOLD: i64 = 1 << 18;
@@ -79,14 +76,13 @@ pub fn new(
     doc: &Document,
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
-    logf: Logf<'_>,
 ) -> Result<Arc<dyn GlyphSource>, FontError> {
     let subtype = doc.get_name(font_dict.get("Subtype")).unwrap_or_default();
     match subtype.as_bytes() {
         b"TrueType" | b"Type1" | b"MMType1" => {
             let program = match embedded_simple_program(doc, font_dict) {
                 Err(FontError::NoEmbeddedProgram) => {
-                    standard_substitute_program(doc, font_dict, provider, logf)?
+                    standard_substitute_program(doc, font_dict, provider)?
                 }
                 other => other?,
             };
@@ -148,13 +144,8 @@ fn standard_substitute_program(
     doc: &Document,
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
-    logf: Logf<'_>,
 ) -> Result<Program, FontError> {
-    let log = |message: String| {
-        if let Some(logf) = logf {
-            logf(&message);
-        }
-    };
+    let log = |message: String| tracing::warn!("{message}");
     let name = doc
         .get_name(font_dict.get("BaseFont"))
         .unwrap_or_default()

@@ -16,9 +16,6 @@ use crate::control::{classify_control, control_text};
 use crate::counters::resolve_counters;
 use crate::fixup::{fixup_flex_grid, fixup_tables};
 
-/// A debug logger.
-pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
-
 /// The boxes of a document, and what the layout needs with them.
 #[derive(Debug, Clone, Default)]
 pub struct BoxTree {
@@ -43,17 +40,7 @@ pub(crate) const MAX_ROW_SPAN: i64 = 65534;
 
 /// Builds the box tree of a document for a media type. `loader` reads the
 /// linked stylesheets; with `None` they are not used.
-pub fn build(
-    doc: &Document,
-    loader: Option<&dyn ResourceLoader>,
-    media: Media,
-    logf: Option<Logf>,
-) -> BoxTree {
-    let log = |message: String| {
-        if let Some(logf) = &logf {
-            logf(&message);
-        }
-    };
+pub fn build(doc: &Document, loader: Option<&dyn ResourceLoader>, media: Media) -> BoxTree {
     // The sheets in cascade order: the user agent, each <style>, each link.
     let mut sheets = vec![OriginSheet {
         sheet: ua_stylesheet().clone(),
@@ -70,7 +57,7 @@ pub fn build(
                 Ok(resource) => sheets.push(author(Stylesheet::parse(&String::from_utf8_lossy(
                     &resource.data,
                 )))),
-                Err(e) => log(format!("link stylesheet {reference:?}: {e} (skipped)")),
+                Err(e) => tracing::warn!("link stylesheet {reference:?}: {e} (skipped)"),
             }
         }
     }
@@ -83,16 +70,12 @@ pub fn build(
         }
     }
 
-    let resolver_logf = logf
-        .clone()
-        .map(|l| Box::new(move |m: &str| l(m)) as omnidoc_css::Logf);
-    let mut resolver = Resolver::new(sheets, resolver_logf);
+    let mut resolver = Resolver::new(sheets);
     resolver.set_media(media);
     let mut gen = Generator {
         resolver: &resolver,
         running: BTreeMap::new(),
         depth_warned: false,
-        log: &log,
     };
     let root_style = Arc::new(resolver.compute_root(doc.root()));
     let root = gen.generate(doc.root(), root_style, 0);
@@ -126,7 +109,6 @@ struct Generator<'a> {
     resolver: &'a Resolver,
     running: BTreeMap<String, BoxNode>,
     depth_warned: bool,
-    log: &'a dyn Fn(String),
 }
 
 impl Generator<'_> {
@@ -143,9 +125,9 @@ impl Generator<'_> {
         }
         if depth >= MAX_BOX_TREE_DEPTH {
             if !std::mem::replace(&mut self.depth_warned, true) {
-                (self.log)(format!(
+                tracing::warn!(
                     "html: element nesting exceeds {MAX_BOX_TREE_DEPTH}, truncating (rendering parsed prefix)"
-                ));
+                );
             }
             return None;
         }

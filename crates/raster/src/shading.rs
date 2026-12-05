@@ -7,7 +7,7 @@ use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Object};
 use omnidoc_render::{Matrix, Rgba8, Shader, ShadingDesc, ShadingKind, ShadingStop, SpreadMode};
 
-use crate::image::{components_to_rgba, resolve_image_cs, CsKind};
+use crate::image::{components_to_rgba, resolve_shading_cs, CsKind};
 
 /// A colour function that is not a PDF function (an SVG or CSS gradient
 /// ramp): parameter to components `r g b a`.
@@ -323,7 +323,7 @@ pub(crate) fn new_shader(doc: &Document, obj: Option<&Object>) -> Result<Arc<dyn
         };
         return crate::mesh::new_mesh_shader(doc, &dict, &stream, shading_type);
     }
-    let cs = resolve_image_cs(doc, dict.get("ColorSpace"), &None)
+    let cs = resolve_shading_cs(doc, dict.get("ColorSpace"))
         .map_err(|e| format!("shading: color space: {e}"))?;
     let function = |kind: &str| -> Result<Option<ColorFn>, String> {
         // An absent `/Function` is an error, as in Go.

@@ -61,6 +61,8 @@ construct is not supported, omnidoc skips it and converts the remaining document
 To find out what was skipped, use `-v`. It writes each degradation to stderr: a
 skipped page, a font that could not be resolved, a construct that was dropped.
 `-v` is off by default. Use it when an output has less content than the input.
+With `--log-format json`, `-v` writes one JSON object for each degradation, with
+its level, target, message and the spans (the document, the page) that it is in.
 
 `convert` finds the input format from the **content first** (magic bytes, OPC/zip
 classification, HTML sniffing), then from the extension. It finds the output format
@@ -127,6 +129,19 @@ maps a content type to a format, and `Format::valid_input` tells if omnidoc can
 read it. `Document::open_url` opens a web page. `omnidoc::encode_image` writes a
 `Pixmap` as PNG, JPEG or WebP. Each error is an `omnidoc::Error`, and
 `Error::kind` gives its `ErrorKind`.
+
+The degradations are `tracing` events at level WARN. Each call that works on a
+document opens a span (`omnidoc.open`, `omnidoc.rasterize`, `omnidoc.write`,
+`omnidoc.convert`), and the worker threads of a call carry the subscriber and
+the span of the caller. To see the warnings, install a subscriber, for example
+with `tracing-subscriber`:
+
+```rust
+tracing_subscriber::fmt()
+    .with_max_level(tracing::Level::WARN)
+    .with_writer(std::io::stderr)
+    .init();
+```
 
 The API has no cancellation (no context, token or deadline), and no region
 rendering. These are owner decisions. See the sections "Cancellation" and

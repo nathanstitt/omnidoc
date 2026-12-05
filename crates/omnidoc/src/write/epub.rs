@@ -21,7 +21,7 @@ use super::boxwalk::{
 };
 use super::html;
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `EPUBOptions`.
 #[derive(Clone, Default)]
@@ -29,23 +29,16 @@ pub struct EpubOptions {
     /// The `dc:title` of the book; when empty, the text of the first `h1`
     /// that has text, else "Document".
     pub title: String,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
     /// Go `WriteEPUB`: the structure of the document as an EPUB 3 book, a
     /// chapter for each `h1`.
     pub fn write_epub(&self, out: &mut dyn Write, opts: &EpubOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "epub").entered();
         let root = self.structure_root("WriteEPUB")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let w = Writer {
             loader: self.source_loader(),
-            log: &log,
             media: RefCell::default(),
         };
         let mut blocks = Vec::new();
@@ -84,7 +77,6 @@ impl Document {
                         fragment: true,
                         xhtml: true,
                         image_src: &image_src,
-                        log: &log,
                     },
                 );
                 // XML has no form for some characters (rule xml-chars).
@@ -187,7 +179,6 @@ struct Media {
 
 struct Writer<'a> {
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     media: RefCell<Media>,
 }
 
@@ -206,7 +197,7 @@ impl Writer<'_> {
         }
         let q = omnidoc_gostd::quote;
         let keep = |msg: String| {
-            (self.log)(&format!(
+            crate::warn(&format!(
                 "epubwrite: {msg}; keeping the reference (it will not resolve inside the container)"
             ));
             src.to_string()

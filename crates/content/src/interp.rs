@@ -18,8 +18,6 @@ const MAX_OPERANDS: usize = 64;
 /// Options of an [`Interpreter`].
 #[derive(Default)]
 pub struct Options<'a> {
-    /// Gets a message for each construct that is skipped or not supported.
-    pub logf: Option<&'a (dyn Fn(&str) + Sync)>,
     /// The limit on the operators of one content stream; 0 is no limit.
     pub max_ops: usize,
     /// Gets each shown glyph (text extraction).
@@ -28,14 +26,14 @@ pub struct Options<'a> {
     pub graphics_sink: Option<&'a mut dyn FnMut(VectorOp)>,
 }
 
-/// Runs content streams against a device.
+/// Runs content streams against a device. Each construct that is skipped
+/// or not supported is a `tracing` warning.
 ///
 /// (The Go constructor also takes the document. The interpreter does not
 /// read it, so it is not a parameter here.)
 pub struct Interpreter<'d, 'o> {
     dev: &'d mut dyn Device,
     res: Option<Arc<dyn Resources>>,
-    logf: Option<&'o (dyn Fn(&str) + Sync)>,
     max_ops: usize,
     text_sink: Option<&'o mut dyn FnMut(TextGlyph)>,
     graphics_sink: Option<&'o mut dyn FnMut(VectorOp)>,
@@ -49,14 +47,6 @@ pub struct Interpreter<'d, 'o> {
     pending_clip: Option<FillRule>,
     /// The current point in user space, for `v`.
     cur_user: (f64, f64),
-}
-
-macro_rules! log {
-    ($it:expr, $($arg:tt)*) => {
-        if let Some(logf) = $it.logf {
-            logf(&format!($($arg)*));
-        }
-    };
 }
 
 fn num(operands: &[Object], i: usize) -> f64 {
@@ -180,7 +170,6 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         Interpreter {
             dev,
             res,
-            logf: opts.logf,
             max_ops: opts.max_ops,
             text_sink: opts.text_sink,
             graphics_sink: opts.graphics_sink,
@@ -202,10 +191,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
 
     fn run_depth(&mut self, content: &[u8], depth: usize) {
         if depth > MAX_FORM_DEPTH {
-            log!(
-                self,
-                "content: form XObject nesting too deep ({depth}), skipping"
-            );
+            tracing::warn!("content: form XObject nesting too deep ({depth}), skipping");
             return;
         }
         let mut scanner = ContentScanner::new(content);
@@ -214,7 +200,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         loop {
             let op = match scanner.next_item() {
                 Err(e) => {
-                    log!(self, "content: tokenizer stopped: content token: {e}");
+                    tracing::warn!("content: tokenizer stopped: content token: {e}");
                     return;
                 }
                 Ok(None) => return,
@@ -229,11 +215,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             };
             ops += 1;
             if self.max_ops > 0 && ops > self.max_ops {
-                log!(
-                    self,
-                    "content: operator cap ({}) reached, stopping",
-                    self.max_ops
-                );
+                tracing::warn!("content: operator cap ({}) reached, stopping", self.max_ops);
                 return;
             }
             if op == "BI" {
@@ -412,7 +394,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
 
             "sh" => self.paint_shading(operands),
             "Do" => self.do_xobject(operands, depth),
-            _ => log!(self, "content: unsupported operator {op:?}"),
+            _ => tracing::warn!("content: unsupported operator {op:?}"),
         }
     }
 
@@ -436,7 +418,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return;
         };
         let Some(params) = res.ext_gstate(&name) else {
-            log!(self, "content: /ExtGState {name:?} not found");
+            tracing::warn!("content: /ExtGState {name:?} not found");
             return;
         };
         if let Some(a) = params.fill_alpha {
@@ -455,10 +437,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.gs.soft_mask = None;
         }
         if params.has_unsupported {
-            log!(
-                self,
-                "content: /ExtGState (gs) not fully applied: soft mask unresolvable"
-            );
+            tracing::warn!("content: /ExtGState (gs) not fully applied: soft mask unresolvable");
         }
     }
 
@@ -596,7 +575,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         };
         match res.pattern(&name) {
             Some((shader, m)) => self.gs.fill_shading = Some((shader, m.then(self.base))),
-            None => log!(self, "content: pattern {name:?} unsupported or not found"),
+            None => tracing::warn!("content: pattern {name:?} unsupported or not found"),
         }
     }
 
@@ -606,7 +585,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return;
         };
         let Some(shader) = res.shading(&name) else {
-            log!(self, "content: shading {name:?} unsupported or not found");
+            tracing::warn!("content: shading {name:?} unsupported or not found");
             return;
         };
         self.with_soft_mask(|it| it.dev.fill_shading(&*shader, it.gs.ctm, it.gs.blend.mode));
@@ -642,11 +621,10 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return None;
         }
         let form_ctm = mask.matrix.then(ctm);
-        let (base, logf, max_ops) = (self.base, self.logf, self.max_ops);
+        let (base, max_ops) = (self.base, self.max_ops);
         self.dev
             .build_luminance_mask((w, h), mask.alpha_only, &mut |scratch| {
                 let opts = Options {
-                    logf,
                     max_ops,
                     text_sink: None,
                     graphics_sink: None,
@@ -674,7 +652,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         };
         match res.font(&name) {
             Some(font) => self.gs.text.font = Some(font),
-            None => log!(self, "content: font {name:?} not found"),
+            None => tracing::warn!("content: font {name:?} not found"),
         }
     }
 
@@ -816,7 +794,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         } else if let Some(form) = res.form(&name) {
             self.run_form(&form, depth);
         } else {
-            log!(self, "content: XObject {name:?} not found");
+            tracing::warn!("content: XObject {name:?} not found");
         }
     }
 
@@ -889,7 +867,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let (dict, data) = match scanner.read_inline_image() {
             Ok(image) => image,
             Err(e) => {
-                log!(self, "content: inline image: {e}");
+                tracing::warn!("content: inline image: {e}");
                 return;
             }
         };
@@ -901,7 +879,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
                         .draw_image(&img, it.gs.ctm, it.gs.fill_alpha, it.gs.blend.mode)
                 });
             }
-            None => log!(self, "content: inline image not decoded"),
+            None => tracing::warn!("content: inline image not decoded"),
         }
     }
 }

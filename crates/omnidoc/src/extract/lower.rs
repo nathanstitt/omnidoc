@@ -12,21 +12,21 @@ use omnidoc_pdf::Document;
 use super::blocks::{order_blocks, Block, BlockKind};
 use super::collect::{collect, ImageBudget, PageContent};
 use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
+use super::log;
 use super::tables::{detect, Table};
 use super::words::{body_font_size, build_lines, Line};
-use super::{log, Logf};
 
 /// Where a line is part of a table.
 const SNAP_TOL: f64 = 3.0;
 
 /// Go `Lower`: the box tree of the document. A root block holds a body
 /// block, which holds the blocks of each page in order.
-pub(crate) fn lower(doc: &Arc<Document>, logf: &Logf) -> BoxNode {
+pub(crate) fn lower(doc: &Arc<Document>) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
     let mut budget = ImageBudget::default();
     for i in 0..doc.page_count() {
-        let pc = collect(doc, i, logf, &mut budget);
-        body.children.extend(lower_page(pc, logf));
+        let pc = collect(doc, i, &mut budget);
+        body.children.extend(lower_page(pc));
     }
     let mut root = block_box(FormattingContext::Block);
     root.children = vec![body];
@@ -39,20 +39,18 @@ pub(crate) fn initial_style() -> ComputedStyle {
 
 /// Go `lowerPage`: the blocks of a page, with its table and pictures in
 /// reading order.
-fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
+fn lower_page(pc: PageContent) -> Vec<BoxNode> {
     let mut lines = build_lines(&pc.glyphs);
     let mut imgs: Vec<ImageRef> = Vec::new();
     for im in pc.images {
         let Some(im) = im.cropped() else {
-            log(logf, || {
-                "extract: dropping an image its clip path hides entirely".into()
-            });
+            log(|| "extract: dropping an image its clip path hides entirely".into());
             continue;
         };
         if im.keep() {
             imgs.push(im);
         } else {
-            log(logf, || {
+            log(|| {
                 format!(
                     "extract: dropping {:.1}x{:.1}pt image below the {MIN_IMAGE_PT:.0}pt content floor",
                     im.x1 - im.x0,
@@ -63,12 +61,11 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     }
     if lines.is_empty() {
         let mut slots = place_images(&[], imgs);
-        return image_boxes(slots.remove(&0).unwrap_or_default(), logf);
+        return image_boxes(slots.remove(&0).unwrap_or_default());
     }
     let body_size = body_font_size(&lines);
 
-    let log_line = |s: &str| log(logf, || s.to_string());
-    let table = detect(&lines, &pc.rules, &log_line);
+    let table = detect(&lines, &pc.rules);
     if let Some(t) = &table {
         lines = remove_table_lines(lines, t);
     }
@@ -78,7 +75,7 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     let mut slots = place_images(&blocks, imgs);
     let mut out = Vec::new();
     for (i, b) in blocks.iter().enumerate() {
-        out.extend(image_boxes(slots.remove(&i).unwrap_or_default(), logf));
+        out.extend(image_boxes(slots.remove(&i).unwrap_or_default()));
         if table.as_ref().is_some_and(|(top, _)| block_top(b) >= *top) {
             out.extend(table.take().map(|(_, t)| t));
         }
@@ -86,10 +83,7 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     }
     // A table below all the blocks.
     out.extend(table.map(|(_, t)| t));
-    out.extend(image_boxes(
-        slots.remove(&blocks.len()).unwrap_or_default(),
-        logf,
-    ));
+    out.extend(image_boxes(slots.remove(&blocks.len()).unwrap_or_default()));
     group_list_items(out)
 }
 
@@ -248,8 +242,8 @@ fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
     }
 }
 
-fn image_boxes(imgs: Vec<ImageRef>, logf: &Logf) -> Vec<BoxNode> {
-    imgs.iter().filter_map(|im| lower_image(im, logf)).collect()
+fn image_boxes(imgs: Vec<ImageRef>) -> Vec<BoxNode> {
+    imgs.iter().filter_map(lower_image).collect()
 }
 
 #[cfg(test)]
@@ -308,7 +302,7 @@ mod tests {
         gs.extend(sized("item", 60.0, 150.0, 10.0));
         gs.extend(sized("1.", 50.0, 162.0, 10.0));
         gs.extend(sized("first", 65.0, 162.0, 10.0));
-        let out = lower_page(page(gs, Vec::new()), &None);
+        let out = lower_page(page(gs, Vec::new()));
         assert_eq!(
             shapes(&out),
             [
@@ -355,7 +349,7 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None);
+        let out = lower_page(page(gs, rules));
         assert_eq!(
             shapes(&out),
             [
@@ -399,7 +393,7 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None);
+        let out = lower_page(page(gs, rules));
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].display, DisplayKind::Table);
     }
@@ -431,6 +425,6 @@ mod tests {
 
     #[test]
     fn empty_page_has_no_boxes() {
-        assert!(lower_page(page(Vec::new(), Vec::new()), &None).is_empty());
+        assert!(lower_page(page(Vec::new(), Vec::new())).is_empty());
     }
 }

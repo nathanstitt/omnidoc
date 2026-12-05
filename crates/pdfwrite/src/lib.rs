@@ -44,12 +44,7 @@ mod object;
 mod page;
 mod shading;
 
-use std::sync::Arc;
-
 pub use page::write_document;
-
-/// Receives the notes of what the PDF cannot hold.
-pub type Logf = Option<Arc<dyn Fn(&str) + Send + Sync>>;
 
 /// Go `Options`: the geometry of the PDF pages.
 ///
@@ -67,5 +62,4 @@ pub struct Options {
     pub title: String,
     /// The threads that paint the pages; the number of processors if 0.
     pub workers: usize,
-    pub logf: Logf,
 }

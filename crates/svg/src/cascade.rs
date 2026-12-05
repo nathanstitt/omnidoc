@@ -213,7 +213,6 @@ pub struct CascadeCtx<'a> {
     /// With `None`, only the presentation attributes apply.
     pub idx: Option<&'a DocIndex>,
     pub host: Option<&'a HostContext>,
-    pub logf: &'a dyn Fn(&str),
 }
 
 struct Matched<'a> {
@@ -258,7 +257,7 @@ impl<'a> CascadeCtx<'a> {
                     continue;
                 }
                 if rule.selectors.is_empty() {
-                    (self.logf)("svg: a style rule matched no selectors (skipped)");
+                    tracing::warn!("svg: a style rule matched no selectors (skipped)");
                     continue;
                 }
                 let Some(spec) = best_match(&rule.selectors, node) else {
@@ -334,14 +333,13 @@ mod tests {
     use super::*;
 
     fn resolve(src: &str, pick: &str, host: Option<&HostContext>) -> Resolved {
-        let doc = Document::parse(src.as_bytes(), &|_| {}).unwrap();
+        let doc = Document::parse(src.as_bytes()).unwrap();
         let idx = DocIndex::build(&doc, &mut |_, _| {});
         let id = idx.ids[pick];
         CascadeCtx {
             doc: &doc,
             idx: Some(&idx),
             host,
-            logf: &|_| {},
         }
         .resolve(id)
     }

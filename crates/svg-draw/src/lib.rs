@@ -26,14 +26,10 @@ pub(crate) const MAX_DRAW_CALLS: usize = 200_000;
 /// The largest number of cells of one pattern fill.
 const MAX_PATTERN_TILE_CELLS: i64 = 10_000;
 
-/// A function that gets the messages of a draw.
-pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
-
 /// Draws one scene. It has no state that changes, so one renderer can
 /// draw on more than one thread.
 pub struct Renderer {
     scene: Arc<Scene>,
-    logf: Logf,
     /// The fonts of the text, made at the first text.
     faces: std::sync::OnceLock<omnidoc_layout_font::FaceCache>,
 }
@@ -83,10 +79,9 @@ pub(crate) fn scale_alpha(a: u8, factor: f64) -> u8 {
 }
 
 impl Renderer {
-    pub fn new(scene: Arc<Scene>, logf: Logf) -> Renderer {
+    pub fn new(scene: Arc<Scene>) -> Renderer {
         Renderer {
             scene,
-            logf,
             faces: std::sync::OnceLock::new(),
         }
     }
@@ -95,14 +90,10 @@ impl Renderer {
         &self.scene
     }
 
-    pub(crate) fn log(&self, msg: &str) {
-        (self.logf)(msg);
-    }
-
     /// Logs a message if its flag is not set, and sets the flag.
     pub(crate) fn log_once(&self, flag: &Cell<bool>, msg: impl FnOnce() -> String) {
         if !flag.replace(true) {
-            self.log(&msg());
+            tracing::warn!("{}", msg());
         }
     }
 

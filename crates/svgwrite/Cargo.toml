@@ -11,6 +11,10 @@ omnidoc-render = { path = "../render" }
 omnidoc-raster = { path = "../raster" }
 png = "0.18"
 base64 = "0.22"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
 
 [lints]
 workspace = true

@@ -6,13 +6,13 @@ use std::io::{Read, Write};
 use crate::document::{dir_of, is_http_url, open_detected, read_file};
 use crate::{
     can_convert, detect_format, CsvOptions, Document, DocxOptions, EpubOptions, Error, ErrorKind,
-    Format, HtmlWriteOptions, ImageOptions, Logf, MarkdownOptions, OpenOptions, PdfOptions,
-    PptxOptions, RtfOptions, SvgOptions, XlsxOptions,
+    Format, HtmlWriteOptions, ImageOptions, MarkdownOptions, OpenOptions, PdfOptions, PptxOptions,
+    RtfOptions, SvgOptions, XlsxOptions,
 };
 
 /// Go `ConvertOptions`: the options of [`convert`], [`convert_file`] and
 /// [`Document::write`]. Only the options of the output format are read.
-/// `logf` and `bundled_fonts` apply to each stage that does not set its own.
+/// `bundled_fonts` applies to each stage that does not set its own.
 #[derive(Clone, Default)]
 pub struct ConvertOptions {
     /// The input format; [`Format::Unknown`] to find it from the content
@@ -23,7 +23,7 @@ pub struct ConvertOptions {
     pub to: Format,
     /// The layout of an input that goes through the HTML pipeline (Go
     /// `HTML`). Its settings win over the ones that the conversion adds
-    /// (`logf`, `bundled_fonts`, print media).
+    /// (`bundled_fonts`, print media).
     pub open: OpenOptions,
     /// For [`Format::Pdf`]. `pdf.print` also lays out an HTML-family input
     /// for print media.
@@ -44,8 +44,6 @@ pub struct ConvertOptions {
     pub image: ImageOptions,
     /// For [`Format::Svg`]; `svg.page` is the page that is written.
     pub svg: SvgOptions,
-    /// The log of each stage that does not set its own.
-    pub logf: Option<Logf>,
     /// Bundled fonts for all the conversion (the layout of the input and
     /// the rasterization).
     pub bundled_fonts: bool,
@@ -54,11 +52,9 @@ pub struct ConvertOptions {
 impl ConvertOptions {
     /// Go `inputOptions`.
     fn input_options(&self) -> OpenOptions {
-        self.open.clone().with_convert_defaults(
-            self.logf.clone(),
-            self.bundled_fonts,
-            self.to == Format::Pdf && self.pdf.print,
-        )
+        self.open
+            .clone()
+            .with_convert_defaults(self.bundled_fonts, self.to == Format::Pdf && self.pdf.print)
     }
 }
 
@@ -71,6 +67,7 @@ pub fn convert(
     out: &mut dyn Write,
     opts: &ConvertOptions,
 ) -> Result<(), Error> {
+    let span = convert_span("", opts).entered();
     let mut data = Vec::new();
     input
         .read_to_end(&mut data)
@@ -78,6 +75,7 @@ pub fn convert(
     let mut from = opts.from;
     if from == Format::Unknown {
         from = detect_format(&data, "");
+        span.record("from", tracing::field::display(from));
         if from == Format::Unknown {
             return Err(Error::new(
                 ErrorKind::UnknownFormat,
@@ -108,6 +106,7 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
             ));
         }
     }
+    let span = convert_span(in_path, &opts).entered();
     let mut from = opts.from;
     if is_http_url(in_path) {
         if from != Format::Unknown && from != Format::Html {
@@ -126,6 +125,7 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
     let data = read_file(in_path)?;
     if from == Format::Unknown {
         from = detect_format(&data, in_path);
+        span.record("from", tracing::field::display(from));
         if from == Format::Unknown {
             return Err(Error::new(
                 ErrorKind::UnknownFormat,
@@ -139,6 +139,21 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
     can_convert(from, opts.to)?;
     let doc = open_detected(from, data, &dir_of(in_path), opts.input_options())?;
     write_converted(doc, out_path, &opts)
+}
+
+/// The span of a conversion: `path` is the input file or URL (empty for a
+/// reader), and `from` is recorded after detection when it is not given.
+fn convert_span(path: &str, opts: &ConvertOptions) -> tracing::Span {
+    let span = tracing::info_span!(
+        "omnidoc.convert",
+        path,
+        from = tracing::field::Empty,
+        to = %opts.to
+    );
+    if opts.from != Format::Unknown {
+        span.record("from", tracing::field::display(opts.from));
+    }
+    span
 }
 
 /// Go `Convert` after the open: the document written to a new file.
@@ -159,7 +174,6 @@ fn write_converted(doc: Document, out_path: &str, opts: &ConvertOptions) -> Resu
 /// The SVG options of a conversion.
 fn svg_options(opts: &ConvertOptions) -> SvgOptions {
     SvgOptions {
-        logf: or_logf(&opts.svg.logf, opts),
         bundled_fonts: opts.svg.bundled_fonts || opts.bundled_fonts,
         ..opts.svg.clone()
     }
@@ -169,16 +183,8 @@ fn svg_options(opts: &ConvertOptions) -> SvgOptions {
 fn image_options(opts: &ConvertOptions, to: Format) -> ImageOptions {
     let mut o = opts.image.clone();
     o.format = to;
-    if o.raster.logf.is_none() {
-        o.raster.logf = opts.logf.clone();
-    }
     o.raster.bundled_fonts |= opts.bundled_fonts;
     o
-}
-
-/// The log of a stage: its own, else the one of the conversion.
-fn or_logf(own: &Option<Logf>, opts: &ConvertOptions) -> Option<Logf> {
-    own.clone().or_else(|| opts.logf.clone())
 }
 
 impl Document {
@@ -194,75 +200,17 @@ impl Document {
     ) -> Result<(), Error> {
         can_convert(self.format(), to)?;
         match to {
-            Format::Pdf => {
-                let o = PdfOptions {
-                    logf: or_logf(&opts.pdf.logf, opts),
-                    ..opts.pdf.clone()
-                };
-                self.write_pdf(out, &o)
-            }
-            Format::Docx => self.write_docx(
-                out,
-                &DocxOptions {
-                    logf: or_logf(&opts.docx.logf, opts),
-                    ..opts.docx.clone()
-                },
-            ),
-            Format::Markdown | Format::Text => {
-                let o = MarkdownOptions {
-                    logf: or_logf(&opts.markdown.logf, opts),
-                    ..opts.markdown.clone()
-                };
-                if to == Format::Text {
-                    self.write_text(out, &o)
-                } else {
-                    self.write_markdown(out, &o)
-                }
-            }
-            Format::Csv | Format::Tsv => {
-                let o = CsvOptions {
-                    logf: or_logf(&opts.csv.logf, opts),
-                };
-                if to == Format::Tsv {
-                    self.write_tsv(out, &o)
-                } else {
-                    self.write_csv(out, &o)
-                }
-            }
-            Format::Xlsx => self.write_xlsx(
-                out,
-                &XlsxOptions {
-                    logf: or_logf(&opts.xlsx.logf, opts),
-                },
-            ),
-            Format::Rtf => self.write_rtf(
-                out,
-                &RtfOptions {
-                    logf: or_logf(&opts.rtf.logf, opts),
-                    ..opts.rtf.clone()
-                },
-            ),
-            Format::Pptx => self.write_pptx(
-                out,
-                &PptxOptions {
-                    logf: or_logf(&opts.pptx.logf, opts),
-                    ..opts.pptx.clone()
-                },
-            ),
-            Format::Epub => self.write_epub(
-                out,
-                &EpubOptions {
-                    logf: or_logf(&opts.epub.logf, opts),
-                    ..opts.epub.clone()
-                },
-            ),
-            Format::Html => self.write_html(
-                out,
-                &HtmlWriteOptions {
-                    logf: or_logf(&opts.html_out.logf, opts),
-                    ..opts.html_out.clone()
-                },
-            ),
+            Format::Pdf => self.write_pdf(out, &opts.pdf),
+            Format::Docx => self.write_docx(out, &opts.docx),
+            Format::Markdown => self.write_markdown(out, &opts.markdown),
+            Format::Text => self.write_text(out, &opts.markdown),
+            Format::Csv => self.write_csv(out, &opts.csv),
+            Format::Tsv => self.write_tsv(out, &opts.csv),
+            Format::Xlsx => self.write_xlsx(out, &opts.xlsx),
+            Format::Rtf => self.write_rtf(out, &opts.rtf),
+            Format::Pptx => self.write_pptx(out, &opts.pptx),
+            Format::Epub => self.write_epub(out, &opts.epub),
+            Format::Html => self.write_html(out, &opts.html_out),
             Format::Svg => {
                 let o = svg_options(opts);
                 self.write_svg(out, o.page, &o)
@@ -281,41 +229,21 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
-
-    fn logf(tag: &'static str, seen: &Arc<std::sync::Mutex<Vec<&'static str>>>) -> Logf {
-        let seen = seen.clone();
-        Arc::new(move |_: &str| seen.lock().unwrap().push(tag))
-    }
 
     #[test]
     fn stage_options_take_the_conversion_defaults() {
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut opts = ConvertOptions {
-            logf: Some(logf("convert", &seen)),
             bundled_fonts: true,
             ..Default::default()
         };
         let img = image_options(&opts, Format::Jpeg);
         assert_eq!(img.format, Format::Jpeg);
         assert!(img.raster.bundled_fonts);
-        (img.raster.logf.unwrap())("x");
-        let svg = svg_options(&opts);
-        assert!(svg.bundled_fonts);
-        (svg.logf.unwrap())("x");
-        // A log of the stage wins.
-        opts.image.raster.logf = Some(logf("image", &seen));
-        opts.svg.logf = Some(logf("svg", &seen));
-        (image_options(&opts, Format::Png).raster.logf.unwrap())("x");
-        (svg_options(&opts).logf.unwrap())("x");
-        assert_eq!(
-            *seen.lock().unwrap(),
-            ["convert", "convert", "image", "svg"]
-        );
+        assert!(svg_options(&opts).bundled_fonts);
         opts.bundled_fonts = false;
         assert!(!image_options(&opts, Format::Png).raster.bundled_fonts);
+        assert!(!svg_options(&opts).bundled_fonts);
     }
 
     #[test]
@@ -331,22 +259,5 @@ mod tests {
         assert!(!opts.input_options().is_print_media());
         opts.to = Format::Pdf;
         assert!(opts.input_options().is_print_media());
-    }
-
-    #[test]
-    fn the_callers_open_log_wins() {
-        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let opts = ConvertOptions {
-            logf: Some(logf("convert", &seen)),
-            open: OpenOptions::new().logf(logf("open", &seen)),
-            ..Default::default()
-        };
-        (opts.input_options().log_function().unwrap())("x");
-        let opts = ConvertOptions {
-            logf: Some(logf("convert", &seen)),
-            ..Default::default()
-        };
-        (opts.input_options().log_function().unwrap())("x");
-        assert_eq!(*seen.lock().unwrap(), ["open", "convert"]);
     }
 }

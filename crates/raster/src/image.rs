@@ -4,7 +4,7 @@
 use omnidoc_pdf::{debug, number, Dict, Document, Name, Object, Stream};
 use omnidoc_render::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, AlphaKind, Pixmap, Rgba8};
 
-use crate::page::Logf;
+use crate::page::log;
 
 /// The limit on the pixels of a page and of an image.
 pub(crate) const MAX_PIXELS: u64 = 1 << 27;
@@ -45,35 +45,27 @@ impl ImageCs {
     }
 }
 
-fn log(logf: &Logf, message: impl FnOnce() -> String) {
-    if let Some(f) = logf {
-        f(&message());
-    }
-}
-
 /// The limit on `/Alternate` chains. (Go has no limit; a cycle there
 /// overflows its stack.)
 const MAX_CS_DEPTH: usize = 16;
 
-pub(crate) fn resolve_image_cs(
-    doc: &Document,
-    cs: Option<&Object>,
-    logf: &Logf,
-) -> Result<ImageCs, String> {
-    resolve_cs_depth(doc, cs, logf, 0)
+pub(crate) fn resolve_image_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, String> {
+    resolve_cs_depth(doc, cs, 0)
 }
 
-fn resolve_cs_depth(
-    doc: &Document,
-    cs: Option<&Object>,
-    logf: &Logf,
-    depth: usize,
-) -> Result<ImageCs, String> {
+/// The colour space of a shading, as [`resolve_image_cs`]. Its fallbacks
+/// to RGB are not logged: Go resolves a shading space with no logger.
+pub(crate) fn resolve_shading_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, String> {
+    let quiet = tracing::subscriber::NoSubscriber::default();
+    tracing::subscriber::with_default(quiet, || resolve_cs_depth(doc, cs, 0))
+}
+
+fn resolve_cs_depth(doc: &Document, cs: Option<&Object>, depth: usize) -> Result<ImageCs, String> {
     match doc.resolve_opt(cs) {
         Some(Object::Name(name)) => Ok(image_cs_by_name(name.as_bytes())),
-        Some(Object::Array(arr)) => resolve_cs_array(doc, &arr, logf, depth),
+        Some(Object::Array(arr)) => resolve_cs_array(doc, &arr, depth),
         _ => {
-            log(logf, || {
+            log(|| {
                 format!(
                     "raster: image color space {} unhandled; assuming RGB",
                     debug(cs)
@@ -100,19 +92,14 @@ fn kind_for_comps(n: usize) -> CsKind {
     }
 }
 
-fn resolve_cs_array(
-    doc: &Document,
-    arr: &[Object],
-    logf: &Logf,
-    depth: usize,
-) -> Result<ImageCs, String> {
+fn resolve_cs_array(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, String> {
     let rgb = || Ok(ImageCs::of(CsKind::Rgb));
     let Some(first) = arr.first() else {
         return rgb();
     };
     let family = doc.get_name(Some(first)).unwrap_or_default();
     if arr.len() < 2 {
-        log(logf, || {
+        log(|| {
             format!("raster: image color-space /{family} array missing its operand; assuming RGB")
         });
         return rgb();
@@ -126,13 +113,11 @@ fn resolve_cs_array(
                 return Ok(ImageCs::of(kind_for_comps(usize::try_from(n).unwrap_or(0))));
             }
             match s.dict.get("Alternate") {
-                Some(alt) if depth < MAX_CS_DEPTH => {
-                    resolve_cs_depth(doc, Some(alt), logf, depth + 1)
-                }
+                Some(alt) if depth < MAX_CS_DEPTH => resolve_cs_depth(doc, Some(alt), depth + 1),
                 _ => rgb(),
             }
         }
-        b"Indexed" | b"I" => resolve_indexed_cs(doc, arr, logf, depth),
+        b"Indexed" | b"I" => resolve_indexed_cs(doc, arr, depth),
         b"CalRGB" | b"Lab" => rgb(),
         b"CalGray" | b"Separation" => Ok(ImageCs::of(CsKind::Gray)),
         b"DeviceN" => match doc.get_array(Some(&arr[1])).filter(|n| !n.is_empty()) {
@@ -143,24 +128,17 @@ fn resolve_cs_array(
             None => Ok(ImageCs::of(CsKind::Gray)),
         },
         _ => {
-            log(logf, || {
-                format!("raster: image color-space family /{family} unhandled; assuming RGB")
-            });
+            log(|| format!("raster: image color-space family /{family} unhandled; assuming RGB"));
             rgb()
         }
     }
 }
 
-fn resolve_indexed_cs(
-    doc: &Document,
-    arr: &[Object],
-    logf: &Logf,
-    depth: usize,
-) -> Result<ImageCs, String> {
+fn resolve_indexed_cs(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, String> {
     if arr.len() < 4 {
         return Err("malformed /Indexed color space".into());
     }
-    let base = resolve_cs_depth(doc, Some(&arr[1]), logf, depth + 1)?;
+    let base = resolve_cs_depth(doc, Some(&arr[1]), depth + 1)?;
     if base.kind == CsKind::Indexed {
         return Err("/Indexed base may not be Indexed".into());
     }
@@ -617,14 +595,14 @@ fn decode_image_mask(
 
 /// Sets the alpha of `base` from the `/SMask` image (nearest sample). A mask
 /// that cannot be decoded leaves the image opaque.
-fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage, logf: &Logf) {
+fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
     let Some(sm) = doc.get_stream(s.dict.get("SMask")) else {
         return;
     };
     let (data, filter) = match doc.decoded_stream(&sm) {
         Ok(decoded) => decoded,
         Err(e) => {
-            log(logf, || format!("raster: image /SMask: {e}"));
+            log(|| format!("raster: image /SMask: {e}"));
             return;
         }
     };
@@ -668,7 +646,6 @@ pub(crate) fn decode_image_xobject(
     doc: &Document,
     s: &Stream,
     fill: Rgba8,
-    logf: &Logf,
 ) -> Result<Pixmap, String> {
     let (data, filter) = doc.decoded_stream(s).map_err(|e| e.to_string())?;
     let dim = |key: &str| doc.get_int(s.dict.get(key)).unwrap_or(0);
@@ -704,7 +681,7 @@ pub(crate) fn decode_image_xobject(
                 .get_int(s.dict.get("BitsPerComponent"))
                 .filter(|&b| b != 0)
                 .unwrap_or(8);
-            let mut cs = resolve_image_cs(doc, s.dict.get("ColorSpace"), logf)?;
+            let mut cs = resolve_image_cs(doc, s.dict.get("ColorSpace"))?;
             if cs.kind != CsKind::Indexed {
                 cs.decode = decode_array(doc, s.dict.get("Decode"));
             }
@@ -712,7 +689,7 @@ pub(crate) fn decode_image_xobject(
         }
         Some(other) => return Err(format!("unsupported image filter {other}")),
     };
-    apply_soft_mask(doc, s, &mut base, logf);
+    apply_soft_mask(doc, s, &mut base);
     Ok(base.into_pixmap())
 }
 
@@ -723,7 +700,6 @@ pub(crate) fn decode_inline_image(
     dict: &Dict,
     data: &[u8],
     fill: Rgba8,
-    logf: &Logf,
 ) -> Result<Pixmap, String> {
     let full_key = |k: &Name| match k.as_bytes() {
         b"W" => "Width",
@@ -760,7 +736,7 @@ pub(crate) fn decode_inline_image(
         dict: std::sync::Arc::new(norm),
         raw: data.to_vec(),
     };
-    decode_image_xobject(doc, &stream, fill, logf)
+    decode_image_xobject(doc, &stream, fill)
 }
 
 #[cfg(test)]

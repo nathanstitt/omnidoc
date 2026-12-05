@@ -33,7 +33,6 @@ impl Viewport {
 pub(super) struct SceneBuilder<'a> {
     pub doc: &'a Document,
     pub idx: &'a DocIndex,
-    pub logf: &'a dyn Fn(&str),
     warned: HashSet<String>,
     pub servers: Servers<'a>,
     pub vp: Viewport,
@@ -106,16 +105,14 @@ impl<'a> SceneBuilder<'a> {
     pub fn new(
         doc: &'a Document,
         idx: &'a DocIndex,
-        logf: &'a dyn Fn(&str),
         warned: HashSet<String>,
         vp: (f64, f64),
     ) -> SceneBuilder<'a> {
         SceneBuilder {
             doc,
             idx,
-            logf,
             warned,
-            servers: Servers::new(doc, idx, logf),
+            servers: Servers::new(doc, idx),
             vp: Viewport { w: vp.0, h: vp.1 },
             clip_memo: HashMap::new(),
             building_clip: HashSet::new(),
@@ -140,7 +137,6 @@ impl<'a> SceneBuilder<'a> {
             doc: self.doc,
             idx: Some(self.idx),
             host: None,
-            logf: self.logf,
         }
     }
 
@@ -275,8 +271,7 @@ impl<'a> SceneBuilder<'a> {
     /// The outline of a shape element.
     pub fn shape_path(&self, id: ElId) -> Option<Path> {
         let el = self.el(id);
-        let logf = self.logf;
-        shape_path(&el.local, &|name| el.attr(name), &|msg| logf(&msg))
+        shape_path(&el.local, &|name| el.attr(name))
     }
 
     /// The gradient or the pattern with this id, for a shape with this
@@ -292,7 +287,7 @@ impl<'a> SceneBuilder<'a> {
         if server.is_pattern() {
             return (None, self.resolve_pattern(id, &server, path).map(Arc::new));
         }
-        let gradient = super::paint::resolve_gradient(id, &server, path, self.vp, self.logf);
+        let gradient = super::paint::resolve_gradient(id, &server, path, self.vp);
         (gradient.map(Arc::new), None)
     }
 
@@ -303,10 +298,10 @@ impl<'a> SceneBuilder<'a> {
             return Matrix::IDENTITY;
         };
         parse_transform(s).unwrap_or_else(|| {
-            (self.logf)(&format!(
+            tracing::warn!(
                 "svg: ignoring transform={s:?} on <{}>: unparseable",
                 el.local
-            ));
+            );
             Matrix::IDENTITY
         })
     }
@@ -318,7 +313,7 @@ impl<'a> SceneBuilder<'a> {
     /// Logs a message the first time that its key occurs.
     pub fn warn_once_msg(&mut self, key: &str, msg: &str) {
         if self.warned.insert(key.to_string()) {
-            (self.logf)(msg);
+            crate::warn(msg);
         }
     }
 
@@ -342,14 +337,14 @@ impl<'a> SceneBuilder<'a> {
 /// a `symbol`.
 pub(super) fn element_opacity(id: ElId, ctx: &CascadeCtx<'_>) -> f64 {
     let attr = ctx.resolve(id);
-    opacity_value(&attr, "opacity", ctx.logf).unwrap_or(1.0)
+    opacity_value(&attr, "opacity").unwrap_or(1.0)
 }
 
 /// A number or a percentage, limited to 0..1. `None` if the property is
 /// absent, is `inherit`, or does not parse.
-pub(super) fn opacity_value(attr: &Resolved, name: &str, logf: &dyn Fn(&str)) -> Option<f64> {
+pub(super) fn opacity_value(attr: &Resolved, name: &str) -> Option<f64> {
     let mut v = 1.0;
-    crate::style::apply_opacity(name, &mut v, attr, logf).then_some(v)
+    crate::style::apply_opacity(name, &mut v, attr).then_some(v)
 }
 
 /// The id of a same-document reference `#id`.

@@ -111,9 +111,9 @@ gracefully.
   (needs the backdrop, not the element's own pixels — a different mechanism); native PDF filter
   emulation via soft masks (PDF output currently paints filtered content **unfiltered**, keeping it
   vector rather than rasterizing a page region). The over-cap/off-device region and the 4-deep
-  nesting cap now report through the `logf` of `paint_page` (`crates/layout-paint`) — see FEATURES.md.
-  Still open: the surface caps stay UNREPORTED on the PDF path, deliberately, because
-  `crates/pdfwrite` already says once per document that every filter paints unfiltered there.
+  nesting cap now report as `tracing` warnings of `paint_page` (`crates/layout-paint`) — see
+  FEATURES.md. They are reported on the PDF path too, in addition to the note of `crates/pdfwrite`
+  (once per document) that every filter paints unfiltered there.
   Also: two colour-matrix helpers are DUPLICATED between
   `crates/layout-paint/src/cssfilter.rs` and `crates/svg/src/scene/filter.rs`: `sepia_matrix` in
   each, and the scale-and-offset matrix (`scale_matrix` and `scale_offset_matrix`). They agree

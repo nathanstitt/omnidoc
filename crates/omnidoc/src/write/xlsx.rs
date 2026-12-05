@@ -15,32 +15,28 @@ use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
-/// Go `XLSXOptions`.
+/// Go `XLSXOptions`. It has no field now; what the format cannot hold is a
+/// `tracing` warning.
 #[derive(Clone, Default)]
-pub struct XlsxOptions {
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
-}
+pub struct XlsxOptions {}
 
 impl Document {
     /// Go `WriteXLSX`: the tables of the document as a workbook, one sheet
     /// for each table.
-    pub fn write_xlsx(&self, out: &mut dyn Write, opts: &XlsxOptions) -> Result<(), Error> {
+    pub fn write_xlsx(&self, out: &mut dyn Write, _opts: &XlsxOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "xlsx").entered();
         let root = self.structure_root("WriteXLSX")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let (tables, dropped) = collect_tables(root);
         if tables.is_empty() {
-            log("xlsxwrite: document has no tables; writing a workbook with one empty sheet");
+            tracing::warn!(
+                "xlsxwrite: document has no tables; writing a workbook with one empty sheet"
+            );
         } else if dropped > 0 {
-            log(&format!(
+            tracing::warn!(
                 "xlsxwrite: dropped {dropped} non-table block(s); XLSX carries tables only"
-            ));
+            );
         }
         let mut names = SheetNamer::default();
         let mut sheets: Vec<(String, String)> = tables

@@ -35,8 +35,20 @@ A Rust workspace replaces the Go module. The record of the port is in
   (`webpki-roots`), not the roots of the operating system. A proxy must be an HTTP proxy.
 - Speed: on the armv7 dashboard board (Luckfox, 3 cores), one HTML frame (1920 × 480, with its
   SVG) takes 1268 ms in Rust and 4367 ms in Go. Peak memory is 147 MB in Rust and 218 MB in Go.
+- Logging goes through the `tracing` crate. The Go `Logf` callbacks are removed
+  (`OpenOptions::logf` and the `logf` fields of the options). Each degradation is a WARN event
+  with the Go message; the caller installs a subscriber to see it. Each call that works on a
+  document opens a span (`omnidoc.open`, `omnidoc.rasterize`, `omnidoc.rasterize_pages`,
+  `omnidoc.write`, `omnidoc.convert`) with fields such as the format and the page. The worker
+  threads of a call carry the dispatcher and the span of the caller
+  (`omnidoc_render::TraceContext`).
+- `omnidoc convert -v` reports the degradations of all the stages (the open, the render and
+  the writer), not only those of the open. The text lines are unchanged.
 
 ### Added
+
+- `omnidoc convert --log-format json`: with `-v`, one JSON object for each degradation, with
+  its level, target, fields and spans. The default is `text`.
 
 - **Legacy Excel `.xls` input** (`crates/xls`, `Format::Xls`). `omnidoc_xls::open` and
   `open_bytes` read BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95) workbooks into the

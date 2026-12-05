@@ -17,7 +17,7 @@ use super::boxwalk::{
     strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `MarkdownOptions`.
 #[derive(Clone, Default)]
@@ -33,29 +33,23 @@ pub struct MarkdownOptions {
     /// The prefix of the reference to a written image; the default is the
     /// last element of `image_dir`.
     pub image_ref: String,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
     /// Go `WriteMarkdown`.
     pub fn write_markdown(&self, out: &mut dyn Write, opts: &MarkdownOptions) -> Result<(), Error> {
+        let to = if opts.plain { "text" } else { "markdown" };
+        let _span = tracing::info_span!("omnidoc.write", to).entered();
         let root = self.structure_root("WriteMarkdown")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
         let image_src = |src: &str| {
             exporter
                 .as_ref()
-                .map_or_else(|| src.to_string(), |e| e.src(src, &log))
+                .map_or_else(|| src.to_string(), |e| e.src(src))
         };
         let mut w = Writer {
             plain: opts.plain,
             image_src: &image_src,
-            log: &log,
             blocks: Vec::new(),
         };
         w.block(root, 0);
@@ -95,7 +89,6 @@ fn truncate(s: &str, max: usize) -> &str {
 struct Writer<'a> {
     plain: bool,
     image_src: &'a dyn Fn(&str) -> String,
-    log: &'a dyn Fn(&str),
     /// Each a finished block; `finish` puts a blank line between two.
     blocks: Vec<String>,
 }
@@ -105,7 +98,6 @@ impl<'a> Writer<'a> {
         Writer {
             plain: self.plain,
             image_src: self.image_src,
-            log: self.log,
             blocks: Vec::new(),
         }
     }
@@ -352,7 +344,7 @@ impl<'a> Writer<'a> {
             plain_table(&rows, grid.cols)
         } else {
             if header_rows == 0 {
-                (self.log)("markdown table: no header row; promoting first row to GFM header");
+                crate::warn("markdown table: no header row; promoting first row to GFM header");
             }
             gfm_table(&rows)
         };

@@ -218,8 +218,7 @@ impl<'a> Engine<'a> {
     }
 
     fn shape_one(&self, run: Run) -> Vec<inline::Glyph> {
-        let log = |m: &str| self.log(m);
-        inline::shape(&self.faces, &[run], Some(&log))
+        inline::shape(&self.faces, &[run])
     }
 
     /// Appends the margin boxes of a page: text, or a running element.

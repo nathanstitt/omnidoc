@@ -193,13 +193,13 @@ impl<'a> TextBuilder<'_, 'a> {
         let target = match parse_font_rel_length(raw, st.font_size_pt) {
             Some(v) if v >= 0.0 => v.min(MAX_SPACING_PT),
             Some(_) => {
-                (self.b.logf)(&format!(
+                crate::warn(&format!(
                     "svg: ignoring textLength={raw:?}: negative lengths are invalid"
                 ));
                 return;
             }
             None => {
-                (self.b.logf)(&format!("svg: ignoring textLength={raw:?}: unparseable"));
+                crate::warn(&format!("svg: ignoring textLength={raw:?}: unparseable"));
                 return;
             }
         };

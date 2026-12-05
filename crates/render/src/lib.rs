@@ -12,6 +12,7 @@ mod matrix;
 mod nan;
 mod paint;
 mod path;
+mod trace;
 mod vertex;
 
 pub use blend::{BlendMode, NonSeparableBlend, SeparableBlend};
@@ -24,4 +25,5 @@ pub use matrix::Matrix;
 pub use nan::{nan_max, nan_min};
 pub use paint::{FillPaint, FillRule, LineCap, LineJoin, StrokePaint};
 pub use path::{Path, Point, Rect, Segment};
+pub use trace::TraceContext;
 pub use vertex::{bisector, vertices, Vector, Vertex};

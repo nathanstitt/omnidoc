@@ -29,16 +29,12 @@ fn positive(v: f64) -> bool {
 /// `polyline`, `polygon`, `path`) from its attributes. `None` for a shape
 /// with no area that the specification does not draw, for a value that is
 /// not finite, and for another element. A percentage is 0 (logged).
-pub fn shape_path<'a>(
-    local: &str,
-    attr: &dyn Fn(&str) -> Option<&'a str>,
-    logf: &dyn Fn(String),
-) -> Option<Path> {
+pub fn shape_path<'a>(local: &str, attr: &dyn Fn(&str) -> Option<&'a str>) -> Option<Path> {
     // An attribute that is absent is 0; one that does not parse is NaN.
     let length = |name: &str| -> f64 {
         let Some(v) = attr(name) else { return 0.0 };
         if v.ends_with('%') {
-            logf(format!("svg: {name} {v:?} on <{local}> resolved against 0 (viewport-relative % not yet supported)"));
+            tracing::warn!("svg: {name} {v:?} on <{local}> resolved against 0 (viewport-relative % not yet supported)");
         }
         parse_length(v, 0.0).unwrap_or(f64::NAN)
     };
@@ -59,7 +55,7 @@ pub fn shape_path<'a>(
                 return None;
             }
             if !x.is_finite() || !y.is_finite() {
-                logf("svg: non-finite x/y on <rect>, dropping shape".into());
+                tracing::warn!("svg: non-finite x/y on <rect>, dropping shape");
                 return None;
             }
             let (rx, ry) = match (attr("rx").is_some(), attr("ry").is_some()) {
@@ -107,9 +103,7 @@ pub fn shape_path<'a>(
             }
             let (cx, cy) = (length("cx"), length("cy"));
             if !cx.is_finite() || !cy.is_finite() {
-                logf(format!(
-                    "svg: non-finite cx/cy on <{local}>, dropping shape"
-                ));
+                tracing::warn!("svg: non-finite cx/cy on <{local}>, dropping shape");
                 return None;
             }
             // Four quarter arcs, clockwise from the right.
@@ -131,7 +125,7 @@ pub fn shape_path<'a>(
         "line" => {
             let (x1, y1, x2, y2) = (length("x1"), length("y1"), length("x2"), length("y2"));
             if ![x1, y1, x2, y2].iter().all(|v| v.is_finite()) {
-                logf("svg: non-finite coordinate on <line>, dropping shape".into());
+                tracing::warn!("svg: non-finite coordinate on <line>, dropping shape");
                 return None;
             }
             let mut p = Path::new();
@@ -150,9 +144,9 @@ pub fn shape_path<'a>(
                 match parse_number(f) {
                     Some(v) => nums.push(v),
                     None => {
-                        logf(format!(
+                        tracing::warn!(
                             "svg: bad coordinate {f:?} in points list, rendering valid prefix"
-                        ));
+                        );
                         break;
                     }
                 }

@@ -17,9 +17,6 @@ use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};
 use crate::shading::{form_matrix, new_shader, shading_dict};
 use crate::RasterDevice;
 
-/// A debug logger that page resources can keep.
-pub type Logf = Option<Arc<dyn Fn(&str) + Send + Sync>>;
-
 /// Options of [`render_page`] and [`run_page`].
 #[derive(Clone, Default)]
 pub struct Options {
@@ -27,7 +24,6 @@ pub struct Options {
     pub dpi: f64,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
-    pub logf: Logf,
     /// Gives font files for fonts that are not embedded; `None` uses the
     /// bundled substitutes only.
     pub font_provider: Option<Arc<dyn Provider>>,
@@ -45,10 +41,8 @@ impl fmt::Display for RasterError {
 
 impl std::error::Error for RasterError {}
 
-fn log(logf: &Logf, message: impl FnOnce() -> String) {
-    if let Some(f) = logf {
-        f(&message());
-    }
+pub(crate) fn log(message: impl FnOnce() -> String) {
+    tracing::warn!("{}", message());
 }
 
 /// Renders a page to a bitmap (premultiplied RGBA).
@@ -105,9 +99,7 @@ pub fn render_page(
     match painted {
         Ok(pixmap) => Ok(pixmap),
         Err(_) => {
-            log(&opts.logf, || {
-                "raster: recovered from panic rendering page".into()
-            });
+            log(|| "raster: recovered from panic rendering page".into());
             Ok(device()?.finish())
         }
     }
@@ -127,22 +119,17 @@ pub fn run_page(
     let content = match page.content_bytes(doc) {
         Ok(content) => content,
         Err(e) => {
-            log(&opts.logf, || {
-                format!("raster: page content unavailable: {e}")
-            });
+            log(|| format!("raster: page content unavailable: {e}"));
             return;
         }
     };
-    let res = PageResources {
-        doc: doc.clone(),
-        dict: page.resources.clone(),
-        logf: opts.logf.clone(),
-        provider: opts.font_provider.clone(),
-        prefix: "raster",
-    };
-    let logf = opts.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
+    let res = PageResources::new(
+        doc.clone(),
+        page.resources.clone(),
+        opts.font_provider.clone(),
+        "raster",
+    );
     let interp_opts = omnidoc_content::Options {
-        logf,
         max_ops: 5_000_000,
         ..Default::default()
     };
@@ -169,39 +156,32 @@ fn page_matrix(page: &Page, scale: f64) -> Matrix {
 pub struct PageResources {
     doc: Arc<Document>,
     dict: Arc<Dict>,
-    logf: Logf,
     provider: Option<Arc<dyn Provider>>,
-    /// The start of the font and form log lines (Go `pageres` `logPrefix`).
+    /// The start of the font and form messages (Go `pageres` `logPrefix`).
     prefix: &'static str,
 }
 
 impl PageResources {
+    /// `prefix` starts the messages about fonts and forms ("raster" for a
+    /// render).
     pub fn new(
         doc: Arc<Document>,
         dict: Arc<Dict>,
-        logf: Logf,
         provider: Option<Arc<dyn Provider>>,
+        prefix: &'static str,
     ) -> Self {
         PageResources {
             doc,
             dict,
-            logf,
             provider,
-            prefix: "raster",
+            prefix,
         }
-    }
-
-    /// The start of the font and form log lines; "raster" by default.
-    pub fn with_log_prefix(mut self, prefix: &'static str) -> Self {
-        self.prefix = prefix;
-        self
     }
 
     fn child(&self, dict: Arc<Dict>) -> Arc<dyn Resources> {
         Arc::new(PageResources {
             doc: self.doc.clone(),
             dict,
-            logf: self.logf.clone(),
             provider: self.provider.clone(),
             prefix: self.prefix,
         })
@@ -229,7 +209,7 @@ impl PageResources {
         let data = match doc.decoded_stream(&s) {
             Ok((data, _)) => data.into_owned(),
             Err(e) => {
-                log(&self.logf, || format!("{}: {desc}: {e}", self.prefix));
+                log(|| format!("{}: {desc}: {e}", self.prefix));
                 return None;
             }
         };
@@ -320,13 +300,10 @@ fn color_space_components(doc: &Document, o: &Object) -> usize {
 impl Resources for PageResources {
     fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
         let font_dict = self.doc.get_dict(self.entry("Font", name).as_ref())?;
-        let logf = self.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
-        match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref(), logf) {
+        match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref()) {
             Ok(font) => Some(font),
             Err(e) => {
-                log(&self.logf, || {
-                    format!("{}: font {name:?}: {e}", self.prefix)
-                });
+                log(|| format!("{}: font {name:?}: {e}", self.prefix));
                 None
             }
         }
@@ -341,20 +318,20 @@ impl Resources for PageResources {
         {
             return None;
         }
-        match decode_image_xobject(&self.doc, &s, fill, &self.logf) {
+        match decode_image_xobject(&self.doc, &s, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(&self.logf, || format!("raster: image {name:?}: {e}"));
+                log(|| format!("raster: image {name:?}: {e}"));
                 None
             }
         }
     }
 
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
-        match decode_inline_image(&self.doc, dict, data, fill, &self.logf) {
+        match decode_inline_image(&self.doc, dict, data, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(&self.logf, || format!("raster: inline image: {e}"));
+                log(|| format!("raster: inline image: {e}"));
                 None
             }
         }
@@ -373,7 +350,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, self.entry("Shading", name).as_ref()) {
             Ok(shader) => Some(shader),
             Err(e) => {
-                log(&self.logf, || format!("raster: shading {name:?}: {e}"));
+                log(|| format!("raster: shading {name:?}: {e}"));
                 None
             }
         }
@@ -384,7 +361,7 @@ impl Resources for PageResources {
         let dict = shading_dict(&self.doc, self.entry("Pattern", name).as_ref())?;
         let pattern_type = self.doc.get_int(dict.get("PatternType")).unwrap_or(0);
         if pattern_type != 2 {
-            log(&self.logf, || {
+            log(|| {
                 format!("raster: pattern {name:?}: unsupported /PatternType {pattern_type} (only shading patterns)")
             });
             return None;
@@ -392,7 +369,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, dict.get("Shading")) {
             Ok(shader) => Some((shader, form_matrix(&self.doc, dict.get("Matrix")))),
             Err(e) => {
-                log(&self.logf, || format!("raster: pattern {name:?}: {e}"));
+                log(|| format!("raster: pattern {name:?}: {e}"));
                 None
             }
         }
@@ -447,9 +424,7 @@ impl Resources for PageResources {
                 alternate_comps,
             })),
             Err(e) => {
-                log(&self.logf, || {
-                    format!("raster: {family} color space {name:?} tint /Function: {e}")
-                });
+                log(|| format!("raster: {family} color space {name:?} tint /Function: {e}"));
                 None
             }
         }

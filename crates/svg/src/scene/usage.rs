@@ -127,7 +127,7 @@ impl<'a> SceneBuilder<'a> {
                     let par = sym.attr("preserveAspectRatio").unwrap_or_default();
                     vm = vb.matrix(w, h, par);
                 }
-                None => (self.logf)(&format!(
+                None => crate::warn(&format!(
                     "svg: ignoring viewBox={vb_attr:?} on symbol {:?}: unparseable or non-positive extent",
                     sym.id
                 )),
@@ -164,6 +164,6 @@ fn viewport_rect_path(w: f64, h: f64) -> Path {
 /// The `overflow` of an element, with no inheritance.
 fn wants_viewport_clip(id: ElId, ctx: &CascadeCtx<'_>) -> bool {
     let attr = ctx.resolve(id);
-    let overflow = crate::style::overflow_value(&attr, ctx.logf).unwrap_or(Overflow::Hidden);
+    let overflow = crate::style::overflow_value(&attr).unwrap_or(Overflow::Hidden);
     !matches!(overflow, Overflow::Visible | Overflow::Scroll)
 }

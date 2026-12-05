@@ -6,6 +6,7 @@
 mod convert;
 mod crop;
 mod flag;
+mod log;
 mod rasterize;
 
 use std::io::Write;

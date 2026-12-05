@@ -145,7 +145,7 @@ asserted on the emitted PDF, not on pixels. Routing SVG through the raster image
 
 - **Only some computed CSS properties inherit across the HTML→SVG boundary.** Inline `<svg>` is
   REPLACED content: box generation re-serializes the markup and `crates/svg` re-parses it through
-  `Scene::parse_with_host(data, host, logf)`. The `HostContext` (`crates/svg/src/cascade.rs`,
+  `Scene::parse_with_host(data, host)`. The `HostContext` (`crates/svg/src/cascade.rs`,
   filled by `svg_host_context` in `crates/layout-css/src/replaced.rs`) carries the author style
   sheets, the ancestors, `color`, the font size and the font family. No other inherited property
   crosses, for example `letter-spacing` and `word-spacing`. Measured in Go:

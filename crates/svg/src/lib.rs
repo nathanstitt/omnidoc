@@ -19,3 +19,8 @@ pub mod style;
 mod arc;
 mod pathdata;
 mod shapes;
+
+/// Logs a construct that is skipped or not supported.
+fn warn(message: &str) {
+    tracing::warn!("{message}");
+}

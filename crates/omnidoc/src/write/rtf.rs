@@ -17,7 +17,7 @@ use super::boxwalk::{
     is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `RTFOptions`.
 #[derive(Clone, Default)]
@@ -27,8 +27,6 @@ pub struct RtfOptions {
     pub page_height_pt: f64,
     /// The margin on all sides in points; 72 if zero, none if negative.
     pub margin_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
@@ -36,16 +34,11 @@ impl Document {
     /// emphasis, links, lists, quotes, code, tables, images), not its
     /// layout.
     pub fn write_rtf(&self, out: &mut dyn Write, opts: &RtfOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "rtf").entered();
         let root = self.structure_root("WriteRTF")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let mut w = Writer {
             opts,
             loader: self.source_loader(),
-            log: &log,
             body: String::new(),
             ordered_lists: 0,
         };
@@ -71,7 +64,6 @@ const TWIPS_PER_PX: i64 = 15;
 struct Writer<'a> {
     opts: &'a RtfOptions,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     body: String,
     ordered_lists: usize,
 }
@@ -179,7 +171,7 @@ impl Writer<'_> {
                 self.emit_paragraph(&runs, &props, justify_of(c));
                 continue;
             }
-            (self.log)(
+            crate::warn(
                 "rtfwrite: non-paragraph content inside a blockquote keeps its own construct",
             );
             self.block(c);
@@ -281,7 +273,7 @@ impl Writer<'_> {
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
         let fail = |msg: String| {
-            (self.log)(&format!("rtfwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("rtfwrite: {msg}; keeping alt text"));
             escape_rtf(alt)
         };
         if src.is_empty() {

@@ -32,9 +32,6 @@ pub use grapheme::cluster_start;
 pub use orientation::{glyph_rotation, upright_in_vertical, vertical_advance_pt, QUARTER_TURN};
 pub use shape::shape;
 
-/// A debug logger.
-pub type Logf<'a> = Option<&'a dyn Fn(&str)>;
-
 /// CSS `word-break` and `overflow-wrap`, as one mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WordBreakMode {

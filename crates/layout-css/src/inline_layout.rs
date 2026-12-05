@@ -196,8 +196,7 @@ pub(crate) struct LineArea<'f> {
 
 impl<'a> Engine<'a> {
     fn shape(&self, runs: &[Run]) -> Vec<Glyph> {
-        let log = |m: &str| self.log(m);
-        inline::shape(&self.faces, runs, Some(&log))
+        inline::shape(&self.faces, runs)
     }
 
     /// Lays out the inline content of a box as lines. Gives the lines, the

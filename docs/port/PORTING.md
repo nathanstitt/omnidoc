@@ -165,7 +165,8 @@ that `crates/pdf/src/differential.rs` compares.
 - `RasterDevice::new` returns `None` above 65535 px on a side (`vello_cpu` limit). Go had no limit.
 - The device is deferred. Pixels exist only after `finish()`; Go painted into a caller-owned image.
 - `NewRegion` / `WriteBounds` (sub-region render) are not ported (see "Region rendering").
-- `SetLogf` is not ported. The Go device logs no degradation on these paths today.
+- The Go device log setter is not ported: the Rust crates log through `tracing`. The Go device
+  logs no degradation on these paths today.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
@@ -1400,7 +1401,7 @@ which the tokenizer rejects).
 and style tables, hyperlink fields, lists, tables, PNG and JPEG pictures as data URIs, the page
 geometry, the cp1252 and `\u` escapes). Text is bytes, as in Go: a document in UTF-8 reads
 correctly, and `\ansicpg` is not read. `Format::Rtf` gives the HTML to the HTML pipeline; the
-log messages go to `OpenOptions::logf`.
+log messages are `tracing` warnings.
 
 Go defects not reproduced (each is a `fixed/` case with its own check in `tests/rtf.rs`):
 

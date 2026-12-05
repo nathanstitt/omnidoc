@@ -283,7 +283,7 @@ const SVGZ_MAX_SIZE: usize = 64 << 20;
 
 /// Go `OpenSVGBytes`: one page of the SVG viewport size, with the scene as
 /// its only item. A gzip stream (`.svgz`) is read first.
-pub(crate) fn svg_pages(data: &[u8], logf: Option<crate::Logf>) -> Result<Pages, Error> {
+pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     let unzipped;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
         unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(|e| {
@@ -299,11 +299,10 @@ pub(crate) fn svg_pages(data: &[u8], logf: Option<crate::Logf>) -> Result<Pages,
     } else {
         data
     };
-    let logf: crate::Logf = logf.unwrap_or_else(|| Arc::new(|_: &str| {}));
-    let scene = omnidoc_svg::scene::Scene::parse(data, &*logf)
+    let scene = omnidoc_svg::scene::Scene::parse(data)
         .map_err(|e| Error::other(format!("omnidoc: parse svg: {e}")))?;
     let (w, h) = (scene.width_pt, scene.height_pt);
-    let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene), logf);
+    let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene));
     Ok(Pages {
         pages: vec![Page {
             width_pt: w,

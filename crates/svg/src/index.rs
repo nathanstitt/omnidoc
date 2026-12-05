@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     fn build(src: &str) -> (Document, DocIndex, Vec<String>) {
-        let doc = Document::parse(src.as_bytes(), &|_| {}).unwrap();
+        let doc = Document::parse(src.as_bytes()).unwrap();
         let mut keys = Vec::new();
         let idx = DocIndex::build(&doc, &mut |k, _| keys.push(k.to_string()));
         (doc, idx, keys)

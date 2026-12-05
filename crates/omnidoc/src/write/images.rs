@@ -40,7 +40,7 @@ impl ImageExporter {
 
     /// The reference for an image `src`; a `src` that is not a `data:` URL
     /// is kept.
-    pub(crate) fn src(&self, src: &str, log: &dyn Fn(&str)) -> String {
+    pub(crate) fn src(&self, src: &str) -> String {
         if !src.starts_with("data:") {
             return src.to_string();
         }
@@ -48,9 +48,7 @@ impl ImageExporter {
             return r.clone();
         }
         let keep = |e: &dyn std::fmt::Display| {
-            log(&format!(
-                "omnidoc: image export: {e}; keeping the inline image"
-            ));
+            tracing::warn!("omnidoc: image export: {e}; keeping the inline image");
             src.to_string()
         };
         let res = match omnidoc_resource::load_data_url(src) {

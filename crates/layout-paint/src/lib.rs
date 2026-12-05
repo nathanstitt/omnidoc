@@ -15,47 +15,36 @@ use omnidoc_layout::{
 };
 use omnidoc_render::{BlendMode, Device, FillPaint, FillRule, GlyphRef, Matrix, Path, Rgba8};
 
-/// A debug logger.
-pub type Logf<'a> = Option<&'a dyn Fn(&str)>;
-
 /// The limit of CSS filters in filters. A filter below it is not applied.
 const MAX_FILTER_NESTING_DEPTH: usize = 4;
 
 const EPSILON: f64 = 1e-6;
 
-/// The state of one paint: the logger, and what was logged.
-pub(crate) struct Painter<'a> {
-    logf: Logf<'a>,
+/// The state of one paint: what was logged.
+pub(crate) struct Painter {
     warned_region: bool,
     warned_nesting: bool,
 }
 
-impl Painter<'_> {
+impl Painter {
     fn log_filter_region_once(&mut self, reason: &str) {
-        if let Some(logf) = self
-            .logf
-            .filter(|_| !std::mem::replace(&mut self.warned_region, true))
-        {
-            logf(&format!("paint: CSS filter surface unavailable ({reason}); the element was painted unfiltered"));
+        if !std::mem::replace(&mut self.warned_region, true) {
+            tracing::warn!("paint: CSS filter surface unavailable ({reason}); the element was painted unfiltered");
         }
     }
 
     fn log_filter_nesting_once(&mut self) {
-        if let Some(logf) = self
-            .logf
-            .filter(|_| !std::mem::replace(&mut self.warned_nesting, true))
-        {
-            logf(&format!(
+        if !std::mem::replace(&mut self.warned_nesting, true) {
+            tracing::warn!(
                 "paint: CSS filter nesting exceeded {MAX_FILTER_NESTING_DEPTH} levels; the element was painted unfiltered"
-            ));
+            );
         }
     }
 }
 
-/// Paints the items of a page. A degradation is logged to `logf` one time.
-pub fn paint_page(dev: &mut dyn Device, page: &Page, mat: Matrix, logf: Logf<'_>) {
+/// Paints the items of a page. A degradation is logged one time.
+pub fn paint_page(dev: &mut dyn Device, page: &Page, mat: Matrix) {
     let mut painter = Painter {
-        logf,
         warned_region: false,
         warned_nesting: false,
     };
@@ -84,7 +73,7 @@ fn matching_pop(
     items.len()
 }
 
-impl Painter<'_> {
+impl Painter {
     pub(crate) fn paint_items(
         &mut self,
         dev: &mut dyn Device,

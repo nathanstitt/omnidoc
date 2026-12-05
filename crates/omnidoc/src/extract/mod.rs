@@ -25,13 +25,10 @@ mod words;
 
 pub(crate) use lower::lower;
 
-/// The log function of the extraction.
-pub(crate) type Logf = omnidoc_raster::Logf;
-
-fn log(logf: &Logf, message: impl FnOnce() -> String) {
-    if let Some(f) = logf {
-        f(&message());
-    }
+/// Logs a step of the extraction; `message` runs only when a subscriber
+/// takes the event.
+fn log(message: impl FnOnce() -> String) {
+    tracing::warn!("{}", message());
 }
 
 /// A glyph in device space (points, y down).

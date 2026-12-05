@@ -5,8 +5,8 @@
 //!   wide;
 //! - `out.md` and `out.txt`: the Markdown and text writers, for formats
 //!   that have structure;
-//! - `log.txt`: the degradation log of the open, the rasters and the
-//!   writers;
+//! - `log.txt`: the degradation log (the `tracing` events) of the open,
+//!   the rasters and the writers;
 //! - `error.txt`: the error, when the file does not open.
 //!
 //! Texts must be equal. A raster may differ by the noise of the floating
@@ -18,7 +18,7 @@
 //! again, run with `OMNIDOC_UPDATE_SNAPSHOTS=1` and review the diff.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use omnidoc::{ConvertOptions, Document, Format, OpenOptions, RasterOptions};
 
@@ -65,24 +65,31 @@ fn has_structure(format: Format) -> bool {
     )
 }
 
-/// The outputs of one input, by snapshot file name.
+/// The outputs of one input, by snapshot file name. The log is each
+/// message of the `tracing` events on this thread, one to a line, with the
+/// input path as `<input>`.
 fn record(input: &Path, display: &str) -> Vec<(String, Vec<u8>)> {
-    let log = Arc::new(Mutex::new(String::new()));
-    let sink = log.clone();
-    let shown = display.to_string();
-    let logf: omnidoc::Logf = Arc::new(move |m: &str| {
-        let mut l = sink.lock().unwrap();
-        l.push_str(&m.replace(&shown, "<input>"));
-        l.push('\n');
-    });
+    let ((mut out, opened), log) = omnidoc_testlog::messages(|| outputs(input, display));
+    let log: String = log
+        .iter()
+        .map(|m| format!("{}\n", m.replace(display, "<input>")))
+        .collect();
+    if opened && !log.is_empty() {
+        out.push(("log.txt".into(), log.into_bytes()));
+    }
+    out
+}
+
+/// The outputs of one input, and whether it opened.
+fn outputs(input: &Path, display: &str) -> (Vec<(String, Vec<u8>)>, bool) {
     let mut out = Vec::new();
-    let opts = OpenOptions::new().bundled_fonts().logf(logf.clone());
+    let opts = OpenOptions::new().bundled_fonts();
     let doc = match Document::open(&input.to_string_lossy(), opts) {
         Ok(doc) => doc,
         Err(e) => {
             let text = e.to_string().replace(display, "<input>");
             out.push(("error.txt".into(), text.into_bytes()));
-            return out;
+            return (out, false);
         }
     };
     let raster = RasterOptions {
@@ -90,7 +97,6 @@ fn record(input: &Path, display: &str) -> Vec<(String, Vec<u8>)> {
         max_width_px: MAX_WIDTH_PX,
         bundled_fonts: true,
         workers: 1,
-        logf: Some(logf.clone()),
         ..Default::default()
     };
     for i in 0..doc.page_count().min(PAGES) {
@@ -104,7 +110,6 @@ fn record(input: &Path, display: &str) -> Vec<(String, Vec<u8>)> {
     if has_structure(format) {
         let conv = ConvertOptions {
             bundled_fonts: true,
-            logf: Some(logf.clone()),
             ..Default::default()
         };
         for (to, name) in [(Format::Markdown, "out.md"), (Format::Text, "out.txt")] {
@@ -115,11 +120,7 @@ fn record(input: &Path, display: &str) -> Vec<(String, Vec<u8>)> {
             out.push((name.into(), buf));
         }
     }
-    let log = log.lock().unwrap().clone();
-    if !log.is_empty() {
-        out.push(("log.txt".into(), log.into_bytes()));
-    }
-    out
+    (out, true)
 }
 
 fn encode_png(p: &omnidoc::Pixmap) -> Vec<u8> {

@@ -205,12 +205,7 @@ impl Engine<'_> {
 
     /// The image or the SVG scene of a background reference.
     fn background_source(&mut self, reference: &str) -> Option<BackgroundImageContent> {
-        let logf = self.logf.clone();
-        let parsed = self.svgs.get(reference, &|m: &str| {
-            if let Some(logf) = &logf {
-                logf(m);
-            }
-        });
+        let parsed = self.svgs.get(reference);
         if parsed.was_svg {
             // A broken SVG: the background colour stays.
             let scene = parsed
@@ -219,7 +214,7 @@ impl Engine<'_> {
             let (iw, ih) =
                 crate::svg::svg_intrinsic(&scene).unwrap_or((scene.width_pt, scene.height_pt));
             return Some(BackgroundImageContent {
-                scene: Some(crate::svg::new_svg_scene(&scene, &self.logf)),
+                scene: Some(crate::svg::new_svg_scene(&scene)),
                 scene_w: scene.width_pt,
                 scene_h: scene.height_pt,
                 intrinsic_w: iw,

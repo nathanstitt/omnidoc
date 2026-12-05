@@ -817,7 +817,6 @@ impl Renderer {
     /// Shapes the characters: one run for the characters with the same
     /// font and direction.
     fn shape_chars(&self, chars: &[TextChar]) -> Vec<Shaped> {
-        let logf = |m: &str| self.log(m);
         let mut out = Vec::new();
         let mut i = 0;
         while i < chars.len() {
@@ -839,7 +838,7 @@ impl Renderer {
                     white_space: "pre".to_string(),
                     ..Default::default()
                 };
-                let glyphs = shape(self.faces(), &[run], Some(&logf));
+                let glyphs = shape(self.faces(), &[run]);
                 out.extend(map_glyphs_to_chars(glyphs, span, i));
             }
             i += n;

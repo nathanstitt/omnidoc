@@ -19,7 +19,6 @@ use omnidoc_render::{
 use crate::font::FontEmbedder;
 use crate::object::{format_real, Dict};
 use crate::shading;
-use crate::Logf;
 
 /// The largest image that the device samples (a shading with no native
 /// form, or a mask that is not its own), as in the raster backend.
@@ -167,11 +166,10 @@ pub(crate) struct PageDevice<'e> {
     /// stand for. `end_group` finds a mask by identity.
     soft_masks: Vec<(GroupMask, SoftMask)>,
     warned: Vec<&'static str>,
-    logf: Logf,
 }
 
 impl<'e> PageDevice<'e> {
-    pub(crate) fn new(w_pt: f64, h_pt: f64, embed: &'e FontEmbedder, logf: Logf) -> Self {
+    pub(crate) fn new(w_pt: f64, h_pt: f64, embed: &'e FontEmbedder) -> Self {
         Self {
             buf: String::new(),
             w_pt,
@@ -184,7 +182,6 @@ impl<'e> PageDevice<'e> {
             groups: Vec::new(),
             soft_masks: Vec::new(),
             warned: Vec::new(),
-            logf,
         }
     }
 
@@ -225,14 +222,12 @@ impl<'e> PageDevice<'e> {
     }
 
     fn log(&self, msg: &str) {
-        if let Some(f) = &self.logf {
-            f(msg);
-        }
+        tracing::warn!("{msg}");
     }
 
     /// Logs `msg` the first time that `key` is seen on this device.
     fn warn_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
-        if self.logf.is_some() && !self.warned.contains(&key) {
+        if !self.warned.contains(&key) {
             self.warned.push(key);
             self.log(&msg());
         }
@@ -883,7 +878,7 @@ impl Device for PageDevice<'_> {
             return None;
         }
         let (w, h) = (f64::from(size.0), f64::from(size.1));
-        let mut scratch = PageDevice::new(w, h, self.embed, self.logf.clone());
+        let mut scratch = PageDevice::new(w, h, self.embed);
         paint(&mut scratch);
         let (content, res) = scratch.finish();
         let forms = self.enclosing_forms();
@@ -953,7 +948,7 @@ mod tests {
     #[test]
     fn opaque_fill_has_no_state() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.fill(
             &rect_path(),
             &FillPaint {
@@ -969,7 +964,7 @@ mod tests {
     #[test]
     fn equal_states_share_a_resource() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         for _ in 0..3 {
             d.fill(
                 &rect_path(),
@@ -987,7 +982,7 @@ mod tests {
     #[test]
     fn unbalanced_calls_are_closed() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.restore();
         d.save();
         d.begin_group();
@@ -1000,7 +995,7 @@ mod tests {
     #[test]
     fn soft_mask_is_found_by_identity() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.begin_group();
         let m = d
             .build_luminance_mask((5, 5), true, &mut |dev| {
@@ -1038,17 +1033,6 @@ mod tests {
         }
     }
 
-    fn logs() -> (Logf, Arc<std::sync::Mutex<Vec<String>>>) {
-        let v = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let w = v.clone();
-        (
-            Some(Arc::new(move |m: &str| {
-                w.lock().unwrap().push(m.to_string())
-            })),
-            v,
-        )
-    }
-
     fn pixels(img: &EncodedImage) -> Vec<u8> {
         miniz_oxide::inflate::decompress_to_vec_zlib(&img.rgb).unwrap()
     }
@@ -1056,12 +1040,13 @@ mod tests {
     #[test]
     fn sampled_shading_is_upright_and_logged_once() {
         let e = FontEmbedder::default();
-        let (logf, lines) = logs();
-        let mut d = PageDevice::new(10.0, 10.0, &e, logf);
-        d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
-        d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        let lines = omnidoc_testlog::lines(|| {
+            d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+            d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+        });
         let (c, res) = d.finish();
-        assert_eq!(lines.lock().unwrap().len(), 1);
+        assert_eq!(lines.len(), 1);
         // The top row is first and is drawn at the top.
         assert!(c.contains("10 0 0 -10 0 10 cm\n/Im0 Do"), "{c}");
         let px = pixels(&res.images[0].1);
@@ -1072,7 +1057,7 @@ mod tests {
     #[test]
     fn sampled_shading_is_cut_to_the_band() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.clip_band(0.0, 4.0);
         d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
         let (c, res) = d.finish();
@@ -1083,7 +1068,7 @@ mod tests {
     #[test]
     fn near_singular_shading_paints_nothing() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.fill_shading(&Halves, Matrix::scale(1e-7, 1e-7), BlendMode::Normal);
         let (c, res) = d.finish();
         assert_eq!(c, "");
@@ -1093,7 +1078,7 @@ mod tests {
     #[test]
     fn raster_mask_is_an_opaque_gray_image() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.begin_group();
         let m = Arc::new(AlphaMask {
             rect: IRect {
@@ -1120,7 +1105,7 @@ mod tests {
     #[test]
     fn image_alpha_is_a_state() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         let img = Pixmap {
             width: 1,
             height: 1,
@@ -1142,7 +1127,7 @@ mod tests {
         let gid = face.gid('A' as u32).unwrap() as u16;
         let mut e = FontEmbedder::default();
         e.use_glyph(&face, gid, &['A']);
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.draw_glyph(&GlyphRef {
             face: face.as_ref(),
             gid,
@@ -1163,7 +1148,7 @@ mod tests {
     #[test]
     fn clips() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.push_clip(&rect_path(), FillRule::EvenOdd);
         d.push_clip(&Path::default(), FillRule::NonZero);
         let (c, _) = d.finish();
@@ -1173,7 +1158,7 @@ mod tests {
     #[test]
     fn zero_dashes_are_solid() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.stroke(
             &rect_path(),
             &StrokePaint {

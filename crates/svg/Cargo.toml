@@ -15,6 +15,10 @@ omnidoc-filtereffects = { path = "../filtereffects" }
 omnidoc-svg-filter = { path = "../svg-filter" }
 quick-xml = { version = "0.42", features = ["escape-html"] }
 libm = "0.2"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
 
 [lints]
 workspace = true

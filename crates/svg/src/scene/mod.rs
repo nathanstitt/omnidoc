@@ -349,21 +349,17 @@ pub struct Scene {
 
 impl Scene {
     /// Parses a document that is not in a host document.
-    pub fn parse(data: &[u8], logf: &dyn Fn(&str)) -> Result<Scene, Error> {
-        Scene::parse_with_host(data, None, logf)
+    pub fn parse(data: &[u8]) -> Result<Scene, Error> {
+        Scene::parse_with_host(data, None)
     }
 
     /// Parses an inline `<svg>` with the sheets and the inherited values of
     /// its host document.
-    pub fn parse_with_host(
-        data: &[u8],
-        host: Option<&HostContext>,
-        logf: &dyn Fn(&str),
-    ) -> Result<Scene, Error> {
-        let doc = Document::parse(data, logf)?;
+    pub fn parse_with_host(data: &[u8], host: Option<&HostContext>) -> Result<Scene, Error> {
+        let doc = Document::parse(data)?;
         let root = doc.root();
 
-        let vb = resolve_view_box(root.attr("viewBox"), logf);
+        let vb = resolve_view_box(root.attr("viewBox"));
         let (width_pt, height_pt) = resolve_size(root.attr("width"), root.attr("height"), vb);
         let intrinsic = IntrinsicSize {
             width: absolute_length(root.attr("width")),
@@ -383,16 +379,15 @@ impl Scene {
         let mut warned = std::collections::HashSet::new();
         let idx = DocIndex::build(&doc, &mut |key, msg| {
             if warned.insert(key.to_string()) {
-                logf(&msg);
+                crate::warn(&msg);
             }
         });
         let vp = vb.map_or((width_pt, height_pt), |vb| (vb.w, vb.h));
-        let mut b = builder::SceneBuilder::new(&doc, &idx, logf, warned, vp);
+        let mut b = builder::SceneBuilder::new(&doc, &idx, warned, vp);
         let ctx = CascadeCtx {
             doc: &doc,
             idx: Some(&idx),
             host,
-            logf,
         };
         let mut group = b.build_group(Document::ROOT, &root_style(&ctx), &ctx);
         group.opacity = builder::element_opacity(Document::ROOT, &ctx);
@@ -436,13 +431,11 @@ fn root_style(ctx: &CascadeCtx<'_>) -> Style {
     }
 }
 
-fn resolve_view_box(attr: Option<&str>, logf: &dyn Fn(&str)) -> Option<ViewBox> {
+fn resolve_view_box(attr: Option<&str>) -> Option<ViewBox> {
     let s = attr?;
     let vb = ViewBox::parse(s);
     if vb.is_none() {
-        logf(&format!(
-            "svg: ignoring viewBox={s:?}: unparseable or non-positive extent"
-        ));
+        tracing::warn!("svg: ignoring viewBox={s:?}: unparseable or non-positive extent");
     }
     vb
 }
@@ -490,7 +483,7 @@ mod tests {
     }
 
     fn shapes(src: &str) -> usize {
-        count_shapes(&Scene::parse(src.as_bytes(), &|_| {}).unwrap().root)
+        count_shapes(&Scene::parse(src.as_bytes()).unwrap().root)
     }
 
     // `use` elements in the content of `use` targets are cut at 64 levels.

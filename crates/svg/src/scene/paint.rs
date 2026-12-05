@@ -62,16 +62,14 @@ impl<'a> ResolvedServer<'a> {
 pub(super) struct Servers<'a> {
     doc: &'a Document,
     idx: &'a DocIndex,
-    logf: &'a dyn Fn(&str),
     memo: HashMap<String, Option<Arc<ResolvedServer<'a>>>>,
 }
 
 impl<'a> Servers<'a> {
-    pub fn new(doc: &'a Document, idx: &'a DocIndex, logf: &'a dyn Fn(&str)) -> Servers<'a> {
+    pub fn new(doc: &'a Document, idx: &'a DocIndex) -> Servers<'a> {
         Servers {
             doc,
             idx,
-            logf,
             memo: HashMap::new(),
         }
     }
@@ -103,7 +101,6 @@ impl<'a> Servers<'a> {
             doc,
             idx: None,
             host: None,
-            logf: self.logf,
         };
         follow_href_chain(doc, self.idx, start, |link| {
             let el = doc.el(link);
@@ -290,7 +287,6 @@ pub(super) fn resolve_gradient(
     ps: &ResolvedServer<'_>,
     path: &Path,
     vp: Viewport,
-    logf: &dyn Fn(&str),
 ) -> Option<GradientPaint> {
     let stops = ps.stops.clone()?;
     let user_space = ps.attr("gradientUnits") == Some("userSpaceOnUse");
@@ -307,7 +303,7 @@ pub(super) fn resolve_gradient(
     if let Some(s) = ps.attr("gradientTransform") {
         match parse_transform(s) {
             Some(m) => grad_m = m,
-            None => logf(&format!(
+            None => crate::warn(&format!(
                 "svg: ignoring gradientTransform={s:?} on paint server {id:?}: unparseable"
             )),
         }
@@ -406,7 +402,7 @@ impl<'a> SceneBuilder<'a> {
         if let Some(s) = ps.attr("patternTransform") {
             match parse_transform(s) {
                 Some(m) => pat_m = m,
-                None => (self.logf)(&format!(
+                None => crate::warn(&format!(
                     "svg: ignoring patternTransform={s:?} on pattern {id:?}: unparseable"
                 )),
             }
@@ -420,7 +416,7 @@ impl<'a> SceneBuilder<'a> {
                     let par = ps.attr("preserveAspectRatio").unwrap_or_default();
                     content_m = vb.matrix(w, h, par);
                 }
-                None => (self.logf)(&format!(
+                None => crate::warn(&format!(
                     "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or non-positive extent"
                 )),
             }

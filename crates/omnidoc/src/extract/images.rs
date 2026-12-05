@@ -9,8 +9,8 @@ use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, Repla
 use omnidoc_render::{nan_max, nan_min, AlphaKind, Matrix, Path, Pixmap};
 
 use super::blocks::Block;
+use super::log;
 use super::lower::{block_box, initial_style};
-use super::{log, Logf};
 
 /// A smaller image (in points, on either side) is a mark, not a picture.
 pub(crate) const MIN_IMAGE_PT: f64 = 2.0;
@@ -331,9 +331,9 @@ fn encode_jpeg(w: u32, h: u32, rgb: &[u8]) -> Option<Vec<u8>> {
 
 /// Go `lowerImage`: a paragraph that holds an `<img>` of the upright image,
 /// at the size it has on the page (96 pixels for each 72 points).
-pub(crate) fn lower_image(r: &ImageRef, logf: &Logf) -> Option<BoxNode> {
+pub(crate) fn lower_image(r: &ImageRef) -> Option<BoxNode> {
     let Some(src) = data_uri(&r.upright()) else {
-        log(logf, || {
+        log(|| {
             format!(
                 "extract: image at ({:.0},{:.0}) could not be encoded; skipped",
                 r.x0, r.y0

@@ -12,7 +12,6 @@ use omnidoc_render::Rgba8;
 use omnidoc_resource::ResourceLoader;
 
 use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, PositionKind};
-use crate::build::Logf;
 use crate::floats::FloatContext;
 use crate::fragment::{
     shift_lines, BorderEdge, FragId, Fragment, Frags, LineFragment, PositionedInfo, ShadowSpec,
@@ -36,7 +35,6 @@ pub struct Engine<'a> {
     /// The author stylesheets of the document: they reach the content of
     /// an inline `<svg>`.
     pub(crate) author_sheets: Vec<omnidoc_css::Stylesheet>,
-    pub(crate) logf: Option<Logf>,
     pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
     warned: HashSet<&'static str>,
     /// A definite height that a flex or grid container gives to an item
@@ -158,17 +156,12 @@ pub(crate) struct Interior {
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(
-        faces: Arc<FaceCache>,
-        loader: Option<&'a dyn ResourceLoader>,
-        logf: Option<Logf>,
-    ) -> Engine<'a> {
+    pub fn new(faces: Arc<FaceCache>, loader: Option<&'a dyn ResourceLoader>) -> Engine<'a> {
         Engine {
             faces,
             images: ImageCache::new(loader),
             svgs: crate::svg::SvgCache::new(loader),
             author_sheets: Vec::new(),
-            logf,
             measures: HashMap::new(),
             warned: HashSet::new(),
             height_overrides: HashMap::new(),
@@ -184,9 +177,7 @@ impl<'a> Engine<'a> {
     }
 
     pub(crate) fn log(&self, message: impl AsRef<str>) {
-        if let Some(logf) = &self.logf {
-            logf(message.as_ref());
-        }
+        tracing::warn!("{}", message.as_ref());
     }
 
     /// Logs a message one time for a key.

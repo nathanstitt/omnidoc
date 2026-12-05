@@ -71,14 +71,10 @@ fn errors_like_go() {
 #[test]
 fn page_and_image_from_server() {
     let addr = serve();
-    let logs = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    let sink = logs.clone();
-    let opts = OpenOptions::new().logf(std::sync::Arc::new(move |m: &str| {
-        sink.lock().unwrap().push_str(m);
-    }));
-    let doc = Document::open(&format!("http://{addr}/page.html"), opts).unwrap();
+    let (doc, log) = omnidoc_testlog::capture(|| {
+        Document::open(&format!("http://{addr}/page.html"), OpenOptions::new()).unwrap()
+    });
     assert_eq!(doc.page_count(), 1);
-    let log = logs.lock().unwrap().clone();
     assert!(!log.contains("image"), "{log}");
 
     let e = Document::open(&format!("http://{addr}/none.html"), OpenOptions::new())

@@ -22,7 +22,7 @@ use super::boxwalk::{
     strip_marker_runs, Grid, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `PPTXOptions`.
 #[derive(Clone, Default)]
@@ -30,20 +30,14 @@ pub struct PptxOptions {
     /// The slide size in points; 960 x 540 (16:9) when one is not above 0.
     pub slide_width_pt: f64,
     pub slide_height_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
     /// Go `WritePPTX`: the structure of the document as a deck, a slide for
     /// each `h1` and `h2`.
     pub fn write_pptx(&self, out: &mut dyn Write, opts: &PptxOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "pptx").entered();
         let root = self.structure_root("WritePPTX")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let (mut w, mut h) = (opts.slide_width_pt, opts.slide_height_pt);
         if w <= 0.0 || h <= 0.0 {
             (w, h) = (960.0, 540.0);
@@ -52,7 +46,6 @@ impl Document {
             slide_w: w,
             slide_h: h,
             loader: self.source_loader(),
-            log: &log,
             slides: Vec::new(),
             paras: Vec::new(),
             media: RefCell::default(),
@@ -131,7 +124,6 @@ struct Writer<'a> {
     slide_w: f64,
     slide_h: f64,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     slides: Vec<Slide<'a>>,
     paras: Vec<Para>,
     media: RefCell<Media>,
@@ -169,7 +161,7 @@ impl<'a> Writer<'a> {
                 shapes: Vec::new(),
             });
         } else if (3..=6).contains(&level) {
-            (self.log)(&format!(
+            crate::warn(&format!(
                 "pptxwrite: heading level {level} becomes a bold body paragraph"
             ));
             let (mut runs, _) = self.inline_runs(b, &|_| true);
@@ -181,12 +173,12 @@ impl<'a> Writer<'a> {
                 ..Para::plain(runs)
             });
         } else if b.sem_tag == "blockquote" {
-            (self.log)("pptxwrite: blockquote flattens to plain paragraphs");
+            crate::warn("pptxwrite: blockquote flattens to plain paragraphs");
             self.children(b);
         } else if b.sem_tag == "pre" {
             self.code_block(b);
         } else if b.sem_tag == "hr" {
-            (self.log)("pptxwrite: hr has no slide construct; skipped");
+            crate::warn("pptxwrite: hr has no slide construct; skipped");
         } else if b.display == DisplayKind::Table {
             self.table(b);
         } else if is_list_container(b) {
@@ -219,7 +211,7 @@ impl<'a> Writer<'a> {
 
     /// Go `codeBlock`: a paragraph for each line that is not empty.
     fn code_block(&mut self, b: &BoxNode) {
-        (self.log)("pptxwrite: code block flattens to plain paragraphs");
+        crate::warn("pptxwrite: code block flattens to plain paragraphs");
         let text = raw_text(b);
         for line in text.trim_end_matches('\n').split('\n') {
             if !line.is_empty() {
@@ -315,7 +307,7 @@ impl<'a> Writer<'a> {
                 continue;
             }
             if !r.state.href.is_empty() {
-                (self.log)(&format!(
+                crate::warn(&format!(
                     "pptxwrite: hyperlink target {} dropped (text kept)",
                     omnidoc_gostd::quote(&r.state.href)
                 ));
@@ -344,7 +336,7 @@ impl<'a> Writer<'a> {
         let (src, alt) = (attr("src"), attr("alt"));
         let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
-            (self.log)(&format!("pptxwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("pptxwrite: {msg}; keeping alt text"));
             alt.to_string()
         };
         if src.is_empty() {
@@ -553,7 +545,7 @@ impl<'a> Writer<'a> {
             }
         }
         if y > slide_h {
-            (self.log)("pptxwrite: slide content overflows its frame (clipped visually; content preserved)");
+            crate::warn("pptxwrite: slide content overflows its frame (clipped visually; content preserved)");
         }
         sb.push_str("</p:spTree></p:cSld></p:sld>");
         (sb, refs)

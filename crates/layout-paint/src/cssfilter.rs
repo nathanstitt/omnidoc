@@ -341,7 +341,7 @@ pub(crate) fn apply_css_filter_chain(
     buf.to_rgba()
 }
 
-impl Painter<'_> {
+impl Painter {
     /// Paints the items of a filter on a surface, applies the filter and
     /// draws the result. If there is no surface, the items are painted
     /// with no filter, in a group.

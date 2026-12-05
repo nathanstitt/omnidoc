@@ -11,7 +11,7 @@ use super::boxwalk::{
     leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `HTMLWriteOptions`.
 #[derive(Clone, Default)]
@@ -25,24 +25,18 @@ pub struct HtmlWriteOptions {
     /// The prefix of the reference to a written image; the default is the
     /// last element of `image_dir`.
     pub image_ref: String,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
     /// Go `WriteHTML`.
     pub fn write_html(&self, out: &mut dyn Write, opts: &HtmlWriteOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "html").entered();
         let root = self.structure_root("WriteHTML")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
         let image_src = |src: &str| {
             exporter
                 .as_ref()
-                .map_or_else(|| src.to_string(), |e| e.src(src, &log))
+                .map_or_else(|| src.to_string(), |e| e.src(src))
         };
         let html = write(
             root,
@@ -50,7 +44,6 @@ impl Document {
                 fragment: opts.fragment,
                 xhtml: false,
                 image_src: &image_src,
-                log: &log,
             },
         );
         out.write_all(html.as_bytes())
@@ -66,7 +59,6 @@ pub(crate) struct Options<'a> {
     pub(crate) xhtml: bool,
     /// Rewrites the `src` of an image; an empty result drops the image.
     pub(crate) image_src: &'a dyn Fn(&str) -> String,
-    pub(crate) log: &'a dyn Fn(&str),
 }
 
 /// Go `htmlwrite.Write`: the document, or the body markup for a fragment.
@@ -290,7 +282,7 @@ impl<'a, 'b> Writer<'a, 'b> {
             .map(|c| self.inline(c, false, false).trim().to_string())
             .unwrap_or_default();
         if rows.is_empty() {
-            (self.opts.log)("html table: no rows");
+            crate::warn("html table: no rows");
             if caption.is_empty() {
                 return;
             }

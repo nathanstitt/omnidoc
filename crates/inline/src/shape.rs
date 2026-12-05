@@ -8,7 +8,7 @@ use omnidoc_render::Rgba8;
 
 use crate::bidi::is_bidi_control;
 use crate::complex::{needs_complex_shaping, shape_complex};
-use crate::{Glyph, InlineEdge, Logf, Run};
+use crate::{Glyph, InlineEdge, Run};
 
 /// The tab stops are each 8 space widths.
 const TAB_SIZE: f64 = 8.0;
@@ -67,12 +67,8 @@ fn one(r: u32) -> Runes {
 /// face is skipped with a log message. A character with no glyph in its
 /// face and in each fallback face is the `.notdef` mark of the face, with
 /// one log message for each such character.
-pub fn shape(faces: &FaceCache, runs: &[Run], logf: Logf) -> Vec<Glyph> {
-    let log = |message: String| {
-        if let Some(logf) = logf {
-            logf(&message);
-        }
-    };
+pub fn shape(faces: &FaceCache, runs: &[Run]) -> Vec<Glyph> {
+    let log = |message: String| tracing::warn!("{message}");
     let mut out: Vec<Glyph> = Vec::new();
     let mut warned: HashSet<u32> = HashSet::new();
     // The width of the line so far, for tab stops.

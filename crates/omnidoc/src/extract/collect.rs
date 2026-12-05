@@ -14,7 +14,7 @@ use omnidoc_render::{
 };
 
 use super::images::{ClipBox, ImageRef};
-use super::{log, Glyph, Logf, Rule};
+use super::{log, Glyph, Rule};
 
 /// A stroke wider than this, or a filled bar thicker than this, is content,
 /// not a ruling line.
@@ -194,7 +194,6 @@ struct NullDevice<'b> {
     clip: ClipBox,
     clip_stack: Vec<ClipBox>,
     budget: &'b mut ImageBudget,
-    logf: Logf,
 }
 
 impl Device for NullDevice<'_> {
@@ -216,7 +215,7 @@ impl Device for NullDevice<'_> {
         let bytes = img.data.len();
         if bytes > self.budget.left {
             if !self.budget.logged {
-                log(&self.logf, || {
+                log(|| {
                     format!("extract: images over the {MAX_IMAGE_BYTES}-byte limit are dropped")
                 });
                 self.budget.logged = true;
@@ -322,12 +321,7 @@ fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
 
 /// Go `Collect`: the content of the page at `index`. A panic in the
 /// interpreter is caught, and the content collected before it is kept.
-pub(crate) fn collect(
-    doc: &Arc<Document>,
-    index: usize,
-    logf: &Logf,
-    budget: &mut ImageBudget,
-) -> PageContent {
+pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudget) -> PageContent {
     let Some(pg) = doc.page(index) else {
         return PageContent::default();
     };
@@ -339,14 +333,11 @@ pub(crate) fn collect(
     let content = match pg.content_bytes(doc) {
         Ok(c) => c,
         Err(e) => {
-            log(logf, || {
-                format!("extract: page {index} content unavailable: {e}")
-            });
+            log(|| format!("extract: page {index} content unavailable: {e}"));
             return pc;
         }
     };
-    let res = PageResources::new(doc.clone(), pg.resources.clone(), logf.clone(), None)
-        .with_log_prefix("extract");
+    let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract");
     let res: Arc<dyn Resources> = Arc::new(ExtractResources(Arc::new(res)));
     // Go converts the page size with `int(math.Ceil(...))`; the device size
     // is not read.
@@ -358,15 +349,12 @@ pub(crate) fn collect(
         clip: ClipBox::default(),
         clip_stack: Vec::new(),
         budget,
-        logf: logf.clone(),
     };
     let (mut glyphs, mut rules) = (Vec::new(), Vec::new());
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut text = |g: TextGlyph| glyphs.push(glyph(&g));
         let mut vector = |op: VectorOp| vector_rules(&op, &mut rules);
-        let interp_log = logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
         let opts = omnidoc_content::Options {
-            logf: interp_log,
             max_ops: MAX_OPS,
             text_sink: Some(&mut text),
             graphics_sink: Some(&mut vector),
@@ -385,9 +373,7 @@ pub(crate) fn collect(
             .map(|s| s.to_string())
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        log(logf, || {
-            format!("extract: recovered from panic collecting page {index}: {what}")
-        });
+        log(|| format!("extract: recovered from panic collecting page {index}: {what}"));
     }
     pc.glyphs = glyphs;
     pc.rules = rules;
@@ -549,7 +535,6 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
-            logf: None,
         };
         dev.save();
         dev.push_clip(&rect(0.0, 0.0, 50.0, 50.0), FillRule::NonZero);
@@ -579,8 +564,6 @@ mod tests {
 
     #[test]
     fn images_over_the_budget_are_dropped_and_logged_once() {
-        let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let l2 = logged.clone();
         let mut budget = ImageBudget {
             left: 8,
             logged: false,
@@ -592,9 +575,6 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
-            logf: Some(Arc::new(move |s: &str| {
-                l2.lock().unwrap().push(s.to_string())
-            })),
         };
         let img = Pixmap::new(1, 1, omnidoc_render::AlphaKind::Straight);
         let ctm = Matrix {
@@ -605,11 +585,13 @@ mod tests {
             e: 0.0,
             f: 10.0,
         };
-        for _ in 0..4 {
-            dev.draw_image(&img, ctm, 1.0, BlendMode::Normal);
-        }
-        dev.draw_image(&img, ctm, 0.0, BlendMode::Normal);
+        let logged = omnidoc_testlog::lines(|| {
+            for _ in 0..4 {
+                dev.draw_image(&img, ctm, 1.0, BlendMode::Normal);
+            }
+            dev.draw_image(&img, ctm, 0.0, BlendMode::Normal);
+        });
         assert_eq!(dev.images.len(), 2);
-        assert_eq!(logged.lock().unwrap().len(), 1);
+        assert_eq!(logged.len(), 1);
     }
 }

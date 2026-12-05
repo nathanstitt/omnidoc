@@ -6,15 +6,13 @@ use std::io::Write;
 use omnidoc_layout_css::BoxNode;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
-/// Go `CSVOptions`.
+/// Go `CSVOptions`. It has no field now; the count of the blocks that are
+/// not tables, or the note that the document has no table, is a `tracing`
+/// warning.
 #[derive(Clone, Default)]
-pub struct CsvOptions {
-    /// Receives the count of the blocks that are not tables, or the note
-    /// that the document has no table.
-    pub logf: Option<Logf>,
-}
+pub struct CsvOptions {}
 
 impl Document {
     /// Go `WriteCSV`: the tables of the document in document order, with
@@ -33,33 +31,23 @@ impl Document {
         &self,
         out: &mut dyn Write,
         comma: u8,
-        opts: &CsvOptions,
+        _opts: &CsvOptions,
     ) -> Result<(), Error> {
+        let to = if comma == b',' { "csv" } else { "tsv" };
+        let _span = tracing::info_span!("omnidoc.write", to).entered();
         let root = self.structure_root("WriteCSV")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
-        write(root, out, comma, &log).map_err(|e| Error::other(format!("omnidoc: write csv: {e}")))
+        write(root, out, comma).map_err(|e| Error::other(format!("omnidoc: write csv: {e}")))
     }
 }
 
-fn write(
-    root: &BoxNode,
-    out: &mut dyn Write,
-    comma: u8,
-    log: &dyn Fn(&str),
-) -> std::io::Result<()> {
+fn write(root: &BoxNode, out: &mut dyn Write, comma: u8) -> std::io::Result<()> {
     let (tables, dropped) = collect_tables(root);
     if tables.is_empty() {
-        log("csvwrite: document has no tables; output is empty");
+        tracing::warn!("csvwrite: document has no tables; output is empty");
         return Ok(());
     }
     if dropped > 0 {
-        log(&format!(
-            "csvwrite: dropped {dropped} non-table block(s); CSV carries tables only"
-        ));
+        tracing::warn!("csvwrite: dropped {dropped} non-table block(s); CSV carries tables only");
     }
     let mut buf = Vec::new();
     for (i, table) in tables.into_iter().enumerate() {

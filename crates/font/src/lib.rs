@@ -24,7 +24,7 @@ pub use bitmap::ColorBitmap;
 pub use bullet::circle_path;
 pub use colr::{ColorGradient, ColorLayer, Extend, GradientStop};
 pub use face::{Face, LoadError, Style};
-pub use pdf_font::{new, FontError, Logf, Provider};
+pub use pdf_font::{new, FontError, Provider};
 pub use program::{Program, ProgramKind, UnsupportedFontProgram};
 pub use runes::Runes;
 pub use sfnt::{build_sfnt, parse_sfnt_tables, SfntTables};

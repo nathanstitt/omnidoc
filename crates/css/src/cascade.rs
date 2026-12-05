@@ -31,9 +31,6 @@ pub struct OriginSheet {
     pub origin: Origin,
 }
 
-/// A debug logger.
-pub type Logf = Box<dyn Fn(&str) + Send + Sync>;
-
 /// The specificity of an `!important` declaration of a `style` attribute:
 /// above each selector.
 const INLINE_IMPORTANT_IDS: i64 = 1 << 20;
@@ -41,7 +38,6 @@ const INLINE_IMPORTANT_IDS: i64 = 1 << 20;
 /// Computes the style of elements from a list of stylesheets.
 pub struct Resolver {
     sheets: Vec<OriginSheet>,
-    logf: Option<Logf>,
     media: Media,
 }
 
@@ -55,10 +51,9 @@ struct Matched<'a> {
 impl Resolver {
     /// A resolver for the screen media type. Each selector construct that
     /// is not supported and that an author sheet uses is logged one time.
-    pub fn new(sheets: Vec<OriginSheet>, logf: Option<Logf>) -> Resolver {
+    pub fn new(sheets: Vec<OriginSheet>) -> Resolver {
         let r = Resolver {
             sheets,
-            logf,
             media: Media::Screen,
         };
         r.report_unsupported();
@@ -66,9 +61,7 @@ impl Resolver {
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
-        if let Some(logf) = &self.logf {
-            logf(&message());
-        }
+        tracing::warn!("{}", message());
     }
 
     fn report_unsupported(&self) {
@@ -335,19 +328,16 @@ mod tests {
     }
 
     fn resolver(ua: &str, author: &str) -> Resolver {
-        Resolver::new(
-            vec![
-                OriginSheet {
-                    sheet: Stylesheet::parse(ua),
-                    origin: Origin::UserAgent,
-                },
-                OriginSheet {
-                    sheet: Stylesheet::parse(author),
-                    origin: Origin::Author,
-                },
-            ],
-            None,
-        )
+        Resolver::new(vec![
+            OriginSheet {
+                sheet: Stylesheet::parse(ua),
+                origin: Origin::UserAgent,
+            },
+            OriginSheet {
+                sheet: Stylesheet::parse(author),
+                origin: Origin::Author,
+            },
+        ])
     }
 
     const RED: Rgba8 = Rgba8::new(255, 0, 0, 255);
@@ -468,21 +458,14 @@ mod tests {
 
     #[test]
     fn logs_and_margin_boxes() {
-        use std::sync::{Arc, Mutex};
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let sink = logs.clone();
         let sheet = Stylesheet::parse("a > b { x: y } c > d { x: y } e[f] { x: y } @font-face { font-family: F; src: url(f); font-display: swap }");
-        let r = Resolver::new(
-            vec![OriginSheet {
+        let logs = omnidoc_testlog::lines(|| {
+            let r = Resolver::new(vec![OriginSheet {
                 sheet,
                 origin: Origin::Author,
-            }],
-            Some(Box::new(move |m: &str| {
-                sink.lock().unwrap().push(m.to_string())
-            })),
-        );
-        r.compute_root(&el("p", "", "", &[("dir", " AUTO ")]));
-        let logs = logs.lock().unwrap();
+            }]);
+            r.compute_root(&el("p", "", "", &[("dir", " AUTO ")]));
+        });
         assert_eq!(logs.len(), 4);
         assert!(logs[0].contains("child combinator") && logs[0].contains("a > b"));
         assert!(logs[2].contains("descriptor has no effect") && logs[3].contains("dir=\"auto\""));

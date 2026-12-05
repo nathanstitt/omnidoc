@@ -5,7 +5,7 @@ use std::io::Write;
 
 use omnidoc::{
     can_convert, ConvertOptions, Document, DocxOptions, Error, Format, HtmlWriteOptions,
-    ImageOptions, Logf, MarkdownOptions, PdfOptions, RasterOptions, SvgOptions,
+    ImageOptions, MarkdownOptions, PdfOptions, RasterOptions, SvgOptions,
 };
 use omnidoc_gostd::quote;
 
@@ -13,7 +13,7 @@ use crate::crop::crop_options;
 use crate::flag::{reorder_args, FlagSet, ParseError};
 use crate::rasterize::{
     check_page_size, default_workers, fit_dpi, html_opts, is_http_url, output_path, pixels,
-    quality, resolve_pages, verbose_logf,
+    quality, resolve_pages,
 };
 use crate::Io;
 
@@ -59,6 +59,8 @@ const CONVERT_VALUE_FLAGS: &[&str] = &[
     "--sheet",
     "-images-dir",
     "--images-dir",
+    "-log-format",
+    "--log-format",
 ];
 
 fn convert_flags() -> FlagSet {
@@ -177,6 +179,11 @@ fn convert_flags() -> FlagSet {
         false,
         "report to stderr what could not be rendered (skipped pages, unsupported constructs)",
     );
+    fs.string(
+        "log-format",
+        "text",
+        "format of the -v report: \"text\" (one \"omnidoc: <message>\" line each) or \"json\" (one JSON object each, with level, target, fields and spans)",
+    );
     fs.list(
         "sheet",
         "xlsx/xls input: render only this worksheet by name; repeat or comma-separate for several, in order (default: all visible sheets)",
@@ -213,6 +220,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         f => Format::parse(f).map_err(|e| format!("--from: {e}"))?,
     };
     let bundled_fonts = fs.get_bool("bundled-fonts");
+    let _log = crate::log::install(fs.get_bool("v"), fs.get_str("log-format"))?;
     let doc = open_input(
         &input,
         from,
@@ -220,7 +228,6 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         bundled_fonts,
         fs.get_bool("print"),
         fs.get_list("sheet"),
-        verbose_logf(fs.get_bool("v")),
     )
     .map_err(|e| format!("open {input}: {e}"))?;
     let workers = workers as usize;
@@ -301,13 +308,11 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
             print: fs.get_bool("print"),
             title: fs.get_str("title").to_string(),
             workers,
-            ..Default::default()
         },
         docx: DocxOptions {
             page_width_pt: page_w,
             page_height_pt: page_h,
             margin_pt: margin,
-            ..Default::default()
         },
         markdown: MarkdownOptions {
             plain: fs.get_bool("plain"),
@@ -319,7 +324,6 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
             fragment: fs.get_bool("fragment"),
             image_dir,
             image_ref,
-            ..Default::default()
         },
         bundled_fonts,
         ..Default::default()
@@ -467,12 +471,8 @@ pub(crate) fn open_input(
     bundled_fonts: bool,
     print_media: bool,
     sheets: &[String],
-    logf: Option<Logf>,
 ) -> Result<Document, String> {
-    let mut opts = html_opts(page_size, bundled_fonts, print_media).sheets(sheets.iter().cloned());
-    if let Some(logf) = logf {
-        opts = opts.logf(logf);
-    }
+    let opts = html_opts(page_size, bundled_fonts, print_media).sheets(sheets.iter().cloned());
     let url = is_http_url(input);
     if url && from != Format::Unknown && from != Format::Html {
         return Err(format!(

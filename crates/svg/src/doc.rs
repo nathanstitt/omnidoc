@@ -120,9 +120,9 @@ pub struct Document {
 impl Document {
     pub const ROOT: ElId = 0;
 
-    /// Parses an SVG document. `logf` gets a message if the document is
-    /// cut: at [`MAX_ELEMENT_DEPTH`], or at an error after the root element.
-    pub fn parse(data: &[u8], logf: &dyn Fn(&str)) -> Result<Document, Error> {
+    /// Parses an SVG document. A warning is logged if the document is cut:
+    /// at [`MAX_ELEMENT_DEPTH`], or at an error after the root element.
+    pub fn parse(data: &[u8]) -> Result<Document, Error> {
         // Text that is not UTF-8 is an error at its first bad byte.
         let (text, bad_utf8) = match std::str::from_utf8(data) {
             Ok(text) => (text, None),
@@ -162,9 +162,9 @@ impl Document {
                         }));
                     }
                     if stack.len() >= MAX_ELEMENT_DEPTH {
-                        logf(&format!(
+                        tracing::warn!(
                             "svg: element nesting exceeds {MAX_ELEMENT_DEPTH}, truncating (rendering parsed prefix)"
-                        ));
+                        );
                         return Ok(doc);
                     }
                     let attrs = match read_attrs(&start, reader.resolver()) {
@@ -242,10 +242,8 @@ impl Document {
             }
         };
         match failure {
-            Some(why) => logf(&format!(
-                "svg: malformed XML {why} (rendering parsed prefix)"
-            )),
-            None => logf("svg: unexpected end of document (rendering parsed prefix)"),
+            Some(why) => tracing::warn!("svg: malformed XML {why} (rendering parsed prefix)"),
+            None => tracing::warn!("svg: unexpected end of document (rendering parsed prefix)"),
         }
         Ok(doc)
     }
@@ -365,7 +363,7 @@ mod tests {
     use super::*;
 
     fn parse(src: &str) -> Result<Document, Error> {
-        Document::parse(src.as_bytes(), &|_| {})
+        Document::parse(src.as_bytes())
     }
 
     #[test]
@@ -413,10 +411,7 @@ mod tests {
         assert!(matches!(parse("<svg/>"), Err(Error::NotSvg(n)) if n == "svg"));
         assert!(matches!(parse(""), Err(Error::NotSvg(n)) if n.is_empty()));
         assert!(matches!(parse("<svg"), Err(Error::Xml(_))));
-        assert!(matches!(
-            Document::parse(b"\xff\xfe", &|_| {}),
-            Err(Error::Utf8(_))
-        ));
+        assert!(matches!(Document::parse(b"\xff\xfe"), Err(Error::Utf8(_))));
     }
 
     #[test]
@@ -435,22 +430,21 @@ z">a&amp;b&#65;&nbsp;&unknown;</svg>"#,
     // An error after the root element gives the elements before it.
     #[test]
     fn prefix_of_a_malformed_document() {
-        let logs = std::cell::Cell::new(0);
-        let count = |_: &str| logs.set(logs.get() + 1);
+        let parse = |src: &[u8]| omnidoc_testlog::capture(|| Document::parse(src).unwrap());
         let src = br#"<svg xmlns="http://www.w3.org/2000/svg"><g><rect/></g><circle"#;
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 3);
-        assert_eq!(logs.get(), 1);
+        assert_eq!(logs.lines().count(), 1);
 
         let src = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><g/>\xff<rect/></svg>";
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 2);
-        assert_eq!(logs.get(), 2);
+        assert_eq!(logs.lines().count(), 1);
 
         let src = br#"<svg xmlns="http://www.w3.org/2000/svg"><g></svg>"#;
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 2);
-        assert_eq!(logs.get(), 3);
+        assert_eq!(logs.lines().count(), 1);
     }
 
     #[test]
@@ -461,10 +455,9 @@ z">a&amp;b&#65;&nbsp;&unknown;</svg>"#,
             "<g>".repeat(depth),
             "</g>".repeat(depth)
         );
-        let logs = std::cell::Cell::new(0);
-        let doc = Document::parse(src.as_bytes(), &|_| logs.set(logs.get() + 1)).unwrap();
+        let (doc, logs) = omnidoc_testlog::capture(|| Document::parse(src.as_bytes()).unwrap());
         assert_eq!(doc.elements.len(), MAX_ELEMENT_DEPTH);
-        assert_eq!(logs.get(), 1);
+        assert_eq!(logs.lines().count(), 1);
         // The element after the deep subtree is not in the tree.
         assert_eq!(doc.root().kids, [1]);
     }

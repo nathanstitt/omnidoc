@@ -9,6 +9,3 @@ mod system;
 
 pub use cache::FaceCache;
 pub use system::{ChainFontProvider, DiskFontProvider, OsFontProvider, SystemFontProvider};
-
-/// A debug logger.
-pub type Logf = Box<dyn Fn(&str) + Send + Sync>;

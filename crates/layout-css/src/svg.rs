@@ -11,8 +11,6 @@ use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
 use omnidoc_svg_draw::Renderer;
 
-use crate::build::Logf;
-
 const SVG_CONTENT_TYPE: &str = "image/svg+xml";
 /// The largest SVG source. A larger one is not parsed.
 const MAX_SVG_BYTES: usize = 32 << 20;
@@ -49,19 +47,19 @@ impl<'a> SvgCache<'a> {
     /// The SVG document of a reference. A reference that does not load, or
     /// that is not SVG, gives `was_svg` false with no log: the image path
     /// tries it next and reports.
-    pub fn get(&mut self, reference: &str, logf: &dyn Fn(&str)) -> ParsedSvg {
+    pub fn get(&mut self, reference: &str) -> ParsedSvg {
         if reference.is_empty() {
             return ParsedSvg::default();
         }
         if let Some(found) = self.by_ref.get(reference) {
             return found.clone();
         }
-        let parsed = self.parse_ref(reference, logf);
+        let parsed = self.parse_ref(reference);
         self.by_ref.insert(reference.to_string(), parsed.clone());
         parsed
     }
 
-    fn parse_ref(&self, reference: &str, logf: &dyn Fn(&str)) -> ParsedSvg {
+    fn parse_ref(&self, reference: &str) -> ParsedSvg {
         let loaded = if reference.starts_with("data:") {
             load_data_url(reference)
         } else if let Some(loader) = self.loader {
@@ -82,7 +80,7 @@ impl<'a> SvgCache<'a> {
             return ParsedSvg::default();
         }
         ParsedSvg {
-            scene: parse_svg_bytes(&resource.data, reference, None, logf),
+            scene: parse_svg_bytes(&resource.data, reference, None),
             was_svg: true,
         }
     }
@@ -95,7 +93,6 @@ impl<'a> SvgCache<'a> {
         markup: &str,
         host: Option<&HostContext>,
         host_key: String,
-        logf: &dyn Fn(&str),
     ) -> ParsedSvg {
         if markup.is_empty() {
             return ParsedSvg {
@@ -106,7 +103,7 @@ impl<'a> SvgCache<'a> {
         self.by_markup
             .entry((markup.to_string(), host_key))
             .or_insert_with(|| ParsedSvg {
-                scene: parse_svg_bytes(markup.as_bytes(), "", host, logf),
+                scene: parse_svg_bytes(markup.as_bytes(), "", host),
                 was_svg: true,
             })
             .clone()
@@ -115,28 +112,23 @@ impl<'a> SvgCache<'a> {
 
 /// Parses SVG source. `None` (with a log message) for a source that is too
 /// large or that does not parse.
-fn parse_svg_bytes(
-    data: &[u8],
-    reference: &str,
-    host: Option<&HostContext>,
-    logf: &dyn Fn(&str),
-) -> Option<Arc<Scene>> {
+fn parse_svg_bytes(data: &[u8], reference: &str, host: Option<&HostContext>) -> Option<Arc<Scene>> {
     let place = if reference.is_empty() {
         "inline <svg>".to_string()
     } else {
         format!("svg {reference}")
     };
     if data.len() > MAX_SVG_BYTES {
-        logf(&format!(
+        tracing::warn!(
             "css layout: {place} is {} bytes, over the {MAX_SVG_BYTES}-byte limit; skipped",
             data.len()
-        ));
+        );
         return None;
     }
-    match Scene::parse_with_host(data, host, logf) {
+    match Scene::parse_with_host(data, host) {
         Ok(scene) => Some(Arc::new(scene)),
         Err(e) => {
-            logf(&format!("css layout: parse {place} failed: {e}"));
+            tracing::warn!("css layout: parse {place} failed: {e}");
             None
         }
     }
@@ -157,16 +149,9 @@ pub(crate) fn svg_intrinsic(scene: &Scene) -> Option<(f64, f64)> {
     .filter(|(w, h)| *w > 0.0 && *h > 0.0)
 }
 
-fn log_fn(logf: &Option<Logf>) -> omnidoc_svg_draw::Logf {
-    match logf {
-        Some(logf) => logf.clone(),
-        None => Arc::new(|_: &str| {}),
-    }
-}
-
 /// The scene of a document, in its own size.
-pub(crate) fn new_svg_scene(scene: &Arc<Scene>, logf: &Option<Logf>) -> Arc<dyn VectorScene> {
-    Arc::new(Renderer::new(scene.clone(), log_fn(logf)))
+pub(crate) fn new_svg_scene(scene: &Arc<Scene>) -> Arc<dyn VectorScene> {
+    Arc::new(Renderer::new(scene.clone()))
 }
 
 /// A scene that is drawn in a box of another size.
@@ -185,13 +170,8 @@ impl VectorScene for ScaledScene {
 
 /// The scene of a document, scaled to a box. The box can have another
 /// ratio (`object-fit: fill`).
-pub(crate) fn fit_scene_to(
-    scene: &Arc<Scene>,
-    box_w: f64,
-    box_h: f64,
-    logf: &Option<Logf>,
-) -> Arc<dyn VectorScene> {
-    let inner = new_svg_scene(scene, logf);
+pub(crate) fn fit_scene_to(scene: &Arc<Scene>, box_w: f64, box_h: f64) -> Arc<dyn VectorScene> {
+    let inner = new_svg_scene(scene);
     if scene.width_pt <= 0.0 || scene.height_pt <= 0.0 {
         return inner;
     }

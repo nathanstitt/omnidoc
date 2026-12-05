@@ -56,7 +56,7 @@ impl<'a> SceneBuilder<'a> {
                     view_box_m = vb.matrix(width, height, par);
                     (ref_x, ref_y) = view_box_m.apply(ref_x, ref_y);
                 }
-                None => (self.logf)(&format!(
+                None => crate::warn(&format!(
                     "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or non-positive extent"
                 )),
             }
@@ -65,7 +65,7 @@ impl<'a> SceneBuilder<'a> {
         let ctx = self.plain_ctx();
         let inherited = self.inherited_style_for(el_id, &ctx);
         let self_style = inherited.apply(el_id, &ctx);
-        let orient = marker_orient(el, self.logf);
+        let orient = marker_orient(el);
 
         self.vp = Viewport {
             w: width,
@@ -93,7 +93,7 @@ impl<'a> SceneBuilder<'a> {
     }
 }
 
-fn marker_orient(el: &Element, logf: &dyn Fn(&str)) -> MarkerOrient {
+fn marker_orient(el: &Element) -> MarkerOrient {
     let Some(val) = el.attr("orient").map(str::trim) else {
         return MarkerOrient::default();
     };
@@ -113,9 +113,7 @@ fn marker_orient(el: &Element, logf: &dyn Fn(&str)) -> MarkerOrient {
                 ..Default::default()
             },
             None => {
-                logf(&format!(
-                    "svg: ignoring orient={val:?} on marker: unparseable"
-                ));
+                tracing::warn!("svg: ignoring orient={val:?} on marker: unparseable");
                 MarkerOrient::default()
             }
         },

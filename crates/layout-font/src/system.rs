@@ -6,8 +6,6 @@ use std::path::PathBuf;
 use omnidoc_font::{Face, Provider};
 use omnidoc_gostd::to_lower;
 
-use crate::Logf;
-
 /// Gives font files for the `local()` sources of `@font-face` rules. A
 /// provider that can also find a family by name and style gives itself in
 /// [`SystemFontProvider::as_provider`].
@@ -117,23 +115,15 @@ impl SystemFontProvider for ChainFontProvider {
 /// The fonts that are installed on the system. The font list is made at
 /// the first lookup, one time for each process.
 #[derive(Default)]
-pub struct OsFontProvider {
-    logf: Option<Logf>,
-}
+pub struct OsFontProvider;
 
 impl OsFontProvider {
     pub fn new() -> OsFontProvider {
-        OsFontProvider::default()
-    }
-
-    pub fn with_logf(logf: Logf) -> OsFontProvider {
-        OsFontProvider { logf: Some(logf) }
+        OsFontProvider
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
-        if let Some(logf) = &self.logf {
-            logf(&message());
-        }
+        tracing::warn!("{}", message());
     }
 
     /// Reports whether a font file is the family that was requested. A

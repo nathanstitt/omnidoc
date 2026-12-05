@@ -402,10 +402,11 @@ impl Device for RasterDevice {
             sample_rows(y0, &mut data);
         } else {
             let rows_each = bh.div_ceil(threads);
+            let trace = omnidoc_render::TraceContext::capture();
             std::thread::scope(|scope| {
                 for (i, part) in data.chunks_mut(rows_each * bw * 4).enumerate() {
-                    let sample_rows = &sample_rows;
-                    scope.spawn(move || sample_rows(y0 + i * rows_each, part));
+                    let (sample_rows, trace) = (&sample_rows, &trace);
+                    scope.spawn(move || trace.run(|| sample_rows(y0 + i * rows_each, part)));
                 }
             });
         }

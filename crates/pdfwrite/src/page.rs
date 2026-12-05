@@ -41,11 +41,6 @@ pub fn write_document(
     pages: &Pages,
     opts: &Options,
 ) -> Result<(), String> {
-    let log = |m: &str| {
-        if let Some(f) = &opts.logf {
-            f(m);
-        }
-    };
     let margin = opts.margin_pt.max(0.0);
     let pinned = opts.page_height_pt > 0.0;
     let mut bands = Vec::new();
@@ -68,7 +63,7 @@ pub fn write_document(
         if content_h <= 0.0 {
             (m, content_h) = (0.0, pdf_h);
         }
-        let cuts = fragment(lp, content_h, &log);
+        let cuts = fragment(lp, content_h);
         let split = cuts.len() > 1;
         for (top, bottom) in cuts {
             bands.push(Band {
@@ -126,7 +121,7 @@ pub fn write_document(
             .any(|it| matches!(it, Item::FilterPush(_)))
     });
     if filtered {
-        log("pdfwrite: CSS filter painted UNFILTERED (a PDF writer has no offscreen raster surface to run the pixel math on); the content is present and correctly placed");
+        tracing::warn!("pdfwrite: CSS filter painted UNFILTERED (a PDF writer has no offscreen raster surface to run the pixel math on); the content is present and correctly placed");
     }
 
     let rendered = render_parallel(&bands, &embed, opts);
@@ -149,29 +144,30 @@ fn render_parallel(
     .min(bands.len());
     let results: Mutex<Vec<Option<Rendered>>> = Mutex::new(bands.iter().map(|_| None).collect());
     let next = AtomicUsize::new(0);
+    let trace = omnidoc_render::TraceContext::capture();
     std::thread::scope(|s| {
         for _ in 0..workers {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(b) = bands.get(i) else {
-                    break;
-                };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    render_band(b, embed, opts)
-                }));
-                match r {
-                    Ok(r) => results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r),
-                    Err(p) => {
-                        if let Some(f) = &opts.logf {
+            s.spawn(|| {
+                trace.run(|| loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(b) = bands.get(i) else {
+                        break;
+                    };
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        render_band(b, embed)
+                    }));
+                    match r {
+                        Ok(r) => results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r),
+                        Err(p) => {
                             let msg = p
                                 .downcast_ref::<&str>()
                                 .map(|s| (*s).to_string())
                                 .or_else(|| p.downcast_ref::<String>().cloned())
                                 .unwrap_or_default();
-                            f(&format!("pdfwrite: page {i} panicked: {msg}"));
+                            tracing::warn!("pdfwrite: page {i} panicked: {msg}");
                         }
                     }
-                }
+                })
             });
         }
     });
@@ -186,8 +182,8 @@ fn render_parallel(
 /// page on each band, and only the media box clips: the output grows with
 /// the bands times the items, and the items next to a cut show again in
 /// the margins of the page before and after it. Rule pdf-band-clip.)
-fn render_band(b: &Band<'_>, embed: &FontEmbedder, opts: &Options) -> Rendered {
-    let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed, opts.logf.clone());
+fn render_band(b: &Band<'_>, embed: &FontEmbedder) -> Rendered {
+    let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed);
     let mat = Matrix::translate(b.margin, b.margin - b.top);
     if b.split {
         dev.clip_band(b.margin, b.bottom - b.top);
@@ -196,9 +192,9 @@ fn render_band(b: &Band<'_>, embed: &FontEmbedder, opts: &Options) -> Rendered {
             height_pt: b.page.height_pt,
             items: band_items(&b.page.items, b.top, b.bottom),
         };
-        omnidoc_layout_paint::paint_page(&mut dev, &page, mat, None);
+        omnidoc_layout_paint::paint_page(&mut dev, &page, mat);
     } else {
-        omnidoc_layout_paint::paint_page(&mut dev, b.page, mat, None);
+        omnidoc_layout_paint::paint_page(&mut dev, b.page, mat);
     }
     let (content, res) = dev.finish();
     Rendered {
@@ -385,7 +381,7 @@ fn pdf_page_size(lp: &Page, o: &Options) -> (f64, f64) {
 
 /// Go `fragment`: the bands of a layout page, at most `content_h` tall,
 /// cut between items. An item taller than a band overflows (logged).
-fn fragment(lp: &Page, content_h: f64, log: &dyn Fn(&str)) -> Vec<(f64, f64)> {
+fn fragment(lp: &Page, content_h: f64) -> Vec<(f64, f64)> {
     let mut total = lp.height_pt;
     if total <= 0.0 {
         total = items_extent(lp);
@@ -402,7 +398,7 @@ fn fragment(lp: &Page, content_h: f64, log: &dyn Fn(&str)) -> Vec<(f64, f64)> {
             bands.push((top, total));
             break;
         }
-        let cut = straddle_safe_cut(&intervals, top, target, log);
+        let cut = straddle_safe_cut(&intervals, top, target);
         bands.push((top, cut));
         top = cut;
     }
@@ -466,14 +462,16 @@ fn extent(it: &Item) -> Option<(f64, f64)> {
 
 /// Go `straddleSafeCut`: the target moved up above an item that it would
 /// cut. An item that is taller than a band stays cut (logged).
-fn straddle_safe_cut(intervals: &[(f64, f64)], top: f64, target: f64, log: &dyn Fn(&str)) -> f64 {
+fn straddle_safe_cut(intervals: &[(f64, f64)], top: f64, target: f64) -> f64 {
     let mut cut = target;
     for &(it_top, it_bottom) in intervals {
         if it_top < cut && it_bottom > cut {
             if it_top > top {
                 cut = it_top;
             } else {
-                log("pdfwrite: content taller than the page height; it overflows the page");
+                tracing::warn!(
+                    "pdfwrite: content taller than the page height; it overflows the page"
+                );
             }
         }
     }
@@ -505,7 +503,6 @@ mod tests {
     use super::*;
     use crate::device::{ExtGState, SoftMask};
     use omnidoc_layout::RuleItem;
-    use std::sync::Arc;
 
     fn rule(y: f64, h: f64) -> Item {
         Item::Rule(RuleItem {
@@ -523,7 +520,7 @@ mod tests {
             height_pt: 250.0,
             items: vec![rule(90.0, 20.0)],
         };
-        let b = fragment(&page, 100.0, &|_| {});
+        let b = fragment(&page, 100.0);
         assert_eq!(b, vec![(0.0, 90.0), (90.0, 190.0), (190.0, 250.0)]);
     }
 
@@ -534,10 +531,9 @@ mod tests {
             height_pt: 300.0,
             items: vec![rule(0.0, 250.0)],
         };
-        let logs = std::cell::RefCell::new(0);
-        let b = fragment(&page, 100.0, &|_| *logs.borrow_mut() += 1);
+        let (b, logs) = omnidoc_testlog::capture(|| fragment(&page, 100.0));
         assert_eq!(b[0], (0.0, 100.0));
-        assert!(*logs.borrow() > 0);
+        assert!(!logs.is_empty());
     }
 
     #[test]
@@ -568,10 +564,6 @@ mod tests {
             pages: vec![page],
             ..Pages::default()
         };
-        let opts = Options {
-            page_height_pt: 100.0,
-            ..Options::default()
-        };
         let embed = FontEmbedder::default();
         let bands = [(0.0, 100.0), (100.0, 200.0)];
         for (top, bottom) in bands {
@@ -584,7 +576,7 @@ mod tests {
                 pdf_h: 100.0,
                 margin: 0.0,
             };
-            let r = render_band(&b, &embed, &opts);
+            let r = render_band(&b, &embed);
             assert!(r.content.starts_with("q\n0 0 100 100 re\nW n\n"));
             // One rule in each band.
             assert_eq!(r.content.matches("\nf\n").count(), 1);
@@ -644,18 +636,10 @@ mod tests {
             pages: vec![page],
             ..Pages::default()
         };
-        let lines = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let l = lines.clone();
-        let opts = Options {
-            logf: Some(Arc::new(move |m: &str| l.lock().unwrap().push(m.into()))),
-            ..Options::default()
-        };
-        write_document(&mut Vec::new(), &pages, &opts).unwrap();
-        assert!(lines
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|m| m.contains("UNFILTERED")));
+        let lines = omnidoc_testlog::lines(|| {
+            write_document(&mut Vec::new(), &pages, &Options::default()).unwrap()
+        });
+        assert!(lines.iter().any(|m| m.contains("UNFILTERED")));
     }
 
     #[test]

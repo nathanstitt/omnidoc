@@ -79,12 +79,7 @@ fn constrain_ratio(
 
 impl<'a> Engine<'a> {
     pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
-        let logf = self.logf.clone();
-        self.images.get(reference, &|m| {
-            if let Some(logf) = &logf {
-                logf(&m);
-            }
-        })
+        self.images.get(reference)
     }
 
     /// The values of the host document that an inline `<svg>` gets: the
@@ -109,12 +104,6 @@ impl<'a> Engine<'a> {
         let Some(c) = b.replaced.as_deref() else {
             return (None, false);
         };
-        let logf = self.logf.clone();
-        let log = |m: &str| {
-            if let Some(logf) = &logf {
-                logf(m);
-            }
-        };
         if let Some(markup) = c.attrs.get(INLINE_SVG_ATTR) {
             let host = self.svg_host_context(b);
             // The parse depends on the host: its values are in the key.
@@ -126,7 +115,7 @@ impl<'a> Engine<'a> {
                 host.font_family
             );
             let host = (!host.is_empty()).then_some(&host);
-            return (self.svgs.get_inline(markup, host, key, &log).scene, true);
+            return (self.svgs.get_inline(markup, host, key).scene, true);
         }
         let Some(src) = c
             .attrs
@@ -135,7 +124,7 @@ impl<'a> Engine<'a> {
         else {
             return (None, false);
         };
-        let parsed = self.svgs.get(src, &log);
+        let parsed = self.svgs.get(src);
         (parsed.scene, parsed.was_svg)
     }
 
@@ -275,7 +264,7 @@ impl<'a> Engine<'a> {
             )));
         } else if let (scene, true) = self.replaced_svg(b) {
             frag.vector = Some(VectorContent {
-                scene: scene.map(|scene| fit_scene_to(&scene, w, h, &self.logf)),
+                scene: scene.map(|scene| fit_scene_to(&scene, w, h)),
                 cx,
                 cy,
                 cw: w,

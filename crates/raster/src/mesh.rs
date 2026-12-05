@@ -8,7 +8,7 @@ use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Stream};
 use omnidoc_render::{Rgba8, Shader};
 
-use crate::image::{components_to_rgba, resolve_image_cs, CsKind};
+use crate::image::{components_to_rgba, resolve_shading_cs, CsKind};
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Vertex {
@@ -277,7 +277,7 @@ pub(crate) fn new_mesh_shader(
     let (data, _) = doc
         .decoded_stream(stream)
         .map_err(|e| format!("shading: mesh stream decode: {e}"))?;
-    let cs = resolve_image_cs(doc, dict.get("ColorSpace"), &None)
+    let cs = resolve_shading_cs(doc, dict.get("ColorSpace"))
         .map_err(|e| format!("shading: mesh color space: {e}"))?;
     let function = match dict.get("Function") {
         Some(obj) => {

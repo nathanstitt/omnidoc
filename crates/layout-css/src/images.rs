@@ -25,41 +25,35 @@ impl<'a> ImageCache<'a> {
 
     /// The image of a reference; `None` if it does not load or decode. The
     /// failure is logged one time.
-    pub fn get(&mut self, reference: &str, log: &dyn Fn(String)) -> Option<Arc<Pixmap>> {
+    pub fn get(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
         if reference.is_empty() {
             return None;
         }
         if let Some(found) = self.by_ref.get(reference) {
             return found.clone();
         }
-        let image = self.decode(reference, log);
+        let image = self.decode(reference);
         self.by_ref.insert(reference.to_string(), image.clone());
         image
     }
 
     /// The bytes and the content type of a reference. `None` is logged.
-    pub fn load(
-        &self,
-        reference: &str,
-        log: &dyn Fn(String),
-    ) -> Option<omnidoc_resource::Resource> {
+    pub fn load(&self, reference: &str) -> Option<omnidoc_resource::Resource> {
         let loaded = if reference.starts_with("data:") {
             load_data_url(reference)
         } else if let Some(loader) = self.loader {
             loader.load(reference)
         } else {
-            log(format!(
-                "css layout: no resource loader; cannot decode image {reference:?}"
-            ));
+            tracing::warn!("css layout: no resource loader; cannot decode image {reference:?}");
             return None;
         };
         loaded
-            .map_err(|e| log(format!("css layout: load image {reference:?} failed: {e}")))
+            .map_err(|e| tracing::warn!("css layout: load image {reference:?} failed: {e}"))
             .ok()
     }
 
-    fn decode(&self, reference: &str, log: &dyn Fn(String)) -> Option<Arc<Pixmap>> {
-        let resource = self.load(reference, log)?;
+    fn decode(&self, reference: &str) -> Option<Arc<Pixmap>> {
+        let resource = self.load(reference)?;
         let content_type = resource
             .content_type
             .split(';')
@@ -70,10 +64,10 @@ impl<'a> ImageCache<'a> {
         match decode_image_bytes(&resource.data, &content_type) {
             Ok(image) => Some(Arc::new(image)),
             Err(e) => {
-                log(format!(
+                tracing::warn!(
                     "css layout: decode image {reference:?} ({}) failed: {e}",
                     resource.content_type
-                ));
+                );
                 None
             }
         }

@@ -1,9 +1,7 @@
 //! The "rasterize" command and the helpers that "convert" shares with it
 //! (Go `cmd/omnidoc/rasterize.go`).
 
-use std::sync::Arc;
-
-use omnidoc::{Format, ImageOptions, Logf, OpenOptions, RasterOptions};
+use omnidoc::{Format, ImageOptions, OpenOptions, RasterOptions};
 use omnidoc_gostd::quote;
 
 use crate::convert::{open_input, render_pages};
@@ -182,7 +180,6 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
         bundled_fonts,
         false,
         &[],
-        None,
     )
     .map_err(|e| format!("open {input}: {e}"))?;
     let indices = resolve_pages(fs.get_str("pages"), fs.get_int("page"), doc.page_count())?;
@@ -260,17 +257,6 @@ pub(crate) fn html_opts(page_size: &str, bundled_fonts: bool, print_media: bool)
         o = o.print_media();
     }
     o
-}
-
-/// Go `verboseLogf`: with `-v`, each line that the library logs (what it
-/// could not render) goes to stderr.
-pub(crate) fn verbose_logf(verbose: bool) -> Option<Logf> {
-    verbose.then(|| -> Logf {
-        Arc::new(|msg: &str| {
-            use std::io::Write;
-            let _ = writeln!(std::io::stderr(), "omnidoc: {msg}");
-        })
-    })
 }
 
 /// Go `resolvePages`: the 0-based pages of `--pages` ("1-3,5", "all"), or

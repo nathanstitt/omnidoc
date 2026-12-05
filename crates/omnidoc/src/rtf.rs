@@ -417,7 +417,7 @@ struct ListItem {
     html: Vec<u8>,
 }
 
-struct Converter<'a, 'l> {
+struct Converter<'a> {
     tz: Tokenizer<'a>,
     stack: Vec<GroupState>,
     fonts: HashMap<i64, Vec<u8>>,
@@ -430,7 +430,6 @@ struct Converter<'a, 'l> {
     style_cur: i64,
     /// The stylesheet entry is not a paragraph style (`\cs`, `\ds`, `\ts`).
     style_skip: bool,
-    log: &'l mut dyn FnMut(String),
     blocks: Vec<Vec<u8>>,
     runs: Vec<Run>,
     pn_marker: Vec<u8>,
@@ -453,10 +452,9 @@ struct Converter<'a, 'l> {
     marg_b: i64,
 }
 
-/// Go `ToHTML`: an RTF document as a standalone HTML document. `log` takes
-/// the messages of the parts that are left out (a picture format, bad
-/// picture data).
-pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotRtf> {
+/// Go `ToHTML`: an RTF document as a standalone HTML document. The parts
+/// that are left out (a picture format, bad picture data) are logged.
+pub fn to_html(data: &[u8]) -> Result<Vec<u8>, NotRtf> {
     let head = String::from_utf8_lossy(&data[..data.len().min(16)]);
     if !head
         .trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n'])
@@ -482,7 +480,6 @@ pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotR
         style_name: Vec::new(),
         style_cur: 0,
         style_skip: false,
-        log,
         blocks: Vec::new(),
         runs: Vec::new(),
         pn_marker: Vec::new(),
@@ -506,7 +503,7 @@ pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotR
     Ok(c.document())
 }
 
-impl Converter<'_, '_> {
+impl Converter<'_> {
     fn top(&self) -> &GroupState {
         self.stack.last().expect("the root group")
     }
@@ -1104,16 +1101,14 @@ impl Converter<'_, '_> {
             return;
         };
         if p.kind.is_empty() {
-            (self.log)(
-                "rtf: skipping picture in an unsupported format (only png/jpeg embed)".into(),
-            );
+            tracing::warn!("rtf: skipping picture in an unsupported format (only png/jpeg embed)");
             return;
         }
         let raw = match hex_decode(&p.hex) {
             Ok(raw) if !raw.is_empty() => raw,
             other => {
                 let err = other.err().unwrap_or_else(|| "<nil>".into());
-                (self.log)(format!("rtf: skipping malformed picture data: {err}"));
+                tracing::warn!("rtf: skipping malformed picture data: {err}");
                 return;
             }
         };

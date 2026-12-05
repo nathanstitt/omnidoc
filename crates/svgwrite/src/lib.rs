@@ -34,9 +34,6 @@ use omnidoc_render::{
     ShadingStop, SpreadMode, StrokePaint,
 };
 
-/// Receives the notes of what SVG cannot hold.
-pub type Logf = Option<Arc<dyn Fn(&str) + Send + Sync>>;
-
 /// The largest image that the writer samples (a shading with no native
 /// form), as in the raster backend.
 const MAX_PIXELS: u64 = 1 << 27;
@@ -114,13 +111,13 @@ pub struct SvgDevice {
     glyph_ids: HashMap<String, String>,
     empty_clip_defined: bool,
     next_id: u64,
-    logf: Logf,
     warned: HashSet<&'static str>,
 }
 
 impl SvgDevice {
-    /// A device for a page of `w` by `h` user units.
-    pub fn new(w: u32, h: u32, logf: Logf) -> Self {
+    /// A device for a page of `w` by `h` user units. What SVG cannot hold
+    /// is a `tracing` warning, one time for each kind.
+    pub fn new(w: u32, h: u32) -> Self {
         Self {
             root: String::new(),
             defs: String::new(),
@@ -132,7 +129,6 @@ impl SvgDevice {
             glyph_ids: HashMap::new(),
             empty_clip_defined: false,
             next_id: 0,
-            logf,
             warned: HashSet::new(),
         }
     }
@@ -182,11 +178,8 @@ impl SvgDevice {
     }
 
     fn warn_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
-        let Some(f) = &self.logf else {
-            return;
-        };
         if self.warned.insert(key) {
-            f(&msg());
+            tracing::warn!("{}", msg());
         }
     }
 
@@ -950,7 +943,7 @@ mod tests {
 
     #[test]
     fn unbalanced_calls_close() {
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         d.restore();
         d.end_group(1.0, BlendMode::Normal, None, None);
         d.save();
@@ -998,18 +991,9 @@ mod tests {
         }
     }
 
-    fn logged() -> (Logf, Arc<std::sync::Mutex<Vec<String>>>) {
-        let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let l = logs.clone();
-        (
-            Some(Arc::new(move |m: &str| l.lock().unwrap().push(m.into()))),
-            logs,
-        )
-    }
-
     #[test]
     fn finish_closes_an_open_group() {
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         d.begin_group();
         d.fill(&tri(), &FillPaint::default());
         assert!(d.finish(&Options::default()).contains("<path"));
@@ -1017,7 +1001,7 @@ mod tests {
 
     #[test]
     fn glyphs_share_one_definition_and_trim_the_label() {
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         let (a, b) = (Face, Face);
         for face in [&a as &dyn omnidoc_render::GlyphFace, &b] {
             d.draw_glyph(&GlyphRef {
@@ -1047,7 +1031,7 @@ mod tests {
             }],
             spread: SpreadMode::Pad,
         };
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         d.push_clip(&Path::new(), FillRule::NonZero);
         d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal);
         let out = d.finish(&Options::default());
@@ -1067,7 +1051,7 @@ mod tests {
             }],
             spread: SpreadMode::Pad,
         };
-        let mut d = SvgDevice::new(4, 2, None);
+        let mut d = SvgDevice::new(4, 2);
         d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal);
         let out = d.finish(&Options::default());
         assert!(!out.contains("radialGradient"));
@@ -1079,19 +1063,20 @@ mod tests {
                 None
             }
         }
-        let mut d = SvgDevice::new(4, 2, None);
+        let mut d = SvgDevice::new(4, 2);
         d.fill_shading(&Never, Matrix::IDENTITY, BlendMode::Normal);
         assert!(!d.finish(&Options::default()).contains("<image"));
     }
 
     #[test]
     fn near_singular_shading_is_skipped() {
-        let (logf, logs) = logged();
-        let mut d = SvgDevice::new(4, 4, logf);
-        d.fill_shading(&Centres(None), Matrix::scale(1e-7, 1e-7), BlendMode::Normal);
+        let mut d = SvgDevice::new(4, 4);
+        let logs = omnidoc_testlog::lines(|| {
+            d.fill_shading(&Centres(None), Matrix::scale(1e-7, 1e-7), BlendMode::Normal)
+        });
         assert!(!d.finish(&Options::default()).contains("<image"));
         assert_eq!(
-            logs.lock().unwrap().as_slice(),
+            logs,
             ["svgwrite: shading has a singular transform; skipped"]
         );
     }
@@ -1140,7 +1125,7 @@ mod tests {
         m.data = vec![10, 20];
         let pix = alpha_to_pixmap(&m).unwrap();
         assert_eq!(pix.data, [255, 255, 255, 10, 255, 255, 255, 20]);
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         d.begin_group();
         d.fill(&tri(), &FillPaint::default());
         let m = Arc::new(m);
@@ -1151,7 +1136,7 @@ mod tests {
             "{out}"
         );
         // An empty soft mask hides the group.
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         d.begin_group();
         d.fill(&tri(), &FillPaint::default());
         d.end_group(
@@ -1165,7 +1150,7 @@ mod tests {
 
     #[test]
     fn empty_mask_hides_group() {
-        let mut d = SvgDevice::new(10, 10, None);
+        let mut d = SvgDevice::new(10, 10);
         let mut p = Path::new();
         p.move_to(0.0, 0.0);
         p.line_to(5.0, 5.0);

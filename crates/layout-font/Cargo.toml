@@ -12,9 +12,13 @@ omnidoc-font = { path = "../font" }
 omnidoc-resource = { path = "../resource" }
 omnidoc-gostd = { path = "../gostd" }
 fontdb = { version = "0.23", default-features = false, features = ["fs", "fontconfig"] }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
 fontconfig-parser = "0.5"
+
+[dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
 
 [lints]
 workspace = true

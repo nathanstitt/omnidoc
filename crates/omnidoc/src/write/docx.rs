@@ -23,7 +23,7 @@ use super::boxwalk::{
     is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::{Document, Error};
 
 /// Go `DOCXOptions`.
 #[derive(Clone, Default)]
@@ -34,8 +34,6 @@ pub struct DocxOptions {
     pub page_height_pt: f64,
     /// The margin on all sides in points; 72 if zero, none if negative.
     pub margin_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
 }
 
 impl Document {
@@ -43,6 +41,7 @@ impl Document {
     /// paragraphs, emphasis, links, lists, quotes, code, tables, images) as
     /// a .docx package, not its layout.
     pub fn write_docx(&self, out: &mut dyn Write, opts: &DocxOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "docx").entered();
         let root = self.structure_root("WriteDOCX")?;
         let data = self.docx_package(root, opts)?;
         out.write_all(&data)
@@ -50,15 +49,9 @@ impl Document {
     }
 
     fn docx_package(&self, root: &BoxNode, opts: &DocxOptions) -> Result<Vec<u8>, Error> {
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let mut w = Writer {
             opts,
             loader: self.source_loader(),
-            log: &log,
             state: RefCell::new(State {
                 doc: docx::Document {
                     styles: Some(docx::default_styles()),
@@ -106,7 +99,6 @@ struct State {
 struct Writer<'a> {
     opts: &'a DocxOptions,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     state: RefCell<State>,
     ordered_lists: i64,
 }
@@ -204,7 +196,7 @@ impl Writer<'_> {
                 self.append_paragraph(out, c, "Quote");
                 continue;
             }
-            (self.log)(
+            crate::warn(
                 "docxwrite: non-paragraph content inside a blockquote keeps its own construct",
             );
             self.block(c, out);
@@ -283,7 +275,7 @@ impl Writer<'_> {
                     // Alt text in a link is text of the link.
                     (Some(l), docx::ParaChild::Run(run)) => l.runs.push(run),
                     (Some(_), child) => {
-                        (self.log)("docxwrite: image inside a hyperlink keeps the image but not the link target");
+                        crate::warn("docxwrite: image inside a hyperlink keeps the image but not the link target");
                         flush(&mut link, &mut out);
                         out.push(child);
                         link = Some(new_link(href));
@@ -313,7 +305,7 @@ impl Writer<'_> {
         let (src, alt) = (attr("src"), attr("alt"));
         let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
-            (self.log)(&format!("docxwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("docxwrite: {msg}; keeping alt text"));
             if alt.is_empty() {
                 return String::new();
             }
