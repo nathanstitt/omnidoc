@@ -1558,7 +1558,8 @@ The structure of a PDF comes from extraction (see "PDF structure extraction").
 - CSV and TSV (`csv.rs`): the field rules of Go `encoding/csv` (quotes for the separator, a
   quote, a line end, a white space first, and `\.`).
 - The occupancy grid of a table (`boxwalk::build_occupancy_grid`) has the budget of the layout:
-  2^22 slots. A cell that makes the grid larger is dropped. Go has no limit: one cell of
+  2^22 slots. A cell that makes the grid larger is dropped and logged (one line for each table).
+  Go has no limit: one cell of
   `colspan=1000 rowspan=65534` takes more than 4 GB in Go (rule `fixed/huge-span`).
 
 - Markdown and plain text (`markdown.rs`), with `max_bytes` (cut at a character boundary) and
@@ -2173,8 +2174,8 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
 
 ### Fixed after the port (2026-12-05)
 
-Go defects that the port copied, then fixed. Each test is in
-`crates/omnidoc/tests/writer_content.rs`.
+Go defects that the port copied, then fixed. The tests are in
+`crates/omnidoc/tests/writer_content.rs`, if the item names no other test.
 
 - `writer-list-siblings`: `boxwalk.IsListContainer` is true for a block with one list item child,
   and the list writers skipped the other children (`<p>x</p><li>y</li>` lost "x"). Each writer
@@ -2189,11 +2190,12 @@ Go defects that the port copied, then fixed. Each test is in
   an anonymous block, and each writer went into it as into a wrapper; a replaced box has no
   children, so the image was dropped (12 of the 13 `<img>` of `testdata/htmldoc/index.html`).
   `boxwalk::is_paragraph` makes a replaced box a paragraph of its own in each writer.
+- `writer-grid-budget-log`: `boxwalk.BuildOccupancyGrid` has no limit on the grid (one cell with
+  large spans takes GBs). Rust keeps its budget of 2^22 slots (see "Structure writers"), and now
+  logs the cells that it drops, one line for each table; before, the drop was silent. Test:
+  `grid_budget_drop_is_logged` in `write/boxwalk.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
-
-- `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
-  (Rust drops the cell over 2^22 slots; see "Structure writers").
 
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
 before the rule; the owner decided to finish the port first and then fix them. Each fix makes the

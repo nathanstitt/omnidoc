@@ -356,12 +356,14 @@ impl Grid<'_> {
 /// Go `BuildOccupancyGrid`: each cell goes to the next free column of its
 /// row and covers the slots of its spans; a later cell wins a slot that
 /// two cells cover. A cell that makes the grid larger than
-/// `MAX_GRID_SLOTS` is dropped.
+/// `MAX_GRID_SLOTS` is dropped, with a log line for the table (rule
+/// writer-grid-budget-log).
 pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
     let (rows, header_rows) = collect_rows(table);
     let mut slots: Vec<Vec<Option<usize>>> = vec![Vec::new(); rows.len()];
     let mut cells = Vec::new();
     let mut max_col = 0;
+    let mut dropped = 0;
     for (r, row) in rows.iter().enumerate() {
         let mut col = 0;
         for cell in cell_boxes_of(row) {
@@ -372,6 +374,7 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
             let need_rows = slots.len().max(r + rs);
             let need_cols = max_col.max(col + cs);
             if need_rows.saturating_mul(need_cols) > MAX_GRID_SLOTS {
+                dropped += 1;
                 continue;
             }
             let idx = cells.len();
@@ -393,6 +396,16 @@ pub(crate) fn build_occupancy_grid(table: &BoxNode) -> Grid<'_> {
             col += cs;
             max_col = need_cols;
         }
+    }
+    if dropped > 0 {
+        let cells = if dropped == 1 {
+            "cell makes"
+        } else {
+            "cells make"
+        };
+        crate::warn(&format!(
+            "table: {dropped} {cells} the grid larger than {MAX_GRID_SLOTS} slots; dropped"
+        ));
     }
     for line in &mut slots {
         line.resize(max_col, None);
@@ -494,4 +507,39 @@ pub(crate) fn collapse_ws(s: &str) -> String {
         out.push(' ');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(display: DisplayKind, children: Vec<BoxNode>) -> BoxNode {
+        BoxNode {
+            display,
+            children,
+            ..Default::default()
+        }
+    }
+
+    /// A cell past the grid budget is dropped, and the drop is logged.
+    #[test]
+    fn grid_budget_drop_is_logged() {
+        let small = node(DisplayKind::TableCell, Vec::new());
+        let big = BoxNode {
+            col_span: 1 << 12,
+            row_span: 1 << 11,
+            ..node(DisplayKind::TableCell, Vec::new())
+        };
+        let row = node(DisplayKind::TableRow, vec![small, big]);
+        let table = node(DisplayKind::Table, vec![row]);
+        let (grid, log) = omnidoc_testlog::messages(|| {
+            let grid = build_occupancy_grid(&table);
+            (grid.cells.len(), grid.cols)
+        });
+        assert_eq!(grid, (1, 1));
+        assert_eq!(
+            log,
+            ["table: 1 cell makes the grid larger than 4194304 slots; dropped"]
+        );
+    }
 }

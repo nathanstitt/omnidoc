@@ -87,6 +87,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Structure writers: `writer-list-siblings` (a block next to a list item was dropped).
 - Structure writers: `writer-cell-blocks` (the blocks in a wrapper in a table cell were glued).
 - Structure writers: `writer-block-images` (an image at block level next to blocks was dropped).
+- Structure writers: `writer-grid-budget-log` (a table cell past the grid budget was dropped with
+  no log line).
 
 ## [1.1.2] — 2026-10-29
 
