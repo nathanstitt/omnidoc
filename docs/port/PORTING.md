@@ -226,9 +226,7 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
-- Raster (Go defects kept, each a follow-up): the colours of an image with an `/SMask` are
-  divided by the mask alpha as if they were premultiplied, and wrap above 255, so such an image
-  is too bright where the mask is not opaque; a 16-bit image sample is its high byte divided by
+- Raster (Go defects kept, each a follow-up): a 16-bit image sample is its high byte divided by
   65535, so a 16-bit image is almost black; a font is made again at each `Tf`.
 - Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
   does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
@@ -2204,6 +2202,14 @@ Go defects that the port copied, then fixed. The tests are in
   the hanging indent of the paragraph, and the item becomes a block formatting context. Test:
   `crates/omnidoc/tests/docx_lists.rs`. The space after the item paragraph now comes after its
   nested list (the CSS nesting), not between the item and the nested list as in Word.
+- `raster-smask-straight`: the rasterizer divided the colours of an image with an `/SMask` by the
+  mask alpha as if they were premultiplied (Go `straightRGBA`), and a value above 255 wrapped,
+  so such an image was too bright, with speckles of wrong colour on its soft edges. ISO 32000-1
+  11.6.5.3: the colours are straight; with `/Matte` the stored colour is `m + a(c − m)`, and the
+  rasterizer now removes the matte (in RGB: exact for gray and RGB images, near for CMYK). Tests:
+  `smask_colours_are_straight` and `smask_matte_is_removed` in `crates/raster/src/image.rs`.
+  Snapshots: the soft edges of the images in `external/pdf/google-doc-document.pdf` and
+  `external/pdf/cropped-rotated-scaled.pdf`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2217,10 +2223,9 @@ Wrong output (fix):
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
-- Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
-  16-bit image is almost black. The PDF writer writes straight colours under an `/SMask`, so the
-  Rust renderer shows the PDFs that Rust writes with this defect (a half-transparent green pixel
-  is grey).
+- Raster: a 16-bit image is almost black. The PDF writer writes straight colours under an
+  `/SMask`; no test renders such a PDF back (before `raster-smask-straight`, a half-transparent
+  green pixel came back grey).
 - CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
   `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
@@ -2362,7 +2367,8 @@ SVG scene (Go quirks kept):
     the output can go in with the port; others wait for parity. Known candidates: fonts made
     again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
     for each group.
-- Fix the two image defects above (soft-mask colours, 16-bit samples).
+- Fix the image defect above (16-bit samples). Fixed (2026-12-05): soft-mask colours
+  (`raster-smask-straight`).
 
 - Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").
 

@@ -181,13 +181,8 @@ pub(crate) fn components_to_rgba(kind: CsKind, comps: &[f64]) -> Rgba8 {
     }
 }
 
-/// A decoded image: four RGBA bytes for each pixel, row by row, with no
-/// padding (the layout of Go `image.RGBA`).
-///
-/// Go treats those bytes as premultiplied when the device reads them, but
-/// the decoder writes straight colours and sets the alpha of a soft-masked
-/// image after that. `into_pixmap` gives the colours that the Go device
-/// reads.
+/// A decoded image: four straight RGBA bytes for each pixel, row by row,
+/// with no padding.
 pub(crate) struct RgbaImage {
     pub w: usize,
     pub h: usize,
@@ -208,21 +203,14 @@ impl RgbaImage {
         self.pix[i..i + 4].copy_from_slice(&[c.r, c.g, c.b, c.a]);
     }
 
-    /// The straight-alpha pixels that the Go device gets from this image
-    /// (Go `straightRGBA`): each colour byte is divided by the alpha as if
-    /// it were premultiplied, and the result is cut to 8 bits.
-    ///
-    /// Quirk kept: for a soft-masked image the colours are not premultiplied,
-    /// so this makes them too bright, and a value above 255 wraps around.
+    /// The straight pixels, with a fully transparent pixel set to 0. The
+    /// colours under a soft mask are straight (ISO 32000-1 11.6.5.3). (Go
+    /// divided them by the alpha as if they were premultiplied, and wrapped
+    /// above 255: rule raster-smask-straight.)
     pub fn into_pixmap(mut self) -> Pixmap {
         for p in self.pix.chunks_exact_mut(4) {
-            let a = u32::from(p[3]) * 0x101;
-            if a == 0 {
+            if p[3] == 0 {
                 p.fill(0);
-            } else if p[3] != 255 {
-                for c in &mut p[..3] {
-                    *c = ((u32::from(*c) * 0x101 * 0xFFFF / a) >> 8) as u8;
-                }
             }
         }
         Pixmap {
@@ -626,6 +614,7 @@ fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
         Some(_) => return,
     };
     let Ok(mask) = mask else { return };
+    let matte = matte_colour(doc, s, &sm);
     for y in 0..base.h {
         // Go reads past a mask that is smaller than its dictionary says as 0.
         let my = y * mh / base.h;
@@ -636,8 +625,39 @@ fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
             } else {
                 0
             };
-            base.pix[(y * base.w + x) * 4 + 3] = a;
+            let p = &mut base.pix[(y * base.w + x) * 4..][..4];
+            p[3] = a;
+            if let (Some(m), 1..) = (matte, a) {
+                unmatte(p, m);
+            }
         }
+    }
+}
+
+/// The `/Matte` colour of a soft mask, as RGB. Its components are in the
+/// colour space of the base image (ISO 32000-1 11.6.5.3).
+fn matte_colour(doc: &Document, base: &Stream, sm: &Stream) -> Option<Rgba8> {
+    let arr = doc.get_array(sm.dict.get("Matte"))?;
+    let comps: Vec<f64> = arr
+        .iter()
+        .map(|e| number(&doc.resolve(e)).unwrap_or(0.0))
+        .collect();
+    let cs = resolve_image_cs(doc, base.dict.get("ColorSpace")).ok()?;
+    if cs.kind == CsKind::Indexed {
+        log(|| "raster: /Matte on an /Indexed image unhandled; colours kept".to_string());
+        return None;
+    }
+    Some(components_to_rgba(cs.kind, &comps))
+}
+
+/// Removes the matte from a pixel with alpha `p[3] > 0`: the stored colour is
+/// `c' = m + a(c - m)`, so `c = m + (c' - m) / a`. In RGB this is exact for a
+/// gray or RGB image (the conversion is linear) and near for CMYK.
+fn unmatte(p: &mut [u8], m: Rgba8) {
+    let a = f64::from(p[3]) / 255.0;
+    for (c, m) in p[..3].iter_mut().zip([m.r, m.g, m.b]) {
+        let (c1, m) = (f64::from(*c) / 255.0, f64::from(m) / 255.0);
+        *c = clamp8(m + (c1 - m) / a);
     }
 }
 
@@ -772,15 +792,69 @@ mod tests {
         assert_eq!(img.pix[0], 1, "255 / 65535");
     }
 
+    /// An unfiltered image stream with these entries.
+    fn image_stream(entries: Vec<(&str, Object)>, raw: Vec<u8>) -> std::sync::Arc<Stream> {
+        let dict: Dict = entries
+            .into_iter()
+            .map(|(k, v)| (Name::from(k), v))
+            .collect();
+        std::sync::Arc::new(Stream {
+            dict: std::sync::Arc::new(dict),
+            raw,
+        })
+    }
+
+    fn name(n: &str) -> Object {
+        Object::Name(Name::from(n))
+    }
+
+    /// A 1x1 RGB image with a 1x1 gray soft mask.
+    fn smask_image(rgb: [u8; 3], alpha: u8, matte: Option<[f64; 3]>) -> Pixmap {
+        let mut mask = vec![
+            ("Width", Object::Integer(1)),
+            ("Height", Object::Integer(1)),
+            ("ColorSpace", name("DeviceGray")),
+            ("BitsPerComponent", Object::Integer(8)),
+        ];
+        if let Some(m) = matte {
+            let arr = m.iter().map(|&x| Object::Real(x)).collect();
+            mask.push(("Matte", Object::Array(std::sync::Arc::new(arr))));
+        }
+        let base = image_stream(
+            vec![
+                ("Width", Object::Integer(1)),
+                ("Height", Object::Integer(1)),
+                ("ColorSpace", name("DeviceRGB")),
+                ("BitsPerComponent", Object::Integer(8)),
+                ("SMask", Object::Stream(image_stream(mask, vec![alpha]))),
+            ],
+            rgb.to_vec(),
+        );
+        decode_image_xobject(&Document::empty(), &base, Rgba8::default()).unwrap()
+    }
+
     #[test]
-    fn go_straight_quirk() {
-        let img = RgbaImage {
-            w: 3,
-            h: 1,
-            pix: vec![100, 100, 100, 255, 100, 0, 0, 128, 7, 7, 7, 0],
-        };
-        let pix = img.into_pixmap();
-        assert_eq!(pix.data, [100, 100, 100, 255, 199, 0, 0, 128, 0, 0, 0, 0]);
+    fn smask_colours_are_straight() {
+        // ISO 32000-1 11.6.5.3: with no /Matte the colours under a soft mask
+        // are not premultiplied, so they stay as they are.
+        let pix = smask_image([0, 255, 0], 128, None);
+        assert_eq!(pix.alpha, AlphaKind::Straight);
+        assert_eq!(pix.data, [0, 255, 0, 128]);
+        let pix = smask_image([100, 50, 200], 1, None);
+        assert_eq!(pix.data, [100, 50, 200, 1]);
+    }
+
+    #[test]
+    fn smask_matte_is_removed() {
+        // c' = m + a(c - m): green at a = 128/255 is (0, 128, 0) on black
+        // and (127, 255, 127) on white.
+        let pix = smask_image([0, 128, 0], 128, Some([0.0; 3]));
+        assert_eq!(pix.data, [0, 255, 0, 128]);
+        let pix = smask_image([127, 255, 127], 128, Some([1.0; 3]));
+        assert_eq!(pix.data, [0, 255, 0, 128]);
+        // A colour past the range that the matte permits is cut to 0..255.
+        let pix = smask_image([200, 0, 0], 64, Some([0.0; 3]));
+        assert_eq!(pix.data, [255, 0, 0, 64]);
     }
 
     #[test]

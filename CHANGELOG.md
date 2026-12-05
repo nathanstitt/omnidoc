@@ -90,6 +90,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Structure writers: `writer-grid-budget-log` (a table cell past the grid budget was dropped with
   no log line).
 - DOCX layout: `docx-nested-list-block` (the nested levels of a numbered list were not drawn).
+- Rasterizer: `raster-smask-straight` (the colours of an image with an `/SMask` were divided by
+  the mask alpha and wrapped above 255; `/Matte` is now removed as ISO 32000-1 11.6.5.3 says).
 
 ## [1.1.2] — 2026-10-29
 
