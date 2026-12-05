@@ -34,6 +34,11 @@ Windows, `cargo check` for `armv7-unknown-linux-gnueabihf`, and `cargo audit`. S
   - `crates/omnidoc/tests/open_url.rs`: `Document::open_url` against a local server.
   - `crates/omnidoc/tests/os_fonts.rs`: the installed fonts and the bundled fonts for a
     document opened from a file.
+- **Snapshot tests** (`crates/omnidoc/tests/corpus.rs`) open each document of the corpus in
+  `testdata/` and compare its rasters, its Markdown and text output and its log with the
+  recorded snapshots in `testdata/snapshots/`. A change that must not change output leaves
+  them equal; a fix changes only the snapshots of the inputs that it fixes. See
+  [testdata/README.md](../testdata/README.md).
 
 The differential tests against the Go code were deleted at the cut-over to Rust. Some
 crates had their coverage only from those tests, and now have few or no tests:
