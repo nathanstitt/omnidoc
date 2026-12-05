@@ -239,11 +239,12 @@ impl BitReader<'_> {
                 self.byte_pos += 1;
                 byte(self.byte_pos - 1)
             }
-            // Quirk kept: a 16-bit sample is its high byte only, and the
-            // caller divides it by 65535. A 16-bit image is thus almost black.
+            // The full big-endian value. (Go read the high byte only and
+            // divided it by 65535, so a 16-bit image was almost black: rule
+            // raster-16bit.)
             16 => {
                 self.byte_pos += 2;
-                byte(self.byte_pos - 2)
+                byte(self.byte_pos - 2) << 8 | byte(self.byte_pos - 1)
             }
             _ => {
                 let mut v = 0;
@@ -787,9 +788,26 @@ mod tests {
     }
 
     #[test]
-    fn sixteen_bit_quirk() {
-        let img = decode_raw_image(&[0xFF, 0xFF], 1, 1, 16, &ImageCs::of(CsKind::Gray)).unwrap();
-        assert_eq!(img.pix[0], 1, "255 / 65535");
+    fn sixteen_bit_samples() {
+        // A sample is the full big-endian value over 65535 (ISO 32000-1 8.9.5.2).
+        let data = [0xFF, 0xFF, 0x80, 0x00, 0x7F, 0x7F];
+        let img = decode_raw_image(&data, 1, 1, 16, &ImageCs::of(CsKind::Rgb)).unwrap();
+        assert_eq!(img.pix, [255, 128, 127, 255]);
+        let img = decode_raw_image(&data, 3, 1, 16, &ImageCs::of(CsKind::Gray)).unwrap();
+        assert_eq!(
+            img.pix,
+            [255, 255, 255, 255, 128, 128, 128, 255, 127, 127, 127, 255]
+        );
+        // /Decode maps 0..65535 to Dmin..Dmax.
+        let cs = ImageCs {
+            decode: Some(vec![1.0, 0.0]),
+            ..ImageCs::of(CsKind::Gray)
+        };
+        let img = decode_raw_image(&[0xFF, 0xFF, 0x00, 0x00, 0x40, 0x00], 3, 1, 16, &cs).unwrap();
+        assert_eq!(
+            img.pix,
+            [0, 0, 0, 255, 255, 255, 255, 255, 191, 191, 191, 255]
+        );
     }
 
     /// An unfiltered image stream with these entries.

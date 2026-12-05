@@ -226,8 +226,7 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
-- Raster (Go defects kept, each a follow-up): a 16-bit image sample is its high byte divided by
-  65535, so a 16-bit image is almost black; a font is made again at each `Tf`.
+- Raster (Go defect kept, a follow-up): a font is made again at each `Tf`.
 - Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
   does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
   keeps the last 64 operands.
@@ -2210,6 +2209,11 @@ Go defects that the port copied, then fixed. The tests are in
   `smask_colours_are_straight` and `smask_matte_is_removed` in `crates/raster/src/image.rs`.
   Snapshots: the soft edges of the images in `external/pdf/google-doc-document.pdf` and
   `external/pdf/cropped-rotated-scaled.pdf`.
+- `raster-16bit`: a 16-bit image sample was its high byte divided by 65535, so a 16-bit image was
+  almost black. A sample is now the full big-endian value over 65535 (ISO 32000-1 8.9.5.2), and
+  `/Decode` maps 0..65535 to its range, as for the other depths. This also applies to a 16-bit
+  `/SMask`. Test: `sixteen_bit_samples` in `crates/raster/src/image.rs`. No snapshot changes: no
+  corpus file has a 16-bit image.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2223,9 +2227,8 @@ Wrong output (fix):
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
-- Raster: a 16-bit image is almost black. The PDF writer writes straight colours under an
-  `/SMask`; no test renders such a PDF back (before `raster-smask-straight`, a half-transparent
-  green pixel came back grey).
+- PDF writer: it writes straight colours under an `/SMask`; no test renders such a PDF back
+  (before `raster-smask-straight`, a half-transparent green pixel came back grey).
 - CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
   `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
@@ -2367,8 +2370,7 @@ SVG scene (Go quirks kept):
     the output can go in with the port; others wait for parity. Known candidates: fonts made
     again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
     for each group.
-- Fix the image defect above (16-bit samples). Fixed (2026-12-05): soft-mask colours
-  (`raster-smask-straight`).
+- Fixed (2026-12-05): the two image defects above (`raster-smask-straight`, `raster-16bit`).
 
 - Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").
 

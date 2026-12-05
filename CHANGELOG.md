@@ -92,6 +92,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - DOCX layout: `docx-nested-list-block` (the nested levels of a numbered list were not drawn).
 - Rasterizer: `raster-smask-straight` (the colours of an image with an `/SMask` were divided by
   the mask alpha and wrapped above 255; `/Matte` is now removed as ISO 32000-1 11.6.5.3 says).
+- Rasterizer: `raster-16bit` (a 16-bit image sample was its high byte divided by 65535, so a
+  16-bit image was almost black).
 
 ## [1.1.2] — 2026-10-29
 
