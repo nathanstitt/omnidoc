@@ -143,6 +143,11 @@ tracing_subscriber::fmt()
     .init();
 ```
 
+Install a global subscriber, as above. With only scoped subscribers
+(`tracing::subscriber::with_default`), `tracing-core` can record a log call as
+"never" when a thread with no subscriber reaches it first, and a scoped
+subscriber then does not get that event.
+
 The API has no cancellation (no context, token or deadline), and no region
 rendering. These are owner decisions. See the sections "Cancellation" and
 "Region rendering" in [docs/port/PORTING.md](docs/port/PORTING.md).

@@ -2214,6 +2214,9 @@ differential test.
 
 Wrong output (fix):
 
+- CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
+  log line. Log it, as `writer-grid-budget-log` does for the writers.
+
 - Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
   16-bit image is almost black. The PDF writer writes straight colours under an `/SMask`, so the
   Rust renderer shows the PDFs that Rust writes with this defect (a half-transparent green pixel
