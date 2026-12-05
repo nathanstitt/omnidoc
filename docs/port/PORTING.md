@@ -2229,14 +2229,32 @@ Wrong output (fix):
   first; text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
   the text "\n" is a line break; `firstRelOfType` order.
+- DOCX (found 2026-12-05, when the DOCX layout got a logger): the lowering of
+  `testdata/external/docx/ComplexNumberedLists.docx` puts a block in an inline formatting
+  context, and the layout skips it ("unexpected non-inline child in inline formatting context").
+  Go has the same defect; it laid out a DOCX with no logger, so the loss was not seen.
 
-Go leniency on malformed input (reject or simplify):
+Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
+error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- Filters: ASCII85 overflow wraps; predictor arithmetic wraps; a zlib stream with a bad Adler-32
-  is decoded again as raw deflate.
+- Filters: ASCII85 overflow wraps; predictor arithmetic wraps.
 - PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
+- Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters,
+  woff): checked arithmetic, or the clamp of the specification.
+
+Kept, because real files need it (owner decision, 2026-12-05):
+
+- A zlib stream with a bad Adler-32 is decoded; the checksum is ignored, as pdf.js and MuPDF
+  do. The Go double decode (zlib, then raw deflate) is not necessary for this: read the zlib
+  header, then inflate the data and do not check the trailer.
+- A truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
+
+Error text (owner decision, 2026-12-05): an error message need not be the Go text. Errors become
+typed Rust errors (`thiserror` enums with `source()`, `std::io::Error` kept, no Go `%q` quoting,
+no rebuilt Go `os.PathError` or image decoder texts). This lands before the 2.0.0 tag, so the
+new texts are the 2.0 texts.
 
 Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
 function with size-1 dimensions; `repeat(auto-fill, <tiny>)` counted one by one.
