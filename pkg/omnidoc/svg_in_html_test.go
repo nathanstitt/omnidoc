@@ -45,7 +45,7 @@ func vectorItemSize(t *testing.T, doc *Document) (w, h float64) {
 	var found []layout.VectorItem
 	for _, it := range pages.Pages[0].Items {
 		if it.Kind == layout.VectorKind {
-			found = append(found, it.Vector)
+			found = append(found, *it.Vector)
 		}
 	}
 	if len(found) != 1 {
@@ -508,7 +508,7 @@ func TestInlineSVGSitsOnTheLineWithText(t *testing.T) {
 	var found []layout.VectorItem
 	for _, it := range reflowPagesOf(t, doc).Pages[0].Items {
 		if it.Kind == layout.VectorKind {
-			found = append(found, it.Vector)
+			found = append(found, *it.Vector)
 		}
 	}
 	if len(found) != 1 {

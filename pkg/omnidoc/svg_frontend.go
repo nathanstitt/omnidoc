@@ -65,7 +65,7 @@ func OpenSVGBytes(data []byte, opts ...OpenOption) (*Document, error) {
 		HeightPt: sd.HeightPt,
 		Items: []layout.Item{{
 			Kind: layout.VectorKind,
-			Vector: layout.VectorItem{
+			Vector: &layout.VectorItem{
 				// The same logger svg.Parse got above. Text degrades at DRAW time,
 				// not parse time, so passing it only to the parser reported the
 				// malformed-input half and silently dropped the missing-glyph half.

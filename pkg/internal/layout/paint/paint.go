@@ -224,7 +224,7 @@ func paintItem(dev render.Device, it *layout.Item, mat render.Matrix) {
 	case layout.ImageKind:
 		paintImage(dev, &it.Image, mat)
 	case layout.BackgroundImageKind:
-		paintBackgroundImage(dev, &it.BgImage, mat)
+		paintBackgroundImage(dev, layout.Payload(it.BgImage), mat)
 	case layout.ClipPushKind:
 		// Save the clip state, then intersect the active clip with the rect (mapped
 		// through the page matrix). A degenerate rect makes clipRect a no-op push, but
@@ -236,9 +236,9 @@ func paintItem(dev render.Device, it *layout.Item, mat render.Matrix) {
 	case layout.TransformPushKind, layout.TransformPopKind:
 		// Handled by the caller, which owns the matrix stack (see paintItems).
 	case layout.VectorKind:
-		paintVector(dev, &it.Vector, mat)
+		paintVector(dev, layout.Payload(it.Vector), mat)
 	case layout.ShadowKind:
-		paintShadow(dev, &it.Shadow, mat)
+		paintShadow(dev, layout.Payload(it.Shadow), mat)
 	}
 }
 
@@ -275,7 +275,7 @@ func paintItem(dev render.Device, it *layout.Item, mat render.Matrix) {
 // side follows. The group (rather than a bare re-entry) is what keeps that path
 // byte-identical to the pass-through this replaced.
 func paintFilterBracket(dev render.Device, push *layout.Item, inner []layout.Item, mat render.Matrix, depth int, warned *warnFlags) {
-	fi := &push.Filter
+	fi := layout.Payload(push.Filter)
 	unfiltered := func() {
 		dev.BeginGroup()
 		paintItems(dev, inner, mat, depth, warned)

@@ -426,7 +426,7 @@ func TestPaintFilterPushPopDrivesGroup(t *testing.T) {
 	page := &layout.Page{
 		WidthPt: 100, HeightPt: 100,
 		Items: []layout.Item{
-			{Kind: layout.FilterPushKind, Filter: layout.FilterItem{Funcs: chain, XPt: 10, YPt: 20, WPt: 30, HPt: 40}},
+			{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{Funcs: chain, XPt: 10, YPt: 20, WPt: 30, HPt: 40}},
 			{Kind: layout.GlyphKind, Glyph: layout.GlyphItem{Outline: triangle(), XPt: 12, YPt: 22, SizePt: 4, Color: color.RGBA{A: 0xff}}},
 			{Kind: layout.FilterPopKind},
 		},
@@ -473,7 +473,7 @@ var filterProbe = color.RGBA{0x33, 0x66, 0x99, 0xff} // 51, 102, 153
 // carrying chain, at 1 device pixel per point, and returns the resulting page.
 func rasterFiltered(chain []filtereffects.Function, shadows []color.RGBA) *image.RGBA {
 	return newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: chain, ShadowColors: shadows,
 			XPt: 10, YPt: 10, WPt: 40, HPt: 40,
 		}},
@@ -635,7 +635,7 @@ func TestPaintFilterEmptyChainIsByteIdentical(t *testing.T) {
 		{Kind: layout.BackgroundKind, Rule: rule},
 	}})
 	empty := newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{XPt: 10, YPt: 10, WPt: 40, HPt: 40}},
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{XPt: 10, YPt: 10, WPt: 40, HPt: 40}},
 		{Kind: layout.BackgroundKind, Rule: rule},
 		{Kind: layout.FilterPopKind},
 	}})
@@ -660,7 +660,7 @@ func TestPaintFilterDegenerateRegionDegrades(t *testing.T) {
 		{name: "negative-extent box", x: 10, y: 10, w: -5, h: -5},
 	} {
 		img := newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-			{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+			{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 				Funcs: gray, XPt: tc.x, YPt: tc.y, WPt: tc.w, HPt: tc.h,
 			}},
 			{Kind: layout.BackgroundKind, Rule: layout.RuleItem{XPt: 10, YPt: 10, WPt: 40, HPt: 40, Color: filterProbe}},
@@ -678,7 +678,7 @@ func TestPaintFilterDegenerateRegionDegrades(t *testing.T) {
 // the overflowing part entirely, which is content loss dressed up as a filter.
 func TestPaintFilterCoversContentOverflowingTheBox(t *testing.T) {
 	img := newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncGrayscale, Amount: 1}},
 			// The declared border box is a 10x10 corner...
 			XPt: 10, YPt: 10, WPt: 10, HPt: 10,
@@ -768,11 +768,11 @@ func TestCSSFilterSurfaceIsBounded(t *testing.T) {
 // (204,153,102) halved to (102,77,51).
 func TestPaintFilterNestedChainsBothApply(t *testing.T) {
 	img := newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncBrightness, Amount: 0.5}},
 			XPt:   10, YPt: 10, WPt: 40, HPt: 40,
 		}},
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncInvert, Amount: 1}},
 			XPt:   10, YPt: 10, WPt: 40, HPt: 40,
 		}},
@@ -797,7 +797,7 @@ func TestPaintFilterNestingIsCapped(t *testing.T) {
 	build := func(n int) *layout.Page {
 		var items []layout.Item
 		for i := 0; i < n; i++ {
-			items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+			items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 				Funcs: []filtereffects.Function{{Kind: filtereffects.FuncOpacity, Amount: 0.5}},
 				XPt:   10, YPt: 10, WPt: 40, HPt: 40,
 			}})
@@ -835,7 +835,7 @@ func TestPaintFilterNestingIsCapped(t *testing.T) {
 // must still paint the rest of the item list rather than swallowing it.
 func TestPaintFilterUnmatchedPushStillPaints(t *testing.T) {
 	img := newRasterPage(100, 100, &layout.Page{WidthPt: 100, HeightPt: 100, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncGrayscale, Amount: 1}},
 			XPt:   10, YPt: 10, WPt: 40, HPt: 40,
 		}},

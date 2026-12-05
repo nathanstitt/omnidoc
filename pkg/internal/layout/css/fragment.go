@@ -435,7 +435,7 @@ func (f *Fragment) appendItemsTransformed(dst []layout.Item) []layout.Item {
 	if len(f.Filter) == 0 {
 		return f.appendItemsUnfiltered(dst)
 	}
-	dst = append(dst, layout.Item{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+	dst = append(dst, layout.Item{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 		Funcs:        f.Filter,
 		ShadowColors: f.FilterShadows,
 		XPt:          f.X, YPt: f.Y, WPt: f.W, HPt: f.H,
@@ -674,7 +674,7 @@ func (f *Fragment) appendSelfDecorations(dst []layout.Item) []layout.Item {
 		}
 		dst = append(dst, layout.Item{
 			Kind: layout.BackgroundImageKind,
-			BgImage: layout.BackgroundImageItem{
+			BgImage: &layout.BackgroundImageItem{
 				Img:      bg.Img,
 				Gradient: bg.Gradient,
 				Scene:    bg.Scene, SceneW: bg.SceneW, SceneH: bg.SceneH,
@@ -775,7 +775,7 @@ func (f *Fragment) appendShadows(dst []layout.Item, inset bool) []layout.Item {
 		if s.Inset != inset {
 			continue
 		}
-		dst = append(dst, layout.Item{Kind: layout.ShadowKind, Shadow: f.shadowItem(s)})
+		dst = append(dst, layout.Item{Kind: layout.ShadowKind, Shadow: new(f.shadowItem(s))})
 	}
 	return dst
 }
@@ -1023,7 +1023,7 @@ func (f *Fragment) appendSelfContent(dst []layout.Item) []layout.Item {
 	if f.Vector != nil && f.Vector.Scene != nil {
 		dst = append(dst, layout.Item{
 			Kind: layout.VectorKind,
-			Vector: layout.VectorItem{
+			Vector: &layout.VectorItem{
 				Scene: f.Vector.Scene,
 				XPt:   f.Vector.CX, YPt: f.Vector.CY, WPt: f.Vector.CW, HPt: f.Vector.CH,
 			},

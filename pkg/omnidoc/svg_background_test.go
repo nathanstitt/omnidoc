@@ -21,7 +21,7 @@ func bgItemsOf(t *testing.T, doc *Document) []layout.BackgroundImageItem {
 	var out []layout.BackgroundImageItem
 	for _, it := range pages.Pages[0].Items {
 		if it.Kind == layout.BackgroundImageKind {
-			out = append(out, it.BgImage)
+			out = append(out, *it.BgImage)
 		}
 	}
 	return out

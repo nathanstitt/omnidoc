@@ -40,7 +40,7 @@ func paintWithLogf(w, h int, page *layout.Page) (*image.RGBA, []string) {
 // wrapped in a filter carrying funcs.
 func filteredBox(pageW, pageH float64, fi layout.FilterItem, rule layout.RuleItem) *layout.Page {
 	return &layout.Page{WidthPt: pageW, HeightPt: pageH, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: fi},
+		{Kind: layout.FilterPushKind, Filter: &fi},
 		{Kind: layout.BackgroundKind, Rule: rule},
 		{Kind: layout.FilterPopKind},
 	}}
@@ -52,7 +52,7 @@ func filteredBox(pageW, pageH float64, fi layout.FilterItem, rule layout.RuleIte
 func nestedFilterPage(n int) *layout.Page {
 	var items []layout.Item
 	for i := 0; i < n; i++ {
-		items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncOpacity, Amount: 0.5}},
 			XPt:   10, YPt: 10, WPt: 40, HPt: 40,
 		}})
@@ -141,7 +141,7 @@ func TestFilterDegradationsLogOncePerPage(t *testing.T) {
 	var items []layout.Item
 	for i := 0; i < 5; i++ {
 		items = append(items,
-			layout.Item{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+			layout.Item{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 				Funcs: gray, XPt: 0, YPt: 0, WPt: 2500, HPt: 2000,
 			}},
 			layout.Item{Kind: layout.BackgroundKind, Rule: layout.RuleItem{
@@ -165,14 +165,14 @@ func TestFilterDistinctCausesEachLog(t *testing.T) {
 	opacity := []filtereffects.Function{{Kind: filtereffects.FuncOpacity, Amount: 0.5}}
 	items := []layout.Item{
 		// An over-cap bracket (the box covers a 5M-pixel device).
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{Funcs: gray, WPt: 2500, HPt: 2000}},
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{Funcs: gray, WPt: 2500, HPt: 2000}},
 		{Kind: layout.BackgroundKind, Rule: layout.RuleItem{WPt: 100, HPt: 100, Color: color.RGBA{A: 0xff}}},
 		{Kind: layout.FilterPopKind},
 	}
 	// ...followed by a too-deeply-nested one, whose own boxes are small enough
 	// to build a surface, so the ONLY thing it can trip is the nesting cap.
 	for i := 0; i < maxFilterNestingDepth+1; i++ {
-		items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		items = append(items, layout.Item{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: opacity, XPt: 10, YPt: 10, WPt: 40, HPt: 40,
 		}})
 	}

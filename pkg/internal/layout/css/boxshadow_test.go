@@ -226,7 +226,7 @@ func TestBoxShadowBoxIsBorderOrPadding(t *testing.T) {
 func TestBoxShadowRidesARelativeOffset(t *testing.T) {
 	items := []layout.Item{{
 		Kind:   layout.ShadowKind,
-		Shadow: layout.ShadowItem{XPt: 10, YPt: 20, WPt: 30, HPt: 40, OffsetX: 2, Spread: 3},
+		Shadow: &layout.ShadowItem{XPt: 10, YPt: 20, WPt: 30, HPt: 40, OffsetX: 2, Spread: 3},
 	}}
 	translateItems(items, 0, 7, 8)
 	got := items[0].Shadow

@@ -274,14 +274,14 @@ func addItemExtents(items []layout.Item, add func(x0, y0, x1, y1 float64) bool) 
 		case layout.BackgroundImageKind:
 			// A background image is confined to its own clip box, which is the
 			// only part of it that can paint.
-			b := &it.BgImage
+			b := layout.Payload(it.BgImage)
 			add(b.ClipX, b.ClipY, b.ClipX+b.ClipW, b.ClipY+b.ClipH)
 		case layout.VectorKind:
 			// A vector scene is clipped to its viewport box (see paintVector).
-			v := &it.Vector
+			v := layout.Payload(it.Vector)
 			add(v.XPt, v.YPt, v.XPt+v.WPt, v.YPt+v.HPt)
 		case layout.FilterPushKind:
-			f := &it.Filter
+			f := layout.Payload(it.Filter)
 			add(f.XPt, f.YPt, f.XPt+f.WPt, f.YPt+f.HPt)
 		case layout.ShadowKind:
 			// A box-shadow reaches outside its box by its offset, its spread and
@@ -289,7 +289,7 @@ func addItemExtents(items []layout.Item, add func(x0, y0, x1, y1 float64) bool) 
 			// Covering the union of the shadow box and the shape's own blurred
 			// extent keeps a filtered box's shadow from being cropped at the
 			// surface edge, which would read as a shadow that fades out early.
-			sh := &it.Shadow
+			sh := layout.Payload(it.Shadow)
 			add(sh.XPt, sh.YPt, sh.XPt+sh.WPt, sh.YPt+sh.HPt)
 			if !sh.Inset {
 				reach := sh.Spread + filterMargin*layout.ShadowSigma(sh.Blur)
