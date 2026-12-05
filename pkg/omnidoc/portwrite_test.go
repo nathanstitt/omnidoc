@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nathanstitt/omnidoc/pkg/internal/boxwalk"
 	"github.com/nathanstitt/omnidoc/pkg/internal/layout/cssbox"
 	"github.com/nathanstitt/omnidoc/pkg/resource"
 )
@@ -102,11 +103,15 @@ func portWriteHTML() map[string]string {
 		"xlsx-spans":        `<table><tr><th colspan="2">wide</th><th rowspan="3">tall</th></tr><tr><td rowspan="2" colspan="2">box &amp; &lt;x&gt; "q"</td></tr><tr></tr><tr><td>a</td><td></td><td>c</td></tr></table><table><tr><td>a</td><td colspan="2" rowspan="2">big</td></tr><tr><td colspan="2">w</td></tr></table>`,
 		"xlsx-empty-header": `<table><thead><tr><th></th><td>x</td></tr></thead><tr><td>y</td></tr></table>`,
 		"xml-chars":         `<table><tr><td>x&#1;y&#11;z&#xFFFE;w</td></tr></table><p>p&#2;q</p>`,
-		"docx-img-link":     `<p><a href="https://x.example/"><img alt="i" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> after</a> <a href="https://y.example/"><img src="data:,bad" alt="alt in link"> and text</a></p>`,
-		"docx-borders":      `<table><tr><td style="border:1px hidden red">h</td><td style="border-top:0.7px solid blue;border-left:0.1em dashed">e</td></tr></table>`,
-		"zero-gif":          `<p><img alt="z" src="data:image/gif;base64,R0lGODlhAAAAAAAAAAA7"></p>`,
-		"rtf-gif":           `<p><img src="data:image/gif;base64,R0lGODlhAwABAIAAAP8AAAAA/ywAAAAAAwABAAACAkRQADs="></p>`,
-		"th-bold-row":       `<table><tr><td style="font-weight:bold">x</td><td><b>y</b></td></tr></table>`,
+		"pptx-slides": `<p>intro <a href="https://a.example/">link</a></p><h1></h1><p>after empty</p><h1> </h1><h2 style="text-align:center">Two <i>it</i></h2><h3>three</h3><blockquote><p>quoted</p></blockquote><pre>line1
+
+  line2
+</pre><hr><ol><li>one<ul><li>sub</li></ul></li><li><input type="checkbox" checked> done</li></ol><p style="text-align:right">r</p><p style="text-align:justify">j</p><h1>Pics</h1><p><img alt="q &quot;x&quot; &lt;" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="2000" height="10"> <img alt="dot" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" width="0" height="x"> <img alt="a &amp; &quot;b&quot;" src=""> <img alt="bad" src="data:,x"> <b> </b></p><p><b>x</b><img alt="mid" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="><i>y</i></p><table><caption style="text-align:center">Cap</caption></table><p>pending</p><table><thead><tr><th colspan="2">h</th></tr></thead><tr><td rowspan="2">a <a href="x">l</a></td><td>b</td></tr><tr><td>c &lt;d&gt;</td></tr><tr><td>short</td></tr></table>`,
+		"docx-img-link": `<p><a href="https://x.example/"><img alt="i" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="> after</a> <a href="https://y.example/"><img src="data:,bad" alt="alt in link"> and text</a></p>`,
+		"docx-borders":  `<table><tr><td style="border:1px hidden red">h</td><td style="border-top:0.7px solid blue;border-left:0.1em dashed">e</td></tr></table>`,
+		"zero-gif":      `<p><img alt="z" src="data:image/gif;base64,R0lGODlhAAAAAAAAAAA7"></p>`,
+		"rtf-gif":       `<p><img src="data:image/gif;base64,R0lGODlhAwABAIAAAP8AAAAA/ywAAAAAAwABAAACAkRQADs="></p>`,
+		"th-bold-row":   `<table><tr><td style="font-weight:bold">x</td><td><b>y</b></td></tr></table>`,
 	}
 }
 
@@ -153,6 +158,11 @@ func portWriteCases(t *testing.T) []portWriteCase {
 	// Sheet names: a cut at 31 UTF-16 units and not at a byte, and no
 	// apostrophe or control character at an end (rule fixed/xlsx-sheet-names).
 	add("fixed/xlsx-sheet-names", FormatHTML, []byte(`<table><caption>abcdefghijklmnopqrstuvwxyzabcdé</caption><tr><td>1</td></tr></table><table><caption>abcdefghijklmnopqrstuvwxyzabcdé</caption><tr><td>2</td></tr></table><table><caption>'quoted'</caption><tr><td>3</td></tr></table><table><caption>c&#1;t</caption><tr><td>4</td></tr></table><table><caption>&#1;</caption><tr><td>5</td></tr></table>`))
+	// A later span takes a slot of an earlier one (rules xlsx-overlap and
+	// pptx-overlap).
+	add("fixed/span-overlap", FormatHTML, []byte(`<table><tr><td>a</td><td colspan="2" rowspan="2">big</td></tr><tr><td colspan="2">w</td></tr></table>`))
+	// The blocks of a table cell are paragraphs (rule pptx-cell-blocks).
+	add("fixed/pptx-cell-blocks", FormatHTML, []byte(`<table><tr><td><p>one</p><div><p>two</p><p>three</p></div></td><td><div></div></td></tr></table>`))
 	add("fixed/cell-image-export", FormatHTML, []byte(`<table><tr><th>h</th></tr><tr><td><img alt="p" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="></td></tr></table>`))
 	// List markers that box generation takes from DOCX numbering.
 	item := func(num int, text string) string {
@@ -226,6 +236,82 @@ func portPlainDefect(root *cssbox.Box) bool {
 	}
 	for _, c := range root.Children {
 		if portPlainDefect(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// portPPTXSkip names the rule by which a PPTX output is not compared. Go
+// makes the runs of a table cell when it writes the slide, and the picture
+// of an image in a cell is then never written (its media part is left with
+// no reference); Rust writes the picture after the table (rule
+// pptx-cell-image). When a later span takes slots of an earlier span, Go
+// writes merge cells that overlap; Rust gives a span only to a cell that
+// owns all its slots (rule pptx-overlap).
+func portPPTXSkip(_ *Document, root *cssbox.Box) string {
+	if portCellImage(root) {
+		return "pptx-cell-image"
+	}
+	if portSpanOverlap(root) {
+		return "pptx-overlap"
+	}
+	if portCellBlocks(root) {
+		return "pptx-cell-blocks"
+	}
+	return ""
+}
+
+// portCellBlocks reports whether a table cell of a box tree has more than
+// one block with inline content: Go writes the text of the cell as one
+// paragraph with nothing between the blocks; Rust writes a paragraph for
+// each block (rule pptx-cell-blocks).
+func portCellBlocks(b *cssbox.Box) bool {
+	if b == nil {
+		return false
+	}
+	if b.Display == cssbox.DisplayTableCell {
+		return portInlineBlocks(b) > 1 || portCellBlocks(&cssbox.Box{Children: b.Children})
+	}
+	for _, c := range b.Children {
+		if portCellBlocks(c) {
+			return true
+		}
+	}
+	return false
+}
+
+func portInlineBlocks(b *cssbox.Box) int {
+	if boxwalk.HasInlineContent(b) {
+		return 1
+	}
+	n := 0
+	for _, c := range b.Children {
+		n += portInlineBlocks(c)
+	}
+	return n
+}
+
+// portSpanOverlap reports whether a table of a box tree has a cell that
+// does not own each slot of its spans.
+func portSpanOverlap(root *cssbox.Box) bool {
+	if root == nil {
+		return false
+	}
+	if root.Display == cssbox.DisplayTable {
+		g := boxwalk.BuildOccupancyGrid(root)
+		for idx, c := range g.Cells {
+			for r := c.Row; r < c.Row+c.RowSpan && r < len(g.Slots); r++ {
+				for col := c.Col; col < c.Col+c.ColSpan && col < g.Cols; col++ {
+					if g.Slots[r][col] != idx {
+						return true
+					}
+				}
+			}
+		}
+	}
+	for _, c := range root.Children {
+		if portSpanOverlap(c) {
 			return true
 		}
 	}
@@ -477,6 +563,30 @@ var portWriters = []struct {
 		out.WriteString(portDocxOut(b.Bytes()))
 		return err
 	}, nil},
+	{"pptx", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WritePPTX(context.Background(), &b, PPTXOptions{Logf: logf})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, portPPTXSkip},
+	{"pptx-size", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WritePPTX(context.Background(), &b, PPTXOptions{Logf: logf, SlideWidthPt: 300.03, SlideHeightPt: 60.5})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, portPPTXSkip},
+	{"pptx-half", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WritePPTX(context.Background(), &b, PPTXOptions{Logf: logf, SlideWidthPt: 0, SlideHeightPt: 300})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, portPPTXSkip},
+	{"pptx-flat", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
+		var b bytes.Buffer
+		err := d.WritePPTX(context.Background(), &b, PPTXOptions{Logf: logf, SlideWidthPt: 300, SlideHeightPt: 0})
+		out.WriteString(portDocxOut(b.Bytes()))
+		return err
+	}, portPPTXSkip},
 	{"md-img", func(d *Document, out *bytes.Buffer, logf func(string, ...any)) error {
 		dir, err := os.MkdirTemp("", "portimg")
 		if err != nil {

@@ -306,6 +306,23 @@ pub(crate) struct Grid<'a> {
     pub(crate) header_rows: Vec<bool>,
 }
 
+impl Grid<'_> {
+    /// The cell `idx` still has each slot of its rectangle. A later cell
+    /// can take slots of an earlier one; Go then writes spans that overlap
+    /// (merged ranges in XLSX, merge cells in PPTX), which the consumers do
+    /// not accept. The writers give a span only to a cell that owns it.
+    pub(crate) fn owns_rect(&self, idx: usize) -> bool {
+        let cell = &self.cells[idx];
+        self.slots[cell.row..cell.row + cell.row_span]
+            .iter()
+            .all(|line| {
+                line[cell.col..cell.col + cell.col_span]
+                    .iter()
+                    .all(|&s| s == Some(idx))
+            })
+    }
+}
+
 /// Go `BuildOccupancyGrid`: each cell goes to the next free column of its
 /// row and covers the slots of its spans; a later cell wins a slot that
 /// two cells cover. A cell that makes the grid larger than

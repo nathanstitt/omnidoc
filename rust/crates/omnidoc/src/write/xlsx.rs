@@ -14,7 +14,7 @@ use omnidoc_gostd::format_g;
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
 
-use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables, Grid};
+use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
 use crate::{Document, Error, Logf};
 
 /// Go `XLSXOptions`.
@@ -148,17 +148,6 @@ impl SheetNamer {
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const SHEET_OPEN: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">";
 
-/// A cell of the grid is a merged range only when every slot of its
-/// rectangle is still its own. A later cell can take slots of an earlier
-/// one; Go then writes two ranges that overlap, which Excel does not
-/// accept (rule `fixed/xlsx-overlap`).
-fn owns_rect(grid: &Grid, idx: usize, r: usize, c: usize) -> bool {
-    let cell = &grid.cells[idx];
-    grid.slots[r..r + cell.row_span]
-        .iter()
-        .all(|line| line[c..c + cell.col_span].iter().all(|&s| s == Some(idx)))
-}
-
 /// Go `sheetXML`: the first slot of each cell has its value; the slots of
 /// a span are empty and the span is a merged range.
 fn sheet_xml(table: &BoxNode) -> String {
@@ -175,7 +164,7 @@ fn sheet_xml(table: &BoxNode) -> String {
             if cell.row != r || cell.col != c {
                 continue;
             }
-            if (cell.row_span > 1 || cell.col_span > 1) && owns_rect(&grid, idx, r, c) {
+            if (cell.row_span > 1 || cell.col_span > 1) && grid.owns_rect(idx) {
                 merges.push(format!(
                     "{}{}:{}{}",
                     column_name(c as i64 + 1),

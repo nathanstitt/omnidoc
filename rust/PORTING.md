@@ -70,6 +70,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
@@ -1521,6 +1522,9 @@ on a PDF gives `ErrorKind::NotPorted`.
   number is a number cell. The package is written by the writer itself, as in Go (the
   `omnidoc-xlsx` editor writes shared strings and other parts, so its bytes are not the Go
   bytes).
+- PPTX (`pptx.rs`): each `h1` and `h2` starts a slide with the heading as its title; the blocks
+  after it are a text box, a native table or a picture. The runs of a table cell are made when
+  the slide is written, as in Go, so the log lines of a cell come in the same order.
 - Go defects not copied (named rules in `tests/write.rs`):
   - `plain-text`: in plain text, Go writes the cells of a table as Markdown (escapes, `**`,
     `<br>`, `\|`) and the alt text of an image with its Markdown escapes. Rust writes plain
@@ -1541,8 +1545,8 @@ on a PDF gives `ErrorKind::NotPorted`.
     other images, and logs the rule (`portDocxWrite`); the output is compared in full (16
     cases, 48 outputs).
   - `xml-chars`: as in the DOCX package writer, Go writes characters that XML 1.0 does not
-    allow into the parts of a DOCX or XLSX package. Rust drops them; the rule removes them
-    from the DOCX and XLSX lines of the Go transcript.
+    allow into the parts of a DOCX, XLSX or PPTX package. Rust drops them; the rule removes
+    them from the DOCX, XLSX and PPTX lines of the Go transcript.
   - `xlsx-non-finite`: Go writes the text `NaN`, `+Inf` and `-Inf` as number cells, which Excel
     cannot read. Rust writes them as text.
   - `xlsx-overlap`: a later span can take slots of an earlier span; Go then writes merged
@@ -1553,6 +1557,19 @@ on a PDF gives `ErrorKind::NotPorted`.
     (the workbook then has text that is not UTF-8), and keeps an apostrophe at an end and
     control characters, which Excel does not accept. Rust cuts at 31 UTF-16 units (the Excel
     limit) and removes them.
+  - `pptx-cell-image`: Go makes the runs of a table cell when it writes the slide; the
+    picture of an image in a cell is queued and never written, and its media part has no
+    reference. Rust writes the picture after the table. The PPTX output of a document with an
+    image in a table is not compared (20 outputs); `fixed/cell-image-export` has the Rust
+    result.
+  - `pptx-overlap`: as for XLSX, Go writes merge cells that overlap when a later span takes
+    slots of an earlier span. Rust gives the spans only to a cell that has all the slots of
+    its spans, and writes its other slots as empty cells. Not compared (8 outputs);
+    `fixed/span-overlap` has the Rust result.
+  - `pptx-cell-blocks`: Go writes the text of a table cell as one paragraph, with nothing
+    between its blocks ("b" and "c" become "bc"). Rust writes a paragraph for each block with
+    inline content, as the DOCX writer does. Not compared (16 outputs);
+    `fixed/pptx-cell-blocks` has the Rust result.
   - `fixed/huge-image-size`: Go multiplies the pixel size of an image by 9525 EMU with int64
     wrap and writes a negative extent. Rust saturates.
 - Other rules of `tests/write.rs`: `image-decode-text`: the log line of an image that cannot be
@@ -1562,7 +1579,7 @@ on a PDF gives `ErrorKind::NotPorted`.
   its bytes.
 
 Go `TestRecordWriters` (`pkg/omnidoc/portwrite_test.go`) opens documents of each format but PDF
-with bundled fonts (60 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
+with bundled fonts (61 crafted HTML documents, a DOCX of list markers, the HTML and Markdown
 files of the repository, and the DOCX, RTF, XLSX, XLS, EPUB and PPTX cases of the frontend
 recorders without their `fixed/` cases; Go opens a DOCX with the explicit form of a bare
 `<w:vMerge/>`, as in the DOCX recorder). It records the output and the log lines of each
@@ -1570,11 +1587,13 @@ writer: CSV, TSV, Markdown, Markdown cut at 60 bytes, plain text, HTML, an HTML 
 an HTML fragment and Markdown with an image directory (with the name, size and hash of each
 file), RTF with three page settings (pictures as above), and DOCX with three page settings
 (the parts of the package, a PNG as its pixels, other media as length and hash; the `fixed/`
-transcripts show the document body and the media only), and XLSX (the parts; the `fixed/`
-transcripts show the sheet list and the sheet data only). A case named `dir/PATH` is opened
+transcripts show the document body and the media only), XLSX (the parts; the `fixed/`
+transcripts show the sheet list and the sheet data only), and PPTX with four slide sizes (the
+default, 300.03 x 60.5, and one side 0 for each side; the `fixed/` transcripts show the shape
+tree of each slide and the media). A case named `dir/PATH` is opened
 with the loader of its directory in `testdata` (the `htmldoc` page, and a page of JPEG, HEIC,
-WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **278 cases (94 with
-CSV output, 5 fixed, 26 XML error texts by rule), 0 differ**.
+WebP, PNG and GIF images with sizes and missing files). `tests/write.rs`: **281 cases (97 with
+CSV output, 7 fixed, 26 XML error texts by rule), 0 differ**.
 
 Mutations: CSV 28, 26 detected; the 2 others are equivalent for CSV (no box has a block kind and
 `display: inline`; a replaced box that is not an image has no children and no alt text).
@@ -1591,7 +1610,9 @@ DOCX 52, 48 detected; the 4 others: a list item outside a list and a heading in 
 tag (as for RTF), the link that opens again after an image in it (the next run of the link opens
 it in any case), and the check for an empty line of a code block (an empty run, which the
 package writer drops).
-XLSX 34, 34 detected.
+XLSX 34, 34 detected. PPTX 59, 57 detected; the 2 others are equivalent: the `\n` trimmed from
+the end of a code block (an empty line is skipped in any case), and `emu` with `round` (the
+values are not negative).
 
 ## Paint (items to Device calls)
 

@@ -22,7 +22,8 @@ pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
 pub use omnidoc_render::{Pixmap, Rgba8};
 pub use write::{
-    CsvOptions, DocxOptions, HtmlWriteOptions, MarkdownOptions, RtfOptions, XlsxOptions,
+    CsvOptions, DocxOptions, HtmlWriteOptions, MarkdownOptions, PptxOptions, RtfOptions,
+    XlsxOptions,
 };
 
 /// The internals that the differential tests against Go compare: the HTML
