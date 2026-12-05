@@ -1,27 +1,73 @@
 # Changelog
 
-Notable changes per release. From v1.0.0 the exported API of the public
-packages (`omnidoc`, `docx`, `xlsx`, `xls`, `pdf`, `crop`, `heif`, `resource`) is stable under
-semantic versioning: a breaking change means a new major version. Only the latest
-release receives fixes.
+Notable changes per release. From v2.0.0 omnidoc is a Rust workspace. Before v2.0.0 it was a
+Go module; from v1.0.0 to v1.1.2 the exported API of its public packages (`omnidoc`, `docx`,
+`xlsx`, `xls`, `pdf`, `crop`, `heif`, `resource`) was stable under semantic versioning. Only the
+latest release receives fixes.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] — 2026-12-05
 
-### Added
+A Rust workspace replaces the Go module. The record of the port is in
+`docs/port/PORTING.md` and `docs/port/PARITY-CONTRACT.md`.
 
-- **Legacy Excel `.xls` input** (`pkg/xls`, `omnidoc.FormatXLS`). `xls.Open`/`OpenBytes` read
-  BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95) workbooks into the same
-  `*xlsx.Workbook` model that `pkg/xlsx` returns. `DetectFormat` recognizes a compound file
-  with a `Workbook` or `Book` stream, and every output format converts from it. Errors:
-  `ErrNotXLS`, `ErrEncrypted`, `ErrUnsupportedVersion` (BIFF2–4), `ErrCorrupt`, `ErrTooLarge`.
-- `xlsx.DefaultColWidthFor`, the default column width for a base width and a default font.
+### Breaking
+
+- The Go module `github.com/nathanstitt/omnidoc` is deleted. Users of the Go module lose the
+  library. There is no Go binding and no cgo binding. The Rust library is the crate `omnidoc`
+  (`crates/omnidoc`).
+- Not ported, by owner decision:
+  - Region rendering: Go `Document.RasterizePageRegion`, `ErrRegionUnsupported`,
+    `raster.NewRegion` and `WriteBounds`.
+  - Cancellation by context. The Rust API has no context, token or deadline. The HTTP loader
+    keeps the time limit of 30 s for each request.
 
 ### Changed
 
-- `FormatFromMIME("application/vnd.ms-excel")` returns `FormatXLS` (it was `FormatUnknown`).
+- The command `omnidoc` (crate `omnidoc-cli`) keeps its commands: `convert`, `rasterize`,
+  `version` and `help`, with the same flags. The first line of the usage is now
+  "omnidoc - pure-Rust document toolkit".
+- The release archives are built by cargo-dist for Linux, macOS and Windows, on x86_64 and
+  aarch64.
+- The HTTP(S) loader uses `ureq` with `rustls`. The TLS roots are the Mozilla roots
+  (`webpki-roots`), not the roots of the operating system. A proxy must be an HTTP proxy.
+- Speed: on the armv7 dashboard board (Luckfox, 3 cores), one HTML frame (1920 × 480, with its
+  SVG) takes 1268 ms in Rust and 4367 ms in Go. Peak memory is 147 MB in Rust and 218 MB in Go.
+
+### Added
+
+- **Legacy Excel `.xls` input** (`crates/xls`, `Format::Xls`). `omnidoc_xls::open` and
+  `open_bytes` read BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95) workbooks into the
+  same `Workbook` model that `crates/xlsx` returns. `detect_format` recognizes a compound file
+  with a `Workbook` or `Book` stream, and every output format converts from it. Errors:
+  `Error::NotXls`, `Error::Encrypted`, `Error::UnsupportedVersion` (BIFF2–4), `Error::Corrupt`,
+  `Error::TooLarge`. This feature was not released in Go.
+- `omnidoc_xlsx::default_col_width_for`, the default column width for a base width and a
+  default font.
+- `Format::from_mime("application/vnd.ms-excel")` returns `Format::Xls`.
+
+### Fixed
+
+The port does not copy these Go defects. Each has a named rule in `docs/port/PORTING.md`:
+
+- Resource loader: `dir-relative-base` (a relative base such as `.` loaded no resources, so a
+  document opened by a relative path had no fonts, images or style sheets).
+- HTTP loader: `redirect-auth-same-origin`, `transport-url-dropped`.
+- System fonts: `os-fonts-with-dir` (an HTML, Markdown or DOCX file did not find the installed
+  fonts, and `--bundled-fonts` had no effect).
+- PDF writer: `pdf-image-straight`, `pdf-shading-flip`, `pdf-text-alpha`,
+  `pdf-group-alpha-shading`, `pdf-mask-alpha`, `pdf-form-fonts`, `pdf-blank-page`,
+  `pdf-band-clip`, `pdf-font-model`, `pdf-empty-clip`, `pdf-balance`, `pdf-empty-image`.
+- PDF structure extraction: `extract-line-grouping`.
+- Structure writers: `plain-text`, `cell-image-export`, `rtf-cell-blocks`, `docx-data-uri`,
+  `xml-chars`, `xlsx-non-finite`, `xlsx-overlap`, `xlsx-sheet-names`, `pptx-cell-image`,
+  `pptx-overlap`, `pptx-cell-blocks`, `huge-image-size`.
+- Command line: `crop-size-strict`, `output-pattern`.
+
+`docs/port/PORTING.md` also lists the Go defects that the port does not reproduce in the
+rasterizer, the filters and the RTF, DOCX and PPTX readers.
 
 ## [1.1.2] — 2026-10-29
 

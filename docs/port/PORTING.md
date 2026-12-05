@@ -1,5 +1,11 @@
 # Porting notes
 
+> **Historical record.** The port is complete (cut-over 2026-12-05). At cut-over we deleted the Go
+> code, the Go recorders and the differential tests. Thus the commands and the file paths below
+> that name `pkg/`, `cmd/`, `rust/`, `OMNIDOC_RECORD_DIR` or `raster-bench` are historical. A path
+> under `rust/crates/` is now under `crates/`. The section "Follow-ups (after parity)" is the live
+> list of work after the port. Keep it up to date.
+
 The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only what a reviewer needs.
 
 ## Item correspondence

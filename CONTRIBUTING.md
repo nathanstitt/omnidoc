@@ -1,90 +1,103 @@
 # Contributing
 
-Thanks for considering it. This file covers what is specific to this repository; if
-something here contradicts what you would normally do in a Go project, this file wins.
+This file gives the rules that are specific to this repository. If a rule here is
+different from what you usually do in a Rust project, this file wins.
 
 ## Before you start
 
-Read [docs/SCOPE.md](docs/SCOPE.md) — it records what is deliberately out of scope and
-why, so you do not spend a weekend on something that will be declined on principle.
-[docs/BACKLOG.md](docs/BACKLOG.md) is the list of known-open work with a size estimate
-and the reason each item was deferred; anything there is fair game.
+Read [docs/SCOPE.md](docs/SCOPE.md). It records what is out of scope, and why. Thus
+you do not do work that will be declined on principle.
+[docs/BACKLOG.md](docs/BACKLOG.md) is the list of known open work, with a size
+estimate and the reason why each item was deferred. You can work on any item there.
 
-For an architectural change, open an issue first. For a bug fix or a backlog item, a PR
-is welcome directly.
+For an architectural change, open an issue first. For a bug fix or a backlog item,
+you can open a pull request (PR) directly.
+
+The workspace is a Rust port of a Go module. Before you change code that came from
+Go, read its section in [docs/port/PORTING.md](docs/port/PORTING.md). That file and
+[docs/port/PARITY-CONTRACT.md](docs/port/PARITY-CONTRACT.md) record the intended
+differences from Go, the Go behaviour that the port keeps, and the Go defects that
+the port does not copy.
 
 ## The two hard constraints
 
-Both are non-negotiable, and both will fail review no matter how good the code is.
+The two constraints are mandatory. A change that breaks one fails review, also when
+the code is good.
 
-1. **Pure Go, no cgo.** The binary must cross-compile to every target with no C
-   toolchain. This is the project's reason to exist.
-2. **MIT-compatible licensing, and a very short dependency list.** See
-   [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for the approved list and the bar a new
-   dependency has to clear. Adding one is a conversation, not a commit.
+1. **No native bindings.** omnidoc does not link a C or C++ library and has no
+   bindings to one. The only C code in the build is `ring`, which `rustls` uses
+   for TLS in the HTTP loader. Do not add more.
+2. **MIT-compatible licences, and a short dependency list.** See
+   [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for the approved list and the rule
+   that a new dependency must meet. Discuss a new dependency before you add it.
+   Record each new direct dependency in that file, with its reason.
 
-A related point that has bitten before: an approved dependency is vetted for *licensing
-and purity*, not for its behaviour on hostile input. Three defects found during the
-hardening pass were in dependencies. If you are adding a parser, assume its input is
-attacker-controlled.
+An approved dependency is checked for its licence and for native code. It is not
+checked for its behaviour on hostile input. If you add a parser, think that its
+input comes from an attacker.
 
-## What a change looks like here
+## What a change must include
 
-- **One sub-project per branch, one PR off `main`.** Keep changes additive and
-  byte-identical for callers you did not intend to touch.
-- **Every feature lands with tests AND a visual entry.** Unit or golden tests for each
-  part, plus a section in the `testdata/htmldoc/` showcase so the feature is exercised
-  end to end and can be eyeballed.
-- **Degrade honestly.** An unsupported case skips with a debug log and a test covering
-  that behaviour. If a degradation genuinely cannot log — no logger on that path — say
-  so in FEATURES.md rather than implying it does. Claiming something "degrades with a
-  log" when it is silent is worse than admitting the gap.
-- **Implement the fullest spec-compliant behaviour** when a feature has a fidelity
-  choice. Do not ship a subset and leave the rest as a TODO if the full version is
-  reachable.
-- **Update FEATURES.md in the same PR.** It inventories what has shipped and is kept
-  current; it is not a changelog.
+- **One sub-project for each branch, one PR from `main`.** Keep changes additive.
+  Do not change the output for callers that you did not intend to change.
+- **Each feature includes tests.** Add unit or integration tests for each part.
+- **Degrade honestly.** An unsupported case skips with a log line, and a test covers
+  that behaviour. If a degradation cannot log (there is no logger on that path),
+  write this in FEATURES.md. Do not write that something "degrades with a log" when
+  it is silent.
+- **Implement the fullest behaviour that the specification gives** when a feature
+  has a fidelity choice. Do not ship a subset with a TODO when the full version is
+  possible.
+- **Update FEATURES.md in the same PR.** It lists what has shipped. It is not a
+  changelog.
 
 ## Testing
 
-`docs/TESTING.md` is the real reference — it documents traps that have cost real time.
-The two worth knowing before your first PR:
+[docs/TESTING.md](docs/TESTING.md) is the full reference. It records traps that
+cost time before. Know these two before your first PR:
 
-- **Assert on a specific colour, not on "something was painted."** A test that checks
-  ink landed passes just as happily on the *wrong* ink, and a family of bugs survived a
-  full suite exactly that way.
-- **Compare PNGs by decoded pixels, not raw bytes.** Per-row PNG filters mean one
-  changed pixel perturbs every byte after it; a 1/255 difference can look like 7% of
-  the file. `-update` rewriting a golden does not mean it was stale.
+- **Assert on a specific colour, not on "something was painted."** A test that
+  only checks that ink is there also passes on the *wrong* ink. A group of bugs
+  passed a full test suite in this way.
+- **Compare PNGs by decoded pixels, not by raw bytes.** PNG filters work on each
+  row, so one changed pixel changes each byte after it. A difference of 1/255 can
+  look like 7% of the file.
 
-Run before pushing:
+Run these commands before you push:
 
 ```sh
-gofmt -l .
-go vet ./...
-go test ./...
-golangci-lint run ./...
-go run golang.org/x/vuln/cmd/govulncheck@v1.7.0 ./...
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-`govulncheck` gates CI. It is reachability-aware, so it fails only when something in
-this module actually calls a vulnerable symbol. If it reports findings only in
-`Standard library` packages, your local Go is probably behind — `go.mod`'s `go`
-directive is a minimum, and stdlib advisories are fixed by the toolchain rather than by
-anything in this repo.
+The toolchain is stable Rust, 1.92 or later.
 
-CI runs the suite with `-race` on Linux, and without it on macOS and Windows. It also
-caps `go test -p 2`: the race suite peaks around 9 GB on a standard runner, and the
-uncapped version has been OOM-killed. Do not raise that without measuring first —
-`/usr/bin/time -l go test -race -p 2 -count=1 ./...` gives the peak RSS.
+CI (`.github/workflows/ci.yml`) runs on each push to `main` and on each PR:
 
-If a golden image changes, **eyeball every changed PNG** and say in the PR why it
-changed. An unexplained golden diff is a regression.
+- `cargo fmt --all --check` and `cargo clippy --workspace --all-targets --locked -- -D warnings`
+  on Linux.
+- `cargo test --workspace --locked` on Linux, macOS and Windows.
+- `cargo check --workspace --locked --target armv7-unknown-linux-gnueabihf`. This
+  checks the 32-bit embedded target. `ring` compiles C, so this job installs a
+  cross C compiler (`gcc-arm-linux-gnueabihf`).
+- `cargo audit`, for known advisories (RustSec) in the dependency tree.
+
+## Releases
+
+cargo-dist makes the release archives (`dist-workspace.toml`,
+`.github/workflows/release.yml`). The release workflow starts when a version tag is
+pushed. Only the `omnidoc-cli` crate (binary `omnidoc`) is in the release. To make
+a release archive on your computer, run:
+
+```sh
+dist build
+```
 
 ## Commits and PRs
 
-Explain *why*, not what — the diff already says what. Design rationale lives in commit
-and PR history, and it gets read: `git log` for the area you are extending is often the
-fastest way to find out why something is the way it is.
+Tell *why*, not what. The diff already shows what changed. The design rationale is
+in the commit and PR history. `git log` for the area that you change is frequently
+the fastest way to find why the code is as it is.
 
 Keep PR descriptions short and factual. If you measured something, give the number.

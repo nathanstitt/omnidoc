@@ -1,7 +1,7 @@
 # Bundled standard-font substitutes
 
-These font programs ship **inside the library** (via `//go:embed` in
-`../standard.go`) and are used at runtime to render simple PDF fonts that declare
+These font programs ship **inside the library** (via `include_bytes!` in
+`../../src/standard.rs`) and are used at runtime to render simple PDF fonts that declare
 a standard-14 `/BaseFont` (or a common alias) but embed no font program.
 
 All are permissively licensed and MIT-compatible — no GPL/AGPL.
@@ -46,4 +46,6 @@ Sources: TeX Gyre collection (GUST e-foundry, via CTAN
 `fonts/tex-gyre/type1/` — `qhv*`/`qtm*`); Inconsolata (The Inconsolata Project
 Authors, via the googlefonts/Inconsolata release).
 
-Greek and Cyrillic fall back to the Go fonts (Go-Regular, Go-Bold, Go-Italic, Go-BoldItalic) embedded from `golang.org/x/image/font/gofont`, BSD-3-Clause, © Bigelow & Holmes Inc. and The Go Authors.
+Greek and Cyrillic fall back to the Go fonts (Go-Regular, Go-Bold, Go-Italic, Go-BoldItalic) in
+`../gofont/`. The files come from `golang.org/x/image/font/gofont`, BSD-3-Clause, © Bigelow &
+Holmes Inc. and The Go Authors.

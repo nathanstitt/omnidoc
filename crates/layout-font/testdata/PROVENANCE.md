@@ -102,7 +102,8 @@ cmap, confirming the WOFF/WOFF2 encodings are sound.
 ## Composite-glyph fixtures (`composite.ttf`, `composite.woff2`)
 
 The Latin subset above contains only **simple** glyphs, so the WOFF2 glyf-transform
-decoder's composite-glyph reconstruction path (`reconstructCompositeGlyph`) was never
+decoder's composite-glyph reconstruction path (`composite_glyph` in
+`crates/font/src/woff.rs`) was never
 exercised by a fixture. `composite.ttf` and `composite.woff2` close that gap.
 
 `composite.ttf` is `webfont.ttf` (the OFL Pacifico subset above) with **one extra
@@ -130,7 +131,7 @@ run a small build script that, against `webfont.ttf`:
 4. `fontTools.ttLib.woff2.compress("composite.ttf", "composite.woff2")`.
 
 (The `post` table is format 3.0, so the added glyph carries no stored name; on reload
-fontTools auto-names it `at` from its cmap entry. The Go decoder resolves '@' via the
+fontTools auto-names it `at` from its cmap entry. The decoder resolves '@' via the
 cmap, so the name is immaterial.)
 
 ### Verification
@@ -141,6 +142,8 @@ cmap, so the name is immaterial.)
 | `composite.woff2`|        6 124 | `wOF2`        | glyf transform; composite intact        |
 
 Both round-trip back to a `TTFont` whose U+0040 glyph is composite with 2 components
-(`A`@(0,0), `B`@(300,100)); the Go round-trip test
-(`TestDecodeWOFF2CompositeGlyphRoundTrips`) asserts the WOFF2-reconstructed composite
-outline matches the bare TTF's exactly and is non-empty.
+(`A`@(0,0), `B`@(300,100)). The Go test `TestDecodeWOFF2CompositeGlyphRoundTrips` made
+sure that the WOFF2-reconstructed composite outline was equal to the outline of the bare TTF
+and was not empty. That test was deleted at cut-over. At this time, no Rust test reads
+`composite.woff2`, `webfont.woff` or `webfont.woff2`; the tests of this crate use
+`webfont.ttf` only.
