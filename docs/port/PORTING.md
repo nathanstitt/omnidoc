@@ -413,7 +413,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
 - After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
   later declaration with a valid `var()` makes the property valid again.
 - A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
-- `border: 1px bogus red` ignores the component that is not known.
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
 
 For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
@@ -2268,6 +2267,15 @@ Go defects that the port copied, then fixed. The tests are in
   ⌊(size + gap) / (sum of the tracks + tracks × gap)⌋, corrected by one step for rounding, and
   at most the limit of one `repeat()` (100 000 tracks). Test:
   `auto_repeat_count_is_arithmetic` in `crates/css/src/grid.rs`.
+- `css-shorthand-invalid`: a shorthand ignored a component that it did not know, or set the
+  longhands one by one and stopped at the first bad part, so `border: 1px bogus red` was a red
+  1 px border with no style, and `grid-template: 30px / bogus` set the rows. CSS Values 4 §2.2: a
+  value that does not match the grammar is invalid as a whole, and the declaration is ignored.
+  `border` and `border-<side>`, `flex-flow`, `list-style`, `font`, `text-decoration`,
+  `place-*`, `grid-template` and `grid` now parse the whole value first (each component one
+  time) and set their longhands only if it is valid. Components that the grammar has but the
+  style does not model (`small-caps`, a decoration colour, a list image) are valid. Test:
+  `shorthands_with_an_unknown_component_are_invalid` in `crates/css/src/apply.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2284,7 +2292,7 @@ Wrong output (fix):
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
 - CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
-  value equal to the probe 24415 is dropped; `border: 1px bogus red` ignores `bogus`.
+  value equal to the probe 24415 is dropped.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background

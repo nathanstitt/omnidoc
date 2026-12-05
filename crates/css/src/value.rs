@@ -45,20 +45,6 @@ impl Length {
     }
 }
 
-/// The line of a `text-decoration` value: `underline` or `line-through` (the
-/// first of the two in the value), else `none`. Overline, colour, style and
-/// thickness are not modelled.
-pub(crate) fn parse_text_decoration_line(value: &str) -> &'static str {
-    for f in value.to_ascii_lowercase().split_whitespace() {
-        match f {
-            "underline" => return "underline",
-            "line-through" => return "line-through",
-            _ => {}
-        }
-    }
-    "none"
-}
-
 /// A token as a length. A zero with no unit is a length; `auto` gives
 /// [`LengthUnit::Auto`]. A number that is not zero is not a length.
 pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
@@ -149,10 +135,5 @@ mod tests {
             parse_number_or_length(&tok),
             Some(Length::new(1.2, LengthUnit::Number))
         );
-        assert_eq!(
-            parse_text_decoration_line("red LINE-THROUGH underline"),
-            "line-through"
-        );
-        assert_eq!(parse_text_decoration_line("overline"), "none");
     }
 }

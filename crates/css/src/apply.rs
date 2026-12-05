@@ -20,6 +20,7 @@ use crate::customprop::is_custom_property;
 use crate::gradient::Gradient;
 use crate::grid::{
     parse_grid_area, parse_grid_column_row, parse_template_areas, parse_track_list, GridAreas,
+    TrackList, TrackSize,
 };
 use crate::number::{parse_integer, parse_number};
 use crate::radius::{parse_border_radius, parse_corner_radius};
@@ -32,9 +33,7 @@ use crate::util::{
     expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level_commas,
     unquote,
 };
-use crate::value::{
-    first_length, parse_number_or_length, parse_text_decoration_line, Length, LengthUnit,
-};
+use crate::value::{first_length, parse_number_or_length, Length, LengthUnit};
 
 const BORDER_STYLES: [&str; 10] = [
     "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset",
@@ -273,7 +272,11 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         // `none` and a value that is not valid give no shadow.
         "box-shadow" => cs.box_shadow = parse_box_shadow(value).unwrap_or_default(),
         "background" => apply_background(cs, value),
-        "font" => expand_font(cs, value),
+        "font" => {
+            if let Some(font) = parse_font(value, cs.font_size_pt) {
+                font.apply(cs);
+            }
+        }
         "font-family" => cs.font_family = clean_family_list(value),
         // The number is kept with no regard to its unit; the layout resolves
         // em and percent.
@@ -282,21 +285,13 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
                 cs.font_size_pt = l.value;
             }
         }
-        "font-weight" => cs.bold = matches!(value, "bold" | "700" | "800" | "900"),
+        "font-weight" => cs.bold = is_bold_weight(value),
         "font-style" => cs.italic = matches!(value, "italic" | "oblique"),
-        "line-height" => match parse_number_or_length(&Tokenizer::new(value).next()) {
-            Some(l) => {
-                cs.line_height = match l.unit {
-                    LengthUnit::Em => Length::new(l.value * cs.font_size_pt, LengthUnit::Pt),
-                    LengthUnit::Percent => {
-                        Length::new(l.value / 100.0 * cs.font_size_pt, LengthUnit::Pt)
-                    }
-                    _ => l,
-                }
+        "line-height" => {
+            if let Some(l) = line_height_value(value, cs.font_size_pt) {
+                cs.line_height = l;
             }
-            None if value == "normal" => cs.line_height = Length::AUTO,
-            None => {}
-        },
+        }
         "text-align" => match value {
             "match-parent" => cs.text_align = "start".into(),
             _ => set_keyword(
@@ -307,7 +302,9 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         },
         "text-indent" => set_length(&mut cs.text_indent, value),
         "text-decoration" | "text-decoration-line" => {
-            cs.text_decoration_line = parse_text_decoration_line(value).into()
+            if let Some(line) = parse_text_decoration(value, property == "text-decoration") {
+                cs.text_decoration_line = line.into();
+            }
         }
         "text-transform" => set_keyword(
             &mut cs.text_transform,
@@ -341,14 +338,8 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
             set_keyword(&mut cs.list_style_position, value, &["outside", "inside"])
         }
         "list-style" => {
-            for tok in value.split_whitespace() {
-                match tok {
-                    "inside" => cs.list_style_position = "inside".into(),
-                    "outside" => cs.list_style_position = "outside".into(),
-                    // An image marker is not supported; the type stays.
-                    _ if tok.starts_with("url(") => {}
-                    _ => cs.list_style_type = raw(tok),
-                }
+            if let Some((position, list_type)) = parse_list_style(value) {
+                (cs.list_style_position, cs.list_style_type) = (position, list_type);
             }
         }
         "counter-reset" => cs.counter_reset = parse_counter_ops(value, 0),
@@ -575,55 +566,64 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
             }
         }
         "border" => {
-            let (width, style, color) = border_side(cs, value);
-            (
-                cs.border_top_width,
-                cs.border_top_style,
-                cs.border_top_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_right_width,
-                cs.border_right_style,
-                cs.border_right_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_bottom_width,
-                cs.border_bottom_style,
-                cs.border_bottom_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_left_width,
-                cs.border_left_style,
-                cs.border_left_color,
-            ) = (width, style, color);
+            if let Some((width, style, color)) = border_side(cs, value) {
+                (
+                    cs.border_top_width,
+                    cs.border_top_style,
+                    cs.border_top_color,
+                ) = (width, style.clone(), color);
+                (
+                    cs.border_right_width,
+                    cs.border_right_style,
+                    cs.border_right_color,
+                ) = (width, style.clone(), color);
+                (
+                    cs.border_bottom_width,
+                    cs.border_bottom_style,
+                    cs.border_bottom_color,
+                ) = (width, style.clone(), color);
+                (
+                    cs.border_left_width,
+                    cs.border_left_style,
+                    cs.border_left_color,
+                ) = (width, style, color);
+            }
         }
         "border-top" => {
-            (
-                cs.border_top_width,
-                cs.border_top_style,
-                cs.border_top_color,
-            ) = border_side(cs, value)
+            if let Some(side) = border_side(cs, value) {
+                (
+                    cs.border_top_width,
+                    cs.border_top_style,
+                    cs.border_top_color,
+                ) = side;
+            }
         }
         "border-right" => {
-            (
-                cs.border_right_width,
-                cs.border_right_style,
-                cs.border_right_color,
-            ) = border_side(cs, value)
+            if let Some(side) = border_side(cs, value) {
+                (
+                    cs.border_right_width,
+                    cs.border_right_style,
+                    cs.border_right_color,
+                ) = side;
+            }
         }
         "border-bottom" => {
-            (
-                cs.border_bottom_width,
-                cs.border_bottom_style,
-                cs.border_bottom_color,
-            ) = border_side(cs, value)
+            if let Some(side) = border_side(cs, value) {
+                (
+                    cs.border_bottom_width,
+                    cs.border_bottom_style,
+                    cs.border_bottom_color,
+                ) = side;
+            }
         }
         "border-left" => {
-            (
-                cs.border_left_width,
-                cs.border_left_style,
-                cs.border_left_color,
-            ) = border_side(cs, value)
+            if let Some(side) = border_side(cs, value) {
+                (
+                    cs.border_left_width,
+                    cs.border_left_style,
+                    cs.border_left_color,
+                ) = side;
+            }
         }
         "border-radius" => {
             if let Some([tl, tr, br, bl]) = parse_border_radius(value) {
@@ -639,57 +639,16 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         "flex-wrap" => set_keyword(&mut cs.flex_wrap, value, &FLEX_WRAPS),
         // Each of the two that the value does not give is its initial value.
         "flex-flow" => {
-            (cs.flex_direction, cs.flex_wrap) = ("row".into(), "nowrap".into());
-            for tok in value.split_whitespace() {
-                set_keyword(&mut cs.flex_direction, tok, &FLEX_DIRECTIONS);
-                set_keyword(&mut cs.flex_wrap, tok, &FLEX_WRAPS);
+            if let Some((direction, wrap)) = parse_flex_flow(value) {
+                (cs.flex_direction, cs.flex_wrap) = (direction, wrap);
             }
         }
-        "justify-content" => set_keyword(
-            &mut cs.justify_content,
-            value,
-            &[
-                "flex-start",
-                "flex-end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-                "start",
-                "end",
-                "stretch",
-                "normal",
-            ],
-        ),
-        "align-items" => set_keyword(
-            &mut cs.align_items,
-            value,
-            &[
-                "stretch",
-                "flex-start",
-                "flex-end",
-                "center",
-                "baseline",
-                "start",
-                "end",
-                "normal",
-            ],
-        ),
-        "align-self" => set_keyword(
-            &mut cs.align_self,
-            value,
-            &[
-                "auto",
-                "stretch",
-                "flex-start",
-                "flex-end",
-                "center",
-                "baseline",
-                "start",
-                "end",
-                "normal",
-            ],
-        ),
+        "justify-content" | "align-items" | "align-self" | "justify-items" | "justify-self"
+        | "align-content" => {
+            if let Some(k) = keyword(value, alignment_keywords(property)) {
+                *alignment_field(cs, property) = k;
+            }
+        }
         "column-gap" => {
             if let Some(l) = parse_gap_length(value) {
                 cs.column_gap = l;
@@ -777,56 +736,19 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
                 cs.grid_placement = p;
             }
         }
-        "justify-items" => set_keyword(
-            &mut cs.justify_items,
-            value,
-            &[
-                "start",
-                "end",
-                "center",
-                "stretch",
-                "baseline",
-                "flex-start",
-                "flex-end",
-                "normal",
-            ],
-        ),
-        "justify-self" => set_keyword(
-            &mut cs.justify_self,
-            value,
-            &[
-                "auto",
-                "start",
-                "end",
-                "center",
-                "stretch",
-                "baseline",
-                "flex-start",
-                "flex-end",
-                "normal",
-            ],
-        ),
-        "align-content" => set_keyword(
-            &mut cs.align_content,
-            value,
-            &[
-                "start",
-                "end",
-                "center",
-                "space-between",
-                "space-around",
-                "space-evenly",
-                "stretch",
-                "flex-start",
-                "flex-end",
-                "normal",
-            ],
-        ),
         "place-items" => apply_place_pair(cs, value, "align-items", "justify-items"),
         "place-content" => apply_place_pair(cs, value, "align-content", "justify-content"),
         "place-self" => apply_place_pair(cs, value, "align-self", "justify-self"),
-        "grid-template" => apply_grid_template(cs, value),
-        "grid" => apply_grid_shorthand(cs, value),
+        "grid-template" => {
+            if let Some(t) = parse_grid_template(value) {
+                t.apply(cs);
+            }
+        }
+        "grid" => {
+            if let Some(g) = parse_grid_shorthand(value) {
+                g.apply(cs);
+            }
+        }
         _ => {}
     }
 }
@@ -884,25 +806,133 @@ fn apply_border_spacing(cs: &mut ComputedStyle, value: &str) {
 }
 
 /// The width, style and colour of a `border` or `border-<side>` shorthand,
-/// in any order. A part that the value does not give is its initial value:
-/// `medium` (3 px), `none`, and the text colour. A component that is not
-/// known is ignored (Go does not make the declaration invalid).
-fn border_side(cs: &ComputedStyle, value: &str) -> (Length, Text, Rgba8) {
-    let (mut width, mut style, mut color) = (
-        Length::new(3.0, LengthUnit::Px),
-        Text::Static("none"),
-        cs.color,
-    );
-    for comp in split_components(value) {
+/// in any order, each one time. A part that the value does not give is its
+/// initial value: `medium` (3 px), `none`, and the text colour. `None` if
+/// a component is none of the three.
+fn border_side(cs: &ComputedStyle, value: &str) -> Option<(Length, Text, Rgba8)> {
+    let (mut width, mut style, mut color) = (None, None, None);
+    let comps = split_components(value);
+    if comps.is_empty() {
+        return None;
+    }
+    for comp in comps {
         if let Some(l) = length_not_auto(&comp) {
-            width = l;
+            set_once(&mut width, l)?;
         } else if BORDER_STYLES.contains(&comp.to_ascii_lowercase().as_str()) {
-            style = raw(&comp);
-        } else if let Some(c) = parse_color(&comp) {
-            color = c;
+            set_once(&mut style, raw(&comp))?;
+        } else {
+            set_once(&mut color, parse_color(&comp)?)?;
         }
     }
-    (width, style, color)
+    Some((
+        width.unwrap_or(Length::new(3.0, LengthUnit::Px)),
+        style.unwrap_or(Text::Static("none")),
+        color.unwrap_or(cs.color),
+    ))
+}
+
+/// Sets a component of a shorthand; `None` if it was set before.
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Option<()> {
+    slot.replace(value).is_none().then_some(())
+}
+
+/// `flex-flow`: a direction and a wrap, in any order, each one time. Each
+/// of the two that the value does not give is its initial value.
+fn parse_flex_flow(value: &str) -> Option<(Text, Text)> {
+    let comps = split_components(value);
+    if comps.is_empty() {
+        return None;
+    }
+    let (mut direction, mut wrap) = (None, None);
+    for comp in comps {
+        if let Some(d) = keyword(&comp, &FLEX_DIRECTIONS) {
+            set_once(&mut direction, d)?;
+        } else {
+            set_once(&mut wrap, keyword(&comp, &FLEX_WRAPS)?)?;
+        }
+    }
+    Some((
+        direction.unwrap_or("row".into()),
+        wrap.unwrap_or("nowrap".into()),
+    ))
+}
+
+/// `list-style`: a position, an image and a type, in any order, each one
+/// time (CSS Lists 3 §3.1). The image is not modelled. `none` is the image
+/// or the type, whichever the value does not give. A part that is not given
+/// is its initial value (`outside`, `disc`).
+fn parse_list_style(value: &str) -> Option<(Text, Text)> {
+    let comps = split_components(value);
+    if comps.is_empty() {
+        return None;
+    }
+    let (mut position, mut image, mut list_type, mut nones) = (None, None, None, 0);
+    for comp in &comps {
+        if let Some(p) = keyword(&comp.to_ascii_lowercase(), &["inside", "outside"]) {
+            set_once(&mut position, p)?;
+        } else if comp.eq_ignore_ascii_case("none") {
+            nones += 1;
+        } else if has_fold_prefix(comp, "url(") || parse_background_image(comp).is_some() {
+            set_once(&mut image, ())?;
+        } else {
+            set_once(&mut list_type, raw(comp))?;
+        }
+    }
+    // Each `none` fills the image or the type.
+    let free = usize::from(image.is_none()) + usize::from(list_type.is_none());
+    if nones > free {
+        return None;
+    }
+    if nones > 0 && list_type.is_none() {
+        list_type = Some("none".into());
+    }
+    Some((
+        position.unwrap_or("outside".into()),
+        list_type.unwrap_or("disc".into()),
+    ))
+}
+
+/// The line of `text-decoration` (`shorthand`) or `text-decoration-line`:
+/// `underline` or `line-through` (the first of the two in the value), else
+/// `none`. Overline, blink, the style, the colour and the thickness are
+/// valid in the shorthand and not modelled. Each component is given one
+/// time; `None` for a value with a component that is not valid.
+fn parse_text_decoration(value: &str, shorthand: bool) -> Option<&'static str> {
+    const LINES: [&str; 4] = ["underline", "overline", "line-through", "blink"];
+    const STYLES: [&str; 5] = ["solid", "double", "dotted", "dashed", "wavy"];
+    let comps = split_components(value);
+    if comps.is_empty() {
+        return None;
+    }
+    let (mut none, mut style, mut color, mut thickness) = (None, None, None, None);
+    let mut lines: Vec<&str> = Vec::new();
+    for comp in &comps {
+        let lower = comp.to_ascii_lowercase();
+        if lower == "none" {
+            set_once(&mut none, ())?;
+        } else if let Some(line) = LINES.iter().find(|l| **l == lower) {
+            if lines.contains(line) {
+                return None;
+            }
+            lines.push(*line);
+        } else if !shorthand {
+            return None;
+        } else if STYLES.contains(&lower.as_str()) {
+            set_once(&mut style, ())?;
+        } else if matches!(lower.as_str(), "auto" | "from-font") || length_not_auto(comp).is_some()
+        {
+            set_once(&mut thickness, ())?;
+        } else {
+            set_once(&mut color, parse_color(comp)?)?;
+        }
+    }
+    if none.is_some() && !lines.is_empty() {
+        return None;
+    }
+    let modelled = lines
+        .into_iter()
+        .find(|l| matches!(*l, "underline" | "line-through"));
+    Some(modelled.unwrap_or("none"))
 }
 
 /// `flex`: `none`, `auto`, `initial`, or one to three components (grow,
@@ -946,36 +976,146 @@ fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) {
     cs.flex_basis = basis;
 }
 
+/// The keywords of an alignment property.
+fn alignment_keywords(property: &str) -> &'static [&'static str] {
+    match property {
+        "justify-content" => &[
+            "flex-start",
+            "flex-end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly",
+            "start",
+            "end",
+            "stretch",
+            "normal",
+        ],
+        "align-items" => &[
+            "stretch",
+            "flex-start",
+            "flex-end",
+            "center",
+            "baseline",
+            "start",
+            "end",
+            "normal",
+        ],
+        "align-self" => &[
+            "auto",
+            "stretch",
+            "flex-start",
+            "flex-end",
+            "center",
+            "baseline",
+            "start",
+            "end",
+            "normal",
+        ],
+        "justify-items" => &[
+            "start",
+            "end",
+            "center",
+            "stretch",
+            "baseline",
+            "flex-start",
+            "flex-end",
+            "normal",
+        ],
+        "justify-self" => &[
+            "auto",
+            "start",
+            "end",
+            "center",
+            "stretch",
+            "baseline",
+            "flex-start",
+            "flex-end",
+            "normal",
+        ],
+        "align-content" => &[
+            "start",
+            "end",
+            "center",
+            "space-between",
+            "space-around",
+            "space-evenly",
+            "stretch",
+            "flex-start",
+            "flex-end",
+            "normal",
+        ],
+        _ => &[],
+    }
+}
+
+/// The field of an alignment property.
+fn alignment_field<'a>(cs: &'a mut ComputedStyle, property: &str) -> &'a mut Text {
+    match property {
+        "justify-content" => &mut cs.justify_content,
+        "align-items" => &mut cs.align_items,
+        "align-self" => &mut cs.align_self,
+        "justify-items" => &mut cs.justify_items,
+        "justify-self" => &mut cs.justify_self,
+        _ => &mut cs.align_content,
+    }
+}
+
 /// `place-items`, `place-content`, `place-self`: the align value, then the
-/// justify value (the same if one is given).
+/// justify value (the same if one is given). Both must be valid.
 fn apply_place_pair(cs: &mut ComputedStyle, value: &str, align: &str, justify: &str) {
     let fields = split_components(value);
-    if fields.is_empty() || fields.len() > 2 {
-        return;
+    let (first, last) = match fields.as_slice() {
+        [one] => (one, one),
+        [first, last] => (first, last),
+        _ => return,
+    };
+    let a = keyword(first, alignment_keywords(align));
+    let j = keyword(last, alignment_keywords(justify));
+    if let (Some(a), Some(j)) = (a, j) {
+        *alignment_field(cs, align) = a;
+        *alignment_field(cs, justify) = j;
     }
-    apply_declaration(cs, align, &fields[0]);
-    apply_declaration(cs, justify, fields.last().expect("one field"));
+}
+
+/// A track list, or `none` (no explicit tracks).
+fn track_list_or_none(s: &str) -> Option<TrackList> {
+    if s.trim().eq_ignore_ascii_case("none") {
+        return Some(TrackList::default());
+    }
+    parse_track_list(s)
+}
+
+/// The explicit grid of `grid-template` or `grid`.
+struct GridTemplate {
+    rows: TrackList,
+    columns: TrackList,
+    areas: GridAreas,
+}
+
+impl GridTemplate {
+    fn apply(self, cs: &mut ComputedStyle) {
+        cs.grid_template_rows = self.rows;
+        cs.grid_template_columns = self.columns;
+        cs.grid_template_areas = self.areas;
+    }
 }
 
 /// `grid-template`: `<rows> / <columns>`, where the rows can have area
-/// strings between the track sizes.
-fn apply_grid_template(cs: &mut ComputedStyle, value: &str) {
-    let Some(parts) = split_slash_parts(value) else {
-        return;
-    };
+/// strings between the track sizes. `None` if a part is not valid.
+fn parse_grid_template(value: &str) -> Option<GridTemplate> {
+    let parts = split_slash_parts(value)?;
     let [rows, columns] = parts.as_slice() else {
-        return;
+        return None;
     };
     let (rows, columns) = (rows.trim(), columns.trim());
-    if let Some(tl) = parse_track_list(columns) {
-        cs.grid_template_columns = tl;
-    }
+    let columns = track_list_or_none(columns)?;
     if !rows.contains(['"', '\'']) {
-        cs.grid_template_areas = GridAreas::default();
-        if let Some(tl) = parse_track_list(rows) {
-            cs.grid_template_rows = tl;
-        }
-        return;
+        return Some(GridTemplate {
+            rows: track_list_or_none(rows)?,
+            columns,
+            areas: GridAreas::default(),
+        });
     }
     // The strings are the areas; the other tokens are the row tracks.
     let (mut areas, mut tracks) = (String::new(), String::new());
@@ -999,43 +1139,58 @@ fn apply_grid_template(cs: &mut ComputedStyle, value: &str) {
             }
         }
     }
-    if let Some(a) = parse_template_areas(&areas) {
-        cs.grid_template_areas = a;
-    }
-    if let Some(tl) = parse_track_list(&tracks) {
-        cs.grid_template_rows = tl;
+    // A row with no track size is `auto` (no explicit size here).
+    let rows = if tracks.trim().is_empty() {
+        TrackList::default()
+    } else {
+        parse_track_list(&tracks)?
+    };
+    Some(GridTemplate {
+        rows,
+        columns,
+        areas: parse_template_areas(&areas)?,
+    })
+}
+
+/// The value of the `grid` shorthand: each grid property.
+struct GridShorthand {
+    template: GridTemplate,
+    auto_rows: Vec<TrackSize>,
+    auto_columns: Vec<TrackSize>,
+    auto_flow: &'static str,
+}
+
+impl GridShorthand {
+    fn apply(self, cs: &mut ComputedStyle) {
+        self.template.apply(cs);
+        cs.grid_auto_rows = self.auto_rows;
+        cs.grid_auto_columns = self.auto_columns;
+        cs.grid_auto_flow = self.auto_flow.into();
     }
 }
 
-/// `grid`: the grid properties go to their initial values; then the value
-/// is a `grid-template` value, or one side is `auto-flow [dense] [<tracks>]`
-/// and the other side is the explicit tracks of the other axis.
-fn apply_grid_shorthand(cs: &mut ComputedStyle, value: &str) {
+/// `grid`: a `grid-template` value, or one side is `auto-flow [dense]
+/// [<tracks>]` and the other side is the explicit tracks of the other axis.
+/// Each grid property that the value does not give is its initial value.
+fn parse_grid_shorthand(value: &str) -> Option<GridShorthand> {
     let v = value.trim();
-    if v.is_empty() {
-        return;
-    }
-    cs.grid_template_columns = Default::default();
-    cs.grid_template_rows = Default::default();
-    cs.grid_template_areas = GridAreas::default();
-    cs.grid_auto_columns = Vec::new();
-    cs.grid_auto_rows = Vec::new();
-    cs.grid_auto_flow = "row".into();
     if !v.to_ascii_lowercase().contains("auto-flow") {
-        apply_grid_template(cs, v);
-        return;
+        return Some(GridShorthand {
+            template: parse_grid_template(v)?,
+            auto_rows: Vec::new(),
+            auto_columns: Vec::new(),
+            auto_flow: "row",
+        });
     }
-    let Some(parts) = split_slash_parts(v) else {
-        return;
-    };
+    let parts = split_slash_parts(v)?;
     let [left, right] = parts.as_slice() else {
-        return;
+        return None;
     };
     let (left, right) = (left.trim(), right.trim());
     // The text after `auto-flow`: whether it has `dense`, and the tracks.
-    let auto_flow = |side: &str| {
+    let auto_flow = |side: &str| -> Option<Option<(bool, Vec<TrackSize>)>> {
         if !has_fold_prefix(side, "auto-flow") {
-            return None;
+            return Some(None);
         }
         let rest = side["auto-flow".len()..].trim();
         let dense = has_fold_prefix(rest, "dense");
@@ -1044,25 +1199,34 @@ fn apply_grid_shorthand(cs: &mut ComputedStyle, value: &str) {
         } else {
             rest
         };
-        Some((dense, parse_track_list(tracks).map(|tl| tl.expand(0.0))))
+        let tracks = if tracks.is_empty() {
+            Vec::new()
+        } else {
+            parse_track_list(tracks)?.expand(0.0)
+        };
+        Some(Some((dense, tracks)))
     };
-    if let Some((dense, tracks)) = auto_flow(left) {
-        cs.grid_auto_flow = if dense { "row dense" } else { "row" }.into();
-        if let Some(tracks) = tracks {
-            cs.grid_auto_rows = tracks;
-        }
-        if let Some(tl) = parse_track_list(right) {
-            cs.grid_template_columns = tl;
-        }
-    } else if let Some((dense, tracks)) = auto_flow(right) {
-        cs.grid_auto_flow = if dense { "column dense" } else { "column" }.into();
-        if let Some(tracks) = tracks {
-            cs.grid_auto_columns = tracks;
-        }
-        if let Some(tl) = parse_track_list(left) {
-            cs.grid_template_rows = tl;
-        }
+    let empty = || TrackList::default();
+    let template = |rows, columns| GridTemplate {
+        rows,
+        columns,
+        areas: GridAreas::default(),
+    };
+    if let Some((dense, tracks)) = auto_flow(left)? {
+        return Some(GridShorthand {
+            template: template(empty(), track_list_or_none(right)?),
+            auto_rows: tracks,
+            auto_columns: Vec::new(),
+            auto_flow: if dense { "row dense" } else { "row" },
+        });
     }
+    let (dense, tracks) = auto_flow(right)??;
+    Some(GridShorthand {
+        template: template(track_list_or_none(left)?, empty()),
+        auto_rows: Vec::new(),
+        auto_columns: tracks,
+        auto_flow: if dense { "column dense" } else { "column" },
+    })
 }
 
 /// The value of one layer of the `background` shorthand.
@@ -1270,39 +1434,95 @@ fn font_size_value(s: &str) -> Option<f64> {
     })
 }
 
-/// `font`: `[style] [weight] size[/line-height] family`. The size is the
-/// first component that is a size; the components before it are style and
-/// weight, and those after it are the family.
-fn expand_font(cs: &mut ComputedStyle, value: &str) {
-    let comps = split_components(value);
-    if comps.len() < 2 {
-        return;
+/// A `line-height`: `normal` ([`Length::AUTO`]), a number, or a length; em
+/// and percent are resolved with the font size.
+fn line_height_value(value: &str, font_size_pt: f64) -> Option<Length> {
+    if value == "normal" {
+        return Some(Length::AUTO);
     }
-    let size_of = |c: &str| font_size_value(c.split_once('/').map_or(c, |(size, _)| size));
-    let Some(size_idx) = comps.iter().position(|c| size_of(c).is_some()) else {
-        return;
-    };
-    if size_idx == comps.len() - 1 {
-        return; // no family
+    let l = parse_number_or_length(&Tokenizer::new(value).next())?;
+    Some(match l.unit {
+        LengthUnit::Em => Length::new(l.value * font_size_pt, LengthUnit::Pt),
+        LengthUnit::Percent => Length::new(l.value / 100.0 * font_size_pt, LengthUnit::Pt),
+        _ => l,
+    })
+}
+
+/// The `font-weight` values that the style models as bold.
+fn is_bold_weight(value: &str) -> bool {
+    matches!(value, "bold" | "700" | "800" | "900")
+}
+
+/// The value of the `font` shorthand.
+struct FontShorthand {
+    bold: bool,
+    italic: bool,
+    size: f64,
+    line_height: Length,
+    family: Text,
+}
+
+impl FontShorthand {
+    fn apply(self, cs: &mut ComputedStyle) {
+        (cs.bold, cs.italic, cs.font_size_pt) = (self.bold, self.italic, self.size);
+        (cs.line_height, cs.font_family) = (self.line_height, self.family);
+    }
+}
+
+/// `font`: `[style || variant || weight || width]? size [/ line-height]?
+/// family` (CSS Fonts 4 §2.8). The size is the first component that is a
+/// size. Each part that the value does not give is its initial value. The
+/// variant and the width are valid and not modelled. `None` if a component
+/// is not valid.
+fn parse_font(value: &str, font_size_pt: f64) -> Option<FontShorthand> {
+    const WIDTHS: [&str; 8] = [
+        "ultra-condensed",
+        "extra-condensed",
+        "condensed",
+        "semi-condensed",
+        "semi-expanded",
+        "expanded",
+        "extra-expanded",
+        "ultra-expanded",
+    ];
+    let comps = background_components(value);
+    let size_idx = comps.iter().position(|c| font_size_value(c).is_some())?;
+    let (mut style, mut variant, mut weight, mut width) = (None, None, None, None);
+    if size_idx > 4 {
+        return None;
     }
     for c in &comps[..size_idx] {
-        match c.as_str() {
-            "bold" | "bolder" | "lighter" | "normal" | "100" | "200" | "300" | "400" | "500"
-            | "600" | "700" | "800" | "900" => apply_declaration(cs, "font-weight", c),
-            "italic" | "oblique" => apply_declaration(cs, "font-style", c),
-            _ => {}
+        let lower = c.to_ascii_lowercase();
+        match lower.as_str() {
+            // `normal` is a value of each of the four.
+            "normal" => {}
+            "italic" | "oblique" => set_once(&mut style, ())?,
+            "small-caps" => set_once(&mut variant, ())?,
+            "bold" | "bolder" | "lighter" => set_once(&mut weight, lower)?,
+            _ if WIDTHS.contains(&lower.as_str()) => set_once(&mut width, ())?,
+            _ if parse_number(c).is_some_and(|w| (1.0..=1000.0).contains(&w)) => {
+                set_once(&mut weight, lower)?
+            }
+            _ => return None,
         }
     }
-    if let Some(size) = size_of(&comps[size_idx]) {
-        cs.font_size_pt = size;
+    let size = font_size_value(&comps[size_idx])?;
+    let mut rest = &comps[size_idx + 1..];
+    let mut line_height = Length::AUTO;
+    if rest.first().map(String::as_str) == Some("/") {
+        line_height = line_height_value(rest.get(1)?, font_size_pt)?;
+        rest = &rest[2..];
     }
-    if let Some((_, line_height)) = comps[size_idx]
-        .split_once('/')
-        .filter(|(_, lh)| !lh.is_empty())
-    {
-        apply_declaration(cs, "line-height", line_height);
+    if rest.is_empty() || rest.iter().any(|c| c == "/") {
+        return None; // no family
     }
-    apply_declaration(cs, "font-family", &comps[size_idx + 1..].join(" "));
+    Some(FontShorthand {
+        bold: weight.is_some_and(|w| is_bold_weight(&w)),
+        italic: style.is_some(),
+        size,
+        line_height,
+        family: clean_family_list(&rest.join(" ")),
+    })
 }
 
 #[cfg(test)]
@@ -1319,6 +1539,60 @@ mod tests {
 
     fn px(v: f64) -> Length {
         Length::new(v, LengthUnit::Px)
+    }
+
+    // CSS Values 4 §2.2: a shorthand value with a component that its grammar
+    // does not have, or with a component two times, is invalid as a whole.
+    #[test]
+    fn shorthands_with_an_unknown_component_are_invalid() {
+        let base = [
+            ("border", "2px dashed blue"),
+            ("flex-flow", "row-reverse wrap"),
+            ("list-style", "inside square"),
+            ("font", "italic 12px serif"),
+            ("text-decoration", "underline"),
+            ("grid-template", "10px / 20px"),
+            ("place-items", "end"),
+        ];
+        let initial = style(&base);
+        for (property, value) in [
+            ("border", "1px bogus red"),
+            ("border", "1px solid red solid"),
+            ("border-top", "bogus"),
+            ("border-left", "1px 2px"),
+            ("flex-flow", "column bogus"),
+            ("flex-flow", "column row"),
+            ("list-style", "outside circle disc"),
+            ("list-style", "inside outside"),
+            ("font", "bogus 12px serif"),
+            ("font", "bold bold 12px serif"),
+            ("text-decoration", "line-through bogus"),
+            ("text-decoration-line", "line-through red"),
+            ("grid-template", "30px / bogus"),
+            ("grid-template", "bogus / 30px"),
+            ("grid", "auto-flow 5px / bogus"),
+            ("place-items", "center bogus"),
+        ] {
+            let mut cs = initial.clone();
+            apply_declaration(&mut cs, property, value);
+            assert!(cs == initial, "{property}: {value}");
+        }
+        // The components that the grammar has but the style does not model
+        // are valid.
+        let cs = style(&[
+            ("text-decoration", "red wavy line-through 2px"),
+            ("font", "small-caps condensed 700 12px serif"),
+            ("list-style", "url(a.png) square inside"),
+        ]);
+        assert_eq!(
+            (
+                cs.text_decoration_line.as_str(),
+                cs.bold,
+                cs.font_size_pt,
+                cs.list_style_type.as_str()
+            ),
+            ("line-through", true, 12.0, "square")
+        );
     }
 
     // Go TestApplyDeclaration* for boxes and borders.
