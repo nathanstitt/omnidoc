@@ -108,22 +108,12 @@ pub(crate) fn collect_runs(
 /// `WithoutNestedLists(item)`.
 pub(crate) fn collect_runs_of(
     b: &BoxNode,
-    mut st: InlineState,
+    st: InlineState,
     image: &dyn Fn(&ReplacedContent) -> String,
     out: &mut Vec<StyledRun>,
     keep: &dyn Fn(&BoxNode) -> bool,
 ) {
-    st.bold |= b.style.bold;
-    st.italic |= b.style.italic;
-    st.strike |= b.style.text_decoration_line.as_str() == "line-through";
-    match b.sem_tag {
-        "strong" => st.bold = true,
-        "em" => st.italic = true,
-        "s" => st.strike = true,
-        "code" => st.code = true,
-        "a" if !b.href.is_empty() => st.href = b.href.clone(),
-        _ => {}
-    }
+    let st = inline_state_in(b, st);
     if b.kind == BoxKind::Text {
         if !b.text.is_empty() {
             out.push(StyledRun {
@@ -147,6 +137,22 @@ pub(crate) fn collect_runs_of(
     for c in b.children.iter().filter(|c| keep(c)) {
         collect_runs(c, st.clone(), image, out);
     }
+}
+
+/// The styling in force in `b`, when `st` is in force around it.
+pub(crate) fn inline_state_in(b: &BoxNode, mut st: InlineState) -> InlineState {
+    st.bold |= b.style.bold;
+    st.italic |= b.style.italic;
+    st.strike |= b.style.text_decoration_line.as_str() == "line-through";
+    match b.sem_tag {
+        "strong" => st.bold = true,
+        "em" => st.italic = true,
+        "s" => st.strike = true,
+        "code" => st.code = true,
+        "a" if !b.href.is_empty() => st.href = b.href.clone(),
+        _ => {}
+    }
+    st
 }
 
 /// Go `Coalesce`: adjacent runs with the same styling as one run.
@@ -231,16 +237,32 @@ pub(crate) fn collapse_spaces(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Go `CellPlainText`: the content of a cell as one plain field; an image
-/// gives its alt text.
+/// The blocks of a table cell, in order: each box with inline content or
+/// with no children (an image), through the wrappers; the cell itself when
+/// its content is inline. Go takes the children of the cell, so the blocks
+/// in a wrapper were one block with nothing between them (rule
+/// writer-cell-blocks).
+pub(crate) fn cell_blocks(cell: &BoxNode) -> Vec<&BoxNode> {
+    fn walk<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
+        if b.children.is_empty() || has_inline_content(b) {
+            out.push(b);
+            return;
+        }
+        for c in &b.children {
+            walk(c, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(cell, &mut out);
+    out
+}
+
+/// Go `CellPlainText`: the content of a cell as one plain field, its blocks
+/// joined by a space; an image gives its alt text.
 pub(crate) fn cell_plain_text(cell: &BoxNode) -> String {
-    let parts: Vec<String> = if has_inline_content(cell) {
-        vec![inline_plain(cell)]
-    } else {
-        cell.children.iter().map(inline_plain).collect()
-    };
-    parts
+    cell_blocks(cell)
         .into_iter()
+        .map(inline_plain)
         .filter(|s| !s.trim().is_empty())
         .collect::<Vec<_>>()
         .join(" ")
@@ -384,8 +406,18 @@ pub(crate) fn paragraph_runs(
     image: &dyn Fn(&ReplacedContent) -> String,
     keep: &dyn Fn(&BoxNode) -> bool,
 ) -> Vec<StyledRun> {
+    paragraph_runs_in(b, InlineState::default(), image, keep)
+}
+
+/// `paragraph_runs` with the styling `st` in force around `b`.
+pub(crate) fn paragraph_runs_in(
+    b: &BoxNode,
+    st: InlineState,
+    image: &dyn Fn(&ReplacedContent) -> String,
+    keep: &dyn Fn(&BoxNode) -> bool,
+) -> Vec<StyledRun> {
     let mut raw = Vec::new();
-    collect_runs_of(b, InlineState::default(), image, &mut raw, keep);
+    collect_runs_of(b, st, image, &mut raw, keep);
     let mut runs: Vec<StyledRun> = coalesce(raw)
         .into_iter()
         .filter_map(|mut r| {

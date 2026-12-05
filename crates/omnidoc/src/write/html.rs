@@ -6,9 +6,9 @@ use std::io::Write;
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 
 use super::boxwalk::{
-    cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows, collect_runs_of,
-    has_inline_content, is_block_container, is_header_cell, is_list_container, is_ordered_marker,
-    leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
+    cell_blocks, cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows,
+    collect_runs_of, has_inline_content, is_block_container, is_header_cell, is_list_container,
+    is_ordered_marker, leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
 use crate::{Document, Error};
@@ -356,14 +356,10 @@ impl<'a, 'b> Writer<'a, 'b> {
 
     /// Go `cellContent`: the blocks of the cell joined by `<br>`.
     fn cell_content(&self, cell: &BoxNode, header: bool) -> String {
-        let parts: Vec<String> = if has_inline_content(cell) {
-            vec![self.inline(cell, header, false)]
-        } else {
-            cell.children
-                .iter()
-                .map(|c| self.inline(c, header, false))
-                .collect()
-        };
+        let parts: Vec<String> = cell_blocks(cell)
+            .into_iter()
+            .map(|c| self.inline(c, header, false))
+            .collect();
         let parts: Vec<&str> = parts
             .iter()
             .map(|p| p.trim())

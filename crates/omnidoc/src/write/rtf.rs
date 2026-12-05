@@ -13,8 +13,9 @@ use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
-    build_occupancy_grid, container_is_ordered, has_inline_content, is_block_container,
-    is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
+    build_occupancy_grid, cell_blocks, container_is_ordered, has_inline_content, inline_state_in,
+    is_block_container, is_list_container, leading_checkbox, paragraph_runs, paragraph_runs_in,
+    raw_text, strip_marker_runs, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::{Document, Error};
@@ -437,14 +438,15 @@ impl Writer<'_> {
 
     /// The runs of a cell; the blocks of a cell are separated by `\line`
     /// (Go joins their text, rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
+    /// The blocks in a wrapper are blocks of the cell (rule
+    /// writer-cell-blocks).
     fn cell_runs(&self, cell: &BoxNode) -> Vec<StyledRun> {
-        if has_inline_content(cell) {
-            return self.inline_runs(cell);
-        }
+        // Each block with the styling of the cell (a header row is bold).
+        let st = inline_state_in(cell, InlineState::default());
+        let image = |r: &ReplacedContent| self.image_run(r);
         let mut runs = Vec::new();
-        for c in &cell.children {
-            // The block with the styling of the cell (a header row is bold).
-            let part = self.inline_runs_of(cell, &|k| std::ptr::eq(k, c));
+        for c in cell_blocks(cell) {
+            let part = paragraph_runs_in(c, st.clone(), &image, &|_| true);
             if part.is_empty() {
                 continue;
             }

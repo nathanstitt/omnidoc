@@ -2180,6 +2180,11 @@ Go defects that the port copied, then fixed. Each test is in
   and the list writers skipped the other children (`<p>x</p><li>y</li>` lost "x"). Each writer
   now writes such a child as a block in its place. The items around it stay one list (one
   numbering in DOCX and RTF; in HTML a later part of an `<ol>` has `start`).
+- `writer-cell-blocks`: the blocks of a table cell were only its direct children, so the blocks in
+  a wrapper (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) were one block with nothing
+  between them ("twothree") in the CSV, TSV, XLSX, Markdown, text, HTML, RTF and EPUB writers.
+  `boxwalk::cell_blocks` finds the blocks through the wrappers, as the PPTX writer did (rule
+  `pptx-cell-blocks`); all the cell writers use it.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2189,10 +2194,6 @@ Go defects that the port copied, then fixed. Each test is in
 Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
 the content; fix after the port with a named rule):
 
-- The blocks of a table cell are only its direct children: the blocks in a wrapper
-  (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) are one block with nothing between
-  them ("twothree") in the CSV, Markdown, text, HTML, RTF and EPUB writers. The PPTX writer does
-  not copy it (rule `pptx-cell-blocks`).
 - An image that is a direct child of a block that also holds blocks is dropped by each writer
   (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
   `testdata/htmldoc/index.html`.

@@ -12,9 +12,9 @@ use std::io::Write;
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 
 use super::boxwalk::{
-    build_occupancy_grid, coalesce, collapse_spaces, collect_runs_of, has_inline_content,
-    is_block_container, is_list_container, is_ordered_marker, leading_checkbox, raw_text,
-    strip_marker_prefix, InlineState, StyledRun,
+    build_occupancy_grid, cell_blocks, coalesce, collapse_spaces, collect_runs_of,
+    has_inline_content, is_block_container, is_list_container, is_ordered_marker, leading_checkbox,
+    raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
 use crate::{Document, Error};
@@ -376,14 +376,10 @@ impl<'a> Writer<'a> {
     /// Go `renderCell`: in Markdown, the blocks of the cell joined by
     /// `<br>`, with `|` escaped. In plain text, the blocks joined by a space.
     fn cell_text(&self, cell: &BoxNode, header: bool) -> String {
-        let parts: Vec<String> = if has_inline_content(cell) {
-            vec![self.inline(cell, header, false)]
-        } else {
-            cell.children
-                .iter()
-                .map(|c| self.inline(c, header, false))
-                .collect()
-        };
+        let parts: Vec<String> = cell_blocks(cell)
+            .into_iter()
+            .map(|c| self.inline(c, header, false))
+            .collect();
         let parts: Vec<&str> = parts
             .iter()
             .map(|p| p.trim())

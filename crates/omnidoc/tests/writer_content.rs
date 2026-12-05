@@ -95,3 +95,25 @@ fn nested_list_keeps_other_children() {
         assert_in_order(html, to, &["one", "two", "three", "four"]);
     }
 }
+
+/// The blocks in a wrapper of a cell are blocks of the cell, not one glued
+/// block (rule writer-cell-blocks).
+#[test]
+fn cell_blocks_in_a_wrapper() {
+    let html = "<table><tr><td><p>one</p><div><p>two</p><p>three</p></div></td></tr></table>";
+    for to in [
+        Format::Csv,
+        Format::Tsv,
+        Format::Xlsx,
+        Format::Markdown,
+        Format::Text,
+        Format::Html,
+        Format::Rtf,
+        Format::Epub,
+        Format::Docx,
+        Format::Pptx,
+    ] {
+        let text = assert_in_order(html, to, &["one", "two", "three"]);
+        assert!(!text.contains("twothree"), "{to}: blocks glued in:\n{text}");
+    }
+}

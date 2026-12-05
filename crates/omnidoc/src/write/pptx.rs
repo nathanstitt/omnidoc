@@ -17,9 +17,9 @@ use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
-    build_occupancy_grid, coalesce, collapse_ws, collect_runs_of, container_is_ordered,
-    has_inline_content, is_block_container, is_list_container, leading_checkbox, raw_text,
-    strip_marker_runs, Grid, InlineState, StyledRun,
+    build_occupancy_grid, cell_blocks, coalesce, collapse_ws, collect_runs_of,
+    container_is_ordered, has_inline_content, is_block_container, is_list_container,
+    leading_checkbox, raw_text, strip_marker_runs, Grid, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::{Document, Error};
@@ -633,12 +633,12 @@ impl Writer<'_> {
     /// content. Go makes one paragraph of all the text of the cell, with
     /// nothing between the blocks (rule pptx-cell-blocks).
     fn cell_paras(&self, b: &BoxNode, out: &mut Vec<Vec<StyledRun>>) {
-        if has_inline_content(b) {
-            out.push(self.inline_runs(b, &|_| true).0);
-            return;
-        }
-        for c in &b.children {
-            self.cell_paras(c, out);
+        for c in cell_blocks(b) {
+            let runs = self.inline_runs(c, &|_| true).0;
+            // An empty box (no image) is no paragraph.
+            if !runs.is_empty() || !c.children.is_empty() {
+                out.push(runs);
+            }
         }
     }
 }
