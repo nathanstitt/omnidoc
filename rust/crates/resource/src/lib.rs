@@ -81,7 +81,18 @@ pub struct DirLoader {
 impl ResourceLoader for DirLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
         let not_found = || LoadError::NotFound(format!("{reference:?}"));
-        let base = clean(&self.base.to_string_lossy());
+        let mut base = self.base.to_string_lossy().into_owned();
+        if !base.starts_with('/') {
+            // Go defect not copied (rule `dir-relative-base`): Go tests a
+            // relative base as text. The base `.` then takes no reference (a
+            // cleaned relative path has no `./` prefix), and the base `..`
+            // takes `../../x`, which is outside it. The test is on the
+            // absolute path, as Go gives for the absolute form of the base.
+            let cwd =
+                std::env::current_dir().map_err(|e| LoadError::Io(reference.to_string(), e))?;
+            base = format!("{}/{base}", cwd.to_string_lossy());
+        }
+        let base = clean(&base);
         let inside = |full: &str| {
             full == base || full.starts_with(&format!("{}/", base.trim_end_matches('/')))
         };

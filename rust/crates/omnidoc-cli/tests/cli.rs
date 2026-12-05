@@ -29,6 +29,11 @@
 //!   input with a table or an image is not compared.
 //! - `crop-size-strict`: Go splits `--crop-size` at each `x` and drops the
 //!   empty parts, so "x20x30" is 20 × 30; Rust rejects it.
+//! - `dir-relative-base`: Go `DirLoader` does not load a file of the
+//!   working directory for an input opened by a relative name (rule
+//!   `dir-relative-base` of `omnidoc-resource/tests/dirloader.rs`). The Go
+//!   stderr lines `load image "<name>" failed: ... resource not found` for a
+//!   file that is in the inputs are removed; Rust loads the file.
 //! - `output-pattern`: Go formats the output name with `fmt.Sprintf`, so
 //!   another verb gives "%!s(MISSING)"; Rust replaces "%d" only.
 
@@ -484,6 +489,23 @@ fn cli_matches_go() {
                 eprintln!("DIFF {args:?}: crop-size-strict:\n{}", rs.stderr);
             }
             continue;
+        }
+        let lost = |line: &str| {
+            line.strip_prefix("omnidoc: css layout: load image \"")
+                .and_then(|rest| rest.split_once('"'))
+                .is_some_and(|(name, rest)| {
+                    inputs.contains_key(name)
+                        && rest.starts_with(" failed: ")
+                        && rest.ends_with("resource not found")
+                })
+        };
+        if stderr.lines().any(lost) {
+            *rules.entry("dir-relative-base").or_default() += 1;
+            stderr = stderr
+                .lines()
+                .filter(|l| !lost(l))
+                .map(|l| format!("{l}\n"))
+                .collect();
         }
         if stderr.contains("pure-Go document toolkit") {
             *rules.entry("usage-banner").or_default() += 1;

@@ -26,7 +26,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `golang.org/x/net/html` | `html5ever` 0.40 | Replaced |
 | `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
-| `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported. The loader has no context parameter yet |
+| `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported, with a Go defect not copied (see "DirLoader with a relative base"). The loader has no context (see "Cancellation") |
 | `pkg/resource` `http.go` (`HTTPLoader`), Go `net/http` client redirects, `x/net/http/httpproxy` | `crates/resource` `http.rs` (`HttpLoader`, `redact`), `proxy.rs` (`ProxyConfig`, `ProxyFunc`) | Ported with `ureq` 2.12 and `rustls` (owner decision, 2026-12-05), with Go defects not copied (see "HTTP loader"). Cancellation by context is not ported |
 | Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_gostd::url` | Ported for the parts the loader uses |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
@@ -2082,6 +2082,30 @@ Not ported (owner decision, 2026-12-05). The Rust API has no context, token or d
 - Add a cancel token when a Rust caller needs it. The useful check points: between the children
   of a block in layout, between pages, and in the resource loader.
 
+## DirLoader with a relative base
+
+Go defect not copied (found on the armv7 board, 2026-12-05). Go `DirLoader` tests a relative
+base as text. `filepath.Join(".", "fonts/a.ttf")` is `fonts/a.ttf`, which does not start with
+`./`, so the base `.` (and the empty base) takes no reference. `Open("page.html")` in the working
+directory thus gave a document with no fonts, images or style sheets, and no error: the page
+used a fallback font (and on the host the layout took 921 ms in place of 5 ms, for the font
+search). The base `..` takes `../../x`, which is outside it. The Rust loader makes a relative
+base absolute (the working directory and the base) before the test.
+
+- Recorder `pkg/resource/portdirloader_test.go` (`TestRecordDirLoader`): 4 working directories,
+  16 bases (empty, `.`, relative, `..`, absolute), 28 references, on a small tree. Each case has
+  the result for the base and for its absolute form. The recording is committed
+  (`crates/resource/tests/data/dirloader-cases.bin`).
+- Test `crates/resource/tests/dirloader.rs`: 1792 cases (273 loaded, 1405 not found, 114 other
+  errors), 0 differences. Rule `dir-relative-base` (149 cases): for a relative base, Rust gives
+  the Go result for the absolute form of the base. The text of an error other than "not found"
+  is the OS text; only its class is compared.
+- End to end: `omnidoc convert dashboard.html` (relative) and the absolute path give the same
+  PNG; before the fix they did not, in Go and in Rust.
+- Mutations: 11, all detected. 2 were first missed; the cases added for them: a sibling
+  directory whose name starts with the base name (`../img2/z.png`), and `..\../../../a.css`
+  (only the trim of `..\` brings it inside).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -2298,14 +2322,7 @@ SVG scene (Go quirks kept):
     for each group.
 - Fix the two image defects above (soft-mask colours, 16-bit samples).
 
-- **`DirLoader` with the base `.` rejects every relative reference (Go defect, copied; found
-  2026-12-05).** `filepath.Join(".", "fonts/a.ttf")` is `fonts/a.ttf`, which does not start
-  with `./`, so the check that the reference is in the base fails. Thus `Document::open` (and
-  the CLI) of a document in the current directory by a relative name (`page.html`) loads no
-  fonts, images or style sheets, and gives no error: the page uses a fallback font. Go and
-  Rust give the same wrong output. Seen with the dashboard page: `omnidoc convert
-  dashboard.html` and the absolute path give different PNGs. `html-bench` with a relative path
-  has the same fault (an empty base, cleaned to `.`).
+- Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").
 
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
   local branch with a commit for each leaf.
