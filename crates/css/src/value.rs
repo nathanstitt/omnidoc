@@ -1,5 +1,7 @@
 //! Lengths. Port of Go `value.go`.
 
+use std::borrow::Cow;
+
 use crate::port::{go_enum, go_struct};
 use crate::token::{Token, TokenKind, Tokenizer};
 
@@ -64,10 +66,8 @@ pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
         TokenKind::Dimension => match tok.unit {
             "px" => Some(Length::new(tok.num, LengthUnit::Px)),
             "pt" => Some(Length::new(tok.num, LengthUnit::Pt)),
-            // Known divergence from the specification, kept from Go: `rem` is
-            // read as `em`, so it uses the font size of the element and not
-            // that of the root.
-            "em" | "rem" => Some(Length::new(tok.num, LengthUnit::Em)),
+            "em" => Some(Length::new(tok.num, LengthUnit::Em)),
+            // `rem` is replaced before a value is parsed (`resolve_rem`).
             _ => None,
         },
         TokenKind::Percent => Some(Length::percent(tok.num)),
@@ -86,6 +86,39 @@ pub(crate) fn parse_number_or_length(tok: &Token) -> Option<Length> {
     parse_length(tok)
 }
 
+/// The value with each `rem` dimension replaced by its length in px (CSS
+/// Values 4 §6.1.1: `rem` is the font size of the root element, which the
+/// cascade gives as `root_px`). The text of a `url(...)` is not changed.
+pub(crate) fn resolve_rem(value: &str, root_px: f64) -> Cow<'_, str> {
+    let mut tz = Tokenizer::new(value);
+    let mut out = String::new();
+    let mut copied = 0;
+    // The parenthesis depth in a `url(`, and whether the last token is the
+    // name `url`.
+    let (mut url_depth, mut after_url) = (0u32, false);
+    loop {
+        let tok = tz.next();
+        match tok.kind {
+            TokenKind::Eof => break,
+            TokenKind::LParen if after_url || url_depth > 0 => url_depth += 1,
+            TokenKind::RParen if url_depth > 0 => url_depth -= 1,
+            TokenKind::Dimension if url_depth == 0 && tok.unit.eq_ignore_ascii_case("rem") => {
+                let start = tz.pos - tok.text.len();
+                out.push_str(&value[copied..start]);
+                out.push_str(&format!("{}px", tok.num * root_px));
+                copied = tz.pos;
+            }
+            _ => {}
+        }
+        after_url = tok.kind == TokenKind::Ident && tok.text.eq_ignore_ascii_case("url");
+    }
+    if copied == 0 {
+        return Cow::Borrowed(value);
+    }
+    out.push_str(&value[copied..]);
+    Cow::Owned(out)
+}
+
 /// The first token of a value as a length.
 pub(crate) fn first_length(value: &str) -> Option<Length> {
     parse_length(&Tokenizer::new(value).next())
@@ -101,7 +134,10 @@ mod tests {
             first_length("12px"),
             Some(Length::new(12.0, LengthUnit::Px))
         );
-        assert_eq!(first_length("2rem"), Some(Length::new(2.0, LengthUnit::Em)));
+        assert_eq!(first_length("2rem"), None);
+        assert_eq!(resolve_rem("1rem -2.5REM", 20.0), "20px -50px");
+        assert_eq!(resolve_rem("url(1rem) 1rem", 10.0), "url(1rem) 10px");
+        assert!(matches!(resolve_rem("1em", 10.0), Cow::Borrowed("1em")));
         assert_eq!(first_length("50%"), Some(Length::percent(50.0)));
         assert_eq!(first_length("0"), Some(Length::ZERO));
         assert_eq!(first_length("auto"), Some(Length::AUTO));

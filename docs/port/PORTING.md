@@ -410,7 +410,6 @@ Design differences from Go:
 
 Quirks kept (each is Go behaviour that the recording has; candidates for follow-ups):
 
-- `rem` is read as `em`.
 - After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
   later declaration with a valid `var()` makes the property valid again.
 - A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
@@ -2222,6 +2221,12 @@ Go defects that the port copied, then fixed. The tests are in
   `crates/omnidoc/tests/pdf_image_roundtrip.rs` writes an HTML image with translucent pixels as
   a PDF, renders it back on a transparent background and compares the straight colour and the
   alpha (within 2).
+- `css-rem`: `rem` was read as `em`, so it used the font size of the element. CSS Values 4
+  §6.1.1: `rem` is the font size of the root element. The cascade replaces each `rem` dimension
+  of a value (after `var()` substitution, not in a `url()`) with px from the root font size,
+  which the style now carries (`root_font_size_pt`, inherited). On the root element, `font-size`
+  in `rem` uses the initial font size, and the other properties use the root's own font size.
+  Test: `rem_is_the_root_font_size` in `crates/css/src/cascade.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2237,7 +2242,7 @@ Wrong output (fix):
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
-- CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
+- CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
   `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
   `border: 1px bogus red` ignores `bogus`.

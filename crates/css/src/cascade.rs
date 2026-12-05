@@ -13,6 +13,7 @@ use crate::parse::{parse_declarations, Declaration, Stylesheet};
 use crate::port::Perturb;
 use crate::selector::Specificity;
 use crate::style::ComputedStyle;
+use crate::value::resolve_rem;
 use crate::varsubst::{contains_var, substitute_vars};
 
 /// Where a stylesheet comes from. In the normal cascade the order is: user
@@ -91,13 +92,34 @@ impl Resolver {
         self.media = media;
     }
 
-    /// The style of the root element.
+    /// The style of the root element. Its font size is the `rem` of its
+    /// own declarations (other than the font size) and of each descendant.
     pub fn compute_root<'a, N: Node<'a>>(&self, n: N) -> ComputedStyle {
-        self.compute(n, &ComputedStyle::initial())
+        let initial = ComputedStyle::initial();
+        let initial_rem = initial.root_font_size_pt;
+        let mut cs = self.cascade(n, &initial, RemBase::all(initial_rem));
+        if cs.font_size_pt != initial_rem {
+            let rem = RemBase {
+                font: initial_rem,
+                other: cs.font_size_pt,
+            };
+            cs = self.cascade(n, &initial, rem);
+        }
+        cs.root_font_size_pt = cs.font_size_pt;
+        cs
     }
 
     /// The style of an element whose parent has the style `parent`.
     pub fn compute<'a, N: Node<'a>>(&self, n: N, parent: &ComputedStyle) -> ComputedStyle {
+        self.cascade(n, parent, RemBase::all(parent.root_font_size_pt))
+    }
+
+    fn cascade<'a, N: Node<'a>>(
+        &self,
+        n: N,
+        parent: &ComputedStyle,
+        rem: RemBase,
+    ) -> ComputedStyle {
         let mut cs = ComputedStyle::inherit_from(parent);
 
         // The declarations of each rule that matches, in source order.
@@ -206,7 +228,7 @@ impl Resolver {
             .iter()
             .filter(|d| !custom(d) && contains_var(&d.value))
         {
-            if !decl_survives_substitution(d, &cs.custom_props) {
+            if !decl_survives_substitution(d, &cs.custom_props, rem) {
                 invalidated
                     .get_or_insert_with(HashSet::new)
                     .insert(&d.property);
@@ -223,21 +245,49 @@ impl Resolver {
                 continue;
             }
             if !contains_var(&d.value) {
-                apply_declaration(&mut cs, &d.property, &d.value);
+                apply_with_rem(&mut cs, &d.property, &d.value, rem);
             } else if let Some(value) = substitute_vars(&d.value, &cs.custom_props) {
-                apply_declaration(&mut cs, &d.property, &value);
+                apply_with_rem(&mut cs, &d.property, &value, rem);
             }
         }
         cs
     }
 }
 
+/// The font size that `rem` is: for the font size itself, and for the other
+/// properties. They differ on the root element only.
+#[derive(Debug, Clone, Copy)]
+struct RemBase {
+    font: f64,
+    other: f64,
+}
+
+impl RemBase {
+    fn all(px: f64) -> RemBase {
+        RemBase {
+            font: px,
+            other: px,
+        }
+    }
+}
+
+/// [`apply_declaration`] with each `rem` of the value resolved.
+fn apply_with_rem(cs: &mut ComputedStyle, property: &str, value: &str, rem: RemBase) {
+    let base = if matches!(property, "font-size" | "font") {
+        rem.font
+    } else {
+        rem.other
+    };
+    apply_declaration(cs, property, &resolve_rem(value, base));
+}
+
 /// The style of a page margin box: the declarations applied to a base
 /// style, in order, with no cascade.
 pub fn compute_margin_box(decls: &[Declaration], base: &ComputedStyle) -> ComputedStyle {
     let mut cs = base.clone();
+    let rem = RemBase::all(base.root_font_size_pt);
     for d in decls {
-        apply_declaration(&mut cs, &d.property, &d.value);
+        apply_with_rem(&mut cs, &d.property, &d.value, rem);
     }
     cs
 }
@@ -266,7 +316,7 @@ fn probes() -> &'static [ComputedStyle; 2] {
 /// a change. The other fields of the two probes are those of Go, so a
 /// declaration that sets a field to the probe value (for example
 /// `z-index: 24415`) is "not accepted", as in Go.
-fn decl_survives_substitution(d: &Declaration, props: &CustomProps) -> bool {
+fn decl_survives_substitution(d: &Declaration, props: &CustomProps, rem: RemBase) -> bool {
     let Some(value) = substitute_vars(&d.value, props) else {
         return false;
     };
@@ -275,7 +325,7 @@ fn decl_survives_substitution(d: &Declaration, props: &CustomProps) -> bool {
     }
     probes().iter().any(|before| {
         let mut probe = before.clone();
-        apply_declaration(&mut probe, &d.property, &value);
+        apply_with_rem(&mut probe, &d.property, &value, rem);
         probe != *before
     })
 }
@@ -454,6 +504,47 @@ mod tests {
         );
         let cs = r.compute_root(&el("div", "", "", &[]));
         assert_eq!((cs.z_index, cs.z_index_auto, cs.order), (0, true, 24416));
+    }
+
+    // CSS Values 4 §6.1.1: `rem` is the font size of the root element. On
+    // the root, `font-size` in `rem` uses the initial font size.
+    #[test]
+    fn rem_is_the_root_font_size() {
+        let r = resolver(
+            "",
+            "html { width: 2rem; font-size: 20px; height: 2em } p { font-size: 10px; width: 2rem; margin-top: 1REM } \
+             q { font-size: 2rem; background-image: url(2rem.png) }",
+        );
+        let html = el("html", "", "", &[]);
+        let root = r.compute_root(&html);
+        assert_eq!(
+            (root.font_size_pt, root.width, root.height),
+            (
+                20.0,
+                Length::new(40.0, LengthUnit::Px),
+                Length::new(2.0, LengthUnit::Em)
+            )
+        );
+        let html: &'static El = Box::leak(Box::new(html));
+        let mut p = el("p", "", "", &[]);
+        p.parent = Some(html);
+        let cs = r.compute(&p, &root);
+        assert_eq!(
+            (cs.width, cs.margin_top),
+            (
+                Length::new(40.0, LengthUnit::Px),
+                Length::new(20.0, LengthUnit::Px)
+            )
+        );
+        let mut q = el("q", "", "", &[]);
+        q.parent = Some(html);
+        let cs = r.compute(&q, &root);
+        assert_eq!(
+            (cs.font_size_pt, cs.background_image.as_str()),
+            (40.0, "2rem.png")
+        );
+        let root = r.compute_root(&el("q", "", "", &[]));
+        assert_eq!(root.font_size_pt, 32.0);
     }
 
     #[test]

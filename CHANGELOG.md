@@ -97,6 +97,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - PDF writer: `pdfwrite-smask-straight` (a written PDF with a translucent image rendered back with
   the wrong colours, because the rasterizer did not read the straight colours under the `/SMask`
   as straight; a round-trip test now holds the writer and the reader to ISO 32000-1 11.6.5.3).
+- CSS: `css-rem` (`rem` was read as `em`; it is now the font size of the root element).
 
 ## [1.1.2] — 2026-10-29
 
