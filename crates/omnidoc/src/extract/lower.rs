@@ -13,7 +13,7 @@ use super::blocks::{order_blocks, Block, BlockKind};
 use super::collect::{collect, ImageBudget, PageContent};
 use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
 use super::tables::{detect, Table};
-use super::words::{body_font_size, build_lines, Grouping, Line};
+use super::words::{body_font_size, build_lines, Line};
 use super::{log, Logf};
 
 /// Where a line is part of a table.
@@ -21,12 +21,12 @@ const SNAP_TOL: f64 = 3.0;
 
 /// Go `Lower`: the box tree of the document. A root block holds a body
 /// block, which holds the blocks of each page in order.
-pub(crate) fn lower(doc: &Arc<Document>, logf: &Logf, grouping: Grouping) -> BoxNode {
+pub(crate) fn lower(doc: &Arc<Document>, logf: &Logf) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
     let mut budget = ImageBudget::default();
     for i in 0..doc.page_count() {
         let pc = collect(doc, i, logf, &mut budget);
-        body.children.extend(lower_page(pc, logf, grouping));
+        body.children.extend(lower_page(pc, logf));
     }
     let mut root = block_box(FormattingContext::Block);
     root.children = vec![body];
@@ -39,8 +39,8 @@ pub(crate) fn initial_style() -> ComputedStyle {
 
 /// Go `lowerPage`: the blocks of a page, with its table and pictures in
 /// reading order.
-fn lower_page(pc: PageContent, logf: &Logf, grouping: Grouping) -> Vec<BoxNode> {
-    let mut lines = build_lines(&pc.glyphs, grouping);
+fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
+    let mut lines = build_lines(&pc.glyphs);
     let mut imgs: Vec<ImageRef> = Vec::new();
     for im in pc.images {
         let Some(im) = im.cropped() else {
@@ -308,7 +308,7 @@ mod tests {
         gs.extend(sized("item", 60.0, 150.0, 10.0));
         gs.extend(sized("1.", 50.0, 162.0, 10.0));
         gs.extend(sized("first", 65.0, 162.0, 10.0));
-        let out = lower_page(page(gs, Vec::new()), &None, Grouping::Baseline);
+        let out = lower_page(page(gs, Vec::new()), &None);
         assert_eq!(
             shapes(&out),
             [
@@ -355,7 +355,7 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None, Grouping::Baseline);
+        let out = lower_page(page(gs, rules), &None);
         assert_eq!(
             shapes(&out),
             [
@@ -399,7 +399,7 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None, Grouping::Baseline);
+        let out = lower_page(page(gs, rules), &None);
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].display, DisplayKind::Table);
     }
@@ -431,6 +431,6 @@ mod tests {
 
     #[test]
     fn empty_page_has_no_boxes() {
-        assert!(lower_page(page(Vec::new(), Vec::new()), &None, Grouping::Baseline).is_empty());
+        assert!(lower_page(page(Vec::new(), Vec::new()), &None).is_empty());
     }
 }

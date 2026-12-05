@@ -23,8 +23,7 @@ mod hints;
 mod media;
 mod page;
 mod parse;
-#[doc(hidden)]
-pub mod port;
+mod port;
 mod radius;
 mod selector;
 mod stringset;

@@ -21,8 +21,6 @@ mod record;
 mod sheet;
 mod styles;
 mod workbook;
-
-pub use codepage::decode_code_page;
 pub use omnidoc_xlsx::Workbook;
 
 /// The cap on the cells (rows × columns of the used range) of the grid of

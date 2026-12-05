@@ -329,9 +329,9 @@ impl Document {
                 ErrorKind::NoStructure,
                 format!("omnidoc: {writer}: document has no convertible structure"),
             )),
-            Renderer::Pdf { doc, logf, root } => Ok(root.get_or_init(|| {
-                crate::extract::lower(doc, logf, crate::extract::Grouping::Baseline)
-            })),
+            Renderer::Pdf { doc, logf, root } => {
+                Ok(root.get_or_init(|| crate::extract::lower(doc, logf)))
+            }
         }
     }
 }
@@ -676,17 +676,6 @@ impl Document {
     /// out) as a PDF with selectable text. A PDF has no layout to write
     /// again, and gives [`ErrorKind::NoStructure`].
     pub fn write_pdf(&self, out: &mut dyn std::io::Write, opts: &PdfOptions) -> Result<(), Error> {
-        self.write_pdf_with(out, opts, false)
-    }
-
-    /// `write_pdf`; with `band_all_items`, the test hook of
-    /// `omnidoc_pdfwrite::Options`.
-    pub(crate) fn write_pdf_with(
-        &self,
-        out: &mut dyn std::io::Write,
-        opts: &PdfOptions,
-        band_all_items: bool,
-    ) -> Result<(), Error> {
         let Renderer::Reflow { pages, .. } = &self.renderer else {
             return Err(Error::new(
                 ErrorKind::NoStructure,
@@ -708,7 +697,6 @@ impl Document {
                 title: opts.title.clone(),
                 workers: opts.workers,
                 logf: opts.logf.clone(),
-                band_all_items,
             },
         )
         .map_err(|e| Error::other(format!("omnidoc: write pdf: {e}")))

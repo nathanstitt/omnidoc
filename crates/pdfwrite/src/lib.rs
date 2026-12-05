@@ -7,8 +7,7 @@
 //! form is sampled into an image, and a CSS or SVG filter paints
 //! unfiltered (PDF has no filter operator).
 //!
-//! Differences from Go (each a rule of the differential test,
-//! `crates/omnidoc/tests/pdfwrite.rs`):
+//! Differences from Go (each with its rule name):
 //!
 //! - An image has straight colours under its soft mask; Go writes
 //!   premultiplied colours (pdf-image-straight).
@@ -69,10 +68,4 @@ pub struct Options {
     /// The threads that paint the pages; the number of processors if 0.
     pub workers: usize,
     pub logf: Logf,
-    /// A test hook: a band of a cut page is not clipped and paints each
-    /// item of the page, as Go does. The differential test compares this
-    /// output with Go by operators, and the normal output with it by the
-    /// pixels of the content area.
-    #[doc(hidden)]
-    pub band_all_items: bool,
 }

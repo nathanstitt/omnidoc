@@ -24,7 +24,6 @@ mod tables;
 mod words;
 
 pub(crate) use lower::lower;
-pub(crate) use words::Grouping;
 
 /// The log function of the extraction.
 pub(crate) type Logf = omnidoc_raster::Logf;

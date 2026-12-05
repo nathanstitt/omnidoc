@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::port::{GoDump, Perturb};
+use crate::port::Perturb;
 
 /// The custom properties of an element, by their full name with the `--`.
 /// They are inherited, their values are text that is not parsed until it is
@@ -33,17 +33,6 @@ impl CustomProps {
     pub(crate) fn set(&mut self, name: &str, value: &str) {
         Arc::make_mut(self.map.get_or_insert_with(Default::default))
             .insert(name.to_string(), value.to_string());
-    }
-}
-
-impl GoDump for CustomProps {
-    fn go_dump(&self, out: &mut String) {
-        out.push_str("{m:");
-        match &self.map {
-            Some(m) => m.go_dump(out),
-            None => out.push_str("map[0:]"),
-        }
-        out.push_str(";}");
     }
 }
 

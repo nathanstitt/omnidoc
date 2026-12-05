@@ -951,16 +951,6 @@ fn align_attr(align: Option<Align>) -> String {
     })
 }
 
-/// The HTML of a presentation: Go `OpenPPTXBytes` before the HTML
-/// pipeline, with the slide size. The sheet names are not used (the
-/// signature of the frontend tests).
-#[doc(hidden)]
-pub fn pptx_html(data: &[u8], _sheets: &[String]) -> Result<Vec<u8>, crate::Error> {
-    Presentation::open_bytes(data)
-        .map(|p| presentation_to_html(&p))
-        .map_err(|e| crate::Error::other(format!("omnidoc: {e}")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

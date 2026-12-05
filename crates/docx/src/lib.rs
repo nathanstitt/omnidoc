@@ -93,13 +93,6 @@ impl Document {
         std::fs::write(path, data)
     }
 
-    /// The parts of the package, in the order of the archive. Not a public
-    /// API: the differential tests compare the parts.
-    #[doc(hidden)]
-    pub fn package_parts(&self) -> Result<Vec<(String, Vec<u8>)>, Error> {
-        write::parts(self)
-    }
-
     /// Reads a .docx file (Go `Open`).
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, std::io::Error> {
         let path = path.as_ref();

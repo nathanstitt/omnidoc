@@ -2,9 +2,9 @@
 //! generic families, and the script fallbacks. Port of Go
 //! `standard/standard.go`.
 //!
-//! PORT-NOTE: the font files are read from the Go tree until the cut-over;
-//! then they move here. The Go fonts (the Greek and Cyrillic fallback) come
-//! from the Go module `golang.org/x/image`, so their files are in `assets/`.
+//! The font files are in `assets/standard/`. The Go fonts (the Greek and
+//! Cyrillic fallback) come from the Go module `golang.org/x/image`; their
+//! files are in `assets/gofont/`.
 
 use crate::ProgramKind;
 

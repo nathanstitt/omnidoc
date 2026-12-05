@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use omnidoc_gostd::{equal_fold, to_lower};
 
-use crate::port::{go_enum, go_struct, GoDump, Perturb};
+use crate::port::{go_enum, go_struct, Perturb};
 use crate::token::{Token, TokenKind, Tokenizer};
 use crate::util::split_slash_parts;
 use crate::value::{parse_length, Length, LengthUnit};
@@ -93,14 +93,6 @@ go_struct! {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrackList {
     entries: Vec<TrackEntry>,
-}
-
-impl GoDump for TrackList {
-    fn go_dump(&self, out: &mut String) {
-        out.push_str("{entries:");
-        self.entries.go_dump(out);
-        out.push_str(";}");
-    }
 }
 
 /// Go does not change the list (its field is private).

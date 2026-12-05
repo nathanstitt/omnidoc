@@ -1,7 +1,7 @@
 //! The Markdown frontend: CommonMark and GFM (tables, strikethrough, task
 //! lists, autolinks) to an HTML document with the default stylesheet. Port
 //! of Go `pkg/internal/markdown`. Go uses goldmark; this port uses `comrak`,
-//! so the HTML is the `comrak` HTML (see `PORTING.md` for the measured
+//! so the HTML is the `comrak` HTML (see `docs/port/PORTING.md` for the measured
 //! differences).
 
 /// The most block-level containers one line may open (Go

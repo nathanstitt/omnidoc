@@ -1,6 +1,6 @@
 //! CCITTFaxDecode (ITU-T T.4 / T.6). Port of Go `ccitt.go` and
 //! `ccitt_tables.go`. The decoder is lenient in the same places as the Go
-//! decoder; the differential test holds it to the Go result on damaged data.
+//! decoder, so it gives the Go result on damaged data.
 
 use crate::{CcittParams, ErrorKind, StageError};
 

@@ -1,8 +1,7 @@
 //! Numbers, lengths, angles, transforms and the viewBox. Port of Go
 //! `length.go`, `transform.go` and `viewbox.go`.
 //!
-//! These are public for the differential test and for the modules of the
-//! crate that are ported later.
+//! These are public for the modules of the crate that use them.
 
 use omnidoc_render::Matrix;
 

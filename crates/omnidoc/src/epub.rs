@@ -73,13 +73,6 @@ pub struct Book {
 impl Book {
     /// Go `OpenBytes`.
     pub fn open_bytes(data: &[u8]) -> Result<Book, EpubError> {
-        Self::open_with_budget(data, MAX_TOTAL_PART_BYTES)
-    }
-
-    /// `open_bytes` with another cap on the total part bytes (Go
-    /// `totalPartBudget`, which only a test lowers).
-    #[doc(hidden)]
-    pub fn open_with_budget(data: &[u8], budget: usize) -> Result<Book, EpubError> {
         let zr = omnidoc_zip::Archive::new(data).map_err(|e| EpubError::NotEpub(e.to_string()))?;
         // Each part is read into memory, so the total is capped as well as
         // each part: many parts just under the part cap would multiply.
@@ -91,7 +84,7 @@ impl Book {
             let Ok(b) = zr.read(f, MAX_PART_SIZE as u64 + 1) else {
                 continue;
             };
-            if b.len() > MAX_PART_SIZE || total + b.len() > budget {
+            if b.len() > MAX_PART_SIZE || total + b.len() > MAX_TOTAL_PART_BYTES {
                 continue;
             }
             total += b.len();
@@ -351,14 +344,6 @@ fn extract_chapter(src: &[u8]) -> Chapter {
         links,
         styles,
     }
-}
-
-/// The HTML of a book: Go `OpenEPUBBytes` before the HTML pipeline. The
-/// sheet names are not used (the signature of the frontend tests).
-#[doc(hidden)]
-pub fn epub_html(data: &[u8], _sheets: &[String]) -> Result<Vec<u8>, crate::Error> {
-    let book = Book::open_bytes(data).map_err(|e| crate::Error::other(format!("omnidoc: {e}")))?;
-    Ok(book_to_html(&book))
 }
 
 /// Go `bookToHTML`: the styles in the head, then each chapter in a

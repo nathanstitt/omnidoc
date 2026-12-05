@@ -81,7 +81,7 @@ struct TableGrid<'a> {
 /// The largest grid of a table, in slots (rows × columns): the grid keeps
 /// one slot for each column of each row, and a document is user input. A
 /// cell that does not fit is dropped; a column past `MAX_GRID_COLS` is
-/// not made. Go has no limit (rust/PORTING.md, the DOCX section).
+/// not made. Go has no limit (docs/port/PORTING.md, the DOCX section).
 const MAX_GRID_SLOTS: usize = 1 << 22;
 const MAX_GRID_COLS: usize = 1 << 16;
 

@@ -1,135 +1,13 @@
-//! Port scaffolding and the declaration probe.
-//!
-//! [`GoDump`] writes a value in the form that the Go recorder
-//! (`pkg/internal/html/portcss_test.go`) writes by reflection, so that the
-//! differential test can compare the two as text. It is deleted at cut-over.
+//! The declaration probe.
 //!
 //! [`Perturb`] changes each field of a style in the way Go `perturb` does
 //! (see `cascade.rs`, `decl_survives_substitution`).
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
 
 use omnidoc_render::Rgba8;
 
 use crate::text::Text;
-
-#[doc(hidden)]
-pub trait GoDump {
-    fn go_dump(&self, out: &mut String);
-
-    fn go_dump_string(&self) -> String {
-        let mut out = String::new();
-        self.go_dump(&mut out);
-        out
-    }
-}
-
-fn dump_str(s: &str, out: &mut String) {
-    out.push('"');
-    for &c in s.as_bytes() {
-        if !(0x20..0x7F).contains(&c) || c == b'"' || c == b'\\' {
-            let _ = write!(out, "\\x{c:02x}");
-        } else {
-            out.push(char::from(c));
-        }
-    }
-    out.push('"');
-}
-
-impl GoDump for str {
-    fn go_dump(&self, out: &mut String) {
-        dump_str(self, out);
-    }
-}
-
-impl GoDump for String {
-    fn go_dump(&self, out: &mut String) {
-        dump_str(self, out);
-    }
-}
-
-impl GoDump for Text {
-    fn go_dump(&self, out: &mut String) {
-        dump_str(self, out);
-    }
-}
-
-impl GoDump for bool {
-    fn go_dump(&self, out: &mut String) {
-        out.push(if *self { 't' } else { 'f' });
-    }
-}
-
-impl GoDump for i64 {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(out, "{self}");
-    }
-}
-
-impl GoDump for u8 {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(out, "{self}");
-    }
-}
-
-impl GoDump for f64 {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(out, "f{:016x}", self.to_bits());
-    }
-}
-
-impl GoDump for Rgba8 {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(
-            out,
-            "{{R:{};G:{};B:{};A:{};}}",
-            self.r, self.g, self.b, self.a
-        );
-    }
-}
-
-impl<T: GoDump> GoDump for [T] {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(out, "[{}:", self.len());
-        for v in self {
-            v.go_dump(out);
-            out.push(',');
-        }
-        out.push(']');
-    }
-}
-
-impl<T: GoDump> GoDump for Vec<T> {
-    fn go_dump(&self, out: &mut String) {
-        self.as_slice().go_dump(out);
-    }
-}
-
-impl<T: GoDump> GoDump for Option<Box<T>> {
-    fn go_dump(&self, out: &mut String) {
-        match self {
-            None => out.push_str("nil"),
-            Some(v) => {
-                out.push('&');
-                v.go_dump(out);
-            }
-        }
-    }
-}
-
-impl<T: GoDump> GoDump for BTreeMap<String, T> {
-    fn go_dump(&self, out: &mut String) {
-        let _ = write!(out, "map[{}:", self.len());
-        for (k, v) in self {
-            dump_str(k, out);
-            out.push('=');
-            v.go_dump(out);
-            out.push(',');
-        }
-        out.push(']');
-    }
-}
 
 /// Changes a value as Go `perturb` does: text gets a suffix, a flag is
 /// inverted, an integer and a colour channel get bits flipped, a float gets
@@ -192,8 +70,9 @@ impl<T> Perturb for BTreeMap<String, T> {
     fn perturb(&mut self, _: bool) {}
 }
 
-/// Defines a struct whose fields have the names of the Go struct, and
-/// implements [`GoDump`] and [`Perturb`] for it.
+/// Defines a struct and implements [`Perturb`] for it. Each field carries
+/// the name of its Go field (`= "Name"`), which documents the port and is
+/// otherwise ignored.
 macro_rules! go_struct {
     (
         $(#[$meta:meta])*
@@ -206,19 +85,6 @@ macro_rules! go_struct {
             $( $(#[$fmeta])* $fvis $field: $ty ),*
         }
 
-        impl $crate::port::GoDump for $name {
-            fn go_dump(&self, out: &mut String) {
-                out.push('{');
-                $(
-                    out.push_str($go);
-                    out.push(':');
-                    $crate::port::GoDump::go_dump(&self.$field, out);
-                    out.push(';');
-                )*
-                out.push('}');
-            }
-        }
-
         impl $crate::port::Perturb for $name {
             #[allow(unused_variables)]
             fn perturb(&mut self, alt: bool) {
@@ -229,8 +95,8 @@ macro_rules! go_struct {
 }
 
 /// Defines an enum whose variants have the values of the Go constants, in
-/// order from 0, and implements [`GoDump`] and [`Perturb`] for it. The first
-/// two variants are the two probe values.
+/// order from 0, and implements [`Perturb`] for it. The first two variants
+/// are the two probe values.
 macro_rules! go_enum {
     (
         $(#[$meta:meta])*
@@ -249,12 +115,6 @@ macro_rules! go_enum {
             $(#[$m2])*
             $second,
             $($(#[$mr])* $rest),*
-        }
-
-        impl $crate::port::GoDump for $name {
-            fn go_dump(&self, out: &mut String) {
-                $crate::port::GoDump::go_dump(&(*self as i64), out);
-            }
         }
 
         impl $crate::port::Perturb for $name {

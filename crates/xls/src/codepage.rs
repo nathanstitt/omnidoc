@@ -201,9 +201,3 @@ impl Decoder {
         }
     }
 }
-
-/// The CODEPAGE decoder, for the differential test.
-#[doc(hidden)]
-pub fn decode_code_page(cp: u16, b: &[u8]) -> String {
-    Decoder::for_code_page(cp).decode(b)
-}

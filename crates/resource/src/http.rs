@@ -3,7 +3,7 @@
 //! most 10, the `Location` resolved by Go `net/url`), the proxy from the
 //! environment, and the transparent gzip decoding.
 //!
-//! Differences from Go (`rust/PORTING.md`, "HTTP loader"):
+//! Differences from Go (`docs/port/PORTING.md`, "HTTP loader"):
 //!
 //! - On a redirect, the `Authorization` header goes only to the origin
 //!   (scheme, host and port) of the first request. Go also sends it to the

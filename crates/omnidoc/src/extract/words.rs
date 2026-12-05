@@ -33,52 +33,28 @@ const WORD_GAP_FRAC: f64 = 0.15;
 /// A baseline shift larger than this part of the font size starts a line.
 const LINE_GAP_FRAC: f64 = 0.5;
 
-/// How glyphs are grouped into lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Grouping {
-    /// By baseline, then x; a glyph joins the line when its baseline is
-    /// within the tolerance of the largest size of the line.
-    Baseline,
-    /// Go `buildLines`, for the differential test: Go sorts with a
-    /// comparison that treats baselines within the tolerance as equal,
-    /// which is not an order, so the result depends on its sort algorithm;
-    /// and a glyph joins the line when its baseline is within the
-    /// tolerance of the size of the glyph before it.
-    Go,
-}
-
-/// The glyphs of a page as lines of words, from the top.
+/// The glyphs of a page as lines of words, from the top: by baseline, then
+/// x; a glyph joins the line when its baseline is within the tolerance of
+/// the largest size of the line.
 ///
-/// (Go `buildLines` can mix the glyphs of two lines that are near, and cut
-/// a line where a small glyph follows a large one: see [`Grouping::Go`].)
-pub(crate) fn build_lines(glyphs: &[Glyph], grouping: Grouping) -> Vec<Line> {
+/// (Go `buildLines` sorts with a comparison that treats baselines within
+/// the tolerance as equal, which is not an order, and compares a glyph with
+/// the size of the glyph before it. So it can mix the glyphs of two lines
+/// that are near, and cut a line where a small glyph follows a large one.)
+pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
     if glyphs.is_empty() {
         return Vec::new();
     }
     let mut sorted = glyphs.to_vec();
-    match grouping {
-        Grouping::Baseline => sorted.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x))),
-        Grouping::Go => go_stable_sort(&mut sorted, |a, b| {
-            if !nearly(a.y, b.y, line_tol(a.size, b.size)) {
-                return a.y < b.y;
-            }
-            a.x < b.x
-        }),
-    }
+    sorted.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
 
     let mut lines = Vec::new();
     let mut cur: Vec<Glyph> = Vec::new();
     let mut cur_y = sorted[0].y;
     let mut cur_size = 0.0_f64;
     for g in sorted {
-        if let Some(last) = cur.last() {
-            let ref_size = match grouping {
-                Grouping::Baseline => cur_size,
-                Grouping::Go => last.size,
-            };
-            if !nearly(g.y, cur_y, line_tol(g.size, ref_size)) {
-                lines.push(assemble_line(std::mem::take(&mut cur)));
-            }
+        if !cur.is_empty() && !nearly(g.y, cur_y, line_tol(g.size, cur_size)) {
+            lines.push(assemble_line(std::mem::take(&mut cur)));
         }
         if cur.is_empty() {
             cur_y = g.y;
@@ -91,106 +67,6 @@ pub(crate) fn build_lines(glyphs: &[Glyph], grouping: Grouping) -> Vec<Line> {
         lines.push(assemble_line(cur));
     }
     lines
-}
-
-/// Go `sort.SliceStable` (insertion sort of blocks of 20, then `symMerge`),
-/// which gives the same order as Go for a comparison that is not an order.
-fn go_stable_sort<T>(v: &mut [T], less: impl Fn(&T, &T) -> bool) {
-    let less = |v: &[T], i: usize, j: usize| less(&v[i], &v[j]);
-    let insertion = |v: &mut [T], a: usize, b: usize| {
-        for i in a + 1..b {
-            let mut j = i;
-            while j > a && less(v, j, j - 1) {
-                v.swap(j, j - 1);
-                j -= 1;
-            }
-        }
-    };
-    let n = v.len();
-    let mut block = 20;
-    let (mut a, mut b) = (0, block);
-    while b <= n {
-        insertion(v, a, b);
-        a = b;
-        b += block;
-    }
-    insertion(v, a, n);
-    while block < n {
-        (a, b) = (0, 2 * block);
-        while b <= n {
-            sym_merge(v, a, a + block, b, &less);
-            a = b;
-            b += 2 * block;
-        }
-        if a + block < n {
-            sym_merge(v, a, a + block, n, &less);
-        }
-        block *= 2;
-    }
-}
-
-/// Go `symMerge_func`.
-fn sym_merge<T>(
-    v: &mut [T],
-    a: usize,
-    m: usize,
-    b: usize,
-    less: &impl Fn(&[T], usize, usize) -> bool,
-) {
-    if m - a == 1 {
-        let (mut i, mut j) = (m, b);
-        while i < j {
-            let h = (i + j) / 2;
-            if less(v, h, a) {
-                i = h + 1;
-            } else {
-                j = h;
-            }
-        }
-        for k in a..i.saturating_sub(1) {
-            v.swap(k, k + 1);
-        }
-        return;
-    }
-    if b - m == 1 {
-        let (mut i, mut j) = (a, m);
-        while i < j {
-            let h = (i + j) / 2;
-            if !less(v, m, h) {
-                i = h + 1;
-            } else {
-                j = h;
-            }
-        }
-        let mut k = m;
-        while k > i {
-            v.swap(k, k - 1);
-            k -= 1;
-        }
-        return;
-    }
-    let mid = (a + b) / 2;
-    let n = mid + m;
-    let (mut start, mut r) = if m > mid { (n - b, mid) } else { (a, m) };
-    let p = n - 1;
-    while start < r {
-        let c = (start + r) / 2;
-        if !less(v, p - c, c) {
-            start = c + 1;
-        } else {
-            r = c;
-        }
-    }
-    let end = n - start;
-    if start < m && m < end {
-        v[start..end].rotate_left(m - start);
-    }
-    if a < start && start < mid {
-        sym_merge(v, a, start, mid, less);
-    }
-    if mid < end && end < b {
-        sym_merge(v, mid, end, b, less);
-    }
 }
 
 /// Go `assembleLine`: the glyphs of one baseline as words.
@@ -341,7 +217,7 @@ pub(crate) mod tests {
     fn groups_words() {
         let mut gs = glyph_string("hello", 0.0, 100.0, 5.0, 0.0);
         gs.extend(glyph_string("world", 28.0, 100.0, 5.0, 0.0));
-        let lines = build_lines(&gs, Grouping::Baseline);
+        let lines = build_lines(&gs);
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text(), "hello world");
     }
@@ -350,7 +226,7 @@ pub(crate) mod tests {
     fn splits_lines() {
         let mut gs = glyph_string("top", 0.0, 100.0, 5.0, 0.0);
         gs.extend(glyph_string("bottom", 0.0, 120.0, 5.0, 0.0));
-        let lines = build_lines(&gs, Grouping::Baseline);
+        let lines = build_lines(&gs);
         let texts: Vec<String> = lines.iter().map(Line::text).collect();
         assert_eq!(texts, ["top", "bottom"]);
     }
@@ -362,19 +238,19 @@ pub(crate) mod tests {
         sp.is_space = true;
         gs.push(sp);
         gs.extend(glyph_string("cd", 10.0, 100.0, 5.0, 0.0));
-        assert_eq!(build_lines(&gs, Grouping::Baseline)[0].text(), "ab cd");
+        assert_eq!(build_lines(&gs)[0].text(), "ab cd");
     }
 
     #[test]
     fn unmapped_glyph_is_a_placeholder() {
         let mut gs = glyph_string("ab", 0.0, 100.0, 5.0, 0.0);
         gs[1].rune = 0;
-        assert_eq!(build_lines(&gs, Grouping::Baseline)[0].text(), "a\u{FFFD}");
+        assert_eq!(build_lines(&gs)[0].text(), "a\u{FFFD}");
     }
 
     /// A small glyph after a large one on a raised baseline: Go cuts the
-    /// line after it and mixes the order (`Grouping::Go`); the baseline
-    /// grouping keeps one line, in x order.
+    /// line after it and mixes the order; the baseline grouping keeps one
+    /// line, in x order.
     #[test]
     fn mixed_sizes_stay_on_one_line() {
         let mut gs = glyph_string("ALL", 72.0, 82.3, 6.0, 0.0);
@@ -384,36 +260,8 @@ pub(crate) mod tests {
         let mut big = glyph_string("changed", 102.0, 85.8, 6.0, 0.0);
         big.iter_mut().for_each(|g| g.size = 11.0);
         gs.extend(big);
-        let rs: Vec<String> = build_lines(&gs, Grouping::Baseline)
-            .iter()
-            .map(Line::text)
-            .collect();
+        let rs: Vec<String> = build_lines(&gs).iter().map(Line::text).collect();
         assert_eq!(rs, ["ALLoffchanged"]);
-        let go: Vec<String> = build_lines(&gs, Grouping::Go)
-            .iter()
-            .map(Line::text)
-            .collect();
-        assert_eq!(go, ["ALL", "offchanged"]);
-    }
-
-    #[test]
-    fn go_stable_sort_matches_a_stable_sort_for_an_order() {
-        // Many items, so that the merge runs; pairs with equal keys keep
-        // their order.
-        let v: Vec<(u32, usize)> = (0..500).map(|i| ((i * 7919 % 97) as u32, i)).collect();
-        let mut go = v.clone();
-        go_stable_sort(&mut go, |a, b| a.0 < b.0);
-        let mut std = v;
-        std.sort_by_key(|p| p.0);
-        assert_eq!(go, std);
-        for n in [0, 1, 2, 21, 40, 41, 61] {
-            let v: Vec<(u32, usize)> = (0..n).map(|i| ((n - i) as u32 % 5, i)).collect();
-            let mut go = v.clone();
-            go_stable_sort(&mut go, |a, b| a.0 < b.0);
-            let mut std = v;
-            std.sort_by_key(|p| p.0);
-            assert_eq!(go, std, "n={n}");
-        }
     }
 
     #[test]

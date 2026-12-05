@@ -31,13 +31,6 @@ mod parse;
 use omnidoc_xml::unmarshal;
 mod value;
 
-/// Functions that the differential tests call. Not a public API.
-#[doc(hidden)]
-pub mod differential {
-    pub use crate::formula::shift_formula;
-    pub use crate::parse::parse_ref;
-}
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

@@ -189,7 +189,7 @@ fn render_parallel(
 fn render_band(b: &Band<'_>, embed: &FontEmbedder, opts: &Options) -> Rendered {
     let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed, opts.logf.clone());
     let mat = Matrix::translate(b.margin, b.margin - b.top);
-    if b.split && !opts.band_all_items {
+    if b.split {
         dev.clip_band(b.margin, b.bottom - b.top);
         let page = Page {
             width_pt: b.page.width_pt,

@@ -366,7 +366,7 @@ fn decode_array(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
 /// conversion (of a CMYK image) or after it (RGB).
 ///
 /// PORT-NOTE: the decoder is `zune-jpeg`, not Go `image/jpeg`; a sample can
-/// differ by 2 (PARITY-CONTRACT.md). No fixture has a CMYK JPEG, so that path
+/// differ by 2 (docs/port/PARITY-CONTRACT.md). No fixture has a CMYK JPEG, so that path
 /// is not compared with Go.
 fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<GoImage, String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;

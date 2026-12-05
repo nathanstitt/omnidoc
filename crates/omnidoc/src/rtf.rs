@@ -1248,11 +1248,3 @@ fn para_style_attr(p: &ParaState) -> String {
         format!(" style=\"{}\"", styles.join(";"))
     }
 }
-
-/// The HTML of an RTF document: Go `OpenRTFBytes` before the HTML pipeline
-/// (the messages are dropped). The sheet names are not used (the signature
-/// of the frontend tests).
-#[doc(hidden)]
-pub fn rtf_html(data: &[u8], _sheets: &[String]) -> Result<Vec<u8>, crate::Error> {
-    to_html(data, &mut |_| {}).map_err(|e| crate::Error::other(format!("omnidoc: {e}")))
-}

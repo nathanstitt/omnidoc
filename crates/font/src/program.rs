@@ -3,7 +3,7 @@
 //!
 //! Port of Go `program.go`. `skrifa` replaces the Go font library
 //! (textlayout); where the two give different values for the same font, this
-//! module reproduces the Go value (see `PORTING.md`).
+//! module reproduces the Go value (see `docs/port/PORTING.md`).
 
 use std::collections::HashMap;
 use std::fmt;

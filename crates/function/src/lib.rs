@@ -315,7 +315,7 @@ impl Stitching {
 
         // With one sub-function `/Bounds` is an empty array. Go reads an empty
         // array as "missing" (a nil slice) and rejects the function; that is
-        // an accepted Go defect (PARITY-CONTRACT.md, 2026-12-01), and here
+        // an accepted Go defect (docs/port/PARITY-CONTRACT.md, 2026-12-01), and here
         // the function parses.
         let empty_bounds = doc
             .get_array(dict.get("Bounds"))
@@ -395,7 +395,7 @@ mod tests {
 
     const SUB: &str = "<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0.2 1] /C1 [0.8 0] >>";
 
-    // Accepted Go defect: Go rejects this function (PARITY-CONTRACT.md).
+    // Accepted Go defect: Go rejects this function (docs/port/PARITY-CONTRACT.md).
     #[test]
     fn stitching_with_one_sub_function_and_empty_bounds() {
         let text = format!(
