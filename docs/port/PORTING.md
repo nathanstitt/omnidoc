@@ -2185,18 +2185,15 @@ Go defects that the port copied, then fixed. Each test is in
   between them ("twothree") in the CSV, TSV, XLSX, Markdown, text, HTML, RTF and EPUB writers.
   `boxwalk::cell_blocks` finds the blocks through the wrappers, as the PPTX writer did (rule
   `pptx-cell-blocks`); all the cell writers use it.
+- `writer-block-images`: an image at block level (`display: block`) next to blocks is not put in
+  an anonymous block, and each writer went into it as into a wrapper; a replaced box has no
+  children, so the image was dropped (12 of the 13 `<img>` of `testdata/htmldoc/index.html`).
+  `boxwalk::is_paragraph` makes a replaced box a paragraph of its own in each writer.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
 - `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
   (Rust drops the cell over 2^22 slots; see "Structure writers").
-
-Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
-the content; fix after the port with a named rule):
-
-- An image that is a direct child of a block that also holds blocks is dropped by each writer
-  (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
-  `testdata/htmldoc/index.html`.
 
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
 before the rule; the owner decided to finish the port first and then fix them. Each fix makes the

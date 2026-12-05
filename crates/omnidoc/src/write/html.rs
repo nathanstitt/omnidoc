@@ -7,8 +7,8 @@ use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 
 use super::boxwalk::{
     cell_blocks, cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows,
-    collect_runs_of, has_inline_content, is_block_container, is_header_cell, is_list_container,
-    is_ordered_marker, leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
+    collect_runs_of, has_inline_content, is_header_cell, is_list_container, is_ordered_marker,
+    is_paragraph, leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
 use crate::{Document, Error};
@@ -138,7 +138,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         } else if b.display == DisplayKind::ListItem {
             // A list item outside a list: a list of one item.
             self.list(std::slice::from_ref(b), depth);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             self.paragraph(b, depth);
         } else {
             for c in &b.children {

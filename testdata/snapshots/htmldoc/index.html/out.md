@@ -50,6 +50,8 @@ Line styles: `solid`, `dashed`, `dotted`, `double`.
 
 A floated figure with text wrapping beside it, then a cleared block returning to full width.
 
+![generated gradient disc](img/photo.jpg)
+
 img/photo.jpg · JPEG
 
 This paragraph wraps its lines along the right edge of the left‑floated figure. The decoded JPEG to the left is a continuous‑tone image, so it exercises the baseline DCT decode path rather than a flat fill. As the text continues past the bottom of the figure box, the lines reclaim the full measure of the column and run edge to edge again, exactly as float behaviour requires. The figure keeps its margin gap so the text never touches the frame.
@@ -140,21 +142,35 @@ Higher z paints on top: gold over slate over rust.
 
 One source square fitted three ways into wide frames.
 
+![quad contain](img/quad.png)
+
 object-fit: contain
 
+![quad cover](img/quad.png)
+
 object-fit: cover
+
+![quad none](img/quad.png)
 
 none + position
 
 The four‑quadrant PNG makes orientation unambiguous: _contain_ letterboxes the whole square, _cover_ fills and crops, and _none_ pins the unscaled image to the bottom‑right.
 
+![quad heic](img/quad.heic)
+
 HEIC (pure‑Go HEVC decode)
+
+![quad png reference](img/quad.png)
 
 PNG reference
 
 The same quad image as an Apple‑encoded HEIC decoded by the in‑tree HEVC decoder, beside its lossless PNG twin — identical layout, near‑identical pixels (HEIC is lossy 4:2:0).
 
+![quad webp](img/quad.webp)
+
 WebP (lossless VP8L)
+
+![quad png reference](img/quad.png)
 
 PNG reference
 
@@ -363,13 +379,21 @@ Filling an exact pixel box, rather than fitting within one.
 
 `--max-width`/`--max-height` fit a render inside a box with aspect preserved, so a 3:2 source can never fill a square target — it comes back 300×200, not 200×200. `ImageOptions.Crop` fills the target instead, discarding what falls outside. The source below is 480×360:
 
+![source photograph, hippo left of centre](img/crop-source.jpg)
+
 img/crop-source.jpg · 480×360 source
 
 The same square target, placed three ways. _Saliency_ scores candidate windows on edge energy, saturation, skin likelihood and a centre prior — no model, no training data — and picks the highest; the gravities place the window deterministically:
 
+![saliency crop](img/crop-saliency.jpg)
+
 saliency
 
+![centre crop](img/crop-center.jpg)
+
 center
+
+![west crop](img/crop-west.jpg)
 
 west
 

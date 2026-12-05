@@ -15,6 +15,14 @@ pub(crate) fn is_block_container(b: &BoxNode) -> bool {
     b.kind.is_block_level()
 }
 
+/// A box that a writer writes as one paragraph: a block container with
+/// inline content, or a replaced box (an image) at block level. Go took
+/// only the first, so it went into a replaced box at block level, which has
+/// no children, and dropped the image (rule writer-block-images).
+pub(crate) fn is_paragraph(b: &BoxNode) -> bool {
+    b.kind == BoxKind::Replaced || (is_block_container(b) && has_inline_content(b))
+}
+
 /// Go `HasInlineContent`: the children of the box are inline-level.
 pub(crate) fn has_inline_content(b: &BoxNode) -> bool {
     !b.children.is_empty()
@@ -292,7 +300,7 @@ pub(crate) fn collect_tables(root: &BoxNode) -> (Vec<&BoxNode>, usize) {
     fn walk<'a>(b: &'a BoxNode, tables: &mut Vec<&'a BoxNode>, dropped: &mut usize) {
         if b.display == DisplayKind::Table {
             tables.push(b);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             *dropped += 1;
         } else {
             for c in &b.children {

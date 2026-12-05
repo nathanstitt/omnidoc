@@ -2,6 +2,7 @@
 //! a shape of the tree that a writer lost content of (a defect that the
 //! port copied from Go, fixed after the port; `docs/port/PORTING.md`).
 
+use base64::Engine as _;
 use omnidoc::{ConvertOptions, Document, Format, HtmlWriteOptions, OpenOptions};
 
 /// The output of `html` written as `to`. For an output in a ZIP container,
@@ -115,5 +116,57 @@ fn cell_blocks_in_a_wrapper() {
     ] {
         let text = assert_in_order(html, to, &["one", "two", "three"]);
         assert!(!text.contains("twothree"), "{to}: blocks glued in:\n{text}");
+    }
+}
+
+/// A one-pixel PNG.
+fn png_data_url() -> String {
+    let mut buf = Vec::new();
+    let mut enc = png::Encoder::new(&mut buf, 1, 1);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().expect("PNG header");
+    w.write_image_data(&[255, 0, 0, 255]).expect("PNG data");
+    w.finish().expect("PNG end");
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+    format!("data:image/png;base64,{b64}")
+}
+
+/// A block-level image next to blocks is written (rule
+/// writer-block-images); in a table cell too.
+#[test]
+fn block_image_next_to_blocks() {
+    let img = format!(
+        "<img style=\"display:block\" src=\"{}\" alt=\"kitten\">",
+        png_data_url()
+    );
+    let flow = format!("<div><p>before</p>{img}<p>after</p></div>");
+    let cell = format!("<table><tr><td><p>before</p>{img}<p>after</p></td></tr></table>");
+    let marks = [
+        (Format::Markdown, "![kitten]("),
+        (Format::Text, "kitten"),
+        (Format::Html, "alt=\"kitten\""),
+        (Format::Epub, "alt=\"kitten\""),
+        (Format::Rtf, "\\pict"),
+        (Format::Docx, "descr=\"kitten\""),
+        (Format::Pptx, "<p:pic>"),
+    ];
+    for html in [&flow, &cell] {
+        for (to, mark) in marks {
+            let out = write(html, to);
+            let at = |s: &str| {
+                out.find(s)
+                    .unwrap_or_else(|| panic!("{to}: no {s:?} in:\n{out}"))
+            };
+            // A slide has its pictures after its text.
+            if to == Format::Pptx {
+                at(mark);
+                continue;
+            }
+            assert!(
+                at("before") < at(mark) && at(mark) < at("after"),
+                "{to}: order in:\n{out}"
+            );
+        }
     }
 }

@@ -13,7 +13,7 @@ use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 
 use super::boxwalk::{
     build_occupancy_grid, cell_blocks, coalesce, collapse_spaces, collect_runs_of,
-    has_inline_content, is_block_container, is_list_container, is_ordered_marker, leading_checkbox,
+    has_inline_content, is_list_container, is_ordered_marker, is_paragraph, leading_checkbox,
     raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
@@ -134,7 +134,7 @@ impl<'a> Writer<'a> {
         } else if b.display == DisplayKind::ListItem {
             // A list item outside a list: a list of one item.
             self.list(std::slice::from_ref(b), depth);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             self.paragraph(b);
         } else {
             self.children(b, depth);

@@ -18,8 +18,8 @@ use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
     build_occupancy_grid, cell_blocks, coalesce, collapse_ws, collect_runs_of,
-    container_is_ordered, has_inline_content, is_block_container, is_list_container,
-    leading_checkbox, raw_text, strip_marker_runs, Grid, InlineState, StyledRun,
+    container_is_ordered, is_list_container, is_paragraph, leading_checkbox, raw_text,
+    strip_marker_runs, Grid, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::{Document, Error};
@@ -185,7 +185,7 @@ impl<'a> Writer<'a> {
             self.list(&b.children, 0);
         } else if b.display == DisplayKind::ListItem {
             self.list(std::slice::from_ref(b), 0);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             let (runs, _) = self.inline_runs(b, &|_| true);
             self.add_para(Para {
                 align: align_of(b),

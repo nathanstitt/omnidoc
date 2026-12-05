@@ -15,10 +15,7 @@ use std::io::Write;
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_resource::ResourceLoader;
 
-use super::boxwalk::{
-    collapse_spaces, collect_runs, has_inline_content, is_block_container, is_list_container,
-    InlineState,
-};
+use super::boxwalk::{collapse_spaces, collect_runs, is_list_container, is_paragraph, InlineState};
 use super::html;
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::{Document, Error};
@@ -109,7 +106,7 @@ fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
         || b.display == DisplayKind::Table
         || is_list_container(b)
         || b.display == DisplayKind::ListItem
-        || (is_block_container(b) && has_inline_content(b));
+        || is_paragraph(b);
     if whole {
         out.push(b);
         return;
