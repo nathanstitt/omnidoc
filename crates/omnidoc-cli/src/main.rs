@@ -13,10 +13,11 @@ use std::process::ExitCode;
 
 /// The version, the commit and the date: set at build time by the
 /// environment variables `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
-/// `OMNIDOC_DATE`. A build without them is a dev build.
+/// `OMNIDOC_DATE`. Without `OMNIDOC_VERSION` the version is the package
+/// version.
 const VERSION: &str = match option_env!("OMNIDOC_VERSION") {
     Some(v) => v,
-    None => "dev",
+    None => env!("CARGO_PKG_VERSION"),
 };
 const COMMIT: Option<&str> = option_env!("OMNIDOC_COMMIT");
 const DATE: &str = match option_env!("OMNIDOC_DATE") {

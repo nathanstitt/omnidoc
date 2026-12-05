@@ -1,10 +1,15 @@
 [package]
 name = "omnidoc-cli"
-version = "0.0.0"
+version = "2.0.0"
 edition.workspace = true
 license.workspace = true
 publish = false
 description = "The omnidoc command line: convert and rasterize documents."
+repository = "https://github.com/nathanstitt/omnidoc"
+
+# The release archives are made by cargo-dist (dist-workspace.toml).
+[package.metadata.dist]
+dist = true
 
 [[bin]]
 name = "omnidoc"
