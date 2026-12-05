@@ -557,6 +557,139 @@ impl Document {
     }
 }
 
+/// Go `SVGOptions`.
+#[derive(Clone, Default)]
+pub struct SvgOptions {
+    /// User units for each point; 1 if it is 0 or less, or not finite. It
+    /// sets the size of the document only.
+    pub scale: f64,
+    /// Fills the page before the content. `None` leaves it transparent. A
+    /// background that the document propagates to the canvas takes
+    /// precedence.
+    pub background: Option<Rgba8>,
+    /// The root `<title>`.
+    pub title: String,
+    pub logf: Option<Logf>,
+    /// The fonts of the glyph outlines, as in [`RasterOptions`].
+    pub font_provider: Option<Arc<dyn omnidoc_font::Provider>>,
+    pub bundled_fonts: bool,
+}
+
+impl Document {
+    /// Go `WriteSVG`: page `index` as an SVG document of paths, clips,
+    /// masks and gradients, with glyphs as outlines.
+    pub fn write_svg(
+        &self,
+        out: &mut dyn std::io::Write,
+        index: usize,
+        opts: &SvgOptions,
+    ) -> Result<(), Error> {
+        let (w_pt, h_pt) = self
+            .renderer_page_size(index)
+            .map_err(|e| e.context("omnidoc: write svg"))?;
+        let scale = if opts.scale > 0.0 && opts.scale.is_finite() {
+            opts.scale
+        } else {
+            1.0
+        };
+        let (fw, fh) = ((w_pt * scale).ceil(), (h_pt * scale).ceil());
+        if !(fw >= 1.0 && fh >= 1.0 && fw <= f64::from(u32::MAX) && fh <= f64::from(u32::MAX)) {
+            return Err(Error::other(format!(
+                "omnidoc: write svg: degenerate page size {}x{}",
+                format_g(fw),
+                format_g(fh)
+            )));
+        }
+        let logf = opts.logf.clone();
+        let mut dev = omnidoc_svgwrite::SvgDevice::new(fw as u32, fh as u32, logf.clone());
+        // One bad page must not stop a batch, and an SVG that stops part way
+        // looks like a correct sparse page: report the fault as an error.
+        let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.paint_vector(index, &mut dev, scale, opts)
+        }));
+        let fault = match painted {
+            Ok(Ok(())) => None,
+            Ok(Err(e)) => return Err(e.context(format!("omnidoc: write svg page {index}"))),
+            Err(p) => Some(
+                p.downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| p.downcast_ref::<String>().cloned())
+                    .unwrap_or_default(),
+            ),
+        };
+        if let Some(msg) = fault {
+            if let Some(f) = &logf {
+                f(&format!(
+                    "svgwrite: recovered from panic painting page {index}: {msg}"
+                ));
+            }
+            return Err(Error::other(format!(
+                "omnidoc: write svg page {index}: panic painting page: {msg}"
+            )));
+        }
+        let mut background = opts.background;
+        if let Renderer::Reflow { pages, .. } = &self.renderer {
+            if pages.canvas_background.a != 0 {
+                background = Some(pages.canvas_background);
+            }
+        }
+        let svg = dev.finish(&omnidoc_svgwrite::Options {
+            background,
+            title: opts.title.clone(),
+        });
+        out.write_all(svg.as_bytes())
+            .map_err(|e| Error::other(format!("omnidoc: write svg: svgwrite: write: {e}")))
+    }
+
+    /// Go `paintVector`: the content of a page on any device.
+    fn paint_vector(
+        &self,
+        index: usize,
+        dev: &mut dyn omnidoc_render::Device,
+        scale: f64,
+        opts: &SvgOptions,
+    ) -> Result<(), Error> {
+        match &self.renderer {
+            Renderer::Pdf { doc } => {
+                let page = pdf_page(doc, index)?;
+                let raster = RasterOptions {
+                    logf: opts.logf.clone(),
+                    font_provider: opts.font_provider.clone(),
+                    bundled_fonts: opts.bundled_fonts,
+                    ..RasterOptions::default()
+                };
+                omnidoc_raster::run_page(
+                    doc,
+                    page,
+                    dev,
+                    scale,
+                    &omnidoc_raster::Options {
+                        dpi: scale * 72.0,
+                        background: None,
+                        logf: opts.logf.clone(),
+                        font_provider: raster.font_provider(),
+                    },
+                );
+                Ok(())
+            }
+            Renderer::Reflow { pages, .. } => {
+                let page = pages
+                    .pages
+                    .get(index)
+                    .ok_or_else(|| page_out_of_range(index, pages.pages.len()))?;
+                let logf = opts.logf.clone();
+                let log = move |m: &str| {
+                    if let Some(f) = &logf {
+                        f(m);
+                    }
+                };
+                paint_page(dev, page, Matrix::scale(scale, scale), Some(&log));
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Go `reflowPagePixels`.
 fn reflow_page_pixels(
     w_pt: f64,

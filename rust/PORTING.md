@@ -70,6 +70,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
+| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/svgwrite` (`SvgDevice`, a `Device`); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
 | `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
 | `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
@@ -1626,6 +1627,52 @@ taken whole (it has inline content, so the last test takes it), a list item outs
 parent is a list container), and an inline box with inline content at block level (box
 generation puts it in an anonymous block).
 
+## SVG writer
+
+`crates/svgwrite`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
+`<g clip-path>`, groups with opacity, blend mode and masks, native linear and radial gradients,
+glyphs as `<use>` of one outline definition with an `aria-label`. A mask, offscreen content and a
+shading with no SVG form (a mesh, a focal radius) are drawn by the raster backend and embedded as
+PNG. `Document::write_svg` paints a PDF page (`omnidoc_raster::run_page`) or a reflow page
+(`paint_page`) on it; a panic while painting is an error, and the page is not written.
+
+Differences from Go (named rules in `tests/svgwrite.rs`):
+
+- `svg-glyph-dedup`: one definition for each distinct outline. Go keys the definitions on the
+  face object and writes an outline again for each face object. A Rust face is a borrow, and its
+  address can be used again by another face, so the address is not a key.
+- `svg-attr-quote`: Go writes `aria-label` with Go string escapes (`%q`), which XML does not
+  read (`\\`, `\x01`). Rust escapes it for XML only; with `xml-chars`, characters that XML does
+  not allow are dropped.
+- `svg-empty-mask`: a mask that covers no area hides its group. Go writes the group with no
+  mask, so the content of a `clipPath` with no valid child shows.
+- `svg-canvas-roundtrip`: Go keeps the canvas colour premultiplied in 8 bits and divides it again
+  in `rgbaOf`: `rgba(255,0,0,.5)` is written `#fd0000`. Rust writes the straight colour.
+- An unknown blend mode is not possible in Rust (`BlendMode` is parsed at the boundary), so the
+  Go log "blend mode has no CSS equivalent" does not occur.
+- A sampled shading above 2^27 pixels is skipped with a log line (the cap of the raster backend);
+  Go has no cap.
+
+`tests/svgwrite.rs` against `TestRecordSVGWrite` (`pkg/omnidoc/portsvg_test.go`): the pages of 971
+documents (5 crafted HTML documents for the canvas, escapes, CSS paint and SVG paint; the
+`htmldoc` page; 867 resvg SVG files; 8 external PDFs and 90 recorded PDF fixtures), the first
+two pages of each, with default options and with scale 1.5, a background and a title: **1962
+runs, 0 differ** (rules: `svg-empty-mask` 16, `svg-attr-quote` 2, `svg-canvas-roundtrip` 2,
+`svg-glyph-dedup` 2, "fused multiply-add" 1). The SVG text is compared with ids numbered again
+and glyphs by their path data, numbers to 0.002; embedded images by their pixels with the
+contract tolerances (premultiplied, 1 % of the pixels by more than 4; luma for a document with
+JPEG data); masks by coverage over the union of the two rectangles (Go crops a clip mask to the
+shapes, the Rust raster backend gives the page). 6 runs at scale 1 are above 1 % at the edges of
+shapes only (`EDGES`; each passes at scale 1.5). The "fused multiply-add" run: Go computes the
+determinant of `ScaleFactor` as `fma(-b, c, a*d)` = 9.000000000000002, so a filter region bound
+is 156.00000000000003 and the buffer has one more row (checked with `math.fma`).
+
+Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/svgwrite` for the branches that
+the documents do not reach: an unbalanced group, a near-singular shading, a focal radius, an
+empty soft mask, a mask with an offset, label trimming); the other is equivalent (a shading in an
+empty clip paints nothing on the native and on the sampled path). `write_svg` 6, 5 detected; the
+other cannot occur (the page index is checked before the paint).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1829,6 +1876,9 @@ SVG scene (Go quirks kept):
 
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
 - Sample a shading only in the exact clip, not its bounding box.
+- SVG writer memory: each mask is a PNG of the full page (the raster backend does not crop it),
+  and the markup of a page is held in memory (one `String` for the page, one for each open
+  group) before it is written. Crop the masks to their coverage; stream the page body.
 - Go `TestHTMLDocShowcase` needs a loopback socket and fails in a sandbox without one.
 
 ## Verification (2026-12-01)

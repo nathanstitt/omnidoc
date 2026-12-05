@@ -34,8 +34,9 @@ rasterizer, shaper or font parser.
 - A float result that differs from Go in the last bits (relative 1e-12): Go has its own `pow`,
   `sin`, `cos`, `atan2` and `log`, and on arm64 it fuses a multiply and an add. The Rust port uses
   the `libm` crate, so its results are the same on each platform. Where such a bit decides a
-  line break, the layout differs; each case is a named, counted rule (one at present: the table
-  of `testdata/fonts/PROVENANCE.md`, rule "fused multiply-add").
+  line break, the layout differs; each case is a named, counted rule (two at present, rule
+  "fused multiply-add": the table of `testdata/fonts/PROVENANCE.md`, and a filter region bound
+  in the SVG writer test).
 - Glyph positions that differ because `harfrust` and the Go HarfBuzz port disagree, if the
   difference is 0.05 px or less at 150 DPI. A larger difference is a defect
   until it is examined and recorded here.

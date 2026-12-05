@@ -24,6 +24,7 @@ omnidoc-resource = { path = "../resource" }
 omnidoc-heif = { path = "../heif" }
 omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
+omnidoc-svgwrite = { path = "../svgwrite" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-docx = { path = "../docx" }
 omnidoc-xls = { path = "../xls" }
@@ -36,6 +37,7 @@ comrak = { version = "1.3", default-features = false }
 sha2 = "0.11.3"
 
 [dev-dependencies]
+base64 = "0.22"
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-css = { path = "../css" }
