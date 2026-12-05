@@ -9,9 +9,9 @@
 use omnidoc_render::Rgba8;
 
 use crate::background::{
-    normalize_box_value, parse_background_image, parse_background_image_list,
-    parse_background_position, parse_background_size, BackgroundLayer, BackgroundPos,
-    BackgroundSize, INITIAL_POSITION,
+    is_position_component, normalize_box_value, parse_background_image,
+    parse_background_image_list, parse_background_position, parse_background_size, BackgroundLayer,
+    BackgroundPos, BackgroundSize, INITIAL_POSITION,
 };
 use crate::boxshadow::parse_box_shadow;
 use crate::color::parse_color;
@@ -1068,6 +1068,7 @@ fn apply_grid_shorthand(cs: &mut ComputedStyle, value: &str) {
 /// The value of one layer of the `background` shorthand.
 struct BackgroundShorthand {
     color: Rgba8,
+    has_color: bool,
     image: Text,
     gradient: Option<Box<Gradient>>,
     repeat: Text,
@@ -1089,7 +1090,7 @@ fn apply_background(cs: &mut ComputedStyle, value: &str) {
             return;
         };
         let last = i == parts.len() - 1;
-        if parsed.color != Rgba8::default() && !last {
+        if parsed.has_color && !last {
             return;
         }
         if last {
@@ -1122,6 +1123,7 @@ fn apply_background(cs: &mut ComputedStyle, value: &str) {
 fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
     let mut out = BackgroundShorthand {
         color: Rgba8::default(),
+        has_color: false,
         image: Text::EMPTY,
         gradient: None,
         repeat: "repeat".into(),
@@ -1131,63 +1133,97 @@ fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
         clip: "border-box".into(),
         attach: "scroll".into(),
     };
-    let (pos_part, size_part) = split_background_slash(value);
-    if !size_part.is_empty() {
-        out.size = parse_background_size(size_part)?;
-    }
-    let mut boxes_seen = 0;
-    let mut pos_parts: Vec<String> = Vec::new();
-    for comp in split_components(pos_part) {
+    let comps = background_components(value);
+    // Each component is given one time at most (CSS Backgrounds 3 §3.10).
+    let (mut image, mut repeat, mut attach, mut color, mut position) =
+        (false, false, false, false, false);
+    let mut boxes = 0;
+    let mut i = 0;
+    while i < comps.len() {
+        let comp = &comps[i];
         let lower = comp.to_ascii_lowercase();
-        if lower == "none" {
-            (out.image, out.gradient) = (Text::EMPTY, None);
-        } else if let Some(k) = keyword(&lower, &["repeat", "repeat-x", "repeat-y", "no-repeat"]) {
+        i += 1;
+        if let Some(k) = keyword(&lower, &["repeat", "repeat-x", "repeat-y", "no-repeat"]) {
+            once(&mut repeat)?;
             out.repeat = k;
         } else if let Some(k) = keyword(&lower, &["scroll", "fixed", "local"]) {
+            once(&mut attach)?;
             out.attach = k;
         } else if let Some(k) = keyword(&lower, &["border-box", "padding-box", "content-box"]) {
             // One box is the origin and the clip; a second is the clip.
-            if boxes_seen == 0 {
-                out.origin = k.clone();
+            boxes += 1;
+            match boxes {
+                1 => (out.origin, out.clip) = (k.clone(), k),
+                2 => out.clip = k,
+                _ => return None,
             }
-            out.clip = k;
-            boxes_seen += 1;
-        } else if let Some((image, gradient)) = parse_background_image(&comp)
-            .filter(|(image, gradient)| !image.is_empty() || gradient.is_some())
-        {
-            (out.image, out.gradient) = (image, gradient);
-        } else if let Some(c) = parse_color(&comp) {
-            out.color = c;
+        } else if let Some((url, gradient)) = parse_background_image(comp) {
+            once(&mut image)?;
+            (out.image, out.gradient) = (url, gradient);
+        } else if let Some(c) = parse_color(comp) {
+            once(&mut color)?;
+            (out.color, out.has_color) = (c, true);
+        } else if is_position_component(comp) {
+            // The position is the run of position components, and the size
+            // is after a `/` that follows it.
+            once(&mut position)?;
+            let start = i - 1;
+            while comps.get(i).is_some_and(|c| is_position_component(c)) {
+                i += 1;
+            }
+            out.position = parse_background_position(&comps[start..i].join(" "))?;
+            if comps.get(i).map(String::as_str) == Some("/") {
+                let start = i + 1;
+                i = start;
+                while i < start + 2 && comps.get(i).is_some_and(|c| is_size_component(c)) {
+                    i += 1;
+                }
+                out.size = parse_background_size(&comps[start..i].join(" "))?;
+            }
         } else {
-            pos_parts.push(comp);
+            return None;
         }
-    }
-    if !pos_parts.is_empty() {
-        out.position = parse_background_position(&pos_parts.join(" "))?;
     }
     Some(out)
 }
 
-/// The text before and after the first `/` that is not in parentheses and
-/// not in quotes: the position part and the size part.
-fn split_background_slash(value: &str) -> (&str, &str) {
-    let (mut depth, mut quote) = (0u32, 0u8);
-    for (i, c) in value.bytes().enumerate() {
-        if quote != 0 {
-            if c == quote {
-                quote = 0;
-            }
-        } else {
+/// Marks a component of the `background` shorthand as seen; `None` if it
+/// was seen before.
+fn once(seen: &mut bool) -> Option<()> {
+    (!std::mem::replace(seen, true)).then_some(())
+}
+
+/// A component of `<bg-size>`: `auto`, `cover`, `contain` or a length.
+fn is_size_component(comp: &str) -> bool {
+    matches!(
+        comp.to_ascii_lowercase().as_str(),
+        "auto" | "cover" | "contain"
+    ) || first_length(comp).is_some()
+}
+
+/// The components of a `background` layer: [`split_components`], with each
+/// `/` that is not in parentheses as a component of its own.
+fn background_components(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for comp in split_components(value) {
+        let mut depth = 0u32;
+        let mut start = 0;
+        for (i, c) in comp.bytes().enumerate() {
             match c {
-                b'"' | b'\'' => quote = c,
                 b'(' => depth += 1,
                 b')' => depth = depth.saturating_sub(1),
-                b'/' if depth == 0 => return (value[..i].trim(), value[i + 1..].trim()),
+                b'/' if depth == 0 => {
+                    out.push(comp[start..i].to_string());
+                    out.push("/".to_string());
+                    start = i + 1;
+                }
                 _ => {}
             }
         }
+        out.push(comp[start..].to_string());
     }
-    (value, "")
+    out.retain(|c| !c.is_empty());
+    out
 }
 
 fn overflow_keyword(v: &str) -> Option<Text> {
@@ -1564,10 +1600,46 @@ mod tests {
             (Length::percent(100.0), crate::BackgroundSizeKind::Cover)
         );
         assert!(cs.background_layers[1].gradient.is_some() && cs.background_gradient.is_none());
-        // All the text after the `/` is the size, so other components after
-        // it make the layer invalid.
+        // CSS Backgrounds 3 §3.10: `<bg-position> [ / <bg-size> ]?`, and the
+        // other components in any order, each one time.
         let cs = style(&[("background", "url(a.png) right top / cover fixed")]);
-        assert!(cs.background_layers.is_empty());
+        assert_eq!(
+            (
+                cs.background_image.as_str(),
+                cs.background_position.x,
+                cs.background_size.kind,
+                cs.background_attach.as_str()
+            ),
+            (
+                "a.png",
+                Length::percent(100.0),
+                crate::BackgroundSizeKind::Cover,
+                "fixed"
+            )
+        );
+        let cs = style(&[("background", "top/50% auto no-repeat url(b)")]);
+        assert_eq!(
+            (
+                cs.background_image.as_str(),
+                cs.background_size.w,
+                cs.background_size.h,
+                cs.background_repeat.as_str()
+            ),
+            ("b", Length::percent(50.0), Length::AUTO, "no-repeat")
+        );
+        for bad in [
+            "url(a) / cover",
+            "url(a) top / cover / contain",
+            "top url(a) left",
+            "url(a) url(b)",
+            "red url(a) blue",
+            "fixed url(a) scroll",
+            "url(a) top / cover 1px 2px",
+            "border-box padding-box content-box",
+        ] {
+            let cs = style(&[("background", bad)]);
+            assert!(cs.background_layers.is_empty(), "{bad}");
+        }
         // A colour in a layer that is not the last makes the value invalid.
         let cs = style(&[("background", "red, blue")]);
         assert_eq!((cs.background_layers.len(), cs.background_color.a), (0, 0));

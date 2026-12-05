@@ -106,6 +106,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   and `nan` were numbers, and `1e3px` was not 1000 px; they now follow CSS Syntax 3).
 - CSS: `css-position-keywords` (`object-position: right 25%` gave x = 25 %; it is now x = right,
   y = 25 %, and `background-position: top 5px` is invalid, as CSS Values 4 says).
+- CSS: `css-background-slash` (in the `background` shorthand all text after `/` was the size, so
+  `url(a) top / cover fixed` was invalid; the layer now follows CSS Backgrounds 3).
 
 ## [1.1.2] — 2026-10-29
 

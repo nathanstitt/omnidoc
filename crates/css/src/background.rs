@@ -112,6 +112,12 @@ impl PositionPart {
     }
 }
 
+/// Reports whether a component can be part of a position: a position
+/// keyword or a length.
+pub(crate) fn is_position_component(comp: &str) -> bool {
+    PositionPart::parse(comp).is_some()
+}
+
 /// A `<position>` of one or two components (CSS Values 4 §9.1). One
 /// keyword sets its axis, and the other axis is `center`; one length is x.
 /// Of two components, the first is horizontal and the second vertical; two

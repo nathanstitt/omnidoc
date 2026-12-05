@@ -413,8 +413,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
 - After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
   later declaration with a valid `var()` makes the property valid again.
 - A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
-- In the `background` shorthand all the text after `/` is the size, so
-  `url(a) top / cover fixed` is invalid.
 - `border: 1px bogus red` ignores the component that is not known.
 - `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
@@ -2257,6 +2255,14 @@ Go defects that the port copied, then fixed. The tests are in
   a length); only two keywords can swap. `right 25%` is now x = 100 %, y = 25 %; `top 5px` and
   `left right` are invalid. The two properties share one parser. Tests: `positions_and_sizes`
   in `crates/css/src/background.rs`, `others` in `crates/css/src/apply.rs`.
+- `css-background-slash`: in the `background` shorthand all the text after the first `/` was the
+  size, so `url(a) top / cover fixed` was invalid; the position components could be anywhere
+  in the layer (`top url(a) left`), and a component could be given two times (the last won).
+  CSS Backgrounds 3 §3.10: `<bg-position> [ / <bg-size> ]?` is one run, the size directly
+  after the `/`, and the other components (image, repeat, attachment, one or two boxes, the
+  colour of the last layer) in any order, each one time. A `/` with no position before it is
+  invalid. A transparent colour in a layer that is not the last now makes the value invalid
+  too. Test: `backgrounds` in `crates/css/src/apply.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2273,8 +2279,7 @@ Wrong output (fix):
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
 - CSS: after `color: var(--invalid)` a later valid `color` does not apply; a
-  value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
-  `border: 1px bogus red` ignores `bogus`.
+  value equal to the probe 24415 is dropped; `border: 1px bogus red` ignores `bogus`.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background
