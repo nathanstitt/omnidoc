@@ -50,6 +50,7 @@ omnidoc-gostd = { path = "../gostd" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-css = { path = "../css" }
 omnidoc-layout-css = { path = "../layout-css" }
+omnidoc-zip = { path = "../zip" }
 
 [lints]
 workspace = true

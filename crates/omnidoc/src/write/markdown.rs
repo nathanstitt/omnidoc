@@ -275,13 +275,30 @@ impl<'a> Writer<'a> {
     }
 
     /// Go `list`: all the items in one block, so that no blank line splits
-    /// the list.
+    /// the list. A child that is not an item is a block in its place, between
+    /// two parts of the list; Go drops it (rule writer-list-siblings).
     fn list(&mut self, items: &[BoxNode], depth: usize) {
         let mut lines = Vec::new();
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
-            self.item_lines(item, depth, &mut lines);
+        for c in items {
+            if c.display == DisplayKind::ListItem {
+                self.item_lines(c, depth, &mut lines);
+            } else {
+                self.emit(&lines.join("\n"));
+                lines.clear();
+                self.block(c, depth);
+            }
         }
         self.emit(&lines.join("\n"));
+    }
+
+    /// The lines of a block in a list, under the item at `depth`.
+    fn nested_block_lines(&self, b: &BoxNode, depth: usize, lines: &mut Vec<String>) {
+        let mut sub = self.sub();
+        sub.block(b, depth);
+        let indent = "  ".repeat(depth);
+        for line in sub.finish().lines().filter(|l| !l.is_empty()) {
+            lines.push(format!("{indent}{line}"));
+        }
     }
 
     fn item_lines(&self, item: &BoxNode, depth: usize, lines: &mut Vec<String>) {
@@ -298,12 +315,12 @@ impl<'a> Writer<'a> {
         }
         lines.push(format!("{indent}{marker}{text}"));
         for c in item.children.iter().filter(|c| is_list_container(c)) {
-            for sub in c
-                .children
-                .iter()
-                .filter(|s| s.display == DisplayKind::ListItem)
-            {
-                self.item_lines(sub, depth + 1, lines);
+            for sub in &c.children {
+                if sub.display == DisplayKind::ListItem {
+                    self.item_lines(sub, depth + 1, lines);
+                } else {
+                    self.nested_block_lines(sub, depth + 1, lines);
+                }
             }
         }
     }

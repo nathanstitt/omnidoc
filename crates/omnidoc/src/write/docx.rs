@@ -399,9 +399,15 @@ impl Writer<'_> {
 
     /// Go `listItems`: each item is a ListParagraph with the numbering
     /// instance `id` at level `depth`; a nested list follows its item one
-    /// level down.
+    /// level down. A child that is not an item is a block in its place, and
+    /// the items after it keep the numbering; Go drops it (rule
+    /// writer-list-siblings).
     fn list_items(&mut self, items: &[BoxNode], depth: i64, id: i64, out: &mut Vec<docx::Block>) {
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item, out);
+                continue;
+            }
             let mut runs = self.inline_runs_of(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             // DOCX has no check box; a ballot box is the text.

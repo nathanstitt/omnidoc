@@ -224,14 +224,20 @@ impl<'a> Writer<'a> {
     }
 
     /// Go `list`: the items as paragraphs with a bullet or a number, at
-    /// level `depth`; a nested list follows its item one level down.
+    /// level `depth`; a nested list follows its item one level down. A child
+    /// that is not an item is a block in its place; Go drops it (rule
+    /// writer-list-siblings).
     fn list(&mut self, items: &'a [BoxNode], depth: usize) {
         let bullet = if container_is_ordered(items) {
             Bullet::Auto
         } else {
             Bullet::Char
         };
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item);
+                continue;
+            }
             let (mut runs, _) = self.inline_runs(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             if let Some(checked) = leading_checkbox(item) {

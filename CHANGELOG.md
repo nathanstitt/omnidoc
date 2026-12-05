@@ -81,6 +81,11 @@ The port does not copy these Go defects. Each has a named rule in `docs/port/POR
 `docs/port/PORTING.md` also lists the Go defects that the port does not reproduce in the
 rasterizer, the filters and the RTF, DOCX and PPTX readers.
 
+The port first copied these Go defects; they are fixed after the port (`docs/port/PORTING.md`,
+"Fixed after the port"):
+
+- Structure writers: `writer-list-siblings` (a block next to a list item was dropped).
+
 ## [1.1.2] — 2026-10-29
 
 No breaking API changes. The behaviour changes listed under "Fixed" fix bugs.

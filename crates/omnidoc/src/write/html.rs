@@ -222,25 +222,44 @@ impl<'a, 'b> Writer<'a, 'b> {
         s
     }
 
-    /// Go `list`: `<ol>` when the marker of the first item is ordered.
+    /// Go `list`: `<ol>` when the marker of the first item is ordered. A
+    /// child that is not an item is a block in its place, between two parts
+    /// of the list; a later part of an ordered list starts at the number
+    /// that its first item has in the whole list. Go drops the child (rule
+    /// writer-list-siblings).
     fn list(&mut self, items: &[BoxNode], depth: usize) {
-        let mut items = items
-            .iter()
-            .filter(|i| i.display == DisplayKind::ListItem)
-            .peekable();
         let ordered = items
-            .peek()
+            .iter()
+            .find(|i| i.display == DisplayKind::ListItem)
             .is_some_and(|i| is_ordered_marker(i.marker.as_ref().map_or("", |m| m.text.trim())));
         let mut inner = self.sub();
-        for item in items {
-            inner.item(item, depth + 1);
+        let (mut count, mut start) = (0, 1);
+        for c in items {
+            if c.display == DisplayKind::ListItem {
+                inner.item(c, depth + 1);
+                count += 1;
+            } else {
+                self.list_part(&mut inner, ordered, start, depth);
+                start = count + 1;
+                self.block(c, depth);
+            }
         }
+        self.list_part(&mut inner, ordered, start, depth);
+    }
+
+    /// The items in `inner` as one list element; `inner` is then empty.
+    fn list_part(&mut self, inner: &mut Writer, ordered: bool, start: usize, depth: usize) {
         if inner.out.is_empty() {
             return;
         }
         let tag = if ordered { "ol" } else { "ul" };
-        self.line(depth, &format!("<{tag}>"));
+        if ordered && start > 1 {
+            self.line(depth, &format!("<{tag} start=\"{start}\">"));
+        } else {
+            self.line(depth, &format!("<{tag}>"));
+        }
         self.lines(&inner.out);
+        inner.out.clear();
         self.line(depth, &format!("</{tag}>"));
     }
 

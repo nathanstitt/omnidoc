@@ -2171,6 +2171,16 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
 - The PDF writer keeps the content of all pages, and then the whole file, in memory before it
   writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
 
+### Fixed after the port (2026-12-05)
+
+Go defects that the port copied, then fixed. Each test is in
+`crates/omnidoc/tests/writer_content.rs`.
+
+- `writer-list-siblings`: `boxwalk.IsListContainer` is true for a block with one list item child,
+  and the list writers skipped the other children (`<p>x</p><li>y</li>` lost "x"). Each writer
+  now writes such a child as a block in its place. The items around it stay one list (one
+  numbering in DOCX and RTF; in HTML a later part of an `<ol>` has `start`).
+
 ### Go defects to fix after the port (audit, 2026-12-04)
 
 - `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
@@ -2179,8 +2189,6 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
 Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
 the content; fix after the port with a named rule):
 
-- `boxwalk.IsListContainer` is true for a block with one list item child, and the list writers
-  skip the other children: `<p>x</p><li>y</li>` loses "x" in each writer.
 - The blocks of a table cell are only its direct children: the blocks in a wrapper
   (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) are one block with nothing between
   them ("twothree") in the CSV, Markdown, text, HTML, RTF and EPUB writers. The PPTX writer does

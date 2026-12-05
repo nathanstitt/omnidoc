@@ -338,9 +338,15 @@ impl Writer<'_> {
     }
 
     /// Go `listItems`: each item is a paragraph with `\ls`, `\ilvl` and a
-    /// `\pntext` marker; a nested list follows its item one level down.
+    /// `\pntext` marker; a nested list follows its item one level down. A
+    /// child that is not an item is a block in its place; Go drops it (rule
+    /// writer-list-siblings).
     fn list_items(&mut self, items: &[BoxNode], depth: usize, id: usize) {
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item);
+                continue;
+            }
             let mut runs = self.inline_runs_of(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             // RTF has no check box; a ballot box is the text.
