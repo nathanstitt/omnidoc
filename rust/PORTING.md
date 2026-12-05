@@ -71,6 +71,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
 | `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/svgwrite` (`SvgDevice`, a `Device`); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
+| `pkg/internal/pdfwrite`; `pkg/omnidoc` `pdfwrite_backend.go` (`WritePDF`) | `crates/pdfwrite` (`omnidoc-pdfwrite`: `write_document`, `Options`, `PageDevice`, a `Device`); `Document::write_pdf`, `PdfOptions` in `crates/omnidoc/src/document.rs` | Ported, with Go defects not copied (see "PDF writer"). `PDFOptions.Print` and `BundledFonts` are not ported (Go `WritePDF` does not read them). Cancellation by context is not ported |
 | `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
 | `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
 | `pkg/internal/xlsxwrite`; `pkg/omnidoc` `xlsxwrite_backend.go` | `crates/omnidoc/src/write/xlsx.rs`: `Document::write_xlsx`, `XlsxOptions` | Ported. Cancellation by context is not ported |
@@ -1673,6 +1674,80 @@ empty soft mask, a mask with an offset, label trimming); the other is equivalent
 empty clip paints nothing on the native and on the sampled path). `write_svg` 6, 5 detected; the
 other cannot occur (the page index is checked before the paint).
 
+## PDF writer
+
+`crates/pdfwrite`: the laid-out pages as a PDF with selectable text. Each page is painted by the
+reflow painter (`paint_page`) into `PageDevice`, a `Device` that writes content-stream
+operators: glyphs as text in embedded fonts (a Type 1 face as a simple font with codes in the
+order of first use, at most 256; a TrueType face as Type0/Identity-H with a subset `FontFile2`;
+an OpenType CFF face as `FontFile3 /OpenType`), paths, clips, groups as transparency forms, soft
+masks as native `/SMask` forms, linear and radial gradients as type 2 and 3 shadings with
+stitching functions (an alpha gradient with a DeviceGray soft mask), and images as RGB with a
+DeviceGray `/SMask`. A shading with no native form (a repeating gradient, a conic gradient) is
+sampled into an image at 1 pixel for each point; a CSS or SVG filter paints unfiltered (logged).
+When `page_height_pt` is set, a taller layout page is cut into bands between items (Go
+`straddleSafeCut`). The glyph codes are given in document order before the pages are painted
+(on `workers` threads), so the output does not change with the number of threads.
+
+Differences from Go (named rules in `tests/pdfwrite.rs`; each is a Go defect):
+
+- `pdf-image-straight`: Go writes premultiplied colours under the `/SMask` (a pixel that is not
+  opaque is too dark). Rust writes straight colours.
+- `pdf-shading-flip`: Go places a sampled shading and a raster mask upside down. Rust places
+  them upright.
+- `pdf-text-alpha`: Go paints text opaque and with no blend mode.
+- `pdf-group-alpha-shading`: in a group, Go puts the soft-mask form of an alpha gradient in the
+  resources of the enclosing content, so the `gs` does not find it and the gradient is opaque.
+- `pdf-mask-alpha`: Go writes `/S /Luminosity` for an alpha mask too. Rust writes `/S /Alpha`.
+- `pdf-form-fonts`: Go gives a form no `/Font`, so text in a group or a mask has no font.
+- `pdf-blank-page`: Go leaves out a band with no content (an empty buffer is a failed page), and
+  a blank document is a PDF with no pages, which a reader rejects. Rust writes the blank page.
+- `pdf-band-clip`: Go paints each item of a cut page on each band, and only the media box clips:
+  the items next to a cut show again in the margins of the page before and after it, and the
+  output grows with the bands times the items (`testdata/htmldoc` at a page height of 200 points:
+  190 bands, 29291 images, 231 MB; `FEATURES.md` at 100 points: 11.7 GB of memory, 418 MB).
+  Rust clips each band to its content area and paints only the items that can touch it
+  (`FEATURES.md` at 100 points: 2.2 MB, peak 169 MB).
+- `pdf-font-model` (no case in the corpus; unit tests): Go writes an OpenType CFF face as
+  TrueType, which a reader cannot use; a bare CFF table, a face with no outlines that a PDF can
+  hold, or a PFB that does not decode becomes outlines; a TrueType collection is embedded as its
+  first face.
+- `pdf-empty-clip` (unit test): Go writes no clip for an empty path, and the content shows.
+- `pdf-balance` (unit test): Go writes a `Q` with no `q`, leaves a `q` open, and drops the
+  content of a group that is not closed.
+- `pdf-empty-image`: Go draws a reference to an image that it cannot write.
+- Memory: a clip mask holds only its rectangle (Go fills a coverage mask that is not read); a
+  sampled shading or raster mask above 2^27 pixels is skipped with a log line.
+
+`tests/pdfwrite.rs` against `TestRecordPDFWrite` (`pkg/omnidoc/portpdf_test.go`): 1163
+documents (5 crafted documents for the parts that the files do not reach: text alpha, tall
+items, an alpha gradient in a group with an alpha mask, more than 256 glyphs of one face, an
+empty document; the documents of the structure-writer recorder; the SVG writer documents), each
+with the default options, with a 300 × 200 page, a 20-point margin and a title with escapes, and
+with a 100-point page and no margin (the resvg files and `htmldoc` with the default options
+only): **1743 runs, 0 differ** (rules: `pdf-band-clip` 254, `pdf-blank-page` 42,
+`pdf-image-straight` 20, `pdf-shading-flip` 19, `pdf-group-alpha-shading` 7, `pdf-mask-alpha` 7,
+`pdf-text-alpha` 5, `pdf-form-fonts` 2). Both files are parsed with `omnidoc_pdf`; the test
+compares the title, the pages and media boxes, the content operators one by one (numbers to
+0.002), the resources that an operator names (fonts with their programs and maps, images by
+their pixels, forms with their content, shadings, graphics states) and the log lines. For
+`pdf-band-clip`, Go is compared by operators with the Rust output of a test hook
+(`omnidoc::differential::write_pdf_all_items`: no clip, each item), and that output with the
+normal output by the pixels of the content area of each band (rendered at 72 DPI, equal). 6 runs
+are not recorded: Go is stopped before a page that it would cut into more than 40 bands
+(`README.md`, `CHANGELOG.md`, `docs/BACKLOG.md` and `docs/REQUEST-tinycld-calc-xlsx.md` at
+100 points, `xlsx/google-export.xlsx` at both pinned heights), because each takes gigabytes in Go;
+Rust writes them, and the test checks that it does. `FEATURES.md` runs with the default options
+only.
+
+Mutations: 46 in `device.rs`, `page.rs` and `shading.rs`, 46 detected. 14 were first missed by
+the documents and are detected by unit tests in `crates/pdfwrite`: 6 of them give the Go
+behaviour that a rule accepts (opaque text, an upright raster placement, `/S /Luminosity`, no
+empty clip, an opaque image alpha, a blank page of Letter height), so only a unit test can see
+them; the others are branches that no document reaches (the log of the first sampled shading
+only, a dash pattern of zeros, a near-singular shading, a raster mask, an even-odd clip, a
+filter).
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1728,6 +1803,8 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   cap on the boxes (or the layout memory) of one document, with an error or a cut at the cap;
   smaller boxes (the cost for each cell and row above); an open that streams pages instead of a
   layout of the whole document. Measure on the armv7 board first.
+- The PDF writer keeps the content of all pages, and then the whole file, in memory before it
+  writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -1755,7 +1832,9 @@ differential test.
 Wrong output (fix):
 
 - Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
-  16-bit image is almost black.
+  16-bit image is almost black. The PDF writer writes straight colours under an `/SMask`, so the
+  Rust renderer shows the PDFs that Rust writes with this defect (a half-transparent green pixel
+  is grey).
 - CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
   `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;

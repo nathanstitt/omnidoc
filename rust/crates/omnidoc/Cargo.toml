@@ -25,6 +25,7 @@ omnidoc-heif = { path = "../heif" }
 omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
 omnidoc-svgwrite = { path = "../svgwrite" }
+omnidoc-pdfwrite = { path = "../pdfwrite" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-docx = { path = "../docx" }
 omnidoc-xls = { path = "../xls" }

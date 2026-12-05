@@ -557,6 +557,72 @@ impl Document {
     }
 }
 
+/// Go `PDFOptions`.
+///
+/// Go also has `Print` and `BundledFonts`; they have no effect on
+/// `WritePDF` (the layout is made when the document opens), so they are
+/// options of [`OpenOptions`] only.
+#[derive(Clone, Default)]
+pub struct PdfOptions {
+    /// The page size in points. When it is 0 or less, each page has the
+    /// size of its layout page.
+    pub page_width_pt: f64,
+    /// When set, a taller layout page is cut into pages of this height.
+    pub page_height_pt: f64,
+    /// The content margin when the height is set: 36 (half an inch) if 0,
+    /// none if negative.
+    pub margin_pt: f64,
+    /// The `/Title` of the document information.
+    pub title: String,
+    /// The threads that paint the pages; the number of processors if 0.
+    pub workers: usize,
+    pub logf: Option<Logf>,
+}
+
+impl Document {
+    /// Go `WritePDF`: a reflow document (anything that the CSS engine laid
+    /// out) as a PDF with selectable text. A PDF has no layout to write
+    /// again, and gives [`ErrorKind::NoStructure`].
+    pub fn write_pdf(&self, out: &mut dyn std::io::Write, opts: &PdfOptions) -> Result<(), Error> {
+        self.write_pdf_with(out, opts, false)
+    }
+
+    /// `write_pdf`; with `band_all_items`, the test hook of
+    /// `omnidoc_pdfwrite::Options`.
+    pub(crate) fn write_pdf_with(
+        &self,
+        out: &mut dyn std::io::Write,
+        opts: &PdfOptions,
+        band_all_items: bool,
+    ) -> Result<(), Error> {
+        let Renderer::Reflow { pages, .. } = &self.renderer else {
+            return Err(Error::new(
+                ErrorKind::NoStructure,
+                "omnidoc: WritePDF: document has no convertible structure",
+            ));
+        };
+        let margin = match opts.margin_pt {
+            m if m < 0.0 => 0.0,
+            0.0 => 36.0,
+            m => m,
+        };
+        omnidoc_pdfwrite::write_document(
+            out,
+            pages,
+            &omnidoc_pdfwrite::Options {
+                page_width_pt: opts.page_width_pt,
+                page_height_pt: opts.page_height_pt,
+                margin_pt: margin,
+                title: opts.title.clone(),
+                workers: opts.workers,
+                logf: opts.logf.clone(),
+                band_all_items,
+            },
+        )
+        .map_err(|e| Error::other(format!("omnidoc: write pdf: {e}")))
+    }
+}
+
 /// Go `SVGOptions`.
 #[derive(Clone, Default)]
 pub struct SvgOptions {

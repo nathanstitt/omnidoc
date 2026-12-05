@@ -17,7 +17,9 @@ mod write;
 mod xlsx;
 
 pub use detect::detect_format;
-pub use document::{Document, Logf, OpenOptions, PageResult, RasterOptions, SvgOptions};
+pub use document::{
+    Document, Logf, OpenOptions, PageResult, PdfOptions, RasterOptions, SvgOptions,
+};
 pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
 pub use omnidoc_render::{Pixmap, Rgba8};
@@ -40,6 +42,16 @@ pub mod differential {
     pub use crate::frontends::{parse_separated_values, rows_to_html, text_to_html};
     pub use crate::markdown::to_html as markdown_to_html;
     pub use crate::xlsx::{workbook_html, xls_workbook_html};
+
+    /// `Document::write_pdf` where a band of a cut page is not clipped and
+    /// paints each item of the page, as Go does.
+    pub fn write_pdf_all_items(
+        doc: &crate::Document,
+        out: &mut dyn std::io::Write,
+        opts: &crate::PdfOptions,
+    ) -> Result<(), crate::Error> {
+        doc.write_pdf_with(out, opts, true)
+    }
 
     /// The DOCX lowering: the box tree of the body, the running header and
     /// footer, and the `@page` rules; the text of a reader error.

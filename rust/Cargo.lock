@@ -642,6 +642,7 @@ dependencies = [
  "omnidoc-layout-font",
  "omnidoc-layout-paint",
  "omnidoc-pdf",
+ "omnidoc-pdfwrite",
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-resource",
@@ -844,6 +845,17 @@ dependencies = [
  "md-5",
  "omnidoc-filter",
  "sha2",
+]
+
+[[package]]
+name = "omnidoc-pdfwrite"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "omnidoc-font",
+ "omnidoc-layout",
+ "omnidoc-layout-paint",
+ "omnidoc-render",
 ]
 
 [[package]]
