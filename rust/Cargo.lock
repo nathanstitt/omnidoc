@@ -672,6 +672,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnidoc-cli"
+version = "0.0.0"
+dependencies = [
+ "image-webp",
+ "omnidoc",
+ "omnidoc-gostd",
+ "omnidoc-zip",
+ "png",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "omnidoc-content"
 version = "0.0.0"
 dependencies = [
@@ -871,6 +883,7 @@ dependencies = [
  "omnidoc-content",
  "omnidoc-font",
  "omnidoc-function",
+ "omnidoc-gostd",
  "omnidoc-odr",
  "omnidoc-pdf",
  "omnidoc-render",

@@ -27,7 +27,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
 | `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported. The loader has no context parameter yet |
-| `pkg/resource` `http.go` (`HTTPLoader`) | — | Not ported: it needs an HTTP client crate (a decision for the CLI leaf) |
+| `pkg/resource` `http.go` (`HTTPLoader`) | — | Not ported. The owner chose `ureq` 2.12 with `rustls` (2026-12-05) |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
 | `adrg/sysfont` | `fontdb` 0.23 | Replaced |
 | `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
@@ -88,6 +88,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
+| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line"). An http(s) input waits for the HTTP loader |
+| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
@@ -139,6 +141,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `xlsx/edit_test.go`, `edit_sheet_test.go`, `edit_styles_test.go` | `crates/xlsx/tests/edit.rs` (the fixtures of these tests are in the recording) and the round trip test of `crates/zip/src/writer.rs` |
 | `xlsx/*_test.go` (reader tests), `internal/numfmt` tests | `crates/xlsx/tests/reader.rs` (the fixtures of these tests are in the recording) and the unit tests of `dom.rs` (`crates/xml`), `package.rs`, `numfmt.rs` |
 | `render/vertex_test.go`, `raster/golden_test.go`, `page_test.go`, `shading*_test.go`, `image*_test.go`, `jbig2*_test.go`, `inline_image_test.go`, `imagecs_test.go` | Not ported: their code is not ported |
+| `cmd/omnidoc/cli_test.go`, `convert_test.go`, `rasterize_test.go`, `fontmode_test.go`, `verbose_test.go` | `crates/omnidoc-cli/tests/cli.rs` (the binary against the Go binary, 244 runs) and the unit tests of each module |
 
 ## Intended divergences
 
@@ -1888,6 +1891,57 @@ Mutations: 34 in `crop.rs` and `image_out.rs`, 32 detected. One was first missed
 by a unit test (the summed-area mean). 2 are equivalent: `>=` for `>` in the window aspect (an
 equal aspect gives the same window either way) and no skip of a weight of 0 (it adds 0).
 
+## Command line
+
+`crates/omnidoc-cli` (Go `cmd/omnidoc`), the binary `omnidoc`: `convert`, `rasterize`, `version`,
+`help`. `flag.rs` is the part of Go `flag` that the command uses (`-name` and `--name`,
+`-name=value`, the next argument as the value of a flag that is not a bool, `--`, `-h` and
+`-help`, the Go error text, `PrintDefaults` with its type names and defaults), with Go
+`strconv.ParseInt(s, 0, 64)` (base prefixes, underscores) and `ParseBool`; `reorder_args` moves
+the positional arguments after the flags, as Go does. `convert.rs` has Go `filepath.Rel` for the
+links of `--images-dir`. The version comes from `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
+`OMNIDOC_DATE` at build time (Go: `-ldflags -X`).
+
+Differences from Go:
+
+- Memory (not in Go): Go renders all the pages of an image output before it writes them; Rust
+  renders `--workers` pages at a time and writes them before the next.
+- `usage-banner`: the first line of the usage is "omnidoc - pure-Rust document toolkit".
+- `crop-size-strict` (Go defect not copied): Go splits `--crop-size` at each `x` and drops the
+  empty parts, so "x20x30" and "20xx30" are 20 × 30. Rust takes exactly one separator.
+- `output-pattern` (Go defect not copied): Go formats an output name with `fmt.Sprintf`, so
+  "o-%d-%s.png" gives "o-1-%!s(MISSING).png"; Rust replaces each "%d" only.
+- `http-not-ported`: an http(s) input gives "the HTTP loader is not ported".
+
+Found by this test and fixed at the source:
+
+- `crates/raster` `render_page`: a DPI of NaN fell back to 72 (Go keeps NaN and fails the size
+  check), and the size errors wrote `inf` and `NaN` (Go `%g`: `+Inf`, `NaN`).
+- `crates/layout-css` `decode_png`: the error of a short or wrong PNG has the Go `image/png`
+  text ("EOF", "unexpected EOF", "png: invalid format: not a PNG file").
+
+`tests/cli.rs` against `TestRecordCLI` (`cmd/omnidoc/portcli_test.go`, which builds the Go
+command): 244 argument lists run in a directory of 21 input files (each subcommand and flag, the
+flag syntax and its errors, each output format, page ranges, crops, `--images-dir` with relative
+and absolute paths, `-v`, a file that cannot be created, a page that cannot be written). Each run
+compares the exit code, stderr, stdout and each file written: equal bytes, or equal summaries
+(the text; the HTML with the `data:` URIs masked; the part names of a ZIP; the page sizes and
+`/Title` of a PDF) and, for an image and the first page of a PDF or SVG output, the pixels (mean
+difference of the channels 1 or less, 3 for JPEG and small images; 16 or less in each tile of
+32 × 32): **244 runs, 0 differ** (rules: `usage-banner` 6, `http-not-ported` 3,
+`crop-size-strict` 2, `output-pattern` 1). The largest differences measured: 0.06 (page), 3.38
+(tile).
+
+Mutations: 102 in `crates/omnidoc-cli`, `decode_png` and `render_page`, 97 detected. 27 were
+first missed; the cases added for them (print media, bundled fonts on a PDF input, margins with
+a page height, the page sizes and the title of a PDF, a partial batch, `--from` that changes the
+result) and unit tests (base prefixes, the usage layout, `Rel`) detect 22. 4 are equivalent: the
+branch of `underscore_ok` for a character that is not a digit (only digits reach it), quotes on
+the default of the list flag (it has no default), `Rel` for stdout (the writers clean the link,
+so "./imgs" and "imgs" give the same text), and the number of pages rendered at a time (memory
+only). 1 shows a defect: `--bundled-fonts` changes nothing for an HTML input, because the system
+fonts are not found (see "Follow-ups").
+
 ## Paint (items to Device calls)
 
 `crates/layout-paint`: `paint_page` paints the items of a page on a `Device`: glyphs (outline,
@@ -1945,6 +1999,23 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   layout of the whole document. Measure on the armv7 board first.
 - The PDF writer keeps the content of all pages, and then the whole file, in memory before it
   writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
+
+### System fonts in the HTML pipeline (found 2026-12-05)
+
+In system font mode (the default, no `--bundled-fonts`), an HTML family that is installed is not
+found: `font: no face for "Menlo"; substituting bundled serif` for `Menlo`, `Avenir`,
+`Apple Chancery`, `Papyrus` (`/System/Library/Fonts` and `Supplemental`), also through
+`@font-face { src: local(...) }`. Go and Rust give the same output with and without
+`--bundled-fonts`, so the documented default ("uses installed system fonts") has no effect for
+HTML, DOCX and the other reflow inputs. A PDF input is not affected (its font provider finds the
+system fonts). Find the cause in `crates/layout-font` (`OsFontProvider`, `FaceCache`) and fix it
+with a named rule.
+
+### Log text of image decode errors
+
+`crates/layout-css` `decode_image_bytes` logs the error text of the `png`, `zune-jpeg`, GIF, WebP
+and HEIF decoders. Only the PNG errors of a short or wrong file have the Go text. A damaged
+JPEG, GIF or WebP image logs other text than Go with `-v`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

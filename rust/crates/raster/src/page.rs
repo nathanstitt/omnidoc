@@ -9,6 +9,7 @@ use omnidoc_content::{
 };
 use omnidoc_font::Provider;
 use omnidoc_function::Function;
+use omnidoc_gostd::format_g;
 use omnidoc_pdf::{number, Dict, Document, Object, Page};
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
@@ -62,15 +63,25 @@ pub fn render_page(
     page: &Page,
     opts: &Options,
 ) -> Result<Pixmap, RasterError> {
-    let scale = if opts.dpi > 0.0 { opts.dpi } else { 72.0 } / 72.0;
+    // Go: `if dpi <= 0 { dpi = 72 }`, so a NaN DPI stays NaN and fails the
+    // size check below.
+    let scale = if opts.dpi <= 0.0 { 72.0 } else { opts.dpi } / 72.0;
     let (wpt, hpt) = (page.media_box.width(), page.media_box.height());
     let positive = |v: f64| v > 0.0 && v.is_finite();
     if !positive(wpt) || !positive(hpt) {
-        return Err(RasterError(format!("invalid MediaBox {wpt}x{hpt}")));
+        return Err(RasterError(format!(
+            "invalid MediaBox {}x{}",
+            format_g(wpt),
+            format_g(hpt)
+        )));
     }
     let (fw, fh) = ((wpt * scale).ceil(), (hpt * scale).ceil());
     if !positive(fw) || !positive(fh) {
-        return Err(RasterError(format!("degenerate scaled size {fw}x{fh}")));
+        return Err(RasterError(format!(
+            "degenerate scaled size {}x{}",
+            format_g(fw),
+            format_g(fh)
+        )));
     }
     if fw * fh > MAX_PIXELS as f64 {
         return Err(RasterError(format!(

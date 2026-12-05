@@ -104,12 +104,34 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Str
     }
 }
 
+/// The Go `image/png` text of an error that a cut or wrong file gives (the
+/// signature check and a short read); the text of the `png` crate for the
+/// others.
+fn png_error(e: png::DecodingError) -> String {
+    match e {
+        png::DecodingError::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
+            "unexpected EOF".into()
+        }
+        e => e.to_string(),
+    }
+}
+
 fn decode_png(data: &[u8]) -> Result<Pixmap, String> {
+    // Go `checkHeader`: `io.ReadFull` of the 8 bytes of the signature.
+    const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+    match data.len() {
+        0 => return Err("EOF".into()),
+        n if n < SIGNATURE.len() => return Err("unexpected EOF".into()),
+        _ if !data.starts_with(SIGNATURE) => {
+            return Err("png: invalid format: not a PNG file".into())
+        }
+        _ => {}
+    }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut reader = decoder.read_info().map_err(png_error)?;
     let mut buf = vec![0; reader.output_buffer_size().ok_or("png: too large")?];
-    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let info = reader.next_frame(&mut buf).map_err(png_error)?;
     buf.truncate(info.buffer_size());
     let data: Vec<u8> = match info.color_type {
         png::ColorType::Rgba => buf,
@@ -311,5 +333,21 @@ mod tests {
             assert_eq!(ycbcr_to_rgb(c[0], c[1], c[2]), [c[3], c[4], c[5]], "{c:?}");
         }
         assert!(n > 5000);
+    }
+
+    // The Go `image/png` text of a cut or wrong file.
+    #[test]
+    fn png_errors_like_go() {
+        let png = |d: &[u8]| decode_png(d).err();
+        assert_eq!(png(b""), Some("EOF".into()));
+        assert_eq!(png(b"\x89PN"), Some("unexpected EOF".into()));
+        assert_eq!(
+            png(b"GIF89a-not-png"),
+            Some("png: invalid format: not a PNG file".into())
+        );
+        assert_eq!(
+            png(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHD"),
+            Some("unexpected EOF".into())
+        );
     }
 }

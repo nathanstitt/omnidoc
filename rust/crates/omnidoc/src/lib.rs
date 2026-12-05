@@ -24,6 +24,7 @@ pub use convert::{convert, convert_file, ConvertOptions};
 pub use detect::detect_format;
 pub use document::{
     Document, Logf, OpenOptions, PageResult, PdfOptions, RasterOptions, SvgOptions,
+    LETTER_HEIGHT_PT, LETTER_WIDTH_PT,
 };
 pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
