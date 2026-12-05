@@ -2214,6 +2214,14 @@ Go defects that the port copied, then fixed. The tests are in
   `/Decode` maps 0..65535 to its range, as for the other depths. This also applies to a 16-bit
   `/SMask`. Test: `sixteen_bit_samples` in `crates/raster/src/image.rs`. No snapshot changes: no
   corpus file has a 16-bit image.
+- `pdfwrite-smask-straight`: the PDF writer and the rasterizer did not agree on the colours under
+  an `/SMask`: the writer wrote them straight (rule `pdf-image-straight`), and the rasterizer
+  read them as premultiplied, so a PDF that Rust writes rendered back with the wrong colours
+  (`[40, 160, 80, 128]` came back as `[80, 64, 159, 128]`). The writer was correct (straight RGB,
+  the alpha in a DeviceGray `/SMask`, no `/Matte`); `raster-smask-straight` fixed the reader. Test:
+  `crates/omnidoc/tests/pdf_image_roundtrip.rs` writes an HTML image with translucent pixels as
+  a PDF, renders it back on a transparent background and compares the straight colour and the
+  alpha (within 2).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2227,8 +2235,6 @@ Wrong output (fix):
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
   log line. Log it, as `writer-grid-budget-log` does for the writers.
 
-- PDF writer: it writes straight colours under an `/SMask`; no test renders such a PDF back
-  (before `raster-smask-straight`, a half-transparent green pixel came back grey).
 - CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
   value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
   `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
