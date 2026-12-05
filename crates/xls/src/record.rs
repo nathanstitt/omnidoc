@@ -54,7 +54,7 @@ pub(crate) fn le32(b: &[u8], at: usize) -> u32 {
 }
 
 pub(crate) fn le64(b: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"))
+    u64::from(le32(b, at)) | u64::from(le32(b, at + 4)) << 32
 }
 
 /// One record with the CONTINUE records that follow it joined into `data`.

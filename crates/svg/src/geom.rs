@@ -3,7 +3,7 @@
 //!
 //! These are public for the modules of the crate that use them.
 
-use omnidoc_render::Matrix;
+use omnidoc_render::{nan_max, nan_min, Matrix};
 
 pub use crate::pathdata::parse_path_data;
 pub use crate::shapes::shape_path;
@@ -17,15 +17,18 @@ fn is_separator(c: char) -> bool {
 
 /// A finite number, as Go `strconv.ParseFloat` reads it.
 pub fn parse_number(s: &str) -> Option<f64> {
-    go_float(s.trim_matches(go_space))
+    parse_finite(s.trim_matches(is_trim_space))
 }
 
-fn go_float(s: &str) -> Option<f64> {
+/// `s` as a number (Go `strconv.ParseFloat` syntax, no white space), or
+/// `None` if it does not parse or is not finite.
+fn parse_finite(s: &str) -> Option<f64> {
     omnidoc_gostd::parse_float(s).filter(|v| v.is_finite())
 }
 
-/// The white space of Go `strings.TrimSpace`.
-fn go_space(c: char) -> bool {
+/// Whether `c` is white space that is trimmed from a value: the characters
+/// of Go `strings.TrimSpace`.
+fn is_trim_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\x0B' | '\x0C' | '\r' | ' ' | '\u{85}' | '\u{A0}'
@@ -45,7 +48,7 @@ pub fn parse_number_list(s: &str) -> Option<Vec<f64>> {
 /// A length in pixels. A percentage is of `reference`; `em` is 16 pixels
 /// and `ex` is 8.
 pub fn parse_length(s: &str, reference: f64) -> Option<f64> {
-    let s = s.trim_matches(go_space);
+    let s = s.trim_matches(is_trim_space);
     if s.is_empty() {
         return None;
     }
@@ -54,7 +57,7 @@ pub fn parse_length(s: &str, reference: f64) -> Option<f64> {
         .iter()
         .find_map(|u| Some((s.strip_suffix(u)?, *u)))
         .unwrap_or((s, ""));
-    let v = go_float(num)?;
+    let v = parse_finite(num)?;
     Some(match unit {
         "pt" => v * PX_PER_IN / 72.0,
         "pc" => v * PX_PER_IN / 6.0,
@@ -70,7 +73,7 @@ pub fn parse_length(s: &str, reference: f64) -> Option<f64> {
 
 /// An angle in radians; a number with no unit is degrees.
 pub fn parse_angle(s: &str) -> Option<f64> {
-    let s = s.trim_matches(go_space);
+    let s = s.trim_matches(is_trim_space);
     if s.is_empty() {
         return None;
     }
@@ -94,13 +97,13 @@ pub fn parse_angle(s: &str) -> Option<f64> {
 pub fn parse_transform(s: &str) -> Option<Matrix> {
     let radians = |deg: f64| deg * std::f64::consts::PI / 180.0;
     let mut m = Matrix::IDENTITY;
-    let mut rest = s.trim_matches(go_space);
+    let mut rest = s.trim_matches(is_trim_space);
     while !rest.is_empty() {
         let (open, close) = (rest.find('(')?, rest.find(')')?);
         if close < open {
             return None;
         }
-        let name = rest[..open].trim_matches(go_space);
+        let name = rest[..open].trim_matches(is_trim_space);
         // A list that does not parse is an empty list.
         let args = parse_number_list(&rest[open + 1..close]).unwrap_or_default();
         rest = rest[close + 1..].trim_start_matches([' ', '\t', '\n', '\r', '\x0C', ',']);
@@ -171,9 +174,9 @@ impl ViewBox {
         let (mut tx, mut ty) = (0.0, 0.0);
         if align != "none" {
             let s = if slice {
-                go_max(sx, sy)
+                nan_max(sx, sy)
             } else {
-                go_min(sx, sy)
+                nan_min(sx, sy)
             };
             (sx, sy) = (s, s);
             let fx = if align.starts_with("xMin") {
@@ -196,22 +199,5 @@ impl ViewBox {
         Matrix::translate(-self.min_x, -self.min_y)
             .then(Matrix::scale(sx, sy))
             .then(Matrix::translate(tx, ty))
-    }
-}
-
-/// `math.Min` and `math.Max`: NaN if an argument is NaN.
-fn go_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.min(b)
-    }
-}
-
-fn go_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.max(b)
     }
 }

@@ -6,15 +6,15 @@ use std::cell::Cell;
 
 use omnidoc_render::{BlendMode, Device, IRect, Matrix, Path, Pixmap, Rect};
 use omnidoc_svg::scene::{
-    ClipPath, CompositeOperator, Filter, FilterColorSpace, FilterInput, FilterPrimitive, Group,
-    Mask, Node, PrimitiveKind, Units,
+    CompositeOperator, Filter, FilterColorSpace, FilterInput, FilterPrimitive, Group, Node,
+    PrimitiveKind, Units,
 };
 use omnidoc_svg_filter as fx;
 use omnidoc_svg_filter::{Buffer, ColorSpace};
 
 use crate::clip::{units_matrix, Bounds};
 use crate::transform::TransformDevice;
-use crate::{Renderer, Warn};
+use crate::{ClipAndMask, PaintCtx, Renderer};
 
 /// The largest number of pixels of the surface of one filter.
 const MAX_FILTER_PIXELS: i64 = 4 << 20;
@@ -206,17 +206,19 @@ impl Renderer {
     /// Draws the result of a filter on the source that `paint_source`
     /// draws. A filter that is not valid draws nothing; a filter that
     /// cannot run draws the source with no filter.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_filtered_alpha(
         &self,
         dev: &mut dyn Device,
         f: &Filter,
-        m: Matrix,
         target: Bounds<'_>,
-        warned: &Warn,
-        out_alpha: f64,
+        ctx: PaintCtx<'_>,
         paint_source: &mut dyn FnMut(&mut dyn Device),
     ) {
+        let PaintCtx {
+            m,
+            alpha: out_alpha,
+            warned,
+        } = ctx;
         if out_alpha <= 0.0 {
             return;
         }
@@ -281,17 +283,16 @@ impl Renderer {
 
     /// Draws a filtered element and then applies its clip path and its
     /// mask: these apply to the result of the filter.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_filtered_then_clip(
         &self,
         dev: &mut dyn Device,
-        clip: Option<&ClipPath>,
-        mask: Option<&Mask>,
+        clipping: ClipAndMask<'_>,
         m: Matrix,
         target: Bounds<'_>,
         alpha: f64,
         paint_filtered: &mut dyn FnMut(&mut dyn Device, f64),
     ) {
+        let ClipAndMask { clip, mask } = clipping;
         if clip.is_none() && mask.is_none() {
             paint_filtered(dev, alpha);
             return;

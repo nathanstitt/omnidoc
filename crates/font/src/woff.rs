@@ -425,12 +425,12 @@ impl<'a> GlyfStreams<'a> {
             .is_some_and(|b| b & (0x80 >> (gid % 8)) != 0)
     }
 
-    fn explicit_bbox(&mut self) -> Result<&'a [u8]> {
-        let Some((bbox, rest)) = self.bbox_values.split_at_checked(8) else {
+    fn explicit_bbox(&mut self) -> Result<[u8; 8]> {
+        let Some((bbox, rest)) = self.bbox_values.split_first_chunk::<8>() else {
             return bad("bboxStream values truncated");
         };
         self.bbox_values = rest;
-        Ok(bbox)
+        Ok(*bbox)
     }
 
     /// The instruction length (in the glyph stream) and the instructions.
@@ -476,7 +476,7 @@ impl<'a> GlyfStreams<'a> {
 
         // The bounding box is explicit, or it is computed from the points.
         let bbox: [u8; 8] = if self.bbox_bit(gid) {
-            self.explicit_bbox()?.try_into().expect("8 bytes")
+            self.explicit_bbox()?
         } else {
             let clamp = |v: Option<i32>| v.unwrap_or(0).clamp(-32768, 32767) as i16;
             let corners = [
@@ -561,7 +561,7 @@ impl<'a> GlyfStreams<'a> {
 
         let mut rec = Vec::with_capacity(12 + consumed);
         rec.extend_from_slice(&(-1i16).to_be_bytes());
-        rec.extend_from_slice(bbox);
+        rec.extend_from_slice(&bbox);
         rec.extend_from_slice(&start[..consumed]);
         if have_instructions {
             let instructions = self.instructions(" (composite)")?;

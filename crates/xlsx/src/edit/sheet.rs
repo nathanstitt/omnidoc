@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use super::{go_atoi, remove_children, File};
+use omnidoc_gostd::atoi;
+
+use super::{found, found_mut, remove_children, File};
 use crate::coords::{cell_ref, parse_range, Range};
 use crate::dom::Element;
 use crate::parse::{
@@ -160,7 +162,7 @@ impl<'a> SheetEdit<'a> {
         };
         if rgb.is_empty() {
             if let Some(i) = root.index_of("sheetPr") {
-                let pr = root.element_at_mut(i);
+                let pr = found_mut(root, i);
                 pr.remove_child_named("tabColor");
                 if pr.elements().next().is_none() && pr.attrs.is_empty() {
                     root.remove_at(i);
@@ -170,7 +172,7 @@ impl<'a> SheetEdit<'a> {
         }
         let pr = root.ensure_child_in_order("sheetPr", WORKSHEET_ORDER);
         let tc = match pr.index_of("tabColor") {
-            Some(i) => pr.element_at_mut(i),
+            Some(i) => found_mut(pr, i),
             // tabColor comes before the other children of sheetPr.
             None => pr.insert_child_at(0, Element::new("tabColor")),
         };
@@ -202,7 +204,7 @@ impl<'a> SheetEdit<'a> {
         };
         let views = root.ensure_child_in_order("sheetViews", WORKSHEET_ORDER);
         let view = match views.index_of("sheetView") {
-            Some(i) => views.element_at_mut(i),
+            Some(i) => found_mut(views, i),
             None => {
                 let v = views.create_element("sheetView");
                 v.create_attr("workbookViewId", "0");
@@ -298,7 +300,7 @@ impl<'a> SheetEdit<'a> {
                         return w;
                     }
                 }
-                if let Some(n) = go_atoi(pr.attr_or("baseColWidth", "")) {
+                if let Some(n) = atoi(pr.attr_or("baseColWidth", "")) {
                     if (0..=255).contains(&n) {
                         base = n;
                     }
@@ -361,7 +363,7 @@ impl<'a> SheetEdit<'a> {
         let font = self.file.default_font();
         let root = self.doc_mut()?;
         if let Some(i) = root.index_of("sheetFormatPr") {
-            return Ok(root.element_at_mut(i));
+            return Ok(found_mut(root, i));
         }
         let pr = root.ensure_child_in_order("sheetFormatPr", WORKSHEET_ORDER);
         pr.create_attr(
@@ -474,7 +476,7 @@ impl<'a> SheetEdit<'a> {
             return Ok(());
         };
         if let Some(i) = row_index(sd, row) {
-            let el = sd.element_at_mut(i);
+            let el = found_mut(sd, i);
             el.remove_attr("hidden");
             if is_bare_row(el) {
                 sd.remove_at(i);
@@ -505,7 +507,7 @@ impl<'a> SheetEdit<'a> {
         };
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
         let el = match isolate_col(cols, col) {
-            Some(i) => cols.element_at_mut(i),
+            Some(i) => found_mut(cols, i),
             None => {
                 let mut el = Element::new("col");
                 el.create_attr("min", &col.to_string());
@@ -525,9 +527,9 @@ impl<'a> SheetEdit<'a> {
         let Some(ci) = root.index_of("cols") else {
             return;
         };
-        let cols = root.element_at_mut(ci);
+        let cols = found_mut(root, ci);
         if let Some(i) = isolate_col(cols, col) {
-            let el = cols.element_at_mut(i);
+            let el = found_mut(cols, i);
             el.remove_attr("width");
             el.remove_attr("customWidth");
             if is_default_col(el, "") {
@@ -544,7 +546,7 @@ impl<'a> SheetEdit<'a> {
         self.doc()
             .ok()
             .and_then(|r| r.child("cols"))
-            .and_then(|cols| find_col(cols, col).map(|i| cols.element_at(i)))
+            .and_then(|cols| find_col(cols, col).and_then(|i| cols.element_at(i)))
             .is_some_and(|c| on_off(c.attr_or("hidden", "")))
     }
 
@@ -567,12 +569,12 @@ impl<'a> SheetEdit<'a> {
                 root.index_of("cols").expect("just added")
             }
         };
-        let cols = root.element_at_mut(ci);
+        let cols = found_mut(root, ci);
         let el = isolate_col(cols, col);
         if !hidden {
             // A shown column was hidden, so a range covers it.
             if let Some(i) = el {
-                let c = cols.element_at_mut(i);
+                let c = found_mut(cols, i);
                 c.remove_attr("hidden");
                 if is_default_col(c, &default_width) {
                     cols.remove_at(i);
@@ -584,7 +586,7 @@ impl<'a> SheetEdit<'a> {
             return Ok(());
         }
         let c = match el {
-            Some(i) => cols.element_at_mut(i),
+            Some(i) => found_mut(cols, i),
             None => {
                 let mut c = Element::new("col");
                 c.create_attr("min", &col.to_string());
@@ -610,14 +612,14 @@ impl<'a> SheetEdit<'a> {
     /// Go `findRow`: the row element of a one-based row.
     pub(super) fn find_row(&mut self, row: i64) -> Option<&Element> {
         let sd = self.doc().ok()?.child("sheetData")?;
-        row_index(sd, row).map(|i| sd.element_at(i))
+        row_index(sd, row).and_then(|i| sd.element_at(i))
     }
 
     /// The row element of a row that exists, for a change.
     fn row_mut(&mut self, row: i64) -> Option<&mut Element> {
         let sd = self.sheet_data_mut()?;
         let i = row_index(sd, row)?;
-        Some(sd.element_at_mut(i))
+        sd.element_at_mut(i)
     }
 
     /// Go `ensureRow`: the row element, inserted in row order when absent.
@@ -625,9 +627,9 @@ impl<'a> SheetEdit<'a> {
         let sd = self.sheet_data_mut()?;
         let mut before = None;
         for i in sd.indices_named("row") {
-            let n = atoi0(sd.element_at(i).attr_or("r", "0"));
+            let n = atoi0(found(sd, i).attr_or("r", "0"));
             if n == row {
-                return Some(sd.element_at_mut(i));
+                return sd.element_at_mut(i);
             }
             if n > row && before.is_none() {
                 before = Some(i);
@@ -740,7 +742,7 @@ impl<'a> SheetEdit<'a> {
         }
         if let Some(r) = self.row_mut(row) {
             if let Some(i) = find_cell(r, row, col) {
-                reset_cell(r.element_at_mut(i));
+                reset_cell(found_mut(r, i));
             }
         }
         self.file.invalidate_calc();
@@ -751,10 +753,12 @@ impl<'a> SheetEdit<'a> {
         let Some(r) = self.find_row(row) else {
             return CellData::default();
         };
-        let Some(i) = find_cell(r, row, col) else {
+        let Some(c) = find_cell(r, row, col)
+            .and_then(|i| r.element_at(i))
+            .cloned()
+        else {
             return CellData::default();
         };
-        let c = r.element_at(i).clone();
         self.cell_data(&c)
     }
 
@@ -792,7 +796,7 @@ impl<'a> SheetEdit<'a> {
             out.formula = f.text();
         }
         out.value = match c.attr_or("t", "") {
-            "s" => match go_atoi(raw.trim()) {
+            "s" => match atoi(raw.trim()) {
                 Some(idx) => Value::String(self.file.shared_string(idx)),
                 None => Value::String(String::new()),
             },
@@ -893,7 +897,7 @@ impl<'a> SheetEdit<'a> {
         };
         if let Some(r) = self.row_mut(row) {
             if let Some(i) = find_cell(r, row, col) {
-                r.element_at_mut(i).create_attr("s", &s.to_string());
+                found_mut(r, i).create_attr("s", &s.to_string());
             }
         }
         Ok(())
@@ -1044,7 +1048,7 @@ fn active_pane(rows: i64, cols: i64) -> &'static str {
 fn row_index(sd: &Element, row: i64) -> Option<usize> {
     sd.indices_named("row")
         .into_iter()
-        .find(|&i| atoi0(sd.element_at(i).attr_or("r", "0")) == row)
+        .find(|&i| atoi0(found(sd, i).attr_or("r", "0")) == row)
 }
 
 /// Go `isBareRow`: a row element with no cells and no attribute but `r`
@@ -1061,7 +1065,7 @@ fn col_span(c: &Element) -> (i64, i64) {
 /// Go `findCol`: the token index of the first `col` that covers `col`.
 fn find_col(cols: &Element, col: i64) -> Option<usize> {
     cols.indices_named("col").into_iter().find(|&i| {
-        let (lo, hi) = col_span(cols.element_at(i));
+        let (lo, hi) = col_span(found(cols, i));
         col >= lo && col <= hi
     })
 }
@@ -1070,7 +1074,7 @@ fn find_col(cols: &Element, col: i64) -> Option<usize> {
 /// its own `col` element; its token index.
 fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
     let at = find_col(cols, col)?;
-    let c = cols.element_at(at).clone();
+    let c = cols.element_at(at)?.clone();
     let (lo, hi) = col_span(&c);
     if lo == hi {
         return Some(at);
@@ -1104,7 +1108,7 @@ fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
     match cols
         .indices_named("col")
         .into_iter()
-        .find(|&i| col_span(cols.element_at(i)).0 > lo)
+        .find(|&i| col_span(found(cols, i)).0 > lo)
     {
         Some(i) => cols.insert_child_at(i, el),
         None => cols.add_child(el),
@@ -1127,16 +1131,16 @@ pub(super) fn find_cell(row_el: &Element, row: i64, col: i64) -> Option<usize> {
     row_el
         .indices_named("c")
         .into_iter()
-        .find(|&i| row_el.element_at(i).attr_or("r", "") == want)
+        .find(|&i| found(row_el, i).attr_or("r", "") == want)
 }
 
 /// Go `ensureCell`: the cell element, inserted in column order.
 pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Element {
     if let Some(i) = find_cell(row_el, row, col) {
-        return row_el.element_at_mut(i);
+        return found_mut(row_el, i);
     }
     let before = row_el.indices_named("c").into_iter().find(|&i| {
-        let (_, cc) = parse_ref(row_el.element_at(i).attr_or("r", ""));
+        let (_, cc) = parse_ref(found(row_el, i).attr_or("r", ""));
         cc + 1 > col
     });
     let mut el = Element::new("c");

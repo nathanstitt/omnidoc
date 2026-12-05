@@ -5,7 +5,8 @@ use omnidoc_css::{Length, LengthUnit};
 
 use crate::boxtree::{BoxNode, PositionKind};
 use crate::engine::{
-    consume_pending_positioned, DeferredAbs, Engine, Interior, PosCbOwner, PositionedContext,
+    consume_pending_positioned, DeferredAbs, Engine, FlowCtx, Interior, PosCbOwner,
+    PositionedContext,
 };
 use crate::floats::FloatContext;
 use crate::fragment::FragId;
@@ -326,7 +327,8 @@ impl<'a> Engine<'a> {
     ) -> FragId {
         let mut pos = PositionedContext::default();
         let mut fc = FloatContext::new(0.0, w);
-        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, &mut fc, &mut pos, PosCbOwner::PAGE);
+        let flow = FlowCtx::page(&mut fc, &mut pos);
+        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, flow);
         let f = &mut self.frags.0[res.frag];
         if let Some(h) = set_h {
             f.h = h;
@@ -358,7 +360,8 @@ impl<'a> Engine<'a> {
         let w = self.column_item_cross_width(it, avail_cross);
         let mut pos = PositionedContext::default();
         let mut fc = FloatContext::new(0.0, w);
-        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, &mut fc, &mut pos, PosCbOwner::PAGE);
+        let flow = FlowCtx::page(&mut fc, &mut pos);
+        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, flow);
         self.frags.0[res.frag].h
     }
 
@@ -466,17 +469,19 @@ impl<'a> Engine<'a> {
         (max_final.unwrap_or(0.0) - max_initial.unwrap_or(0.0)).max(0.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Lays out the items of a flex container. The float context of `flow`
+    /// is not used: a flex container makes a new formatting context.
     pub(crate) fn layout_flex(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         _band_origin_y: f64,
-        _fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
+        let FlowCtx {
+            pos_ctx, pos_cb, ..
+        } = flow;
         let s = &*b.style;
         let fs = s.font_size_pt;
         let mut ax = axis_for(&s.flex_direction, effective_direction(b));

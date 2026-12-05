@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, ReplacedContent};
-use omnidoc_render::{AlphaKind, Matrix, Path, Pixmap};
+use omnidoc_render::{nan_max, nan_min, AlphaKind, Matrix, Path, Pixmap};
 
 use super::blocks::Block;
 use super::lower::{block_box, initial_style};
@@ -243,29 +243,13 @@ fn unit_quad_box(m: Matrix) -> (f64, f64, f64, f64) {
     );
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let (x, y) = m.apply(u, v);
-        // Go `math.Min` and `math.Max`: a NaN makes the result NaN.
-        x0 = go_min(x0, x);
-        x1 = go_max(x1, x);
-        y0 = go_min(y0, y);
-        y1 = go_max(y1, y);
+        // A NaN makes the result NaN.
+        x0 = nan_min(x0, x);
+        x1 = nan_max(x1, x);
+        y0 = nan_min(y0, y);
+        y1 = nan_max(y1, y);
     }
     (x0, y0, x1, y1)
-}
-
-fn go_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.min(b)
-    }
-}
-
-fn go_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.max(b)
-    }
 }
 
 /// Go `clampDim`: 1 to 8192.

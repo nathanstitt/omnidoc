@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use aes::cipher::consts::U16;
 use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use md5::{Digest, Md5};
 use sha2::{Sha256, Sha384, Sha512};
@@ -370,12 +371,12 @@ fn strip_pkcs7(b: &[u8]) -> usize {
 }
 
 /// CBC decryption in place. `data` is a multiple of the block size.
-fn cbc_decrypt(cipher: &impl BlockCipherDecrypt, iv: &[u8], data: &mut [u8]) {
+fn cbc_decrypt(cipher: &impl BlockCipherDecrypt<BlockSize = U16>, iv: &[u8], data: &mut [u8]) {
     let mut prev = [0u8; BLOCK];
     prev.copy_from_slice(iv);
-    for block in data.chunks_exact_mut(BLOCK) {
-        let ct: [u8; BLOCK] = block.try_into().expect("a block");
-        cipher.decrypt_block(block.try_into().expect("a block"));
+    for block in data.as_chunks_mut::<BLOCK>().0 {
+        let ct = *block;
+        cipher.decrypt_block(block.into());
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
         }
@@ -384,15 +385,15 @@ fn cbc_decrypt(cipher: &impl BlockCipherDecrypt, iv: &[u8], data: &mut [u8]) {
 }
 
 /// CBC encryption in place. `data` is a multiple of the block size.
-fn cbc_encrypt(cipher: &impl BlockCipherEncrypt, iv: &[u8], data: &mut [u8]) {
+fn cbc_encrypt(cipher: &impl BlockCipherEncrypt<BlockSize = U16>, iv: &[u8], data: &mut [u8]) {
     let mut prev = [0u8; BLOCK];
     prev.copy_from_slice(iv);
-    for block in data.chunks_exact_mut(BLOCK) {
+    for block in data.as_chunks_mut::<BLOCK>().0 {
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
         }
-        cipher.encrypt_block(block.try_into().expect("a block"));
-        prev.copy_from_slice(block);
+        cipher.encrypt_block(block.into());
+        prev = *block;
     }
 }
 

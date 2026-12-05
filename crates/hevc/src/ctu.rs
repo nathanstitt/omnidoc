@@ -10,6 +10,19 @@ const INTRA_DC: u32 = 1;
 const INTRA_ANG_V: u32 = 26;
 const INTRA_ANG_H: u32 = 10;
 
+/// A block of the transform tree: its position, the position of its parent
+/// (where the chroma of four 4x4 luma blocks goes), its size and its index
+/// in the parent.
+#[derive(Clone, Copy)]
+struct TransformBlock {
+    x0: i32,
+    y0: i32,
+    x_base: i32,
+    y_base: i32,
+    log2_size: i32,
+    blk_idx: i32,
+}
+
 impl<'a> SliceDecoder<'a> {
     pub fn coding_quadtree(
         &mut self,
@@ -125,7 +138,15 @@ impl<'a> SliceDecoder<'a> {
             .max_transform_hierarchy_depth_intra
             .saturating_add(i32::from(part_nxn));
         (self.cu_x, self.cu_y, self.cu_log2) = (x0, y0, log2_cb);
-        self.transform_tree(x0, y0, x0, y0, log2_cb, 0, 0, max_depth, true, true)
+        let root = TransformBlock {
+            x0,
+            y0,
+            x_base: x0,
+            y_base: y0,
+            log2_size: log2_cb,
+            blk_idx: 0,
+        };
+        self.transform_tree(root, 0, max_depth, true, true)
     }
 
     /// The three most probable modes (§8.4.2).
@@ -222,20 +243,17 @@ impl<'a> SliceDecoder<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn transform_tree(
         &mut self,
-        x0: i32,
-        y0: i32,
-        x_base: i32,
-        y_base: i32,
-        log2_size: i32,
+        blk: TransformBlock,
         depth: i32,
-        blk_idx: i32,
         max_depth: i32,
         parent_cbf_cb: bool,
         parent_cbf_cr: bool,
     ) -> Result<(), Error> {
+        let TransformBlock {
+            x0, y0, log2_size, ..
+        } = blk;
         let s = self.sps;
         let intra_split_here = self.pu_size < 1 << self.cu_log2 && depth == 0;
         let split = if log2_size > s.max_tb_log2_size || intra_split_here {
@@ -257,40 +275,37 @@ impl<'a> SliceDecoder<'a> {
             for i in 0..4 {
                 let x1 = x0 + half * (i & 1);
                 let y1 = y0 + half * (i >> 1);
-                self.transform_tree(
-                    x1,
-                    y1,
-                    x0,
-                    y0,
-                    log2_size - 1,
-                    depth + 1,
-                    i,
-                    max_depth,
-                    cbf_cb,
-                    cbf_cr,
-                )?;
+                let child = TransformBlock {
+                    x0: x1,
+                    y0: y1,
+                    x_base: x0,
+                    y_base: y0,
+                    log2_size: log2_size - 1,
+                    blk_idx: i,
+                };
+                self.transform_tree(child, depth + 1, max_depth, cbf_cb, cbf_cr)?;
             }
             return Ok(());
         }
         let cbf_luma = self.bin(CTX_CBF_LUMA + usize::from(depth == 0)) == 1;
-        self.transform_unit(
-            x0, y0, x_base, y_base, log2_size, blk_idx, cbf_luma, cbf_cb, cbf_cr,
-        )
+        self.transform_unit(blk, cbf_luma, cbf_cb, cbf_cr)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn transform_unit(
         &mut self,
-        x0: i32,
-        y0: i32,
-        x_base: i32,
-        y_base: i32,
-        log2_size: i32,
-        blk_idx: i32,
+        blk: TransformBlock,
         cbf_luma: bool,
         cbf_cb: bool,
         cbf_cr: bool,
     ) -> Result<(), Error> {
+        let TransformBlock {
+            x0,
+            y0,
+            x_base,
+            y_base,
+            log2_size,
+            blk_idx,
+        } = blk;
         let p = self.pps;
         let chroma_here = log2_size > 2;
         let chroma_last = log2_size == 2 && blk_idx == 3;

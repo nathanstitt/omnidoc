@@ -609,7 +609,7 @@ impl SheetEdit<'_> {
             return Ok(());
         }
         let el = match at {
-            Some(at) => dn.element_at_mut(at),
+            Some(at) => super::found_mut(dn, at),
             None => {
                 let el = dn.create_element("definedName");
                 el.create_attr("name", FILTER_DATABASE_NAME);

@@ -6,7 +6,7 @@ use omnidoc_render::Rgba8;
 
 use crate::boxtree::{BoxNode, DisplayKind};
 use crate::build::{MAX_COL_SPAN, MAX_ROW_SPAN};
-use crate::engine::{consume_pending_positioned, Engine, Interior, PosCbOwner, PositionedContext};
+use crate::engine::{consume_pending_positioned, Engine, FlowCtx, Interior, PositionedContext};
 use crate::floats::FloatContext;
 use crate::fragment::{BorderEdge, FragId, Fragment, Frags};
 use crate::geom::{horizontal_edges, len_or_zero, specified_fixed_width, Rect};
@@ -749,16 +749,8 @@ impl<'a> Engine<'a> {
         let caption = g.caption.map(|node| {
             let mut pos = PositionedContext::default();
             let mut fc = FloatContext::new(content_x, content_x + table_content_w);
-            let res = self.layout_block(
-                node,
-                table_content_w,
-                content_x,
-                0.0,
-                0.0,
-                &mut fc,
-                &mut pos,
-                PosCbOwner::PAGE,
-            );
+            let flow = FlowCtx::page(&mut fc, &mut pos);
+            let res = self.layout_block(node, table_content_w, content_x, 0.0, 0.0, flow);
             let h = self.frags.0[res.frag].h;
             self.resolve_absolute(&mut pos, res.frag, table_content_w, h);
             (res.frag, h, node.style.caption_side == "bottom")
@@ -771,16 +763,8 @@ impl<'a> Engine<'a> {
             let w = g.cell_width(&g.cells[i]);
             let mut pos = PositionedContext::default();
             let mut fc = FloatContext::new(0.0, w);
-            let res = self.layout_block(
-                g.cells[i].node,
-                w,
-                0.0,
-                0.0,
-                0.0,
-                &mut fc,
-                &mut pos,
-                PosCbOwner::PAGE,
-            );
+            let flow = FlowCtx::page(&mut fc, &mut pos);
+            let res = self.layout_block(g.cells[i].node, w, 0.0, 0.0, 0.0, flow);
             g.cells[i].frag = res.frag;
             let f = &mut self.frags.0[res.frag];
             natural_h.push(f.h);

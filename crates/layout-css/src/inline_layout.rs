@@ -13,7 +13,7 @@ use omnidoc_inline::{
 };
 
 use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FloatKind, PositionKind};
-use crate::engine::{Engine, PosCbOwner, PositionedContext};
+use crate::engine::{Engine, FlowCtx, PositionedContext};
 use crate::floats::FloatContext;
 use crate::fragment::{has_color_ink, FragId, GlyphFragment, LineFragment};
 use crate::geom::*;
@@ -182,6 +182,18 @@ fn is_shrink_to_fit(b: &BoxNode) -> bool {
         || matches!(b.position, PositionKind::Absolute | PositionKind::Fixed)
 }
 
+/// The content box that inline content is laid out in, and the float
+/// context that narrows its lines.
+#[derive(Clone, Copy)]
+pub(crate) struct LineArea<'f> {
+    pub content_w: f64,
+    pub content_top_y: f64,
+    pub content_x: f64,
+    /// `content_top_y` in the coordinates of the float context.
+    pub band_origin_y: f64,
+    pub fc: &'f FloatContext,
+}
+
 impl<'a> Engine<'a> {
     fn shape(&self, runs: &[Run]) -> Vec<Glyph> {
         let log = |m: &str| self.log(m);
@@ -190,16 +202,18 @@ impl<'a> Engine<'a> {
 
     /// Lays out the inline content of a box as lines. Gives the lines, the
     /// height of the content, and the fragments of the atomic boxes.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_inline(
         &mut self,
         b: &'a BoxNode,
-        content_w: f64,
-        content_top_y: f64,
-        content_x: f64,
-        band_origin_y: f64,
-        fc: &FloatContext,
+        area: LineArea<'_>,
     ) -> (Vec<LineFragment>, f64, Vec<FragId>) {
+        let LineArea {
+            content_w,
+            content_top_y,
+            content_x,
+            band_origin_y,
+            fc,
+        } = area;
         let (mut runs, mut atomics) = (Vec::new(), Vec::new());
         self.gather_inline_runs(b, content_w, &mut runs, &mut atomics, None);
         if runs.is_empty() {
@@ -208,15 +222,7 @@ impl<'a> Engine<'a> {
         let glyphs = self.shape(&runs);
         let s = &*b.style;
         if matches!(s.writing_mode.as_str(), "vertical-rl" | "vertical-lr") {
-            return self.layout_inline_vertical(
-                b,
-                &glyphs,
-                content_w,
-                content_top_y,
-                content_x,
-                band_origin_y,
-                fc,
-            );
+            return self.layout_inline_vertical(b, &glyphs, area);
         }
         let align = effective_text_align(b);
         let rtl = effective_direction(b) == "rtl";
@@ -342,17 +348,19 @@ impl<'a> Engine<'a> {
 
     /// A vertical writing mode: one line, top to bottom, in the middle of
     /// the content box.
-    #[allow(clippy::too_many_arguments)]
     fn layout_inline_vertical(
         &mut self,
         b: &BoxNode,
         glyphs: &[Glyph],
-        content_w: f64,
-        content_top_y: f64,
-        content_x: f64,
-        band_origin_y: f64,
-        fc: &FloatContext,
+        area: LineArea<'_>,
     ) -> (Vec<LineFragment>, f64, Vec<FragId>) {
+        let LineArea {
+            content_w,
+            content_top_y,
+            content_x,
+            band_origin_y,
+            fc,
+        } = area;
         let s = &*b.style;
         let line = inline::make_line(glyphs.to_vec());
         let baseline_x = content_x + content_w / 2.0;
@@ -560,16 +568,8 @@ impl<'a> Engine<'a> {
                 };
                 let mut pos_ctx = PositionedContext::default();
                 let mut fc = FloatContext::new(0.0, cb_width);
-                let res = self.layout_block(
-                    child,
-                    cb_width,
-                    0.0,
-                    0.0,
-                    0.0,
-                    &mut fc,
-                    &mut pos_ctx,
-                    PosCbOwner::PAGE,
-                );
+                let flow = FlowCtx::page(&mut fc, &mut pos_ctx);
+                let res = self.layout_block(child, cb_width, 0.0, 0.0, 0.0, flow);
                 self.resolve_absolute(&mut pos_ctx, res.frag, cb_width, 0.0);
                 atomics.push(res.frag);
                 runs.push(self.atomic_run_for(child, res.frag, cb_width));

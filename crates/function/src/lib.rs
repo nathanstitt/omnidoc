@@ -386,7 +386,7 @@ mod tests {
     use omnidoc_pdf::{ContentItem, ContentScanner};
 
     fn parse(text: &str) -> Result<Function, Error> {
-        let Ok(Some(ContentItem::Operand(obj))) = ContentScanner::new(text.as_bytes()).next()
+        let Ok(Some(ContentItem::Operand(obj))) = ContentScanner::new(text.as_bytes()).next_item()
         else {
             panic!("not one object: {text}");
         };

@@ -19,6 +19,7 @@ use crate::fragment::{
 };
 use crate::geom::*;
 use crate::images::ImageCache;
+use crate::inline_layout::LineArea;
 
 /// The min-content and max-content widths of a box, when they are known.
 #[derive(Default, Clone, Copy)]
@@ -95,6 +96,36 @@ pub(crate) struct PendingPos {
 #[derive(Default)]
 pub(crate) struct PositionedContext<'a> {
     pub deferred: Vec<DeferredAbs<'a>>,
+}
+
+/// The contexts that a block passes down to the boxes in its flow: the
+/// float context, the list that collects the absolutely positioned boxes,
+/// and the owner of their containing block.
+pub(crate) struct FlowCtx<'f, 'a> {
+    pub fc: &'f mut FloatContext,
+    pub pos_ctx: &'f mut PositionedContext<'a>,
+    pub pos_cb: PosCbOwner<'a>,
+}
+
+impl<'f, 'a> FlowCtx<'f, 'a> {
+    /// Contexts in which the page is the containing block of the absolutely
+    /// positioned boxes.
+    pub fn page(fc: &'f mut FloatContext, pos_ctx: &'f mut PositionedContext<'a>) -> Self {
+        FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb: PosCbOwner::PAGE,
+        }
+    }
+
+    /// A shorter borrow of the same contexts, for one call.
+    pub fn reborrow(&mut self) -> FlowCtx<'_, 'a> {
+        FlowCtx {
+            fc: &mut *self.fc,
+            pos_ctx: &mut *self.pos_ctx,
+            pos_cb: self.pos_cb,
+        }
+    }
 }
 
 pub(crate) struct BlockResult {
@@ -214,16 +245,8 @@ impl<'a> Engine<'a> {
         self.root_font_size_pt = root.style.font_size_pt;
         let mut fc = FloatContext::new(0.0, viewport_w);
         let mut pos_ctx = PositionedContext::default();
-        let res = self.layout_block(
-            root,
-            viewport_w,
-            0.0,
-            0.0,
-            0.0,
-            &mut fc,
-            &mut pos_ctx,
-            PosCbOwner::PAGE,
-        );
+        let flow = FlowCtx::page(&mut fc, &mut pos_ctx);
+        let res = self.layout_block(root, viewport_w, 0.0, 0.0, 0.0, flow);
         let f = &mut self.frags.0[res.frag];
         // The root makes the first stacking context.
         f.is_bfc = true;
@@ -240,7 +263,6 @@ impl<'a> Engine<'a> {
     /// Lays out a block-level box. `origin_x` is the left of its containing
     /// block, `margin_top_edge_y` the Y of its top margin edge, and
     /// `band_origin_y` that Y in the coordinates of the float context.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_block(
         &mut self,
         b: &'a BoxNode,
@@ -248,10 +270,13 @@ impl<'a> Engine<'a> {
         origin_x: f64,
         margin_top_edge_y: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        flow: FlowCtx<'_, 'a>,
     ) -> BlockResult {
+        let FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb,
+        } = flow;
         if b.kind == BoxKind::Replaced {
             return self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
         }
@@ -265,15 +290,13 @@ impl<'a> Engine<'a> {
         let stacking = establishes_stacking_context(b);
         let child_pos_cb = if stacking { PosCbOwner::of(b) } else { pos_cb };
         let deferred_before = pos_ctx.deferred.len();
-        let mut inner = self.layout_interior(
-            b,
-            content_w,
-            content_x,
-            child_band_origin,
+        let child_flow = FlowCtx {
             fc,
-            pos_ctx,
-            child_pos_cb,
-        );
+            pos_ctx: &mut *pos_ctx,
+            pos_cb: child_pos_cb,
+        };
+        let mut inner =
+            self.layout_interior(b, content_w, content_x, child_band_origin, child_flow);
         // A table and an inline grid shrink to their content.
         let shrinks =
             b.formatting == FormattingContext::Table || b.display == DisplayKind::InlineGrid;
@@ -414,17 +437,19 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out the content of a box in its formatting context.
-    #[allow(clippy::too_many_arguments)]
     fn layout_interior(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
+        let FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb,
+        } = flow;
         let new_bfc = establishes_new_bfc(b);
         let mut own_fc = FloatContext::new(content_x, content_x + content_w);
         let (child_fc, child_band) = if new_bfc {
@@ -439,8 +464,14 @@ impl<'a> Engine<'a> {
         }
         let mut inner = match b.formatting {
             FormattingContext::Inline => {
-                let (lines, content_height, children) =
-                    self.layout_inline(b, content_w, 0.0, content_x, child_band, child_fc);
+                let area = LineArea {
+                    content_w,
+                    content_top_y: 0.0,
+                    content_x,
+                    band_origin_y: child_band,
+                    fc: child_fc,
+                };
+                let (lines, content_height, children) = self.layout_inline(b, area);
                 Interior {
                     lines,
                     children,
@@ -448,15 +479,25 @@ impl<'a> Engine<'a> {
                     ..Default::default()
                 }
             }
-            FormattingContext::Block => self.layout_block_children(
-                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
-            ),
+            FormattingContext::Block => {
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_block_children(b, content_w, content_x, child_band, flow)
+            }
             FormattingContext::Table => {
                 self.layout_table(b, content_w, content_x, child_band, child_fc)
             }
-            FormattingContext::Flex => self.layout_flex(
-                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
-            ),
+            FormattingContext::Flex => {
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_flex(b, content_w, content_x, child_band, flow)
+            }
             FormattingContext::Grid => {
                 self.layout_grid(b, content_w, content_x, child_band, child_fc)
             }
@@ -470,16 +511,13 @@ impl<'a> Engine<'a> {
 
     /// Lays out the block-level children of a box, top to bottom, with
     /// margin collapse between siblings.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_block_children(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        mut flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let mut out = Interior::default();
         // The bottom margin and the border-box bottom of the last sibling.
@@ -495,14 +533,14 @@ impl<'a> Engine<'a> {
             }
             match child.position {
                 PositionKind::Absolute => {
-                    pos_ctx.deferred.push(DeferredAbs {
+                    flow.pos_ctx.deferred.push(DeferredAbs {
                         node: child,
-                        cb: pos_cb,
+                        cb: flow.pos_cb,
                     });
                     continue;
                 }
                 PositionKind::Fixed => {
-                    pos_ctx.deferred.push(DeferredAbs {
+                    flow.pos_ctx.deferred.push(DeferredAbs {
                         node: child,
                         cb: PosCbOwner::PAGE,
                     });
@@ -520,12 +558,11 @@ impl<'a> Engine<'a> {
                     content_w,
                     content_x,
                     band_origin_y + float_top,
-                    fc,
-                    pos_ctx,
-                    pos_cb,
+                    flow.reborrow(),
                 );
                 continue;
             }
+            let fc = &mut *flow.fc;
             let mut start_y = cursor_y;
             let clear = child.style.clear.as_str();
             if !clear.is_empty() && clear != "none" {
@@ -565,10 +602,9 @@ impl<'a> Engine<'a> {
                 child_origin_x,
                 0.0,
                 band_origin_y + start_y,
-                fc,
-                pos_ctx,
-                pos_cb,
+                flow.reborrow(),
             );
+            let fc = &mut *flow.fc;
             let border_top = if first {
                 first = false;
                 out.leading_margin = res.margin_top;
@@ -617,20 +653,16 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out a float and places it in the float context.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn place_float(
         &mut self,
         child: &'a BoxNode,
         cb_width: f64,
         content_x: f64,
         place_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        mut flow: FlowCtx<'_, 'a>,
     ) {
-        let res = self.layout_block(
-            child, cb_width, content_x, 0.0, place_y, fc, pos_ctx, pos_cb,
-        );
+        let res = self.layout_block(child, cb_width, content_x, 0.0, place_y, flow.reborrow());
+        let fc = flow.fc;
         let ed = used_edges(child, cb_width);
         let f = &self.frags.0[res.frag];
         let (margin_w, margin_h) = (
@@ -720,16 +752,12 @@ impl<'a> Engine<'a> {
             };
             let mut child_fc = FloatContext::new(cb.x, cb.x + layout_cb_width);
             let before = pos_ctx.deferred.len();
-            let res = self.layout_block(
-                node,
-                layout_cb_width,
-                cb.x,
-                cb.y,
-                0.0,
-                &mut child_fc,
-                pos_ctx,
-                PosCbOwner::of(node),
-            );
+            let flow = FlowCtx {
+                fc: &mut child_fc,
+                pos_ctx: &mut *pos_ctx,
+                pos_cb: PosCbOwner::of(node),
+            };
+            let res = self.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow);
             for d in &mut pos_ctx.deferred[before..] {
                 if d.cb.is_node(node) && d.cb.frag.is_none() {
                     d.cb.frag = Some(res.frag);

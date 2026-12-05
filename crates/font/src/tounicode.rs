@@ -26,7 +26,7 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<HashMap<u32, u32>> {
     let mut mode = Mode::None;
     let mut operands: Vec<Object> = Vec::new();
     // A scan error ends the map with the entries so far.
-    while let Ok(Some(item)) = scanner.next() {
+    while let Ok(Some(item)) = scanner.next_item() {
         match item {
             ContentItem::Operand(obj) => {
                 operands.push(obj);

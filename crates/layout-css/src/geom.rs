@@ -333,13 +333,12 @@ pub(crate) fn relative_offset(b: &BoxNode, cb_w: f64, cb_h: f64) -> (f64, f64) {
 }
 
 /// One axis of an absolutely positioned box (CSS 2.1 §10.3.7 and §10.6.4):
-/// the start of its border box and its content size.
-#[allow(clippy::too_many_arguments)]
+/// the start of its border box and its content size. `cb` is the start and
+/// the extent of the containing block; `offsets` are the start and end
+/// offsets (`left`/`right` or `top`/`bottom`).
 fn axis_abs(
-    cb_start: f64,
-    cb_extent: f64,
-    start: Option<f64>,
-    end: Option<f64>,
+    (cb_start, cb_extent): (f64, f64),
+    (start, end): (Option<f64>, Option<f64>),
     margins: (f64, f64),
     margins_auto: (bool, bool),
     insets: f64,
@@ -390,10 +389,8 @@ pub(crate) fn abs_rect(b: &BoxNode, ed: &Edges, cb: Rect, auto_fill_w: f64) -> (
         resolve_len(s.bottom, fs, cb.h),
     );
     let (bx, cw) = axis_abs(
-        cb.x,
-        cb.w,
-        left,
-        right,
+        (cb.x, cb.w),
+        (left, right),
         (ed.ml, ed.mr),
         (is_auto(s.margin_left), is_auto(s.margin_right)),
         insets_x,
@@ -402,10 +399,8 @@ pub(crate) fn abs_rect(b: &BoxNode, ed: &Edges, cb: Rect, auto_fill_w: f64) -> (
     );
     let h_val = h.unwrap_or(0.0);
     let (by, _) = axis_abs(
-        cb.y,
-        cb.h,
-        top,
-        bottom,
+        (cb.y, cb.h),
+        (top, bottom),
         (ed.mt, ed.mb),
         (is_auto(s.margin_top), is_auto(s.margin_bottom)),
         insets_y,
@@ -474,10 +469,8 @@ mod tests {
         let none = (false, false);
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                Some(10.0),
-                Some(20.0),
+                (0.0, 100.0),
+                (Some(10.0), Some(20.0)),
                 (0.0, 0.0),
                 none,
                 4.0,
@@ -488,10 +481,8 @@ mod tests {
         );
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                Some(10.0),
-                Some(20.0),
+                (0.0, 100.0),
+                (Some(10.0), Some(20.0)),
                 (0.0, 0.0),
                 (true, true),
                 0.0,
@@ -502,10 +493,8 @@ mod tests {
         );
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                None,
-                Some(20.0),
+                (0.0, 100.0),
+                (None, Some(20.0)),
                 (0.0, 5.0),
                 none,
                 4.0,
@@ -515,7 +504,15 @@ mod tests {
             (41.0, 30.0)
         );
         assert_eq!(
-            axis_abs(7.0, 100.0, None, None, (3.0, 0.0), none, 0.0, None, 50.0),
+            axis_abs(
+                (7.0, 100.0),
+                (None, None),
+                (3.0, 0.0),
+                none,
+                0.0,
+                None,
+                50.0
+            ),
             (10.0, 50.0)
         );
     }

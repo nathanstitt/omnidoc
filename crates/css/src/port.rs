@@ -86,8 +86,9 @@ macro_rules! go_struct {
         }
 
         impl $crate::port::Perturb for $name {
-            #[allow(unused_variables)]
             fn perturb(&mut self, alt: bool) {
+                // A struct with no fields does not read `alt`.
+                let _ = alt;
                 $( $crate::port::Perturb::perturb(&mut self.$field, alt); )*
             }
         }

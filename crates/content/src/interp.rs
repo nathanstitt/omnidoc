@@ -212,7 +212,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let mut operands: Vec<Object> = Vec::new();
         let mut ops = 0usize;
         loop {
-            let op = match scanner.next() {
+            let op = match scanner.next_item() {
                 Err(e) => {
                     log!(self, "content: tokenizer stopped: content token: {e}");
                     return;

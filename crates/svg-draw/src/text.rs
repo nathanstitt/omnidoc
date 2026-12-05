@@ -8,10 +8,12 @@ use omnidoc_inline::{
     glyph_rotation, reorder, shape, vertical_advance_pt, AtomicItem, Glyph, ParagraphDirection, Run,
 };
 use omnidoc_render::{BlendMode, Device, FillRule, Matrix, Path, Rect};
-use omnidoc_svg::scene::{ClipPath, Mask, Text, TextChar};
+use omnidoc_svg::scene::{Text, TextChar};
 use omnidoc_svg::style::{Baseline, DecorationLine, Style, TextAnchor};
 
-use crate::{clamp01, fill_gradient, scale_alpha, Renderer, Warn, MAX_DRAW_CALLS};
+use crate::{
+    clamp01, fill_gradient, scale_alpha, ClipAndMask, PaintCtx, Renderer, Warn, MAX_DRAW_CALLS,
+};
 
 /// The family that is added to a family list: a glyph that the named
 /// families do not have comes from it.
@@ -439,21 +441,27 @@ impl Renderer {
         if let (Some(filter), false) = (&t.filter, plain) {
             let elem = clamp01(t.opacity);
             let bounds = || user_bounds(&placed);
+            let clipping = ClipAndMask {
+                clip: t.clip_path.as_deref(),
+                mask: t.mask.as_deref(),
+            };
             self.paint_filtered_then_clip(
                 dev,
-                t.clip_path.as_deref(),
-                t.mask.as_deref(),
+                clipping,
                 tm,
                 Some(&bounds),
                 alpha * elem,
                 &mut |target: &mut dyn Device, a: f64| {
+                    let ctx = PaintCtx {
+                        m: tm,
+                        alpha: a,
+                        warned,
+                    };
                     self.paint_filtered_alpha(
                         target,
                         filter,
-                        tm,
                         Some(&bounds),
-                        warned,
-                        a,
+                        ctx,
                         &mut |inner: &mut dyn Device| {
                             self.paint_text_with(inner, t, m, 1.0, warned, Some(elem));
                         },
@@ -478,23 +486,30 @@ impl Renderer {
             paint_all(dev, alpha);
             return;
         }
-        self.paint_grouped(dev, clip, mask, &placed, tm, alpha, warned, &paint_all);
+        let ctx = PaintCtx {
+            m: tm,
+            alpha,
+            warned,
+        };
+        self.paint_grouped(dev, ClipAndMask { clip, mask }, &placed, ctx, &paint_all);
     }
 
     /// Paints in a group and applies a clip path and a mask to the group.
     /// Above the depth limit the content is painted with no group.
-    #[allow(clippy::too_many_arguments)]
     fn paint_grouped(
         &self,
         dev: &mut dyn Device,
-        clip: Option<&ClipPath>,
-        mask: Option<&Mask>,
+        clipping: ClipAndMask<'_>,
         placed: &[Placed<'_>],
-        tm: Matrix,
-        alpha: f64,
-        warned: &Warn,
+        ctx: PaintCtx<'_>,
         paint: &dyn Fn(&mut dyn Device, f64),
     ) {
+        let ClipAndMask { clip, mask } = clipping;
+        let PaintCtx {
+            m: tm,
+            alpha,
+            warned,
+        } = ctx;
         if warned.group_depth.get() >= crate::MAX_GROUP_NESTING_DEPTH {
             self.log_group_depth_cap_once(warned);
             paint(dev, alpha);
@@ -548,24 +563,27 @@ impl Renderer {
                     self.log_draw_budget_cap_once(warned);
                     return;
                 }
-                self.paint_decoration_line(dev, run, d.line, &d.style, tm, alpha, warned);
+                let ctx = PaintCtx {
+                    m: tm,
+                    alpha,
+                    warned,
+                };
+                self.paint_decoration_line(dev, run, d.line, &d.style, ctx);
             }
             i += n;
         }
     }
 
     /// One line of a run: a segment for each part with one baseline.
-    #[allow(clippy::too_many_arguments)]
     fn paint_decoration_line(
         &self,
         dev: &mut dyn Device,
         run: &[Placed<'_>],
         line: DecorationLine,
         declaring: &Style,
-        tm: Matrix,
-        alpha: f64,
-        warned: &Warn,
+        ctx: PaintCtx<'_>,
     ) {
+        let warned = ctx.warned;
         let size = declaring.font_size_pt;
         if size <= 0.0 {
             return;
@@ -584,21 +602,11 @@ impl Renderer {
                 self.log_draw_budget_cap_once(warned);
                 return;
             }
-            self.paint_decoration_segment(
-                dev,
-                &run[i..i + n],
-                line,
-                declaring,
-                size,
-                tm,
-                alpha,
-                warned,
-            );
+            self.paint_decoration_segment(dev, &run[i..i + n], line, declaring, size, ctx);
             i += n;
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_decoration_segment(
         &self,
         dev: &mut dyn Device,
@@ -606,10 +614,13 @@ impl Renderer {
         line: DecorationLine,
         declaring: &Style,
         size: f64,
-        tm: Matrix,
-        alpha: f64,
-        warned: &Warn,
+        ctx: PaintCtx<'_>,
     ) {
+        let PaintCtx {
+            m: tm,
+            alpha,
+            warned,
+        } = ctx;
         let first = &seg[0];
         let x0 = seg.iter().map(Placed::pen).fold(f64::INFINITY, f64::min);
         let x1 = seg
@@ -705,16 +716,16 @@ impl Renderer {
                     self.paint_glyph(dev, p, tm, alpha, warned, hoisted);
                 }
             };
-            self.paint_grouped(
-                dev,
-                clip.as_deref(),
-                mask.as_deref(),
-                run,
-                tm,
+            let clipping = ClipAndMask {
+                clip: clip.as_deref(),
+                mask: mask.as_deref(),
+            };
+            let ctx = PaintCtx {
+                m: tm,
                 alpha,
                 warned,
-                &paint,
-            );
+            };
+            self.paint_grouped(dev, clipping, run, ctx, &paint);
         }
     }
 
@@ -745,7 +756,12 @@ impl Renderer {
         if let Some(g) = &p.ch.fill_gradient {
             fill_gradient(dev, &dp, rule, g, tm, a);
         } else if let Some(pattern) = &p.ch.fill_pattern {
-            self.fill_pattern(dev, &dp, rule, pattern, tm, a, warned);
+            let ctx = PaintCtx {
+                m: tm,
+                alpha: a,
+                warned,
+            };
+            self.fill_pattern(dev, &dp, rule, pattern, ctx);
         } else if let Some(mut fp) = fill {
             fp.color.a = scale_alpha(fp.color.a, a);
             if fp.rule == FillRule::NonZero {

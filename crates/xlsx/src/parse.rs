@@ -59,7 +59,9 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         .read(&wb_part)
         .ok_or_else(|| Error::NotXlsx("missing workbook part".into()))?;
     let part = unmarshal_root(&wb_data).map_err(|e| Error::NotXlsx(format!("workbook: {e}")))?;
-    let root = part.root().expect("checked");
+    let Some(root) = part.root() else {
+        return Err(Error::NotXlsx("workbook: EOF".into()));
+    };
 
     let date1904 = {
         let mut v = String::new();
@@ -164,7 +166,9 @@ pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
     let Ok(part) = unmarshal_root(data) else {
         return Vec::new();
     };
-    let root = part.root().expect("checked");
+    let Some(root) = part.root() else {
+        return Vec::new();
+    };
     kids(root, "si")
         .map(|si| match kids(si, "t").last() {
             Some(t) => chardata(t),
@@ -556,7 +560,7 @@ pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     let Ok(part) = unmarshal_root(data) else {
         return st;
     };
-    let Ok(doc) = styles_doc(part.root().expect("checked")) else {
+    let Some(Ok(doc)) = part.root().map(styles_doc) else {
         return st;
     };
     for (id, code) in doc.num_fmts {

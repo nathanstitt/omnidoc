@@ -204,21 +204,22 @@ pub(crate) fn components_to_rgba(kind: CsKind, comps: &[f64]) -> Rgba8 {
     }
 }
 
-/// An image as Go has it: RGBA bytes in the layout of Go `image.RGBA`.
+/// A decoded image: four RGBA bytes for each pixel, row by row, with no
+/// padding (the layout of Go `image.RGBA`).
 ///
 /// Go treats those bytes as premultiplied when the device reads them, but
 /// the decoder writes straight colours and sets the alpha of a soft-masked
 /// image after that. `into_pixmap` gives the colours that the Go device
 /// reads.
-pub(crate) struct GoImage {
+pub(crate) struct RgbaImage {
     pub w: usize,
     pub h: usize,
     pub pix: Vec<u8>,
 }
 
-impl GoImage {
-    fn new(w: usize, h: usize) -> GoImage {
-        GoImage {
+impl RgbaImage {
+    fn new(w: usize, h: usize) -> RgbaImage {
+        RgbaImage {
             w,
             h,
             pix: vec![0; w * h * 4],
@@ -300,7 +301,7 @@ pub(crate) fn decode_raw_image(
     h: usize,
     bpc: i64,
     cs: &ImageCs,
-) -> Result<GoImage, String> {
+) -> Result<RgbaImage, String> {
     if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
         return Err(format!("unsupported BitsPerComponent {bpc}"));
     }
@@ -320,7 +321,7 @@ pub(crate) fn decode_raw_image(
         ));
     }
     let max_val = f64::from((1u32 << bpc) - 1);
-    let mut img = GoImage::new(w, h);
+    let mut img = RgbaImage::new(w, h);
     let mut comps = vec![0.0; cs.n_comps];
     for y in 0..h {
         let mut bits = BitReader {
@@ -368,7 +369,7 @@ fn decode_array(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
 /// PORT-NOTE: the decoder is `zune-jpeg`, not Go `image/jpeg`; a sample can
 /// differ by 2 (docs/port/PARITY-CONTRACT.md). No fixture has a CMYK JPEG, so that path
 /// is not compared with Go.
-fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<GoImage, String> {
+fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, String> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
@@ -398,7 +399,7 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<GoImage, String> {
         clamp8(dec[2 * c] + f64::from(s) / 255.0 * (dec[2 * c + 1] - dec[2 * c]))
     };
 
-    let mut img = GoImage::new(w, h);
+    let mut img = RgbaImage::new(w, h);
     if cmyk {
         let dec = decode.filter(|d| d.len() == 8);
         for (px, s) in img.pix.chunks_exact_mut(4).zip(samples.chunks_exact(4)) {
@@ -591,7 +592,7 @@ fn decode_image_mask(
     h: usize,
     inverted: bool,
     fill: Rgba8,
-) -> Result<GoImage, String> {
+) -> Result<RgbaImage, String> {
     let row_bytes = w.div_ceil(8);
     if data.len() < row_bytes * h {
         return Err(format!(
@@ -602,7 +603,7 @@ fn decode_image_mask(
     }
     // With the default `/Decode [0 1]` a 0 sample paints.
     let paint_bit = u8::from(inverted);
-    let mut img = GoImage::new(w, h);
+    let mut img = RgbaImage::new(w, h);
     for y in 0..h {
         let row = &data[y * row_bytes..];
         for x in 0..w {
@@ -616,7 +617,7 @@ fn decode_image_mask(
 
 /// Sets the alpha of `base` from the `/SMask` image (nearest sample). A mask
 /// that cannot be decoded leaves the image opaque.
-fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut GoImage, logf: &Logf) {
+fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage, logf: &Logf) {
     let Some(sm) = doc.get_stream(s.dict.get("SMask")) else {
         return;
     };
@@ -692,7 +693,7 @@ pub(crate) fn decode_image_xobject(
     ) {
         let decode = doc.get_array(s.dict.get("Decode")).filter(|a| a.len() >= 2);
         let inverted = decode.is_some_and(|a| number(&doc.resolve(&a[0])) == Some(1.0));
-        return decode_image_mask(&data, w, h, inverted, fill).map(GoImage::into_pixmap);
+        return decode_image_mask(&data, w, h, inverted, fill).map(RgbaImage::into_pixmap);
     }
     let mut base = match filter.as_deref() {
         Some("DCTDecode") => {
@@ -798,7 +799,7 @@ mod tests {
 
     #[test]
     fn go_straight_quirk() {
-        let img = GoImage {
+        let img = RgbaImage {
             w: 3,
             h: 1,
             pix: vec![100, 100, 100, 255, 100, 0, 0, 128, 7, 7, 7, 0],

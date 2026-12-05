@@ -102,6 +102,14 @@ struct PagePositioned {
     infos: Vec<PositionedInfo>,
 }
 
+/// The fragments of the root box and of the body box of the laid-out
+/// document, which each page copies.
+#[derive(Debug, Clone, Copy)]
+struct RootAndBody {
+    root: FragId,
+    body: FragId,
+}
+
 /// The named strings (`string-set`) of one page.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageStrings {
@@ -243,8 +251,7 @@ impl<'a> Engine<'a> {
             ..Default::default()
         };
         let pages = self.assemble_pages(
-            frag,
-            body,
+            RootAndBody { root: frag, body },
             &buckets,
             positioned,
             floats,
@@ -290,8 +297,7 @@ impl<'a> Engine<'a> {
             });
             let floats = self.split_floats_by_page(base, &buckets);
             let pages = self.assemble_pages(
-                base,
-                body,
+                RootAndBody { root: base, body },
                 &buckets,
                 positioned,
                 floats,
@@ -701,11 +707,9 @@ impl<'a> Engine<'a> {
     /// The items of one page: a copy of the root with a copy of the body
     /// that has the blocks of the page; then the margin boxes and the
     /// marks.
-    #[allow(clippy::too_many_arguments)]
     fn page_items(
         &mut self,
-        root: FragId,
-        body: FragId,
+        RootAndBody { root, body }: RootAndBody,
         bucket: &PageBucket,
         positioned: PagePositioned,
         floats: Vec<FragId>,
@@ -758,11 +762,9 @@ impl<'a> Engine<'a> {
         append_crop_marks(&mut page.items, g);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn assemble_pages(
         &mut self,
-        root: FragId,
-        body: FragId,
+        tree: RootAndBody,
         buckets: &[PageBucket],
         positioned: Vec<PagePositioned>,
         floats: Vec<Vec<FragId>>,
@@ -774,15 +776,8 @@ impl<'a> Engine<'a> {
         let mut pages = Vec::with_capacity(count);
         for (i, (positioned, floats)) in positioned.into_iter().zip(floats).enumerate() {
             let g = geom_of(i);
-            let mut page = self.page_items(
-                root,
-                body,
-                &buckets[i],
-                positioned,
-                floats,
-                &g,
-                i == count - 1,
-            );
+            let mut page =
+                self.page_items(tree, &buckets[i], positioned, floats, &g, i == count - 1);
             self.finish_page(&mut page, &g, i, count, &snapshots[i], running);
             pages.push(page);
         }
@@ -962,9 +957,12 @@ impl<'a> Engine<'a> {
         let count = all.len();
         let mut pages = Vec::with_capacity(count);
         for (i, run) in all.into_iter().enumerate() {
+            let tree = RootAndBody {
+                root: base,
+                body: run.body,
+            };
             let mut page = self.page_items(
-                base,
-                run.body,
+                tree,
                 &run.bucket,
                 run.positioned,
                 run.floats,

@@ -196,9 +196,9 @@ fn cp1252(b: u8) -> char {
 
 // ---------------------------------------------------------- byte strings
 
-/// The characters of bytes as Go `range` decodes them: each byte that is
-/// not UTF-8 is one U+FFFD.
-fn go_chars(s: &[u8]) -> Vec<char> {
+/// The characters of UTF-8 bytes, with one U+FFFD for each byte that is
+/// not valid UTF-8 (as Go `range` decodes a string).
+fn decode_chars_lossy(s: &[u8]) -> Vec<char> {
     let mut out = Vec::new();
     for chunk in s.utf8_chunks() {
         out.extend(chunk.valid().chars());
@@ -281,7 +281,7 @@ fn drop_space(s: &[u8]) -> Vec<u8> {
             .collect();
     }
     let mut out = Vec::with_capacity(s.len());
-    for c in go_chars(s) {
+    for c in decode_chars_lossy(s) {
         if c != ' ' && c != '\t' {
             out.extend_from_slice(&char_bytes(c));
         }
@@ -751,7 +751,7 @@ impl Converter<'_, '_> {
         let mut s = s;
         if self.pending_skip > 0 {
             // The alternative characters of a `\u`.
-            let chars = go_chars(s);
+            let chars = decode_chars_lossy(s);
             let n = chars
                 .len()
                 .min(usize::try_from(self.pending_skip).unwrap_or(usize::MAX));

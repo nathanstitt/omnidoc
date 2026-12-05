@@ -200,14 +200,16 @@ impl Program {
         if !drawn {
             return Vec::new();
         }
-        self.close_like_go(sink.segs)
+        self.close_contours(sink.segs)
     }
 
+    /// Adds a closing line to each contour that does not end at its start.
+    ///
     /// The Go charstring reader ends a contour with a line back to its start
     /// if the contour is not there already. A Type 1 `closepath` adds that
     /// line and leaves the current point where it was, so the next `moveto`
     /// adds the line a second time.
-    fn close_like_go(&self, segs: Vec<Seg>) -> Vec<Seg> {
+    fn close_contours(&self, segs: Vec<Seg>) -> Vec<Seg> {
         let mut out = Vec::with_capacity(segs.len() + 8);
         let (mut start, mut cur) = ([0.0f32; 2], [0.0f32; 2]);
         let mut open = false;

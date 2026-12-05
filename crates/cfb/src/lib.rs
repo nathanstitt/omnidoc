@@ -97,7 +97,7 @@ fn le16(b: &[u8], at: usize) -> u16 {
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
 fn corrupt(what: String) -> Error {
@@ -270,7 +270,7 @@ impl<'a> File<'a> {
                     .map(|j| le16(e, 2 * j))
                     .take_while(|&u| u != 0)
                     .collect();
-                let mut size = u64::from_le_bytes(e[120..128].try_into().unwrap());
+                let mut size = u64::from(le32(e, 120)) | u64::from(le32(e, 124)) << 32;
                 if self.major_version == 3 {
                     size &= 0xFFFF_FFFF;
                 }

@@ -264,25 +264,29 @@ fn has_property(list: &str, token: &str) -> bool {
         .any(|f| omnidoc_gostd::equal_fold(f, token))
 }
 
-/// Go regular expressions in `regex::bytes` form: `[^…]` and `.` match any
-/// byte (Go matches an invalid byte as U+FFFD), `\s` is the Go set, and
-/// `\b` is ASCII. `(?i)` folds as Go does (`k` matches U+212A).
-fn go_regex(re: &str) -> Regex {
+/// Compiles a constant byte pattern; panics if the pattern is not valid.
+///
+/// The patterns are written so that they match as the Go ones do: `[^…]`
+/// and `.` match any byte (Go matches an invalid byte as U+FFFD), `\s` is
+/// the Go set, and `\b` is ASCII. `(?i)` folds as Go does (`k` matches
+/// U+212A).
+fn compile_pattern(re: &str) -> Regex {
     Regex::new(re).expect("valid pattern")
 }
 
 static SRC_OR_HREF: LazyLock<Regex> = LazyLock::new(|| {
-    go_regex(r#"(?is)(?-u:\b)(src|href)[\t\n\f\r ]*=[\t\n\f\r ]*["']((?-u:[^"'])*)["']"#)
+    compile_pattern(r#"(?is)(?-u:\b)(src|href)[\t\n\f\r ]*=[\t\n\f\r ]*["']((?-u:[^"'])*)["']"#)
 });
-static BODY_OPEN: LazyLock<Regex> = LazyLock::new(|| go_regex(r"(?is)<body(?-u:[^>])*>"));
-static BODY_CLOSE: LazyLock<Regex> = LazyLock::new(|| go_regex(r"(?is)</body[\t\n\f\r ]*>"));
-static LINK: LazyLock<Regex> = LazyLock::new(|| go_regex(r"(?is)<link(?-u:[^>])*>"));
-static HREF: LazyLock<Regex> =
-    LazyLock::new(|| go_regex(r#"(?is)href[\t\n\f\r ]*=[\t\n\f\r ]*["']((?-u:[^"'])+)["']"#));
+static BODY_OPEN: LazyLock<Regex> = LazyLock::new(|| compile_pattern(r"(?is)<body(?-u:[^>])*>"));
+static BODY_CLOSE: LazyLock<Regex> = LazyLock::new(|| compile_pattern(r"(?is)</body[\t\n\f\r ]*>"));
+static LINK: LazyLock<Regex> = LazyLock::new(|| compile_pattern(r"(?is)<link(?-u:[^>])*>"));
+static HREF: LazyLock<Regex> = LazyLock::new(|| {
+    compile_pattern(r#"(?is)href[\t\n\f\r ]*=[\t\n\f\r ]*["']((?-u:[^"'])+)["']"#)
+});
 static REL_STYLE: LazyLock<Regex> =
-    LazyLock::new(|| go_regex(r#"(?is)rel[\t\n\f\r ]*=[\t\n\f\r ]*["']?stylesheet"#));
+    LazyLock::new(|| compile_pattern(r#"(?is)rel[\t\n\f\r ]*=[\t\n\f\r ]*["']?stylesheet"#));
 static STYLE: LazyLock<Regex> =
-    LazyLock::new(|| go_regex(r"(?is)<style(?-u:[^>])*>((?s-u:.)*?)</style>"));
+    LazyLock::new(|| compile_pattern(r"(?is)<style(?-u:[^>])*>((?s-u:.)*?)</style>"));
 
 /// Go `chapterReferencesCover`: a `src` or `href` of the body markup is the
 /// cover. The chapter refers relative to itself (`chapter_href`); the cover

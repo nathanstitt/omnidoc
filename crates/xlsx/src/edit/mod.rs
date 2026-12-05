@@ -21,6 +21,8 @@ use crate::package::{MAX_PART_SIZE, NS_RELATIONSHIPS};
 use crate::parse::{on_off, StyleTable};
 use crate::Error;
 
+use omnidoc_gostd::atoi;
+
 const CALC_CHAIN: &str = "xl/calcChain.xml";
 const WORKBOOK: &str = "xl/workbook.xml";
 const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
@@ -50,6 +52,13 @@ pub struct File {
     style_cache: Option<(u64, StyleTable)>,
 }
 
+impl Default for File {
+    /// A blank workbook, as [`File::new`] makes it.
+    fn default() -> File {
+        File::new()
+    }
+}
+
 impl File {
     /// Go `Edit`: the workbook in `data`, for changes.
     pub fn edit(data: Vec<u8>) -> Result<File, Error> {
@@ -72,7 +81,6 @@ impl File {
     }
 
     /// Go `New`: a blank workbook with one visible sheet, "Sheet1".
-    #[allow(clippy::new_without_default)]
     pub fn new() -> File {
         File::edit(blank_workbook()).expect("the blank workbook opens")
     }
@@ -321,7 +329,7 @@ impl File {
         let part_name = format!("xl/worksheets/sheet{part_num}.xml");
         let max_id = sheets
             .iter()
-            .filter_map(|s| go_atoi(s.attr_or("sheetId", "0")))
+            .filter_map(|s| atoi(s.attr_or("sheetId", "0")))
             .fold(0, i64::max);
         let rels = self.root_mut(WORKBOOK_RELS)?;
         let rid = next_rel_id(rels);
@@ -377,7 +385,7 @@ impl File {
         if let Some(i) = sheets
             .element_indices()
             .into_iter()
-            .find(|&i| *sheets.element_at(i) == el)
+            .find(|&i| sheets.element_at(i) == Some(&el))
         {
             sheets.remove_at(i);
         }
@@ -455,7 +463,11 @@ impl File {
         // The first element with the name (Go `sheetElement`).
         let from = positions
             .iter()
-            .position(|&i| sheets.element_at(i).attr_or("name", "") == name)
+            .position(|&i| {
+                sheets
+                    .element_at(i)
+                    .is_some_and(|e| e.attr_or("name", "") == name)
+            })
             .expect("the sheet is in the list");
         let crate::dom::Node::Element(moved) = sheets.remove_at(positions[from]) else {
             unreachable!()
@@ -544,9 +556,7 @@ impl File {
         let views = root.child_mut("bookViews").expect("read above");
         let idx = views.indices_named("workbookView");
         for (vi, attr, n) in changes {
-            views
-                .element_at_mut(idx[vi])
-                .create_attr(attr, &n.to_string());
+            found_mut(views, idx[vi]).create_attr(attr, &n.to_string());
         }
     }
 
@@ -584,8 +594,7 @@ impl File {
             if n < 0 {
                 drop.push(idx[i]);
             } else {
-                dn.element_at_mut(idx[i])
-                    .create_attr("localSheetId", &n.to_string());
+                found_mut(dn, idx[i]).create_attr("localSheetId", &n.to_string());
             }
         }
         for i in drop.into_iter().rev() {
@@ -628,12 +637,20 @@ fn is_visible(el: &Element) -> bool {
     matches!(el.attr_or("state", ""), "" | "visible")
 }
 
-/// Go `strconv.Atoi` that gives `None` on an error.
-pub(crate) fn go_atoi(s: &str) -> Option<i64> {
-    match omnidoc_gostd::atoi_go(s) {
-        (n, true) => Some(n),
-        _ => None,
-    }
+/// The child element at a token index that a search of the children of
+/// `parent` gave (`index_of`, `indices_named`, `element_indices`). Such an
+/// index holds an element until the children change.
+pub(crate) fn found(parent: &Element, index: usize) -> &Element {
+    parent
+        .element_at(index)
+        .expect("a found token index holds an element")
+}
+
+/// [`found`], for a change.
+pub(crate) fn found_mut(parent: &mut Element, index: usize) -> &mut Element {
+    parent
+        .element_at_mut(index)
+        .expect("a found token index holds an element")
 }
 
 /// Removes the child elements that `drop` selects.
@@ -647,7 +664,7 @@ pub(crate) fn remove_children(parent: &mut Element, drop: impl Fn(&Element) -> b
 pub(crate) fn next_rel_id(rels: &Element) -> String {
     let max = rels
         .children_named("Relationship")
-        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(go_atoi))
+        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(atoi))
         .fold(0, i64::max);
     format!("rId{}", max.wrapping_add(1))
 }

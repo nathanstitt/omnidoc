@@ -9,6 +9,7 @@ mod blend;
 mod color;
 mod device;
 mod matrix;
+mod nan;
 mod paint;
 mod path;
 mod vertex;
@@ -20,6 +21,7 @@ pub use device::{
     ShadingDesc, ShadingKind, ShadingStop, SpreadMode,
 };
 pub use matrix::Matrix;
+pub use nan::{nan_max, nan_min};
 pub use paint::{FillPaint, FillRule, LineCap, LineJoin, StrokePaint};
 pub use path::{Path, Point, Rect, Segment};
 pub use vertex::{bisector, vertices, Vector, Vertex};

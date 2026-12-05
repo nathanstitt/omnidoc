@@ -398,7 +398,7 @@ impl SheetEdit<'_> {
     fn set_cell_s(&mut self, row: i64, col: i64, s: i64) {
         if let Some(row_el) = self.ensure_row(row) {
             if let Some(i) = find_cell(row_el, row, col) {
-                row_el.element_at_mut(i).create_attr("s", &s.to_string());
+                super::found_mut(row_el, i).create_attr("s", &s.to_string());
             }
         }
     }
@@ -617,7 +617,7 @@ fn apply_font_patch(font: &mut Element, p: &FontPatch) {
 fn apply_fill_patch(fill: &mut Element, p: &FillPatch) {
     // etree FindElement("patternFill"): the first child with the local tag.
     let pf = match fill.index_of("patternFill") {
-        Some(i) => fill.element_at_mut(i),
+        Some(i) => super::found_mut(fill, i),
         None => fill.create_element("patternFill"),
     };
     if let Some(pattern) = &p.pattern {

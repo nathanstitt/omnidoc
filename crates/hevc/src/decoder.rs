@@ -39,6 +39,17 @@ impl Plane {
     }
 }
 
+/// A block of one colour component that is predicted with an intra mode:
+/// its position and size in the samples of its plane.
+#[derive(Clone, Copy)]
+struct PredictedBlock {
+    x: i32,
+    y: i32,
+    log2_size: i32,
+    c_idx: usize,
+    mode: u32,
+}
+
 pub(crate) struct SliceDecoder<'a> {
     pub sps: &'a Sps,
     pub pps: &'a Pps,
@@ -494,24 +505,27 @@ impl<'a> SliceDecoder<'a> {
         let bypass = self.cu_bypass;
         let tskip = self.decode_residual(&mut block, log2_size, 0, scan_idx, bypass)?;
         let qp = qp_y + 6 * (self.sps.bit_depth_luma - 8);
-        self.finish_block(x, y, log2_size, 0, mode, qp, &mut block, tskip);
+        let at = PredictedBlock {
+            x,
+            y,
+            log2_size,
+            c_idx: 0,
+            mode,
+        };
+        self.finish_block(at, qp, &mut block, tskip);
         Ok(())
     }
 
     /// Scales and transforms a residual, adds the prediction, and writes
     /// the samples.
-    #[allow(clippy::too_many_arguments)]
-    fn finish_block(
-        &mut self,
-        x: i32,
-        y: i32,
-        log2_size: i32,
-        c_idx: usize,
-        mode: u32,
-        qp: i32,
-        block: &mut [i32],
-        tskip: bool,
-    ) {
+    fn finish_block(&mut self, at: PredictedBlock, qp: i32, block: &mut [i32], tskip: bool) {
+        let PredictedBlock {
+            x,
+            y,
+            log2_size,
+            c_idx,
+            mode,
+        } = at;
         let n = 1usize << log2_size;
         let bd = self.bit_depth(c_idx);
         if !self.cu_bypass {
@@ -597,7 +611,14 @@ impl<'a> SliceDecoder<'a> {
             let mut block = vec![0i32; n * n];
             let bypass = self.cu_bypass;
             let tskip = self.decode_residual(&mut block, log2_chroma, c_idx, scan_idx, bypass)?;
-            self.finish_block(cx, cy, log2_chroma, c_idx, mode, qp, &mut block, tskip);
+            let at = PredictedBlock {
+                x: cx,
+                y: cy,
+                log2_size: log2_chroma,
+                c_idx,
+                mode,
+            };
+            self.finish_block(at, qp, &mut block, tskip);
         }
         Ok(())
     }

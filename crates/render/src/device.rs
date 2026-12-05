@@ -309,8 +309,7 @@ mod tests {
     use super::*;
 
     // The trait must stay dyn-compatible: frontends hold `&mut dyn Device`.
-    #[allow(dead_code)]
-    fn assert_dyn(_: &mut dyn Device) {}
+    const _: Option<&mut dyn Device> = None;
 
     #[test]
     fn alpha_mask_outside_is_zero() {

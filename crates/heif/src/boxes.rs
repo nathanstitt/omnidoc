@@ -14,23 +14,23 @@ pub(crate) fn scan_boxes(data: &[u8]) -> Result<Vec<BoxSpan<'_>>, Error> {
     let mut off = 0usize;
     while off < data.len() {
         let rest = data.len() - off;
-        if rest < 8 {
+        let Some((head, after_head)) = data[off..].split_first_chunk::<8>() else {
             return Err(Error::Invalid(format!(
                 "truncated box header at offset {off}"
             )));
-        }
-        let mut size = u64::from(u32::from_be_bytes(data[off..off + 4].try_into().unwrap()));
-        let typ: [u8; 4] = data[off + 4..off + 8].try_into().unwrap();
+        };
+        let mut size = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
+        let typ: [u8; 4] = [head[4], head[5], head[6], head[7]];
         let mut hdr = 8u64;
         match size {
             0 => size = rest as u64,
             1 => {
-                if rest < 16 {
+                let Some(large) = after_head.first_chunk::<8>() else {
                     return Err(Error::Invalid(format!(
                         "truncated 64-bit box header at offset {off}"
                     )));
-                }
-                let large = u64::from_be_bytes(data[off + 8..off + 16].try_into().unwrap());
+                };
+                let large = u64::from_be_bytes(*large);
                 if large < 16 || large > rest as u64 {
                     return Err(Error::Invalid(format!(
                         "bad 64-bit box size {large} at offset {off}"
@@ -67,11 +67,11 @@ pub(crate) fn find_box<'a>(boxes: &[BoxSpan<'a>], typ: &[u8; 4]) -> Option<BoxSp
 
 /// The version, the flags and the rest of a FullBox.
 pub(crate) fn full_box(payload: &[u8]) -> Result<(u8, u32, &[u8]), Error> {
-    if payload.len() < 4 {
+    let Some((head, rest)) = payload.split_first_chunk::<4>() else {
         return Err(Error::Invalid("truncated FullBox header".into()));
-    }
-    let v = u32::from_be_bytes(payload[..4].try_into().unwrap());
-    Ok(((v >> 24) as u8, v & 0x00ff_ffff, &payload[4..]))
+    };
+    let v = u32::from_be_bytes(*head);
+    Ok(((v >> 24) as u8, v & 0x00ff_ffff, rest))
 }
 
 /// A reader of big-endian fields. A read past the end fails the cursor;
@@ -114,18 +114,21 @@ impl<'a> Cursor<'a> {
         Some(s)
     }
 
+    /// The next `N` bytes, as `take` reads them.
+    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        self.take(N)?.first_chunk::<N>().copied()
+    }
+
     pub fn u8(&mut self) -> u8 {
         self.take(1).map_or(0, |s| s[0])
     }
 
     pub fn u16(&mut self) -> u16 {
-        self.take(2)
-            .map_or(0, |s| u16::from_be_bytes(s.try_into().unwrap()))
+        self.array().map_or(0, u16::from_be_bytes)
     }
 
     pub fn u32(&mut self) -> u32 {
-        self.take(4)
-            .map_or(0, |s| u32::from_be_bytes(s.try_into().unwrap()))
+        self.array().map_or(0, u32::from_be_bytes)
     }
 
     /// A big-endian number of `size` bytes (0 to 8).
@@ -142,7 +145,7 @@ impl<'a> Cursor<'a> {
     }
 
     pub fn fourcc(&mut self) -> [u8; 4] {
-        self.take(4).map_or([0; 4], |s| s.try_into().unwrap())
+        self.array().unwrap_or([0; 4])
     }
 
     /// A string up to its NUL, or to the end.

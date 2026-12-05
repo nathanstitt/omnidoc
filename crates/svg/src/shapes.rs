@@ -2,9 +2,24 @@
 
 use omnidoc_render::Path;
 
-use crate::arc::arc_segments;
+use crate::arc::{arc_segments, ArcTo};
 use crate::geom::{parse_length, parse_number};
 use crate::pathdata::parse_path_data;
+
+/// A quarter of an ellipse with radii `rx` and `ry` from `from` to `to`,
+/// clockwise in SVG coordinates.
+fn quarter_arc(p: &mut Path, from: (f64, f64), to: (f64, f64), rx: f64, ry: f64) {
+    let arc = ArcTo {
+        rx,
+        ry,
+        phi_deg: 0.0,
+        large_arc: false,
+        sweep: true,
+        x: to.0,
+        y: to.1,
+    };
+    arc_segments(p, from, arc);
+}
 
 fn positive(v: f64) -> bool {
     v.is_finite() && v > 0.0
@@ -66,9 +81,8 @@ pub fn shape_path<'a>(
                 p.close();
                 return Some(p);
             }
-            let corner = |p: &mut Path, from: (f64, f64), to: (f64, f64)| {
-                arc_segments(p, from.0, from.1, rx, ry, 0.0, false, true, to.0, to.1)
-            };
+            let corner =
+                |p: &mut Path, from: (f64, f64), to: (f64, f64)| quarter_arc(p, from, to, rx, ry);
             p.move_to(x + rx, y);
             p.line_to(x + w - rx, y);
             corner(&mut p, (x + w - rx, y), (x + w, y + ry));
@@ -109,9 +123,7 @@ pub fn shape_path<'a>(
                 (cx + rx, cy),
             ];
             for pair in points.windows(2) {
-                arc_segments(
-                    &mut p, pair[0].0, pair[0].1, rx, ry, 0.0, false, true, pair[1].0, pair[1].1,
-                );
+                quarter_arc(&mut p, pair[0], pair[1], rx, ry);
             }
             p.close();
             Some(p)

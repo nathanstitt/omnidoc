@@ -1,5 +1,6 @@
 //! Document formats. Port of Go `format.go`.
 
+use omnidoc_gostd::path::ext;
 use omnidoc_gostd::{quote, to_lower};
 
 use crate::error::{Error, ErrorKind};
@@ -101,7 +102,7 @@ impl Format {
     /// Go `ParseFormat`: a format name or a file extension, case and a
     /// leading dot ignored.
     pub fn parse(s: &str) -> Result<Format, Error> {
-        let word = to_lower(s.trim_matches(is_go_space));
+        let word = to_lower(s.trim_matches(is_white_space));
         let word = word.strip_prefix('.').unwrap_or(&word);
         Ok(match word {
             "pdf" => Format::Pdf,
@@ -134,7 +135,7 @@ impl Format {
     /// type is plain text.
     pub fn from_mime(mime_type: &str) -> Format {
         let base = mime_type.split(';').next().unwrap_or("");
-        let mt = to_lower(base).trim_matches(is_go_space).to_string();
+        let mt = to_lower(base).trim_matches(is_white_space).to_string();
         match mt.as_str() {
             "application/pdf" | "application/x-pdf" => Format::Pdf,
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
@@ -200,7 +201,7 @@ impl Format {
 
     /// Go `FormatFromPath`: the format of a file extension.
     pub fn from_path(path: &str) -> Format {
-        match to_lower(go_ext(path)).as_str() {
+        match to_lower(ext(path)).as_str() {
             ".pdf" => Format::Pdf,
             ".docx" => Format::Docx,
             ".html" | ".htm" | ".xhtml" => Format::Html,
@@ -229,22 +230,9 @@ impl std::fmt::Display for Format {
     }
 }
 
-/// Go `filepath.Ext` (Unix): the suffix from the last dot of the last
-/// element.
-fn go_ext(path: &str) -> &str {
-    for (i, c) in path.char_indices().rev() {
-        match c {
-            '/' => return "",
-            '.' => return &path[i..],
-            _ => {}
-        }
-    }
-    ""
-}
-
-/// Go `unicode.IsSpace` (the White_Space property), which
-/// `strings.TrimSpace` uses.
-fn is_go_space(c: char) -> bool {
+/// Whether `c` has the Unicode White_Space property: the characters that
+/// Go `strings.TrimSpace` trims.
+fn is_white_space(c: char) -> bool {
     c.is_whitespace()
 }
 

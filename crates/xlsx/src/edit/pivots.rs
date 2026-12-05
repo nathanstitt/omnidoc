@@ -161,13 +161,12 @@ impl File {
     /// Go `sheetRelTargets`: the target parts of every relationship of a
     /// type on a part, from the current state.
     fn rel_targets(&self, part: &str, rel_type: &str) -> Vec<String> {
-        let Some(doc) = self
+        let doc = self
             .raw_part_current(&rels_name_of(part))
-            .and_then(|d| unmarshal(&d))
-        else {
+            .and_then(|d| unmarshal(&d));
+        let Some(root) = doc.as_ref().and_then(Part::root) else {
             return Vec::new();
         };
-        let root = doc.root().expect("checked");
         let dir = path_dir(part);
         kids(root, "Relationship")
             .filter(|r| attr_str(r, "Type") == rel_type)
@@ -200,7 +199,7 @@ impl File {
     /// Go `readPivotTable`: one pivot table part with its cache definition.
     fn read_pivot_table(&mut self, part_name: &str, target_sheet: &str) -> Option<PivotTable> {
         let doc = unmarshal(&self.raw_part_current(part_name)?)?;
-        let def = PivotDef::read(doc.root().expect("checked")).ok()?;
+        let def = PivotDef::read(doc.root()?).ok()?;
 
         let mut pt = PivotTable {
             name: def.name,
@@ -224,11 +223,10 @@ impl File {
 
         let mut fields = Vec::new();
         if let Some(cache_part) = self.cache_def_for(part_name, def.cache_id) {
-            if let Some(cache) = self
+            let cache = self
                 .raw_part_current(&cache_part)
-                .and_then(|d| unmarshal(&d))
-            {
-                let root = cache.root().expect("checked");
+                .and_then(|d| unmarshal(&d));
+            if let Some(root) = cache.as_ref().and_then(Part::root) {
                 for ws in kids2(root, "cacheSource", "worksheetSource") {
                     if let Some(v) = attr_last(ws, "sheet") {
                         pt.source_sheet = v.to_string();
@@ -576,16 +574,15 @@ impl File {
 
         let cache_id = self.register_pivot_cache(&cache_part)?;
 
-        let table = pivot_table_xml(
-            pt,
-            cache_id,
-            &fields,
-            &row_idx,
-            &col_idx,
-            &page_idx,
-            &sort_of,
-            &data_fields,
-        );
+        let layout = PivotLayout {
+            fields: &fields,
+            row_idx: &row_idx,
+            col_idx: &col_idx,
+            page_idx: &page_idx,
+            sort_of: &sort_of,
+            data_fields: &data_fields,
+        };
+        let table = pivot_table_xml(pt, cache_id, &layout);
         match table {
             Some(t) => self.set_part(&table_part, t.as_bytes())?,
             // Go writes the bytes and fails to parse them.
@@ -729,19 +726,30 @@ fn display_name(given: &str, agg: &str, field: &str) -> Option<String> {
     ))
 }
 
+/// The fields of a pivot table and where they go: the cache field names,
+/// the field indices on the row, column and page axes, the sort order of
+/// each sorted field, and the value fields.
+#[derive(Clone, Copy)]
+struct PivotLayout<'a> {
+    fields: &'a [String],
+    row_idx: &'a [usize],
+    col_idx: &'a [usize],
+    page_idx: &'a [usize],
+    sort_of: &'a HashMap<usize, &'a str>,
+    data_fields: &'a [DataField],
+}
+
 /// The `pivotTableDefinition` part, or `None` when a data field name is not
 /// UTF-8.
-#[allow(clippy::too_many_arguments)]
-fn pivot_table_xml(
-    pt: &PivotTable,
-    cache_id: i64,
-    fields: &[String],
-    row_idx: &[usize],
-    col_idx: &[usize],
-    page_idx: &[usize],
-    sort_of: &HashMap<usize, &str>,
-    data_fields: &[DataField],
-) -> Option<String> {
+fn pivot_table_xml(pt: &PivotTable, cache_id: i64, layout: &PivotLayout<'_>) -> Option<String> {
+    let PivotLayout {
+        fields,
+        row_idx,
+        col_idx,
+        page_idx,
+        sort_of,
+        data_fields,
+    } = *layout;
     let style = if pt.style_name.is_empty() {
         DEFAULT_PIVOT_STYLE
     } else {

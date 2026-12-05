@@ -57,11 +57,9 @@ pub(crate) fn prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             return Some(out);
         };
         pos += consumed;
-        let Some(trailer) = data.get(pos..pos + 8) else {
+        let Some((digest, size)) = trailer_at(data, pos) else {
             return Some(out);
         };
-        let digest = u32::from_le_bytes(trailer[..4].try_into().unwrap());
-        let size = u32::from_le_bytes(trailer[4..].try_into().unwrap());
         let member = &out[out.len() - fresh..];
         if digest != crc32::checksum(member) || size != member.len() as u32 {
             return Some(out);
@@ -76,6 +74,16 @@ pub(crate) fn prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             return Some(out);
         }
     }
+}
+
+/// The CRC-32 and the size of the member trailer at `pos`; `None` if fewer
+/// than 8 bytes are left.
+fn trailer_at(data: &[u8], pos: usize) -> Option<(u32, u32)> {
+    let t = data.get(pos..)?.first_chunk::<8>()?;
+    Some((
+        u32::from_le_bytes([t[0], t[1], t[2], t[3]]),
+        u32::from_le_bytes([t[4], t[5], t[6], t[7]]),
+    ))
 }
 
 /// An error of Go `gzip.NewReader` (`header` is true) or of a read.
@@ -103,8 +111,14 @@ fn read_header(data: &[u8]) -> Result<Option<usize>, &'static str> {
     let flags = data[3];
     let mut pos = 10;
     let take = |pos: usize, n: usize| data.get(pos..pos + n).ok_or(UNEXPECTED_EOF);
+    let u16_at = |pos: usize| {
+        data.get(pos..)
+            .and_then(|d| d.first_chunk::<2>())
+            .map(|b| u16::from_le_bytes(*b))
+            .ok_or(UNEXPECTED_EOF)
+    };
     if flags & FLAG_EXTRA != 0 {
-        let n = usize::from(u16::from_le_bytes(take(pos, 2)?.try_into().unwrap()));
+        let n = usize::from(u16_at(pos)?);
         pos += 2;
         take(pos, n)?;
         pos += n;
@@ -120,7 +134,7 @@ fn read_header(data: &[u8]) -> Result<Option<usize>, &'static str> {
         }
     }
     if flags & FLAG_HDR_CRC != 0 {
-        let want = u16::from_le_bytes(take(pos, 2)?.try_into().unwrap());
+        let want = u16_at(pos)?;
         if want != crc32::checksum(&data[..pos]) as u16 {
             return Err(INVALID_HEADER);
         }
@@ -153,11 +167,9 @@ pub(crate) fn read_all(data: &[u8], limit: usize) -> Result<Vec<u8>, GzipError> 
             End::Corrupt => return Err(err(false, "flate: corrupt input")),
         };
         pos += consumed;
-        let Some(trailer) = data.get(pos..pos + 8) else {
+        let Some((digest, size)) = trailer_at(data, pos) else {
             return Err(err(false, UNEXPECTED_EOF));
         };
-        let digest = u32::from_le_bytes(trailer[..4].try_into().unwrap());
-        let size = u32::from_le_bytes(trailer[4..].try_into().unwrap());
         let member = &out[out.len() - fresh..];
         if digest != crc32::checksum(member) || size != member.len() as u32 {
             return Err(err(false, "gzip: invalid checksum"));

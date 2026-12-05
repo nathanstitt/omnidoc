@@ -98,14 +98,24 @@ impl<'b> Buf<'b> {
         self.0 = tail;
         head
     }
+    /// The next `N` bytes. The callers check the length of the buffer
+    /// first; a short buffer panics, as `take` does.
+    fn array<const N: usize>(&mut self) -> [u8; N] {
+        let (head, tail) = self
+            .0
+            .split_first_chunk::<N>()
+            .expect("the length of the buffer is checked");
+        self.0 = tail;
+        *head
+    }
     fn u16(&mut self) -> u16 {
-        u16::from_le_bytes(self.take(2).try_into().unwrap())
+        u16::from_le_bytes(self.array())
     }
     fn u32(&mut self) -> u32 {
-        u32::from_le_bytes(self.take(4).try_into().unwrap())
+        u32::from_le_bytes(self.array())
     }
     fn u64(&mut self) -> u64 {
-        u64::from_le_bytes(self.take(8).try_into().unwrap())
+        u64::from_le_bytes(self.array())
     }
 }
 
@@ -482,13 +492,13 @@ fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
 /// central directory.
 fn read_data_descriptor(desc: &[u8], f: &File) -> Result<(), Error> {
     let mut r = Seq { data: desc, pos: 0 };
-    let first = r.read_full(4).map_err(eof_unexpected)?;
-    let crc = if u32::from_le_bytes(first.try_into().unwrap()) == DATA_DESCRIPTOR_SIGNATURE {
+    let first = Buf(r.read_full(4).map_err(eof_unexpected)?).u32();
+    let crc = if first == DATA_DESCRIPTOR_SIGNATURE {
         Buf(r.read_full(4).map_err(eof_unexpected)?).u32()
     } else {
         // No signature: the first 4 bytes are the CRC.
         r.read_full(8).map_err(eof_unexpected)?;
-        u32::from_le_bytes(first.try_into().unwrap())
+        first
     };
     if crc != f.crc32 {
         return Err(Error::Checksum);

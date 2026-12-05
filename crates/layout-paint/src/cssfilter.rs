@@ -64,8 +64,8 @@ impl Bounds {
             if !x.is_finite() || !y.is_finite() {
                 return false;
             }
-            self.min = (go_min(self.min.0, x), go_min(self.min.1, y));
-            self.max = (go_max(self.max.0, x), go_max(self.max.1, y));
+            self.min = (min_keep_first(self.min.0, x), min_keep_first(self.min.1, y));
+            self.max = (max_keep_first(self.max.0, x), max_keep_first(self.max.1, y));
         }
         true
     }
@@ -97,9 +97,9 @@ impl Bounds {
     }
 }
 
-// `math.Min` and `math.Max`; the values here are finite or infinite, not
-// NaN.
-fn go_min(a: f64, b: f64) -> f64 {
+/// `b` if it is less than `a`, else `a`. For equal values (also 0 and -0)
+/// and for a NaN `b` it keeps `a`. The values here are not NaN.
+fn min_keep_first(a: f64, b: f64) -> f64 {
     if b < a {
         b
     } else {
@@ -107,7 +107,9 @@ fn go_min(a: f64, b: f64) -> f64 {
     }
 }
 
-fn go_max(a: f64, b: f64) -> f64 {
+/// `b` if it is more than `a`, else `a`. For equal values (also 0 and -0)
+/// and for a NaN `b` it keeps `a`. The values here are not NaN.
+fn max_keep_first(a: f64, b: f64) -> f64 {
     if b > a {
         b
     } else {

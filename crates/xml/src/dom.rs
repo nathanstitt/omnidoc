@@ -442,7 +442,16 @@ impl Element {
     pub fn insert_child_at(&mut self, index: usize, el: Element) -> &mut Element {
         let index = index.min(self.children.len());
         self.children.insert(index, Node::Element(el));
-        self.element_at_mut(index)
+        self.known_element_mut(index)
+    }
+
+    /// The child element at an index that holds one (an index from
+    /// `index_of`, or of an element just inserted).
+    fn known_element_mut(&mut self, index: usize) -> &mut Element {
+        match &mut self.children[index] {
+            Node::Element(e) => e,
+            _ => unreachable!("token {index} is not an element"),
+        }
     }
 
     /// The token indices of the child elements with the local name.
@@ -472,25 +481,28 @@ impl Element {
             .position(|n| matches!(n, Node::Element(e) if e.tag == local))
     }
 
-    /// The child element at a token index.
-    pub fn element_at(&self, index: usize) -> &Element {
-        match &self.children[index] {
-            Node::Element(e) => e,
-            _ => panic!("token {index} is not an element"),
+    /// The child element at a token index; `None` if the index is past the
+    /// children or the token there is not an element.
+    pub fn element_at(&self, index: usize) -> Option<&Element> {
+        match self.children.get(index)? {
+            Node::Element(e) => Some(e),
+            _ => None,
         }
     }
 
-    pub fn element_at_mut(&mut self, index: usize) -> &mut Element {
-        match &mut self.children[index] {
-            Node::Element(e) => e,
-            _ => panic!("token {index} is not an element"),
+    /// The child element at a token index, for a change; `None` if the
+    /// index is past the children or the token there is not an element.
+    pub fn element_at_mut(&mut self, index: usize) -> Option<&mut Element> {
+        match self.children.get_mut(index)? {
+            Node::Element(e) => Some(e),
+            _ => None,
         }
     }
 
     /// The first child element with the local name.
     pub fn child_mut(&mut self, local: &str) -> Option<&mut Element> {
         let i = self.index_of(local)?;
-        Some(self.element_at_mut(i))
+        self.element_at_mut(i)
     }
 
     /// The child elements, for mutation.
@@ -520,7 +532,7 @@ impl Element {
     /// unknown name is appended).
     pub fn ensure_child_in_order(&mut self, name: &str, order: &[&str]) -> &mut Element {
         if let Some(i) = self.index_of(name) {
-            return self.element_at_mut(i);
+            return self.known_element_mut(i);
         }
         let rank = |n: &str| order.iter().position(|o| *o == n);
         let el = Element::new(name);

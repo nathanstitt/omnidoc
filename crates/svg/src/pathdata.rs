@@ -2,7 +2,7 @@
 
 use omnidoc_render::Path;
 
-use crate::arc::arc_segments;
+use crate::arc::{arc_segments, ArcTo};
 use crate::geom::parse_number;
 
 struct Scanner<'a> {
@@ -206,18 +206,16 @@ pub fn parse_path_data(d: &str) -> Path {
                     return p;
                 };
                 let Some([x, y]) = sc.numbers() else { return p };
-                arc_segments(
-                    &mut p,
-                    cx,
-                    cy,
+                let arc = ArcTo {
                     rx,
                     ry,
-                    rotation,
-                    large,
+                    phi_deg: rotation,
+                    large_arc: large,
                     sweep,
-                    x + ox,
-                    y + oy,
-                );
+                    x: x + ox,
+                    y: y + oy,
+                };
+                arc_segments(&mut p, (cx, cy), arc);
                 (cx, cy) = (x + ox, y + oy);
             }
             b'Z' => {

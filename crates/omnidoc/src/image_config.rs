@@ -67,6 +67,16 @@ impl<'a> Bytes<'a> {
         self.pos += n;
         Ok(b)
     }
+    /// The next `N` bytes, as `take` reads them.
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let b = self
+            .data
+            .get(self.pos..)
+            .and_then(|d| d.first_chunk::<N>())
+            .ok_or(UNEXPECTED_EOF)?;
+        self.pos += N;
+        Ok(*b)
+    }
     fn byte(&mut self) -> Result<u8, String> {
         Ok(self.take(1)?[0])
     }
@@ -89,15 +99,15 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
     let (mut width, mut height, mut depth, mut color) = (0, 0, 0u8, 0u8);
     let checksum = |r: &mut Bytes<'_>, start: usize| -> Result<(), String> {
         let covered = crc32::checksum(&r.data[start..r.pos]);
-        let want = u32::from_be_bytes(r.take(4)?.try_into().unwrap());
+        let want = u32::from_be_bytes(r.array()?);
         if want != covered {
             return Err(format("invalid checksum"));
         }
         Ok(())
     };
     loop {
-        let head = r.take(8)?;
-        let length = u32::from_be_bytes(head[..4].try_into().unwrap());
+        let head: [u8; 8] = r.array()?;
+        let length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]);
         let start = r.pos - 4;
         let paletted = color == 3;
         match &head[4..] {
@@ -109,7 +119,7 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
                 if length != 13 {
                     return Err(format("bad IHDR length"));
                 }
-                let h = r.take(13)?;
+                let h: [u8; 13] = r.array()?;
                 if h[10] != 0 {
                     return Err(unsupported("compression method"));
                 }
@@ -119,8 +129,8 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
                 if h[12] > 1 {
                     return Err(format("invalid interlace method"));
                 }
-                let w = i32::from_be_bytes(h[0..4].try_into().unwrap());
-                let hh = i32::from_be_bytes(h[4..8].try_into().unwrap());
+                let w = i32::from_be_bytes([h[0], h[1], h[2], h[3]]);
+                let hh = i32::from_be_bytes([h[4], h[5], h[6], h[7]]);
                 if w <= 0 || hh <= 0 {
                     return Err(format("non-positive dimension"));
                 }
@@ -144,7 +154,7 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
                 }
                 stage = Stage::SeenPlte;
                 let n = (length / 3) as usize;
-                if length % 3 != 0 || n == 0 || n > 256 || n > 1 << depth {
+                if !length.is_multiple_of(3) || n == 0 || n > 256 || n > 1 << depth {
                     return Err(format("bad PLTE length"));
                 }
                 r.take(3 * n)?;
@@ -351,10 +361,10 @@ fn gif(data: &[u8]) -> Result<(i64, i64), String> {
 fn webp(data: &[u8]) -> Result<(i64, i64), String> {
     const INVALID: &str = "webp: invalid format";
     // Go `riff.NewReader`.
-    if data.len() < 8 {
+    let Some(&[_, _, _, _, l0, l1, l2, l3]) = data.first_chunk::<8>() else {
         return Err("riff: missing RIFF chunk header".into());
-    }
-    let riff_len = u32::from_le_bytes(data[4..8].try_into().unwrap());
+    };
+    let riff_len = u32::from_le_bytes([l0, l1, l2, l3]);
     if riff_len < 4 || data.len() < 12 {
         return Err("riff: short chunk data".into());
     }
@@ -373,12 +383,14 @@ fn webp(data: &[u8]) -> Result<(i64, i64), String> {
             return Err("riff: short chunk header".into());
         }
         total -= 8;
-        let Some(head) = data.get(pos..pos + 8) else {
+        let Some(&[i0, i1, i2, i3, l0, l1, l2, l3]) =
+            data.get(pos..).and_then(|d| d.first_chunk::<8>())
+        else {
             return Err("riff: short chunk header".into());
         };
         pos += 8;
-        let id = &head[..4];
-        let len = u32::from_le_bytes(head[4..].try_into().unwrap());
+        let id = &[i0, i1, i2, i3];
+        let len = u32::from_le_bytes([l0, l1, l2, l3]);
         if len > total {
             return Err("riff: list subchunk too long".into());
         }
