@@ -89,6 +89,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Structure writers: `writer-block-images` (an image at block level next to blocks was dropped).
 - Structure writers: `writer-grid-budget-log` (a table cell past the grid budget was dropped with
   no log line).
+- DOCX layout: `docx-nested-list-block` (the nested levels of a numbered list were not drawn).
 
 ## [1.1.2] — 2026-10-29
 

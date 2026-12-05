@@ -2194,6 +2194,16 @@ Go defects that the port copied, then fixed. The tests are in
   large spans takes GBs). Rust keeps its budget of 2^22 slots (see "Structure writers"), and now
   logs the cells that it drops, one line for each table; before, the drop was silent. Test:
   `grid_budget_drop_is_logged` in `write/boxwalk.rs`.
+- `docx-nested-list-block`: the DOCX lowering puts a nested list level in the box of its item, a
+  paragraph with an inline formatting context, and the layout skipped it ("unexpected non-inline
+  child in inline formatting context"): the nested items of
+  `testdata/external/docx/ComplexNumberedLists.docx` were not drawn. Go has the same defect; it
+  laid out a DOCX with no logger, so the loss was not seen. Box generation must not leave a block
+  in an inline context (CSS 2.1 9.2.1.1; the HTML box tree is normalized by `anon::normalize`),
+  so the fix is in the lowering: the inline content of the item goes in an anonymous block, with
+  the hanging indent of the paragraph, and the item becomes a block formatting context. Test:
+  `crates/omnidoc/tests/docx_lists.rs`. The space after the item paragraph now comes after its
+  nested list (the CSS nesting), not between the item and the nested list as in Word.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2237,10 +2247,6 @@ Wrong output (fix):
   first; text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
   the text "\n" is a line break; `firstRelOfType` order.
-- DOCX (found 2026-12-05, when the DOCX layout got a logger): the lowering of
-  `testdata/external/docx/ComplexNumberedLists.docx` puts a block in an inline formatting
-  context, and the layout skips it ("unexpected non-inline child in inline formatting context").
-  Go has the same defect; it laid out a DOCX with no logger, so the loss was not seen.
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
 error or follows the specification:

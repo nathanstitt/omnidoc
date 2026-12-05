@@ -713,8 +713,45 @@ fn close_level(stack: &mut Vec<BoxNode>) {
         return;
     };
     match parent.children.last_mut() {
-        Some(last) => last.children.push(sub),
+        Some(last) => nest_block(last, sub),
         None => parent.children.push(sub),
+    }
+}
+
+/// Puts a block at the end of a box. A paragraph is an inline formatting
+/// context, so its inline content first goes in an anonymous block and the
+/// paragraph becomes a block formatting context (CSS 2.1 9.2.1.1). Go puts
+/// the block in the inline context, and the layout skips it: the nested
+/// levels of a list were not drawn.
+fn nest_block(b: &mut BoxNode, block: BoxNode) {
+    if b.formatting == FormattingContext::Inline {
+        let inline = std::mem::take(&mut b.children);
+        if !inline.is_empty() {
+            b.children.push(BoxNode {
+                kind: BoxKind::AnonBlock,
+                display: DisplayKind::Block,
+                formatting: FormattingContext::Inline,
+                style: Arc::new(anonymous_block_style(&b.style)),
+                children: inline,
+                ..BoxNode::default()
+            });
+        }
+        b.formatting = FormattingContext::Block;
+    }
+    b.children.push(block);
+}
+
+/// The style of an anonymous block in a paragraph: the zero style of an
+/// anonymous box, with the properties of the paragraph that it inherits and
+/// that the layout reads from the block itself (the hanging indent of a
+/// list item, the minimum line height). The layout takes the alignment and
+/// the line height from the first text.
+fn anonymous_block_style(p: &ComputedStyle) -> ComputedStyle {
+    ComputedStyle {
+        text_align: p.text_align.clone(),
+        text_indent: p.text_indent,
+        line_height_min: p.line_height_min,
+        ..ComputedStyle::default()
     }
 }
 
