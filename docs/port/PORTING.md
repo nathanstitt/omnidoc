@@ -2294,11 +2294,22 @@ Go defects that the port copied, then fixed. The tests are in
 ### Go defects to fix after the port (audit, 2026-12-04)
 
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
-before the rule; the owner decided to finish the port first and then fix them. Each fix makes the
-Rust result differ from the Go recording on purpose, so each needs a named rule in its
-differential test.
+before the rule; the owner decided to finish the port first and then fix them. The differential
+tests are deleted: each fix now gets a test, its snapshot changes in `testdata/snapshots/`, a
+rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
+
+- CSS (found 2026-12-05):
+  - `font-size` in `em` or `%` is not resolved against the parent font size: the declared number
+    is kept.
+  - `parse_int` wraps on overflow, as Go did (`z-index`, `order`).
+  - Page, `string-set` and running names are lower-cased; a custom ident is case-sensitive.
+  - `font-weight` and `font-style` accept any value (`font-style: bogus` sets non-italic).
+  - The tokenizer has no escapes and no url token.
+  - Positions of 3 and 4 values are not supported.
+  - The `unset` of an invalid `var()` is by property name only; a shorthand and its longhands do
+    not affect each other there.
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
