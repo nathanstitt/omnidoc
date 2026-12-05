@@ -2320,6 +2320,18 @@ Go defects that the port copied, then fixed. The tests are in
   `crates/css/src/apply.rs`, `page_rules` in `crates/css/src/page.rs`, `string_set` in
   `crates/css/src/stringset.rs`, `margin_content` in `crates/layout-css/src/marginbox.rs`. No
   snapshot changes.
+- `css-font-keywords`: `font-weight` set bold for `bold`, `700`, `800` and `900` as written, and
+  upright for each other value (`bolder`, `BOLD`, `bogus`); `font-style` set italic for
+  `italic` and `oblique` as written, and upright for each other value. CSS Fonts 4 §2.2:
+  `font-weight` is `normal | bold | bolder | lighter | <number [1,1000]>`; §2.4: `font-style`
+  is `normal | italic | oblique <angle [-90deg,90deg]>?`; keywords are ASCII
+  case-insensitive, and another value makes the declaration invalid. The style models the
+  weights 400 and 700 only, so a weight above 500 is bold (the face that font matching, §5.2,
+  selects among the two), `bolder` is bold and `lighter` is not (the table of relative
+  weights for 400 and 700). `oblique 0deg` is upright. The `font` shorthand uses the same
+  grammar (`oblique 20deg 600 12px serif` is valid). The comment of the HTML user agent sheet
+  that said `bolder` and `smaller` do not parse is corrected. Test: `font_keywords` in
+  `crates/css/src/apply.rs`. No snapshot changes: the corpus uses `bold` only.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2331,7 +2343,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - `font-weight` and `font-style` accept any value (`font-style: bogus` sets non-italic).
   - The tokenizer has no escapes and no url token.
   - Positions of 3 and 4 values are not supported.
   - The `unset` of an invalid `var()` is by property name only; a shorthand and its longhands do

@@ -17,7 +17,7 @@ use crate::boxshadow::parse_box_shadow;
 use crate::color::parse_color;
 use crate::counter::{parse_content, parse_counter_ops};
 use crate::customprop::is_custom_property;
-use crate::gradient::Gradient;
+use crate::gradient::{parse_angle_deg, Gradient};
 use crate::grid::{
     parse_grid_area, parse_grid_column_row, parse_template_areas, parse_track_list, GridAreas,
     TrackList, TrackSize,
@@ -238,8 +238,8 @@ fn apply_known(
         "font" => parse_font(value, parent_font_size)?.apply(cs),
         "font-family" => cs.font_family = clean_family_list(value),
         "font-size" => cs.font_size_pt = font_size_value(value, parent_font_size)?,
-        "font-weight" => cs.bold = is_bold_weight(value),
-        "font-style" => cs.italic = matches!(value, "italic" | "oblique"),
+        "font-weight" => cs.bold = font_weight_is_bold(value.trim())?,
+        "font-style" => cs.italic = font_style_is_italic(&split_components(value))?,
         "line-height" => cs.line_height = line_height_value(value, cs.font_size_pt)?,
         "text-align" => {
             cs.text_align = match value {
@@ -1299,9 +1299,34 @@ fn line_height_value(value: &str, font_size_pt: f64) -> Option<Length> {
     })
 }
 
-/// The `font-weight` values that the style models as bold.
-fn is_bold_weight(value: &str) -> bool {
-    matches!(value, "bold" | "700" | "800" | "900")
+/// A `font-weight` (CSS Fonts 4 §2.2: normal | bold | bolder | lighter |
+/// <number [1,1000]>) as whether it is bold; `None` if it is not valid. The
+/// style models two weights, 400 and 700, so a weight above 500 is bold:
+/// the face that font matching selects among 400 and 700 (§5.2). `bolder`
+/// of 400 is 700 and of 700 is 900; `lighter` of 400 is 100 and of 700 is
+/// 400 (§2.2, the table of relative weights).
+fn font_weight_is_bold(value: &str) -> Option<bool> {
+    Some(match value.to_ascii_lowercase().as_str() {
+        "normal" | "lighter" => false,
+        "bold" | "bolder" => true,
+        _ => parse_number(value).filter(|w| (1.0..=1000.0).contains(w))? > 500.0,
+    })
+}
+
+/// A `font-style` (CSS Fonts 4 §2.4: normal | italic | oblique
+/// <angle [-90deg,90deg]>?), from its components, as whether it is
+/// slanted; `None` if it is not valid. `oblique 0deg` is upright.
+fn font_style_is_italic(comps: &[String]) -> Option<bool> {
+    let keyword = comps.first()?.to_ascii_lowercase();
+    match (keyword.as_str(), &comps[1..]) {
+        ("normal", []) => Some(false),
+        ("italic" | "oblique", []) => Some(true),
+        ("oblique", [angle]) => {
+            let deg = parse_angle_deg(angle).filter(|d| (-90.0..=90.0).contains(d))?;
+            Some(deg != 0.0)
+        }
+        _ => None,
+    }
 }
 
 /// The value of the `font` shorthand.
@@ -1342,23 +1367,30 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
         .iter()
         .position(|c| font_size_value(c, parent_font_size).is_some())?;
     let (mut style, mut variant, mut weight, mut width) = (None, None, None, None);
-    if size_idx > 4 {
-        return None;
-    }
-    for c in &comps[..size_idx] {
+    let mut parts = &comps[..size_idx];
+    // Four parts at most; `oblique` with its angle is one part.
+    for _ in 0..4 {
+        let Some(c) = parts.first() else { break };
         let lower = c.to_ascii_lowercase();
+        let mut len = 1;
         match lower.as_str() {
             // `normal` is a value of each of the four.
             "normal" => {}
-            "italic" | "oblique" => set_once(&mut style, ())?,
-            "small-caps" => set_once(&mut variant, ())?,
-            "bold" | "bolder" | "lighter" => set_once(&mut weight, lower)?,
-            _ if WIDTHS.contains(&lower.as_str()) => set_once(&mut width, ())?,
-            _ if parse_number(c).is_some_and(|w| (1.0..=1000.0).contains(&w)) => {
-                set_once(&mut weight, lower)?
+            "italic" | "oblique" => {
+                if lower == "oblique" && parts.get(1).is_some_and(|a| parse_angle_deg(a).is_some())
+                {
+                    len = 2;
+                }
+                set_once(&mut style, font_style_is_italic(&parts[..len])?)?
             }
-            _ => return None,
+            "small-caps" => set_once(&mut variant, ())?,
+            _ if WIDTHS.contains(&lower.as_str()) => set_once(&mut width, ())?,
+            _ => set_once(&mut weight, font_weight_is_bold(c)?)?,
         }
+        parts = &parts[len..];
+    }
+    if !parts.is_empty() {
+        return None;
     }
     let size = font_size_value(&comps[size_idx], parent_font_size)?;
     let mut rest = &comps[size_idx + 1..];
@@ -1371,8 +1403,8 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
         return None; // no family
     }
     Some(FontShorthand {
-        bold: weight.is_some_and(|w| is_bold_weight(&w)),
-        italic: style.is_some(),
+        bold: weight.unwrap_or(false),
+        italic: style.unwrap_or(false),
         size,
         line_height,
         family: clean_family_list(&rest.join(" ")),
@@ -1531,7 +1563,7 @@ mod tests {
             ("font-size", "20px"),
             ("line-height", "150%"),
             ("font", "large"),
-            ("font-weight", "600"),
+            ("font-weight", "500"),
         ]);
         assert_eq!(
             (cs.font_size_pt, cs.line_height, cs.bold),
@@ -1858,6 +1890,76 @@ mod tests {
             ),
             ("blur(2px)", 0, 0)
         );
+    }
+
+    // CSS Fonts 4 §2.2 and §2.4: `font-weight` is normal | bold | bolder |
+    // lighter | <number [1,1000]>, `font-style` is normal | italic |
+    // oblique <angle [-90deg,90deg]>?; another value is invalid and
+    // changes nothing. A weight above 500 selects the bold face (§5.2).
+    #[test]
+    fn font_keywords() {
+        // Whether the value is valid, and the weight after it from a bold
+        // and from a normal weight.
+        let bold = |v: &str| {
+            let mut from_bold = style(&[("font-weight", "bold")]);
+            let valid = apply_declaration(&mut from_bold, "font-weight", v, INITIAL_FONT_SIZE);
+            let from_normal = style(&[("font-weight", v)]);
+            (valid, from_bold.bold, from_normal.bold)
+        };
+        for (v, want) in [
+            ("normal", false),
+            ("NORMAL", false),
+            ("Bold", true),
+            ("bolder", true),
+            ("lighter", false),
+            ("1", false),
+            ("500", false),
+            ("501", true),
+            ("600", true),
+            ("1000", true),
+            ("7e2", true),
+        ] {
+            assert_eq!(bold(v), (true, want, want), "{v}");
+        }
+        // An invalid value leaves the weight as it was.
+        for v in ["bogus", "0", "1001", "-700", "700px", "bold bold", ""] {
+            assert_eq!(bold(v), (false, true, false), "{v}");
+        }
+        let italic = |v: &str| {
+            let mut cs = style(&[("font-style", "italic")]);
+            let valid = apply_declaration(&mut cs, "font-style", v, INITIAL_FONT_SIZE);
+            (valid, cs.italic)
+        };
+        for (v, want) in [
+            ("normal", false),
+            ("ITALIC", true),
+            ("oblique", true),
+            ("oblique 10deg", true),
+            ("oblique -90deg", true),
+            ("oblique 0.25rad", true),
+            ("oblique 0deg", false),
+        ] {
+            assert_eq!(italic(v), (true, want), "{v}");
+        }
+        for v in [
+            "bogus",
+            "oblique 91deg",
+            "oblique 10",
+            "oblique 10px",
+            "italic 10deg",
+            "oblique 1deg 2deg",
+        ] {
+            assert_eq!(italic(v), (false, true), "{v}");
+        }
+        let cs = style(&[("font", "oblique 20deg 600 12px serif")]);
+        assert_eq!((cs.italic, cs.bold, cs.font_size_pt), (true, true, 12.0));
+        let cs = style(&[
+            ("font", "lighter 12px serif"),
+            ("font", "bolder 12px serif"),
+        ]);
+        assert!(cs.bold);
+        let cs = style(&[("font", "oblique 91deg 12px serif")]);
+        assert_eq!((cs.italic, cs.font_size_pt), (false, 16.0));
     }
 
     // CSS Values 4 §5.2: an integer out of the supported range is clamped

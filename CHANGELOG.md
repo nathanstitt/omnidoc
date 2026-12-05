@@ -126,6 +126,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-custom-ident-case` (page names, `string-set` names and running element names were
   lower-cased, so `@page Chapter` matched `page: CHAPTER`; they are custom idents and now keep
   their case).
+- CSS: `css-font-keywords` (`font-weight` and `font-style` accepted any value, so
+  `font-style: bogus` set upright text and `font-weight: bolder` set normal; they now follow CSS
+  Fonts 4, an invalid value is ignored, `bolder` is bold, and a weight above 500 is bold).
 
 ## [1.1.2] — 2026-10-29
 

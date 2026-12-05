@@ -162,7 +162,7 @@ fn parse_linear_direction(s: &str) -> Option<Direction> {
 }
 
 /// An angle in degrees: `deg`, `grad`, `rad` or `turn`.
-fn parse_angle_deg(s: &str) -> Option<f64> {
+pub(crate) fn parse_angle_deg(s: &str) -> Option<f64> {
     let tok = Tokenizer::new(s.trim()).next();
     if tok.kind != TokenKind::Dimension {
         return None;

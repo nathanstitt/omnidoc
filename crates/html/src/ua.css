@@ -45,12 +45,10 @@ th { font-weight: bold; }
    Without these, <strong>/<b> and <em>/<i> inherited the surrounding weight and slant,
    so emphasis was structurally present — and survived conversion to Markdown — but was
    invisible in every rasterized format.
-   The spec says "bolder"/"smaller", but this engine's font-weight is the binary
-   bold/normal its four-style bundled families can express and its font-size takes a
-   length, so neither relative keyword parses: they would be dropped as invalid values
-   and the emphasis would stay invisible. "bold" is the honest spelling of what the
-   renderer can actually do. <small>/<big> are deliberately omitted rather than given a
-   hardcoded px size, which would be wrong at every font-size but the default. */
+   The spec says "bolder"; this engine's font-weight is the binary bold/normal its
+   four-style bundled families can express, where "bolder" is always bold, so "bold" is
+   the same and the honest spelling of what the renderer can do. <small>/<big> have no
+   rule yet; the spec's "smaller"/"larger" now resolve against the parent font size. */
 strong, b { font-weight: bold; }
 em, i, cite, var, dfn { font-style: italic; }
 u, ins { text-decoration: underline; }
