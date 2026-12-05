@@ -214,14 +214,24 @@ fn auto_repeat_count(inner: &[TrackSize], container_size: f64, gap: f64) -> i64 
     if sum <= 0.0 {
         return 1;
     }
-    let mut n: i64 = 0;
-    loop {
-        let tracks = (n + 1) * inner.len() as i64;
-        let used = (n + 1) as f64 * sum + (tracks - 1) as f64 * gap;
-        if used > container_size + 0.001 {
-            break;
-        }
+    // n repetitions use n × sum + (n × len − 1) × gap, so the largest n
+    // that fits is ⌊(size + gap) / (sum + len × gap)⌋. The limit is that of
+    // one `repeat()`.
+    let len = inner.len() as f64;
+    let limit = (MAX_GRID_TRACKS / inner.len() as i64).max(1);
+    let fits = |n: i64| n as f64 * sum + (n as f64 * len - 1.0) * gap <= container_size + 0.001;
+    let estimate = ((container_size + 0.001 + gap) / (sum + len * gap)).floor();
+    let mut n = if estimate >= limit as f64 {
+        limit
+    } else {
+        estimate.max(0.0) as i64
+    };
+    // The division can be one off by rounding.
+    if n < limit && fits(n + 1) {
         n += 1;
+    }
+    if n > 0 && !fits(n) {
+        n -= 1;
     }
     n.max(1)
 }
@@ -648,6 +658,29 @@ mod tests {
         assert_eq!(TrackList::auto_fill(100.0), tl);
         assert_eq!(TrackList::of_px(&[1.0, 2.0]).expand(0.0).len(), 2);
         assert!(TrackList::default().is_empty() && !TrackList::of_auto(1).is_empty());
+    }
+
+    // The count of an automatic repeat is computed, not counted one by one,
+    // and has the limit of one `repeat()`.
+    #[test]
+    fn auto_repeat_count_is_arithmetic() {
+        let tl = parse_track_list("repeat(auto-fill, 0.000000001px)").unwrap();
+        assert_eq!(tl.expand(1e6).len(), MAX_GRID_TRACKS as usize);
+        let tl = parse_track_list("repeat(auto-fill, 1px 0.000000001px)").unwrap();
+        assert_eq!(tl.expand(1e12).len(), MAX_GRID_TRACKS as usize);
+        // The edges: the tracks and gaps fill the container exactly, or one
+        // track is just too many.
+        let tl = parse_track_list("repeat(auto-fill, 10px 20px)").unwrap();
+        assert_eq!(tl.expand_gap(100.0, 5.0).len(), 4); // 3 × 30 + 5 × 5 > 100
+        assert_eq!(tl.expand_gap(85.0, 5.0).len(), 4); // 2 × 30 + 3 × 5 = 75
+        assert_eq!(tl.expand_gap(115.0, 5.0).len(), 6); // 3 × 30 + 5 × 5 = 115
+        assert_eq!(tl.expand_gap(114.9, 5.0).len(), 4);
+        for c in [1.0, 29.0, 30.0, 64.999, 65.0, 1000.0, 1e9] {
+            let n = auto_repeat_count(&tl.entries[0].rep.inner, c, 5.0);
+            let used = |n: i64| n as f64 * 30.0 + (2 * n - 1) as f64 * 5.0;
+            assert!(n == 1 || used(n) <= c + 0.001, "{c}");
+            assert!(n == MAX_GRID_TRACKS / 2 || used(n + 1) > c + 0.001, "{c}");
+        }
     }
 
     // Go TestParseTemplateAreas*.

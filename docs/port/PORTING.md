@@ -414,7 +414,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
   later declaration with a valid `var()` makes the property valid again.
 - A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
 - `border: 1px bogus red` ignores the component that is not known.
-- `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
 
 For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
@@ -2263,6 +2262,12 @@ Go defects that the port copied, then fixed. The tests are in
   colour of the last layer) in any order, each one time. A `/` with no position before it is
   invalid. A transparent colour in a layer that is not the last now makes the value invalid
   too. Test: `backgrounds` in `crates/css/src/apply.rs`.
+- `css-auto-fill-count`: the count of `repeat(auto-fill | auto-fit, …)` was found by adding one
+  repetition at a time, and had no limit, so `repeat(auto-fill, 0.000000001px)` in a wide
+  container looped about 10^15 times and then made as many tracks. The count is now
+  ⌊(size + gap) / (sum of the tracks + tracks × gap)⌋, corrected by one step for rounding, and
+  at most the limit of one `repeat()` (100 000 tracks). Test:
+  `auto_repeat_count_is_arithmetic` in `crates/css/src/grid.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2329,7 +2334,7 @@ no rebuilt Go `os.PathError` or image decoder texts). This lands before the 2.0.
 new texts are the 2.0 texts.
 
 Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
-function with size-1 dimensions; `repeat(auto-fill, <tiny>)` counted one by one.
+function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 

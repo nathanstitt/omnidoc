@@ -108,6 +108,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   y = 25 %, and `background-position: top 5px` is invalid, as CSS Values 4 says).
 - CSS: `css-background-slash` (in the `background` shorthand all text after `/` was the size, so
   `url(a) top / cover fixed` was invalid; the layer now follows CSS Backgrounds 3).
+- CSS: `css-auto-fill-count` (`repeat(auto-fill, 0.000000001px)` counted its repetitions one by
+  one with no limit; the count is now computed and limited to 100 000 tracks).
 
 ## [1.1.2] — 2026-10-29
 
