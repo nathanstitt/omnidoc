@@ -416,7 +416,6 @@ Quirks kept (each is Go behaviour that the recording has; candidates for follow-
 - In the `background` shorthand all the text after `/` is the size, so
   `url(a) top / cover fixed` is invalid.
 - `object-position: right 25%` gives x = 25 %.
-- `page: Auto` is the page name `auto`.
 - `border: 1px bogus red` ignores the component that is not known.
 - `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
@@ -2232,6 +2231,14 @@ Go defects that the port copied, then fixed. The tests are in
   Syntax 3 §5.4.5); a comment is removed only where it is a comment. This also applies to the
   `style` attribute of SVG. Test: `declarations_split_at_top_level_semicolons` in
   `crates/css/src/parse.rs`.
+- `css-keyword-ascii-case`: keywords, units, function names, property names, `!important`,
+  at-rule names, pseudo-classes and HTML hint values were compared with the Unicode simple
+  folding of Go (`strings.EqualFold`, `strings.ToLower`), so `in\u{17F}et` was `inset` and
+  `blac\u{212A}` was `black`. CSS keywords are ASCII case-insensitive (CSS Syntax 3 §2.1; CSS
+  Values 4 §2.2); `eq_ignore_ascii_case` and `to_ascii_lowercase` now do it in `crates/css`
+  and in the CSS values that `crates/layout-css` reads (filter lengths, `currentcolor`, margin
+  box `element()` and `string()` names). `page: Auto` is now the keyword `auto` (it was the
+  page name `auto`). Test: `keywords_are_ascii_case_insensitive` in `crates/css/src/apply.rs`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

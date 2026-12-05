@@ -2,7 +2,7 @@
 //! `cellpadding`, …) as declarations. They are above the user-agent sheet
 //! and below each author rule. Port of Go `hints.go`.
 
-use omnidoc_gostd::{atoi, equal_fold, to_lower};
+use omnidoc_gostd::atoi;
 
 use crate::color::parse_color;
 use crate::dom::Node;
@@ -101,7 +101,7 @@ pub(crate) fn presentational_hints<'a, N: Node<'a>>(n: N) -> Vec<Declaration> {
     // `dir`: the direction, isolated (`<bdo>` overrides the bidi algorithm).
     if let Some(dir) = n
         .attr("dir")
-        .map(|v| to_lower(v.trim()))
+        .map(|v| v.trim().to_ascii_lowercase())
         .filter(|d| d == "ltr" || d == "rtl")
     {
         ds.push(decl("direction", dir));
@@ -119,11 +119,12 @@ pub(crate) fn presentational_hints<'a, N: Node<'a>>(n: N) -> Vec<Declaration> {
 
 /// Reports whether the element has `dir="auto"`, which is not supported.
 pub(crate) fn dir_auto_requested<'a, N: Node<'a>>(n: N) -> bool {
-    n.attr("dir").is_some_and(|v| equal_fold(v.trim(), "auto"))
+    n.attr("dir")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("auto"))
 }
 
 fn append_align<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
-    let Some(align) = n.attr("align").map(|v| to_lower(v.trim())) else {
+    let Some(align) = n.attr("align").map(|v| v.trim().to_ascii_lowercase()) else {
         return;
     };
     let a = align.as_str();
@@ -151,7 +152,7 @@ fn append_valign<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     else {
         return;
     };
-    let v = to_lower(v.trim());
+    let v = v.trim().to_ascii_lowercase();
     if matches!(v.as_str(), "top" | "middle" | "bottom" | "baseline") {
         ds.push(decl("vertical-align", v));
     }
@@ -276,7 +277,7 @@ fn is_number(s: &str) -> bool {
 fn legacy_list_type(v: &str, list_tag: &str) -> Option<String> {
     let s = v.trim();
     if list_tag == "ul" {
-        let lower = to_lower(s);
+        let lower = s.to_ascii_lowercase();
         return matches!(lower.as_str(), "disc" | "circle" | "square").then_some(lower);
     }
     Some(

@@ -3,11 +3,11 @@
 //! `colorspace.go` and `colormix.go`. The SVG crate uses it too, so the
 //! engine has one definition of a valid colour.
 
-use omnidoc_gostd::{parse_float, to_lower};
+use omnidoc_gostd::parse_float;
 use omnidoc_render::Rgba8;
 
 use crate::token::{TokenKind, Tokenizer};
-use crate::util::{split_top_level_commas, trim_func};
+use crate::util::{has_fold_prefix, split_top_level_commas, trim_func};
 
 /// The CSS named colours (the SVG 1.1 list, `rebeccapurple` and
 /// `transparent`), in name order.
@@ -185,7 +185,7 @@ fn parse_color_at(s: &str, depth: usize) -> Option<Rgba8> {
     if s.as_bytes()[0] == b'#' {
         return parse_hex_color(&s.as_bytes()[1..]);
     }
-    let lower = to_lower(s);
+    let lower = s.to_ascii_lowercase();
     if lower.starts_with("rgb") || lower.starts_with("hsl") {
         return parse_functional_color(&lower);
     }
@@ -792,7 +792,7 @@ fn rgb([r, g, b]: Triple) -> FloatRgba {
 
 /// `in <space>` or `in <polar space> <mode> hue`.
 fn parse_interpolation_method(s: &str) -> Option<(MixSpace, HueMode)> {
-    let lower = to_lower(s);
+    let lower = s.to_ascii_lowercase();
     let fields: Vec<&str> = lower.split_whitespace().collect();
     if fields.len() < 2 || fields[0] != "in" {
         return None;
@@ -849,7 +849,7 @@ fn parse_mix_component(s: &str, depth: usize) -> Option<(FloatRgba, Option<f64>)
         return None;
     }
     let joined = colour_parts.join(" ");
-    let colour = if to_lower(&joined).starts_with("color-mix") {
+    let colour = if has_fold_prefix(&joined, "color-mix") {
         parse_color_mix(&joined, depth + 1)?
     } else {
         FloatRgba::from_rgba(parse_color_at(&joined, depth + 1)?)

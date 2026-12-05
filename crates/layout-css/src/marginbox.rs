@@ -20,7 +20,7 @@ fn margin_element_name(content: &str) -> Option<String> {
         .strip_prefix("element(")?
         .strip_suffix(')')?
         .trim();
-    (!name.is_empty()).then(|| omnidoc_gostd::to_lower(name))
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
 }
 
 /// The components of a `content` value: strings and functions.
@@ -100,10 +100,8 @@ pub(crate) fn resolve_margin_content(
             }
         } else if comp.starts_with("string(") {
             let (name, keyword) = args(comp, "string(");
-            let keyword = keyword
-                .map(|k| omnidoc_gostd::to_lower(&k))
-                .unwrap_or_default();
-            out.push_str(strings.value(&omnidoc_gostd::to_lower(&name), &keyword));
+            let keyword = keyword.map(|k| k.to_ascii_lowercase()).unwrap_or_default();
+            out.push_str(strings.value(&name.to_ascii_lowercase(), &keyword));
         }
     }
     out

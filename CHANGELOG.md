@@ -100,6 +100,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-rem` (`rem` was read as `em`; it is now the font size of the root element).
 - CSS: `css-declaration-split` (a declaration list was split at each `;`, also in `url(...)`, a
   string or a block).
+- CSS: `css-keyword-ascii-case` (keywords matched with Unicode folding, so `in\u{17F}et` was
+  `inset`; they are now ASCII case-insensitive, and `page: Auto` is the keyword `auto`).
 
 ## [1.1.2] — 2026-10-29
 

@@ -1,7 +1,7 @@
 //! Selectors: compound selectors joined by the descendant combinator. Port
 //! of Go `selector.go`.
 
-use omnidoc_gostd::{atoi, equal_fold, to_lower};
+use omnidoc_gostd::atoi;
 
 use crate::dom::Node;
 use crate::port::go_struct;
@@ -101,7 +101,7 @@ impl SimpleSelector {
     fn matches<'a, N: Node<'a>>(&self, n: N) -> bool {
         // HTML tags are lowercase already. SVG names are as written, and no
         // two SVG names differ only in case.
-        if !self.tag.is_empty() && !equal_fold(&self.tag, n.tag()) {
+        if !self.tag.is_empty() && !self.tag.eq_ignore_ascii_case(n.tag()) {
             return false;
         }
         if !self.id.is_empty() && self.id != n.id() {
@@ -266,7 +266,7 @@ fn parse_simple(f: &str) -> Option<SimpleSelector> {
             b'.' => ss.classes.push(name.to_string()),
             b'#' => ss.id = name.to_string(),
             _ => {
-                let lower = to_lower(name);
+                let lower = name.to_ascii_lowercase();
                 if matches!(
                     lower.as_str(),
                     "before" | "after" | "first-line" | "first-letter"
@@ -307,7 +307,7 @@ fn parse_nth_pseudo(name: &str, arg: &str) -> Option<NthTest> {
 /// The An+B syntax: `even`, `odd`, `5`, `n`, `-n+3`, `2n`, `2n+1`, `3n-2`,
 /// with optional space around the sign.
 fn parse_an_plus_b(src: &str) -> Option<(i64, i64)> {
-    let s = to_lower(src.trim());
+    let s = src.trim().to_ascii_lowercase();
     match s.as_str() {
         "even" => return Some((2, 0)),
         "odd" => return Some((2, 1)),

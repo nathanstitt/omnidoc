@@ -49,7 +49,7 @@ impl Length {
 /// first of the two in the value), else `none`. Overline, colour, style and
 /// thickness are not modelled.
 pub(crate) fn parse_text_decoration_line(value: &str) -> &'static str {
-    for f in omnidoc_gostd::to_lower(value).split_whitespace() {
+    for f in value.to_ascii_lowercase().split_whitespace() {
         match f {
             "underline" => return "underline",
             "line-through" => return "line-through",

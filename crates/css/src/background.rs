@@ -1,7 +1,5 @@
 //! Background values. Port of Go `background.go`.
 
-use omnidoc_gostd::{equal_fold, to_lower};
-
 use crate::gradient::{parse_gradient, Gradient};
 use crate::port::{go_enum, go_struct};
 use crate::text::{shared, Text};
@@ -71,7 +69,7 @@ pub(crate) fn parse_background_position(value: &str) -> Option<BackgroundPos> {
     if comps.is_empty() || comps.len() > 2 {
         return None;
     }
-    let lower: Vec<String> = comps.iter().map(|c| to_lower(c)).collect();
+    let lower: Vec<String> = comps.iter().map(|c| c.to_ascii_lowercase()).collect();
     let mut pos = BackgroundPos {
         x: Length::percent(50.0),
         y: Length::percent(50.0),
@@ -113,7 +111,7 @@ pub(crate) fn parse_background_size(value: &str) -> Option<BackgroundSize> {
         return None;
     }
     if let [one] = comps.as_slice() {
-        match to_lower(one).as_str() {
+        match one.to_ascii_lowercase().as_str() {
             "cover" => {
                 return Some(BackgroundSize {
                     kind: BackgroundSizeKind::Cover,
@@ -145,7 +143,7 @@ pub(crate) fn parse_background_size(value: &str) -> Option<BackgroundSize> {
 /// `None` for other text.
 pub(crate) fn parse_background_image(value: &str) -> Option<(Text, Option<Box<Gradient>>)> {
     let v = value.trim();
-    if v.is_empty() || equal_fold(v, "none") {
+    if v.is_empty() || v.eq_ignore_ascii_case("none") {
         return Some((Text::EMPTY, None));
     }
     if has_fold_prefix(v, "url(") {
@@ -159,7 +157,7 @@ pub(crate) fn parse_background_image(value: &str) -> Option<(Text, Option<Box<Gr
 /// `border-box`, `padding-box` or `content-box`, in each case.
 pub(crate) fn normalize_box_value(v: &str) -> Option<Text> {
     crate::text::keyword(
-        &to_lower(v.trim()),
+        &v.trim().to_ascii_lowercase(),
         &["border-box", "padding-box", "content-box"],
     )
 }

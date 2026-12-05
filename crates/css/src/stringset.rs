@@ -1,8 +1,6 @@
 //! `string-set` (CSS Generated Content for Paged Media). Port of Go
 //! `stringset.go`.
 
-use omnidoc_gostd::to_lower;
-
 use crate::port::go_struct;
 use crate::util::unquote;
 
@@ -32,7 +30,7 @@ pub(crate) fn parse_string_set(value: &str) -> Vec<StringSetEntry> {
             continue;
         };
         let mut e = StringSetEntry {
-            name: to_lower(name),
+            name: name.to_ascii_lowercase(),
             ..Default::default()
         };
         for tok in list {

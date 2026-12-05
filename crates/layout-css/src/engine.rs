@@ -888,7 +888,7 @@ fn drop_shadow_color(f: &Function, text_color: Rgba8) -> Rgba8 {
         return Rgba8::new(0, 0, 0, 255);
     };
     let raw = color.trim();
-    if raw.is_empty() || omnidoc_gostd::equal_fold(raw, "currentcolor") {
+    if raw.is_empty() || raw.eq_ignore_ascii_case("currentcolor") {
         return current_color(text_color);
     }
     omnidoc_css::parse_color_value(raw).unwrap_or(current_color(text_color))
@@ -930,7 +930,7 @@ fn filter_length(token: &str, font_size_pt: f64, root_font_size_pt: f64) -> Opti
     } else {
         font_size_pt
     };
-    let lower = omnidoc_gostd::to_lower(token);
+    let lower = token.to_ascii_lowercase();
     let number = |s: &str| omnidoc_gostd::parse_float(s.trim()).filter(|v| v.is_finite());
     let units = [
         ("rem", rem),

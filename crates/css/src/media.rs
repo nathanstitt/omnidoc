@@ -17,7 +17,7 @@ go_enum! {
 /// `all`, after `only`, `not` and `and`. Other text gives [`Media::All`], so
 /// that the block applies.
 pub(crate) fn media_from_prelude(rest: &str) -> Media {
-    for f in omnidoc_gostd::to_lower(rest).split_whitespace() {
+    for f in rest.to_ascii_lowercase().split_whitespace() {
         match f {
             "print" => return Media::Print,
             "screen" => return Media::Screen,

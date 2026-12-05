@@ -96,7 +96,7 @@ impl Stylesheet {
                         media: Media::All,
                     });
                 }
-            } else if omnidoc_gostd::equal_fold(prelude, "@font-face") {
+            } else if prelude.eq_ignore_ascii_case("@font-face") {
                 if let Some((face, diag)) = parse_font_face(&parse_declarations(&body)) {
                     sheet.font_faces.push(face);
                     sheet.add_unsupported(diag);
@@ -285,13 +285,10 @@ pub fn parse_declarations(body: &str) -> Vec<Declaration> {
         if prop.is_empty() || val.is_empty() {
             continue;
         }
-        let important = omnidoc_gostd::to_lower(val).ends_with(BANG);
+        let cut = val.len().saturating_sub(BANG.len());
+        let important = val.as_bytes()[cut..].eq_ignore_ascii_case(BANG.as_bytes());
         if important {
-            // Go removes that count of bytes from the value as written.
-            let mut cut = val.len().saturating_sub(BANG.len());
-            while !val.is_char_boundary(cut) {
-                cut -= 1;
-            }
+            // The bytes before an ASCII suffix end at a character boundary.
             val = val[..cut].trim();
             if val.is_empty() {
                 continue;
@@ -302,7 +299,7 @@ pub fn parse_declarations(body: &str) -> Vec<Declaration> {
         let property = if crate::is_custom_property(prop) {
             prop.to_string()
         } else {
-            omnidoc_gostd::to_lower(prop)
+            prop.to_ascii_lowercase()
         };
         out.push(Declaration {
             property,

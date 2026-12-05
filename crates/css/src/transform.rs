@@ -1,7 +1,5 @@
 //! `transform`. Port of Go `transform.go`.
 
-use omnidoc_gostd::{equal_fold, to_lower};
-
 use crate::color::parse_color_number;
 use crate::port::go_struct;
 use crate::util::split_top_level_commas;
@@ -64,7 +62,7 @@ impl Transform {
 /// not valid.
 pub(crate) fn parse_transform(value: &str, font_size_pt: f64) -> Option<Transform> {
     let v = value.trim();
-    if v.is_empty() || equal_fold(v, "none") {
+    if v.is_empty() || v.eq_ignore_ascii_case("none") {
         return None;
     }
     let mut out = Transform::IDENTITY;
@@ -75,7 +73,7 @@ pub(crate) fn parse_transform(value: &str, font_size_pt: f64) -> Option<Transfor
             return Some(out);
         }
         let open = rest.find('(')?;
-        let name = to_lower(rest[..open].trim());
+        let name = rest[..open].trim().to_ascii_lowercase();
         let close = match_paren(rest, open + 1)?;
         out = out.mul(parse_function(&name, &rest[open + 1..close], font_size_pt)?);
         rest = &rest[close + 1..];
@@ -152,7 +150,7 @@ fn parse_function(name: &str, args: &str, font_size_pt: f64) -> Option<Transform
 /// unit.
 fn parse_angle_rad(s: &str) -> Option<f64> {
     use std::f64::consts::PI;
-    let t = to_lower(s.trim());
+    let t = s.trim().to_ascii_lowercase();
     // `grad` is before `rad`: it ends with `rad` too.
     if let Some(n) = t.strip_suffix("grad") {
         return Some(parse_color_number(n)? * PI / 200.0);

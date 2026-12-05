@@ -6,7 +6,7 @@
 //! shorthand with one component that is not valid is dropped whole, unless
 //! a comment says that Go does less.
 
-use omnidoc_gostd::{atoi, equal_fold, parse_float, to_lower};
+use omnidoc_gostd::{atoi, parse_float};
 use omnidoc_render::Rgba8;
 
 use crate::background::{
@@ -29,7 +29,8 @@ use crate::text::{keyword, shared, Text};
 use crate::token::{TokenKind, Tokenizer};
 use crate::transform::{parse_transform, Transform};
 use crate::util::{
-    expand_box, split_components, split_slash_parts, split_top_level_commas, unquote,
+    expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level_commas,
+    unquote,
 };
 use crate::value::{
     first_length, parse_number_or_length, parse_text_decoration_line, Length, LengthUnit,
@@ -169,7 +170,7 @@ fn parse_flex_basis(s: &str) -> Option<Length> {
 /// `position: running(name)`; the name in lowercase.
 fn parse_running(v: &str) -> Option<String> {
     let name = v.trim().strip_prefix("running(")?.strip_suffix(')')?.trim();
-    (!name.is_empty()).then(|| to_lower(name))
+    (!name.is_empty()).then(|| name.to_ascii_lowercase())
 }
 
 /// `grid-auto-flow`: `row` or `column`, with an optional `dense`.
@@ -180,7 +181,7 @@ fn normalize_auto_flow(value: &str) -> Option<&'static str> {
     }
     let (mut row, mut column, mut dense) = (false, false, false);
     for f in &fields {
-        match to_lower(f).as_str() {
+        match f.to_ascii_lowercase().as_str() {
             "row" => row = true,
             "column" => column = true,
             "dense" => dense = true,
@@ -233,7 +234,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         // The value is kept as text; the filter grammar is in the layout.
         "filter" => {
             let v = value.trim();
-            cs.filter = if equal_fold(v, "none") {
+            cs.filter = if v.eq_ignore_ascii_case("none") {
                 Text::EMPTY
             } else {
                 shared(v)
@@ -241,7 +242,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         }
         "background-repeat" => set_keyword(
             &mut cs.background_repeat,
-            &to_lower(value.trim()),
+            &value.trim().to_ascii_lowercase(),
             &["repeat", "repeat-x", "repeat-y", "no-repeat"],
         ),
         "background-position" => {
@@ -266,7 +267,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         }
         "background-attachment" => set_keyword(
             &mut cs.background_attach,
-            &to_lower(value.trim()),
+            &value.trim().to_ascii_lowercase(),
             &["scroll", "local", "fixed"],
         ),
         // `none` and a value that is not valid give no shadow.
@@ -315,7 +316,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
         ),
         "transform" => match parse_transform(value, cs.font_size_pt) {
             Some(t) => cs.transform = t,
-            None if equal_fold(value.trim(), "none") => cs.transform = Transform::IDENTITY,
+            None if value.trim().eq_ignore_ascii_case("none") => cs.transform = Transform::IDENTITY,
             None => {}
         },
         "white-space" => set_keyword(
@@ -438,10 +439,10 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
             ],
         ),
         "page" => {
-            cs.page = if value == "auto" {
+            cs.page = if value.eq_ignore_ascii_case("auto") {
                 Text::EMPTY
             } else {
-                Text::from(to_lower(value))
+                Text::from(value.to_ascii_lowercase())
             }
         }
         "string-set" => cs.string_set = parse_string_set(value),
@@ -549,7 +550,7 @@ pub(crate) fn apply_declaration(cs: &mut ComputedStyle, property: &str, value: &
             if let Some(sides) = expand_box(&split_components(value)) {
                 if sides
                     .iter()
-                    .all(|s| BORDER_STYLES.contains(&to_lower(s).as_str()))
+                    .all(|s| BORDER_STYLES.contains(&s.to_ascii_lowercase().as_str()))
                 {
                     let [t, r, b, l] = sides.map(|s| raw(&s));
                     (
@@ -895,7 +896,7 @@ fn border_side(cs: &ComputedStyle, value: &str) -> (Length, Text, Rgba8) {
     for comp in split_components(value) {
         if let Some(l) = length_not_auto(&comp) {
             width = l;
-        } else if BORDER_STYLES.contains(&to_lower(&comp).as_str()) {
+        } else if BORDER_STYLES.contains(&comp.to_ascii_lowercase().as_str()) {
             style = raw(&comp);
         } else if let Some(c) = parse_color(&comp) {
             color = c;
@@ -1020,7 +1021,7 @@ fn apply_grid_shorthand(cs: &mut ComputedStyle, value: &str) {
     cs.grid_auto_columns = Vec::new();
     cs.grid_auto_rows = Vec::new();
     cs.grid_auto_flow = "row".into();
-    if !to_lower(v).contains("auto-flow") {
+    if !v.to_ascii_lowercase().contains("auto-flow") {
         apply_grid_template(cs, v);
         return;
     }
@@ -1033,11 +1034,11 @@ fn apply_grid_shorthand(cs: &mut ComputedStyle, value: &str) {
     let (left, right) = (left.trim(), right.trim());
     // The text after `auto-flow`: whether it has `dense`, and the tracks.
     let auto_flow = |side: &str| {
-        if !to_lower(side).starts_with("auto-flow") {
+        if !has_fold_prefix(side, "auto-flow") {
             return None;
         }
         let rest = side["auto-flow".len()..].trim();
-        let dense = to_lower(rest).starts_with("dense");
+        let dense = has_fold_prefix(rest, "dense");
         let tracks = if dense {
             rest["dense".len()..].trim()
         } else {
@@ -1137,7 +1138,7 @@ fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
     let mut boxes_seen = 0;
     let mut pos_parts: Vec<String> = Vec::new();
     for comp in split_components(pos_part) {
-        let lower = to_lower(&comp);
+        let lower = comp.to_ascii_lowercase();
         if lower == "none" {
             (out.image, out.gradient) = (Text::EMPTY, None);
         } else if let Some(k) = keyword(&lower, &["repeat", "repeat-x", "repeat-y", "no-repeat"]) {
@@ -1416,8 +1417,29 @@ mod tests {
                 cs.writing_mode.as_str(),
                 cs.text_orientation.as_str()
             ),
-            (" , ,", "auto", "horizontal-tb", "sideways")
+            (" , ,", "", "horizontal-tb", "sideways")
         );
+    }
+
+    // CSS Syntax 3 §2.1 and CSS Values 4 §2.2: keywords are ASCII
+    // case-insensitive. A character that only Unicode folding maps to an
+    // ASCII letter (U+017F long s, U+212A Kelvin sign) is not that letter.
+    #[test]
+    fn keywords_are_ascii_case_insensitive() {
+        let cs = style(&[("page", "AUTO"), ("page", "Chapter")]);
+        assert_eq!(cs.page.as_str(), "chapter");
+        let cs = style(&[("page", "chapter"), ("page", "Auto")]);
+        assert_eq!(cs.page.as_str(), "");
+        assert!(parse_box_shadow("INSET 1px 1px").is_some_and(|s| s[0].inset));
+        assert_eq!(parse_box_shadow("in\u{17F}et 1px 1px"), None);
+        assert!(parse_color("BLACK").is_some());
+        assert_eq!(parse_color("blac\u{212A}"), None);
+        let cs = style(&[("filter", "NONE")]);
+        assert_eq!(cs.filter.as_str(), "");
+        let cs = style(&[("filter", "\u{212A}")]);
+        assert_eq!(cs.filter.as_str(), "\u{212A}");
+        let cs = style(&[("position", "running(\u{212A})")]);
+        assert_eq!(cs.running_name.as_str(), "\u{212A}");
     }
 
     // Go TestApplyDeclaration* for flex and grid.

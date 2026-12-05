@@ -1,6 +1,5 @@
 //! `box-shadow`. Port of Go `boxshadow.go`.
 
-use omnidoc_gostd::equal_fold;
 use omnidoc_render::Rgba8;
 
 use crate::color::parse_color_token;
@@ -25,7 +24,7 @@ go_struct! {
 /// The shadows of a `box-shadow` value. `None` for `none` and for a value
 /// that is not valid.
 pub(crate) fn parse_box_shadow(value: &str) -> Option<Vec<BoxShadow>> {
-    if equal_fold(value.trim(), "none") {
+    if value.trim().eq_ignore_ascii_case("none") {
         return None;
     }
     let mut tz = Tokenizer::new(value);
@@ -64,7 +63,7 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
                 lens.push(l);
                 continue;
             }
-            TokenKind::Ident if equal_fold(tok.text, "inset") => {
+            TokenKind::Ident if tok.text.eq_ignore_ascii_case("inset") => {
                 if saw_inset {
                     return None;
                 }
@@ -72,7 +71,7 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
                 continue;
             }
             // The text colour: the shadow has no colour of its own.
-            TokenKind::Ident if equal_fold(tok.text, "currentcolor") => {
+            TokenKind::Ident if tok.text.eq_ignore_ascii_case("currentcolor") => {
                 if saw_color {
                     return None;
                 }

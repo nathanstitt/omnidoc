@@ -1,7 +1,6 @@
 //! Gradients: `linear-gradient()`, `radial-gradient()` and the repeating
 //! forms, and their geometry. Port of Go `gradient.go`.
 
-use omnidoc_gostd::{equal_fold, to_lower};
 use omnidoc_render::Rgba8;
 
 use crate::background::{parse_background_position, BackgroundPos};
@@ -137,7 +136,7 @@ enum Direction {
 fn parse_linear_direction(s: &str) -> Option<Direction> {
     let comps = split_components(s.trim());
     let first = comps.first()?;
-    if !equal_fold(first, "to") {
+    if !first.eq_ignore_ascii_case("to") {
         let [angle] = comps.as_slice() else {
             return None;
         };
@@ -148,7 +147,7 @@ fn parse_linear_direction(s: &str) -> Option<Direction> {
     }
     let (mut x, mut y) = (None, None);
     for c in &comps[1..] {
-        let (axis, sign) = match to_lower(c).as_str() {
+        let (axis, sign) = match c.to_ascii_lowercase().as_str() {
             "left" => (&mut x, -1.0),
             "right" => (&mut x, 1.0),
             "top" => (&mut y, -1.0),
@@ -173,7 +172,7 @@ fn parse_angle_deg(s: &str) -> Option<f64> {
     if tok.kind != TokenKind::Dimension {
         return None;
     }
-    match to_lower(tok.unit).as_str() {
+    match tok.unit.to_ascii_lowercase().as_str() {
         "deg" => Some(tok.num),
         "grad" => Some(tok.num * 360.0 / 400.0),
         "rad" => Some(tok.num * 180.0 / std::f64::consts::PI),
@@ -248,7 +247,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     if comps.is_empty() {
         return false;
     }
-    let (geom, pos_comps) = match comps.iter().position(|c| equal_fold(c, "at")) {
+    let (geom, pos_comps) = match comps.iter().position(|c| c.eq_ignore_ascii_case("at")) {
         Some(i) if i + 1 == comps.len() => return false, // `at` with no position
         Some(i) => (&comps[..i], &comps[i + 1..]),
         None => (&comps[..], &comps[..0]),
@@ -256,7 +255,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     let (mut shape_set, mut extent_set) = (false, false);
     let mut sizes: Vec<Length> = Vec::new();
     for c in geom {
-        let lower = to_lower(c);
+        let lower = c.to_ascii_lowercase();
         let shape = match lower.as_str() {
             "circle" => Some(RadialShape::Circle),
             "ellipse" => Some(RadialShape::Ellipse),

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use omnidoc_gostd::{equal_fold, parse_float, to_lower};
+use omnidoc_gostd::parse_float;
 
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
 use crate::port::{go_enum, go_struct};
@@ -108,7 +108,7 @@ fn parse_page_selector(prelude: &str) -> (String, PagePseudo) {
     let (name, pseudo) = match s.split_once(':') {
         Some((name, pseudo)) => (
             name.trim(),
-            match to_lower(pseudo.trim()).as_str() {
+            match pseudo.trim().to_ascii_lowercase().as_str() {
                 "first" => PagePseudo::First,
                 "left" => PagePseudo::Left,
                 "right" => PagePseudo::Right,
@@ -118,7 +118,7 @@ fn parse_page_selector(prelude: &str) -> (String, PagePseudo) {
         ),
         None => (s, PagePseudo::None),
     };
-    (to_lower(name), pseudo)
+    (name.to_ascii_lowercase(), pseudo)
 }
 
 /// The body of an `@page` rule: declarations, with nested margin box rules
@@ -138,7 +138,8 @@ fn parse_page_body(body: &str) -> (Vec<Declaration>, Vec<MarginBoxRule>) {
             continue;
         };
         decls.extend(parse_declarations(&prelude[..at]));
-        if let Some(slot) = MarginBoxSlot::from_name(&to_lower(prelude[at + 1..].trim())) {
+        if let Some(slot) = MarginBoxSlot::from_name(&prelude[at + 1..].trim().to_ascii_lowercase())
+        {
             boxes.push(MarginBoxRule {
                 slot,
                 decls: parse_declarations(&inner),
@@ -220,7 +221,7 @@ impl Stylesheet {
         let mut out: Vec<&PageRule> = self
             .pages
             .iter()
-            .filter(|pr| pr.name.is_empty() || equal_fold(&pr.name, name))
+            .filter(|pr| pr.name.is_empty() || pr.name.eq_ignore_ascii_case(name))
             .filter(|pr| match pr.pseudo {
                 PagePseudo::None => true,
                 PagePseudo::First => i == 0,
@@ -267,7 +268,7 @@ fn apply_page_decls(up: &mut UsedPage, decls: &[Declaration]) {
             "margin-right" => length(&mut up.margin_right),
             "margin-bottom" => length(&mut up.margin_bottom),
             "margin-left" => length(&mut up.margin_left),
-            "marks" => up.marks = to_lower(d.value.trim()),
+            "marks" => up.marks = d.value.trim().to_ascii_lowercase(),
             "bleed" => length(&mut up.bleed),
             _ => {}
         }
@@ -302,7 +303,7 @@ fn page_size_keyword(name: &str) -> Option<(f64, f64)> {
 /// The `size` property: a keyword with an optional orientation, or one or
 /// two lengths. `auto` alone gives `None`.
 fn parse_page_size(value: &str) -> Option<(f64, f64)> {
-    let lower = to_lower(value);
+    let lower = value.to_ascii_lowercase();
     let fields: Vec<&str> = lower.split_whitespace().collect();
     if fields.is_empty() || fields == ["auto"] {
         return None;
@@ -339,7 +340,7 @@ fn parse_abs_length_px(tok: &str) -> Option<f64> {
         .position(|c| !(c.is_ascii_digit() || matches!(c, b'.' | b'+' | b'-')))
         .unwrap_or(tok.len());
     let num = parse_float(&tok[..split])?;
-    match to_lower(&tok[split..]).as_str() {
+    match tok[split..].to_ascii_lowercase().as_str() {
         "px" => Some(num),
         "" => (num == 0.0).then_some(num),
         "in" => Some(num * PX_PER_IN),

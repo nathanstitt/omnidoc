@@ -3,8 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use omnidoc_gostd::{equal_fold, to_lower};
-
 use crate::port::{go_enum, go_struct, Perturb};
 use crate::token::{Token, TokenKind, Tokenizer};
 use crate::util::split_slash_parts;
@@ -259,7 +257,7 @@ pub(crate) fn parse_track_list(s: &str) -> Option<TrackList> {
 }
 
 fn is_ident(t: &Token, name: &str) -> bool {
-    t.kind == TokenKind::Ident && equal_fold(t.text, name)
+    t.kind == TokenKind::Ident && t.text.eq_ignore_ascii_case(name)
 }
 
 fn parse_track_size(tz: &mut Tokenizer, first: &Token) -> Option<TrackSize> {
@@ -280,15 +278,17 @@ fn parse_track_size(tz: &mut Tokenizer, first: &Token) -> Option<TrackSize> {
 
 fn parse_sizing_fn(t: &Token) -> Option<SizingFn> {
     match t.kind {
-        TokenKind::Dimension if equal_fold(t.unit, "fr") => (t.num >= 0.0).then_some(SizingFn {
-            kind: TrackKind::Flex,
-            fr: t.num,
-            ..Default::default()
-        }),
+        TokenKind::Dimension if t.unit.eq_ignore_ascii_case("fr") => {
+            (t.num >= 0.0).then_some(SizingFn {
+                kind: TrackKind::Flex,
+                fr: t.num,
+                ..Default::default()
+            })
+        }
         TokenKind::Dimension => parse_length(t).map(SizingFn::length),
         TokenKind::Percent => Some(SizingFn::length(Length::percent(t.num))),
         TokenKind::Number if t.num == 0.0 => Some(SizingFn::length(Length::ZERO)),
-        TokenKind::Ident => match to_lower(t.text).as_str() {
+        TokenKind::Ident => match t.text.to_ascii_lowercase().as_str() {
             "auto" => Some(SizingFn::AUTO),
             "min-content" => Some(SizingFn {
                 kind: TrackKind::MinContent,
@@ -494,8 +494,8 @@ fn parse_grid_line(s: &str) -> Option<GridLine> {
         name: String::new(),
     };
     match tok.kind {
-        TokenKind::Ident if equal_fold(tok.text, "auto") => Some(line(LineKind::Auto, 0)),
-        TokenKind::Ident if equal_fold(tok.text, "span") => {
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => Some(line(LineKind::Auto, 0)),
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("span") => {
             let next = tz.next_non_whitespace();
             let n = if next.kind == TokenKind::Number {
                 (next.num as i64).max(1)
@@ -544,7 +544,7 @@ pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
         let mut tz = Tokenizer::new(s);
         let tok = tz.next_non_whitespace();
         if tok.kind == TokenKind::Ident
-            && !equal_fold(tok.text, "auto")
+            && !tok.text.eq_ignore_ascii_case("auto")
             && tz.next_non_whitespace().kind == TokenKind::Eof
         {
             return Some(GridPlacement {
