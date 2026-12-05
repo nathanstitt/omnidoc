@@ -6,8 +6,14 @@ license.workspace = true
 publish = false
 description = "Loads the resources that a document refers to: stylesheets, images, fonts."
 
+[features]
+default = ["http"]
+# The HTTP(S) loader: ureq with rustls (ring), which compiles C code.
+http = ["dep:ureq"]
+
 [dependencies]
 omnidoc-gostd = { path = "../gostd" }
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"], optional = true }
 
 [lints]
 workspace = true

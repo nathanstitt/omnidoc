@@ -1,16 +1,21 @@
 //! Loads the resources that a document refers to (stylesheets, images,
 //! fonts) from a reference. Port of Go `pkg/resource`.
 //!
-//! Ported: the loader trait, [`MapLoader`], [`DirLoader`] and `data:` URLs.
-//! Not ported yet: the HTTP loader (`http.go`), which needs an HTTP client.
+//! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs and (with
+//! the feature `http`) [`HttpLoader`].
 
 mod dataurl;
+#[cfg(feature = "http")]
+mod http;
+pub mod proxy;
 
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 
 pub use dataurl::load_data_url;
+#[cfg(feature = "http")]
+pub use http::{redact, HttpLoader, DEFAULT_MAX_BYTES, REQUEST_TIMEOUT};
 
 /// A resource: its bytes and its MIME type (empty if not known).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -26,6 +31,8 @@ pub enum LoadError {
     NotFound(String),
     /// The resource is there and cannot be read.
     Io(String, std::io::Error),
+    /// The resource cannot be fetched (a network error, a cut response).
+    Other(String),
 }
 
 impl fmt::Display for LoadError {
@@ -33,6 +40,7 @@ impl fmt::Display for LoadError {
         match self {
             LoadError::NotFound(what) => write!(f, "{what}: resource not found"),
             LoadError::Io(what, e) => write!(f, "read {what:?}: {e}"),
+            LoadError::Other(text) => f.write_str(text),
         }
     }
 }

@@ -27,7 +27,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/filtereffects` | `crates/filtereffects` | Ported. `Function` (a struct with a kind) is an enum |
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
 | `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported. The loader has no context parameter yet |
-| `pkg/resource` `http.go` (`HTTPLoader`) | — | Not ported. The owner chose `ureq` 2.12 with `rustls` (2026-12-05) |
+| `pkg/resource` `http.go` (`HTTPLoader`), Go `net/http` client redirects, `x/net/http/httpproxy` | `crates/resource` `http.rs` (`HttpLoader`, `redact`), `proxy.rs` (`ProxyConfig`, `ProxyFunc`) | Ported with `ureq` 2.12 and `rustls` (owner decision, 2026-12-05), with Go defects not copied (see "HTTP loader"). Cancellation by context is not ported |
+| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_gostd::url` | Ported for the parts the loader uses |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
 | `adrg/sysfont` | `fontdb` 0.23 | Replaced |
 | `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
@@ -51,7 +52,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/cfb` | `crates/cfb` | Ported |
 | Go `archive/zip` (reading) | `crates/zip` | Ported: the parts omnidoc uses |
 | `pkg/omnidoc` `format.go`, `detect.go` | `crates/omnidoc` `format.rs`, `detect.rs`, `gzip.rs` | Ported |
-| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF. Not yet: the other frontends, `RasterizePageRegion`, `OpenURL`, cancellation |
+| `pkg/omnidoc` `omnidoc.go`, `open.go`, `html_backend.go` (HTML), `reflow_backend.go` (render), `pdf_backend.go` (render) | `crates/omnidoc` `document.rs`, `error.rs` | Ported for HTML and PDF, and `OpenURL` (`Document::open_url`). Not yet: the other frontends, `RasterizePageRegion`, cancellation |
 | `pkg/omnidoc` `text_frontend.go`, `csv_frontend.go`, `image_frontend.go`, `svg_frontend.go`; `encoding/csv` (the `LazyQuotes` path); the header readers of `image/png`, `image/jpeg`, `image/gif`, `x/image/webp` (`riff`, `vp8`, `vp8l`); `compress/gzip` (read) | `crates/omnidoc` `frontends.rs`, `image_config.rs`, `gzip.rs`; `omnidoc_heif::config` | Ported |
 | `pkg/omnidoc` `markdown_frontend.go`; `pkg/internal/markdown` | `crates/omnidoc` `markdown.rs` | Ported. `goldmark` is replaced by `comrak`; the nesting limit and the style sheet are ported |
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
@@ -78,7 +79,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/docxwrite`; `pkg/omnidoc` `docxwrite_backend.go` | `crates/omnidoc/src/write/docx.rs`: `Document::write_docx`, `DocxOptions`; it builds an `omnidoc_docx::Document`. The helpers that the RTF and DOCX writers share are in `boxwalk.rs` (`paragraph_runs`, `strip_marker_runs`, `container_is_ordered`, `collapse_ws`) | Ported. Cancellation by context is not ported |
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
-| `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input gives `ErrorKind::NotPorted` until the HTTP loader is ported. Cancellation by context is not ported |
+| `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input is fetched with `Document::open_url`. Cancellation by context is not ported |
 | Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `omnidoc_gostd::os` | Reproduced: the error texts of omnidoc hold it |
 | `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
 | `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
@@ -88,7 +89,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
-| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line"). An http(s) input waits for the HTTP loader |
+| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
 | Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
@@ -115,7 +116,7 @@ that `crates/pdf/src/differential.rs` compares.
 | `html/html_test.go`, `dom_test.go`, `foreign_test.go`, `nesting_test.go`, `ua_test.go` | `crates/html/src/lib.rs` tests (same subjects) and `tests/differential.rs` (1319 committed documents) |
 | `filtereffects/parse_test.go`, `layout/borderradius_test.go` | unit tests of `crates/filtereffects` and `crates/layout/src/radii.rs`; `tests/differential.rs` of each (committed recordings: 1960 filter values, 400 geometry cases) |
 | `resource/loader_test.go`, data URL tests of `http_test.go` | `crates/resource` unit tests and `tests/differential.rs` (373 committed URLs) |
-| `resource/http_test.go` (fetch tests) | Not ported: their code is not ported |
+| `resource/http_test.go` (fetch tests) | `crates/resource/tests/http.rs` against `TestRecordHTTP` (URL pairs, proxy cases, loads against local servers); `crates/omnidoc/tests/open_url.rs` |
 | `layout/font/cache_test.go`, `fallback_test.go`, `system_test.go`, `osfont_test.go` | unit tests of `crates/layout-font` (the same subjects, fewer tests: several Go tests are one Rust test) |
 | `layout/inline/*_test.go` (14 files) | unit tests of each module of `crates/inline` (the same subjects) and `tests/differential.rs` (256 recorded cases) |
 | `layout/css` tests of box generation (`build_test.go`, `anon_test.go`, `counters_test.go`, `tablefix_test.go`, …) | `crates/layout-css/tests/boxtrees.rs`: the box tree of each HTML literal of all the tests of the package (471) and of the showcase |
@@ -1516,8 +1517,7 @@ changes the place of the ids such as "rId1x", which the rule does not compare.
   struct, as in Go.
 - No `context.Context`: an open or a raster cannot be cancelled yet (follow-up).
 - Formats other than HTML and PDF give `ErrorKind::NotPorted` until their frontends are ported.
-  `OpenURL` (the HTTP loader) and `RasterizePageRegion` (`NewRegion` of the raster backend) are
-  not ported.
+  `RasterizePageRegion` (`NewRegion` of the raster backend) is not ported.
 - A panic in the layout is caught and logged, and the document is one empty page, as in Go.
 - The text of an error of the file system is the Rust text (`No such file or directory (os
   error 2)`), not the Go text.
@@ -1880,7 +1880,7 @@ format and `Unknown`); `ConvertFile` with the formats found from the paths and i
 extension, a missing file, a missing output directory, the same format, an http(s) input, an HTML
 file with an image next to it); an image or SVG page out of range, `Document.Write` to the same
 format: **579 runs, 0 differ** (rules of `write.rs`: `docx-data-uri` 4, `plain-text` 2;
-`http-not-ported` 1). Each run compares the error text, or the output (the text of a Markdown,
+`transport-text` 1). Each run compares the error text, or the output (the text of a Markdown,
 plain-text, CSV or TSV output; HTML with each `data:` URI replaced; else the detected format with
 the part names of a ZIP or the size of an image), and the log lines.
 
@@ -1949,7 +1949,9 @@ Differences from Go:
   empty parts, so "x20x30" and "20xx30" are 20 × 30. Rust takes exactly one separator.
 - `output-pattern` (Go defect not copied): Go formats an output name with `fmt.Sprintf`, so
   "o-%d-%s.png" gives "o-1-%!s(MISSING).png"; Rust replaces each "%d" only.
-- `http-not-ported`: an http(s) input gives "the HTTP loader is not ported".
+- `transport-text`: an http(s) input whose host cannot be found (`example.invalid`). The error of
+  the connection has the `ureq` text and no `Get "<url>": ` (see "HTTP loader"); the exit code and
+  the text up to `fetch <url>: ` are the same.
 
 Found by this test and fixed at the source:
 
@@ -1966,7 +1968,7 @@ compares the exit code, stderr, stdout and each file written: equal bytes, or eq
 (the text; the HTML with the `data:` URIs masked; the part names of a ZIP; the page sizes and
 `/Title` of a PDF) and, for an image and the first page of a PDF or SVG output, the pixels (mean
 difference of the channels 1 or less, 3 for JPEG and small images; 16 or less in each tile of
-32 × 32): **244 runs, 0 differ** (rules: `usage-banner` 6, `http-not-ported` 3,
+32 × 32): **244 runs, 0 differ** (rules: `usage-banner` 6, `transport-text` 3,
 `crop-size-strict` 2, `output-pattern` 1). The largest differences measured: 0.06 (page), 3.38
 (tile).
 
@@ -1996,6 +1998,61 @@ fonts only (as Go) and must then be equal: 1 case (`showcase`, a page height tha
 22.5 pt). `tests/os_fonts.rs`: a file finds an installed family and a font beside it; with
 bundled fonts it finds the font beside it only. `ChainFontProvider` has a unit test. Mutations: 6,
 6 detected.
+
+## HTTP loader
+
+`crates/resource/src/http.rs` (`HttpLoader`, `redact`), `proxy.rs` (Go `x/net/http/httpproxy`) and
+`omnidoc_gostd::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
+userinfo, the `url.Error` text, and `netip.ParseAddr` for IP literals). The client is `ureq` 2.12
+with `rustls` (owner decision, 2026-12-05). Its own redirects and its proxy from the environment
+are off: the loader follows the redirects itself (at most 10, each `Location` resolved by the Go
+URL port), and the proxy of each request comes from the port of `httpproxy`. `Document::open_url`
+(Go `OpenURL`) fetches the page and loads its resources with the same loader;
+`Document::open`, `open_as` (HTML) and `convert_file` call it for an http(s) path.
+
+Intended divergences:
+
+- `redirect-auth-same-origin` (Go defect not copied): on a redirect, Go sends the
+  `Authorization` header of the URL's user information to the same host name on another port.
+  Rust sends it only to the same scheme, host and port (the default port included).
+- `transport-url-dropped` (Go defect not copied): the text of an error of the Go client has
+  `Get "<url>": `, with the query that `redact` hides. Rust does not repeat the URL.
+- `transport-text`: an error of the connection (refused, no host, TLS) has the text of `ureq`.
+  The text up to it (`fetch <url>: `) is the same.
+- The roots of TLS are the Mozilla roots (`webpki-roots`), not the roots of the operating system:
+  `rustls-native-certs` is not in the vendored crates. A server whose certificate is signed by a
+  root that only the system trusts fails.
+- A proxy must be an HTTP proxy: `ureq` 2 has no SOCKS5 or HTTPS proxy with `rustls`. The
+  selection of the proxy (`NO_PROXY`, CGI) is the Go one.
+- `NO_PROXY` compares a host name that is not ASCII as it is; Go converts it to IDNA first.
+- The `Referer` of a redirect has no fragment (RFC 9110 10.1.3); Go sends the fragment. Not
+  measured: the test servers do not read the header.
+- The time limit is 30 s for each request, as Go `defaultRequestTimeout`; cancellation by a context is
+  not ported (follow-up).
+
+`tests/http.rs` against `TestRecordHTTP` (`pkg/resource/porthttp_test.go`):
+
+- 1331 pairs of a base and a reference: the parse, the resolved URL, `String`, each part of the
+  URL and `redact` (IPv4 and IPv6 literals with zones and each `ParseAddr` error, escapes, ports,
+  user information, opaque and relative forms, the RFC 3986 examples): **0 differ**.
+- 288 proxy cases (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` with domains, `*.`, IP addresses,
+  CIDR, ports, a CGI process; loopback and `localhost`): **0 differ**.
+- 74 loads against two local servers that serve the same routes as Go (statuses, each redirect
+  code, relative, cross-port and broken `Location`, 10 and 11 redirects, user information, the
+  size limit, gzip, chunked, a cut body, `data:` and other schemes): **0 differ** (rules:
+  `transport-url-dropped` 5, `transport-text` 3, `redirect-auth-same-origin` 1).
+
+`crates/omnidoc/tests/open_url.rs`: the error texts of `OpenURL`, a page whose image is fetched
+relative to its URL, a 404 page (`ErrorKind::NotFound`). `tests/convert.rs` and
+`omnidoc-cli/tests/cli.rs` now compare the http(s) cases (rule `transport-text`: the host
+`example.invalid` cannot be found). Unit tests: `url` (RFC 3986 examples, errors, URLs that no
+parse gives), `proxy`, `http` (base64, origin, redact).
+
+Mutations: 73 in `url.rs`, `proxy.rs` and `http.rs`, and 1 in `Document::open_url`; all detected.
+14 were first missed; the cases added for them: IPv4-in-IPv6 and zone literals, `~` and `?` in a
+path, opaque `x:/a/b`, NO_PROXY CIDR prefixes over 32 and IP addresses with a port, and the unit
+test of URLs that no parse gives. Removed as dead code: the socks5 default port, `PathUnescape`,
+`PathEscape`, `QueryEscape` and their escape modes.
 
 ## Paint (items to Device calls)
 

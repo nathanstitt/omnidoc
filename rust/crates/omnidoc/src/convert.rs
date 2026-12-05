@@ -120,10 +120,8 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
             ));
         }
         can_convert(Format::Html, opts.to)?;
-        return Err(Error::new(
-            ErrorKind::NotPorted,
-            "omnidoc: open url: the HTTP loader is not ported",
-        ));
+        let doc = Document::open_url(in_path, opts.input_options())?;
+        return write_converted(doc, out_path, &opts);
     }
     let data = read_file(in_path)?;
     if from == Format::Unknown {
@@ -140,6 +138,11 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
     }
     can_convert(from, opts.to)?;
     let doc = open_detected(from, data, &dir_of(in_path), opts.input_options())?;
+    write_converted(doc, out_path, &opts)
+}
+
+/// Go `Convert` after the open: the document written to a new file.
+fn write_converted(doc: Document, out_path: &str, opts: &ConvertOptions) -> Result<(), Error> {
     let mut f = omnidoc_gostd::os::create(out_path).map_err(|e| {
         Error::other(format!(
             "omnidoc: create {}: {e}",
@@ -147,7 +150,7 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
         ))
     })?;
     let mut w = std::io::BufWriter::new(&mut f);
-    doc.write(&mut w, opts.to, &opts)?;
+    doc.write(&mut w, opts.to, opts)?;
     // A flush error counts only when the conversion succeeded (a full disk).
     w.flush()
         .map_err(|e| Error::other(omnidoc_gostd::os::path_error("write", out_path, &e)))

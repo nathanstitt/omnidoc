@@ -7,6 +7,7 @@ pub mod os;
 pub mod path;
 pub mod sniff;
 pub mod time;
+pub mod url;
 
 /// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.
 ///

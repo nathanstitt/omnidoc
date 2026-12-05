@@ -22,7 +22,9 @@
 //!   a resource loader, and an image input has none; Rust writes it. The
 //!   part names are compared without the Rust media parts, and the log is
 //!   not compared.
-//! - `http-not-ported`: an http(s) input (Rust has no HTTP loader yet).
+//! - `transport-text`: an http(s) input whose host cannot be found: the
+//!   error of the connection has the text of the Rust HTTP client. The text
+//!   up to `fetch <url>: ` must be the same.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -268,9 +270,13 @@ fn convert_matches_go() {
         if got == want {
             continue;
         }
-        // An http(s) input that Go fetches: Rust has no HTTP loader yet.
-        if got.ends_with("the HTTP loader is not ported") && want.contains("example.invalid") {
-            *rules.entry("http-not-ported").or_default() += 1;
+        // An http(s) input whose host cannot be found.
+        let prefix = |t: &str| {
+            let at = t.find(": fetch ")? + 2;
+            Some(t[..at + t[at..].find(": ")? + 2].to_string())
+        };
+        if want.contains(": Get \"") && prefix(&want).is_some() && prefix(&want) == prefix(&got) {
+            *rules.entry("transport-text").or_default() += 1;
             continue;
         }
         failures.push(format!("{what}: {}", first_diff(&want, &got)));

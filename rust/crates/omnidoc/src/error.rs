@@ -24,8 +24,11 @@ pub enum ErrorKind {
     /// Go `crop.ErrInvalidSize`: a crop size or rectangle that is not
     /// valid, or (not in Go) a crop over a size limit.
     InvalidSize,
-    /// A path of Go that the port does not have yet.
-    NotPorted,
+    /// `ErrUnsupportedScheme`: a URL that is not http(s).
+    UnsupportedScheme,
+    /// `resource.ErrNotFound`: a resource that is not there (a URL whose
+    /// fetch gives a status that is not 2xx).
+    NotFound,
     /// Any other error (a parse error, a read error).
     Other,
 }

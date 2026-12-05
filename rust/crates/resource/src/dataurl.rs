@@ -13,8 +13,16 @@ fn not_found(what: &str) -> LoadError {
 /// As in Go, the URL is parsed as a URL first: a control character makes it
 /// invalid, and the data stops at the first `?` or `#`.
 pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
-    let opaque = data_opaque(raw_url)
-        .ok_or_else(|| LoadError::NotFound(format!("{raw_url:?}: not a data URI")))?;
+    match omnidoc_gostd::url::parse(raw_url) {
+        Ok(u) if u.scheme == "data" => decode_data_url(&u.opaque),
+        _ => Err(LoadError::NotFound(format!("{raw_url:?}: not a data URI"))),
+    }
+}
+
+/// Go `decodeDataURL`: the data of the opaque part of a `data:` URL (the
+/// text after the scheme, up to the query and the fragment; empty when the
+/// part after the scheme starts with `/`).
+pub(crate) fn decode_data_url(opaque: &str) -> Result<Resource, LoadError> {
     let (meta, payload) = opaque
         .split_once(',')
         .ok_or_else(|| not_found("data URI: missing comma"))?;
@@ -34,31 +42,6 @@ pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
         percent_decode(payload).ok_or_else(|| not_found("data URI payload"))?
     };
     Ok(Resource { data, content_type })
-}
-
-/// The opaque part of a `data:` URL, as Go `url.Parse` gives it: the text
-/// after the scheme, up to the first `?` and the first `#`. `None` if the
-/// text is not a URL with the scheme `data`.
-fn data_opaque(raw: &str) -> Option<&str> {
-    if raw.bytes().any(|c| c < 0x20 || c == 0x7F) {
-        return None;
-    }
-    let (url, fragment) = raw.split_once('#').map_or((raw, ""), |(u, f)| (u, f));
-    // The fragment must have valid percent escapes.
-    percent_decode(fragment)?;
-    let colon = url.find(':')?;
-    let scheme = &url[..colon];
-    let valid_scheme = scheme.bytes().enumerate().all(|(i, c)| {
-        c.is_ascii_alphabetic()
-            || (i > 0 && (c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.')))
-    });
-    if scheme.is_empty() || !valid_scheme || !scheme.eq_ignore_ascii_case("data") {
-        return None;
-    }
-    let rest = &url[colon + 1..];
-    let rest = rest.split_once('?').map_or(rest, |(before, _)| before);
-    // A path that starts with `/` is not opaque: Go then has no data.
-    Some(if rest.starts_with('/') { "" } else { rest })
 }
 
 /// Decodes `%XX` escapes. `None` for an escape that is not valid.

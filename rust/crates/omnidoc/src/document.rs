@@ -376,14 +376,47 @@ impl Document {
     /// Go `Open`: a file, with the format from its content and its name.
     pub fn open(path: &str, opts: OpenOptions) -> Result<Document, Error> {
         if is_http_url(path) {
-            return Err(Error::new(
-                ErrorKind::NotPorted,
-                "omnidoc: open url: the HTTP loader is not ported",
-            ));
+            return Document::open_url(path, opts);
         }
         let data = read_file(path)?;
         let format = detect_format(&data, path);
         open_detected(format, data, &dir_of(path), opts)
+    }
+
+    /// Go `OpenURL`: a web page, fetched over HTTP(S). Its stylesheets,
+    /// images and fonts are fetched relative to its URL, unless the options
+    /// give a loader.
+    pub fn open_url(raw_url: &str, opts: OpenOptions) -> Result<Document, Error> {
+        if raw_url.is_empty() {
+            return Err(Error::other("omnidoc: open url: empty URL"));
+        }
+        let context = || format!("omnidoc: open url {}", quote(raw_url));
+        let u = omnidoc_gostd::url::parse(raw_url)
+            .map_err(|e| Error::other(format!("{}: {e}", context())))?;
+        if u.scheme != "http" && u.scheme != "https" {
+            return Err(Error::new(
+                ErrorKind::UnsupportedScheme,
+                format!(
+                    "{}: unsupported URL scheme ({})",
+                    context(),
+                    quote(&u.scheme)
+                ),
+            ));
+        }
+        let loader = Arc::new(omnidoc_resource::HttpLoader::new(u));
+        let data = loader.load("").map_err(|e| {
+            let kind = if e.is_not_found() {
+                ErrorKind::NotFound
+            } else {
+                ErrorKind::Other
+            };
+            Error::new(kind, format!("{}: {e}", context()))
+        })?;
+        let mut opts = opts;
+        if opts.loader.is_none() {
+            opts.loader = Some(loader);
+        }
+        html_document(&data.data, opts)
     }
 
     /// Go `OpenAs`: a file in a given format.

@@ -19,7 +19,11 @@
 //! Rules:
 //!
 //! - `usage-banner`: the first line of the usage names Rust, not Go.
-//! - `http-not-ported`: an http(s) input (Rust has no HTTP loader yet).
+//! - `transport-text`: an http(s) input whose host cannot be found: the
+//!   error of the connection has the text of the Rust HTTP client (and no
+//!   `Get "<url>": `, rule `transport-url-dropped` of
+//!   `omnidoc-resource/tests/http.rs`). The text up to `fetch <url>: ` and
+//!   the exit code must be the same.
 //! - `plain-text`: in plain text, Go writes the cells of a table as
 //!   Markdown (the rule of `omnidoc/tests/write.rs`); the plain text of an
 //!   input with a table or an image is not compared.
@@ -452,11 +456,19 @@ fn cli_matches_go() {
         let http = args
             .iter()
             .any(|a| a.starts_with("http://") || a.starts_with("https://"));
-        if http && go.stderr.contains("omnidoc: open url") {
-            *rules.entry("http-not-ported").or_default() += 1;
-            if rs.code != 1 || !rs.stderr.contains("the HTTP loader is not ported") {
+        if http && go.stderr.contains(": Get \"") {
+            *rules.entry("transport-text").or_default() += 1;
+            let prefix = |t: &str| {
+                let at = t.find(": fetch ")? + 2;
+                Some(t[..at + t[at..].find(": ")? + 2].to_string())
+            };
+            let same = rs.code == go.code
+                && rs.files.is_empty()
+                && prefix(&go.stderr).is_some()
+                && prefix(&go.stderr) == prefix(&rs.stderr);
+            if !same {
                 differ += 1;
-                eprintln!("DIFF {args:?}: http-not-ported:\n{}", rs.stderr);
+                eprintln!("DIFF {args:?}: transport-text:\n{}", rs.stderr);
             }
             continue;
         }
