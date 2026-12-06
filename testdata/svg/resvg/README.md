@@ -371,7 +371,10 @@ covering gradient and pattern paint servers end to end:
   baseline, i.e. black, not green. Excluded all `currentColor-{1,2,3}` and
   `inherit-{1,2,3,5}` fixtures; kept only `currentColor-4` and `inherit-4`
   (the "no ancestor sets a value, default to black" baseline, which is
-  correct either way).
+  correct either way). Fixed in the Rust port (rule `svg-stop-style`,
+  2026-12-05): a stop now takes the full cascade, inherits `color`, and
+  takes `inherit` from its parent. The excluded fixtures are still not
+  vendored.
 - **Cross-type `xlink:href` attribute inheritance is unfiltered by the
   target's own element kind** — `paintServerResolver.resolve`'s attribute
   inheritance is a flat per-attribute-name copy across the whole href

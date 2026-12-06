@@ -2497,6 +2497,14 @@ Go defects that the port copied, then fixed. The tests are in
   `structure/use/indirect-recursive-2.svg` and `-3.svg` (the `use` of an ancestor is in error,
   so one square, was two); `painting/marker/recursive-5.svg` (the end marker is drawn; its
   `use` found a false cycle before).
+- `svg-stop-style`: Go read the stops of a gradient with the presentation attributes only, so a
+  `style` attribute or a stylesheet rule on a `stop` had no effect, and `currentColor` and
+  `inherit` read the `stop` only. SVG 2 §14.3: `stop-color` and `stop-opacity` are properties.
+  The stops now take the cascade of the document (its sheets, no host, as other referenced
+  content); `inherit` takes the value of the parent, and `currentColor` is the inherited
+  `color` of the stop. Test: `stop_properties_use_the_cascade` in
+  `crates/svg/src/scene/paint.rs`. No snapshot changes: the corpus has no stop with a `style`,
+  a rule, or a value that its ancestors give.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2547,8 +2555,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: `style` on a `stop` is ignored; `stop-opacity` replaces
-  the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
+- SVG: `stop-opacity` replaces the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
@@ -2595,8 +2602,6 @@ function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 
-- The stops of a gradient read presentation attributes only: a `style` attribute and a
-  stylesheet rule on a `stop` have no effect.
 - `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
 - The content of a mask inherits from the ancestors of the `mask` element, not from the
   `mask` element.

@@ -170,6 +170,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   painted on each page, one page margin lower on each; it is now on the first page only).
 - SVG: `svg-use-of-use` (a `use` that named a `use` drew nothing; only a `use` on a real
   circular reference is now in error, also when the cycle goes through its ancestor).
+- SVG: `svg-stop-style` (a `style` attribute or a stylesheet rule on a gradient `stop` had no
+  effect, and `currentColor` and `inherit` on a stop did not see its ancestors; `stop-color` and
+  `stop-opacity` now take the cascade).
 
 ## [1.1.2] — 2026-10-29
 

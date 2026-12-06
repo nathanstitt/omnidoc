@@ -95,11 +95,11 @@ impl<'a> Servers<'a> {
             stops: None,
             kids: Vec::new(),
         };
-        // The stops have the presentation attributes only: no sheet and no
-        // `style` attribute (as in Go).
-        let hints = CascadeCtx {
+        // The stops have the cascade of the document, as other content
+        // that is referenced: the sheets of the document, no host.
+        let ctx = CascadeCtx {
             doc,
-            idx: None,
+            idx: Some(self.idx),
             host: None,
         };
         follow_href_chain(doc, self.idx, start, |link| {
@@ -114,7 +114,7 @@ impl<'a> Servers<'a> {
                 }
             }
             if ps.stops.is_none() {
-                ps.stops = parse_stops(link, &hints).map(Arc::new);
+                ps.stops = parse_stops(link, &ctx).map(Arc::new);
             }
             if ps.kids.is_empty() && kind == ServerKind::Pattern {
                 ps.kids = el
@@ -262,18 +262,47 @@ fn parse_stop_offset(val: Option<&str>) -> f64 {
 
 const BLACK: Rgba8 = Rgba8::new(0, 0, 0, 255);
 
+/// The cascaded value of a property that is not inherited; `inherit` takes
+/// the value of the parent. `None` for the initial value.
+fn not_inherited(id: ElId, ctx: &CascadeCtx<'_>, name: &str) -> Option<String> {
+    let mut cur = Some(id);
+    while let Some(el) = cur {
+        let resolved = ctx.resolve(el);
+        let v = resolved.get(name)?.trim();
+        if !v.eq_ignore_ascii_case("inherit") {
+            return Some(v.to_string());
+        }
+        cur = ctx.doc.el(el).parent;
+    }
+    None
+}
+
+/// The computed `color` of an element: `color` is inherited, so it is the
+/// nearest colour of the element and its ancestors that parses, else black.
+fn inherited_color(id: ElId, ctx: &CascadeCtx<'_>) -> Rgba8 {
+    let mut cur = Some(id);
+    while let Some(el) = cur {
+        let resolved = ctx.resolve(el);
+        if let Some(c) = resolved.get("color").and_then(parse_color_value) {
+            return c;
+        }
+        cur = ctx.doc.el(el).parent;
+    }
+    BLACK
+}
+
+/// The colour of a `stop`. `stop-color` and `stop-opacity` are properties
+/// that are not inherited (SVG 2 §14.3); `currentColor` is the `color` of
+/// the stop, which is inherited.
 fn resolve_stop_color(el: ElId, ctx: &CascadeCtx<'_>) -> Rgba8 {
-    let attr = ctx.resolve(el);
-    let cur = attr
-        .get("color")
-        .and_then(|v| parse_color_value(v.trim()))
-        .unwrap_or(BLACK);
-    let mut c = match attr.get("stop-color").map(str::trim) {
-        Some("currentColor") => cur,
-        None | Some("inherit" | "") => BLACK,
-        Some(v) => parse_color_value(v).unwrap_or(BLACK),
+    let mut c = match not_inherited(el, ctx, "stop-color") {
+        Some(v) if v.eq_ignore_ascii_case("currentColor") => inherited_color(el, ctx),
+        Some(v) => parse_color_value(&v).unwrap_or(BLACK),
+        None => BLACK,
     };
-    let opacity = attr.get("stop-opacity").and_then(fraction).unwrap_or(1.0);
+    let opacity = not_inherited(el, ctx, "stop-opacity")
+        .and_then(|v| fraction(&v))
+        .unwrap_or(1.0);
     // The alpha of the colour is replaced, not multiplied (as in Go).
     c.a = (opacity * 255.0) as u8;
     c
@@ -440,5 +469,47 @@ impl<'a> SceneBuilder<'a> {
             cell_h: h,
             content_m,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stop colours of the gradient `g`.
+    fn stop_colors(body: &str) -> Vec<Rgba8> {
+        let src = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#);
+        let doc = Document::parse(src.as_bytes()).unwrap();
+        let idx = DocIndex::build(&doc, &mut |_, _| {});
+        let mut servers = Servers::new(&doc, &idx);
+        let ps = servers.resolve("g").unwrap();
+        let stops = ps.stops.as_ref().unwrap();
+        stops.stops.iter().map(|s| s.color).collect()
+    }
+
+    const RED: Rgba8 = Rgba8::new(255, 0, 0, 255);
+    const LIME: Rgba8 = Rgba8::new(0, 255, 0, 255);
+    const BLUE: Rgba8 = Rgba8::new(0, 0, 255, 255);
+
+    // Rule `svg-stop-style`: `stop-color` and `stop-opacity` are properties
+    // (SVG 2 §14.3), so the `style` attribute and the stylesheets apply to a
+    // `stop`, and `currentColor` uses the inherited `color`.
+    #[test]
+    fn stop_properties_use_the_cascade() {
+        let got = stop_colors(
+            r#"<linearGradient id="g"><stop style="stop-color: red"/><stop stop-color="red" style="stop-color: lime"/></linearGradient>"#,
+        );
+        assert_eq!(got, [RED, LIME]);
+
+        let got = stop_colors(
+            r#"<style>stop { stop-color: blue } .h { stop-opacity: 0 }</style><linearGradient id="g"><stop/><stop class="h" stop-color="lime"/></linearGradient>"#,
+        );
+        // A rule wins over a presentation attribute.
+        assert_eq!(got, [BLUE, Rgba8::new(0, 0, 255, 0)]);
+
+        let got = stop_colors(
+            r#"<g color="red"><linearGradient id="g" stop-color="lime" stop-opacity="0"><stop stop-color="currentColor"/><stop stop-color="inherit"/><stop stop-color="blue" stop-opacity="inherit"/></linearGradient></g>"#,
+        );
+        assert_eq!(got, [RED, LIME, Rgba8::new(0, 0, 255, 0)]);
     }
 }
