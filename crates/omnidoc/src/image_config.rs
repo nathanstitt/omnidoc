@@ -444,8 +444,9 @@ fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
                 };
                 let b = read(0, 3)?;
                 if b[0] & 1 != 0 {
-                    // Not a key frame: no size.
-                    return Ok((0, 0));
+                    // The frame of a lossy WebP is a key frame (RFC 9649
+                    // 2.5); only a key frame has a size.
+                    return Err(ConfigError::WebpHeader("VP8 frame is not a key frame"));
                 }
                 let b = read(3, 7)?;
                 if b[..3] != [0x9d, 0x01, 0x2a] {
@@ -588,5 +589,15 @@ mod tests {
         ));
         let vp8l = b"RIFF\x1a\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x00\x0f\x00\x00\x00";
         assert!(size(vp8l).is_err());
+    }
+
+    // Rule `webp-key-frame`: the frame of a lossy WebP must be a key frame
+    // (RFC 9649 2.5; RFC 6386 9.1: bit 0 of the frame tag is 0 for a key
+    // frame), so a frame that is not one is an error, not a size of 0 x 0.
+    #[test]
+    fn webp_frame_that_is_not_a_key_frame_is_an_error() {
+        let inter =
+            b"RIFF\x1e\x00\x00\x00WEBPVP8 \x0a\x00\x00\x00\x01\x00\x00\x9d\x01\x2a\x10\x00\x20\x00";
+        assert!(matches!(size(inter), Err(ConfigError::WebpHeader(_))));
     }
 }
