@@ -658,17 +658,10 @@ pub struct Part {
 
 impl Part {
     /// Go `xmlpart.Parse`: the tree of a well-formed part. A DOCTYPE is
-    /// refused.
+    /// refused. A leading byte order mark is the encoding signature, not a
+    /// node (the tokenizer skips it), so [`Part::to_bytes`] writes no mark.
     pub fn parse(data: &[u8]) -> Result<Part, XmlError> {
         let mut top: Vec<Node> = Vec::new();
-        // encoding/xml gives a leading byte order mark as character data,
-        // which etree keeps and writes back; quick-xml skips it.
-        if data.starts_with(b"\xEF\xBB\xBF") {
-            top.push(Node::Text {
-                data: "\u{FEFF}".into(),
-                cdata: false,
-            });
-        }
         let mut stack: Vec<Element> = Vec::new();
         for token in Tokenizer::new(data) {
             let node = match token? {
@@ -790,5 +783,23 @@ mod tests {
         assert!(Part::parse(b"<a>&nbsp;</a>").is_err());
         assert!(Part::parse(b"<a></b>").is_err());
         assert!(Part::parse(b"<!DOCTYPE a><a/>").is_err());
+    }
+
+    // A byte order mark is the encoding signature, not character data (XML
+    // 1.0 §4.3.3, Appendix F). Go `etree` kept it as a text node before the
+    // declaration and wrote it back.
+    #[test]
+    fn byte_order_mark_is_not_text() {
+        let part = Part::parse(b"\xEF\xBB\xBF<?xml version=\"1.0\"?><a>t</a>").unwrap();
+        assert!(
+            matches!(part.nodes[0], Node::ProcInst { .. }),
+            "{:?}",
+            part.nodes
+        );
+        assert_eq!(
+            String::from_utf8(part.to_bytes()).unwrap(),
+            "<?xml version=\"1.0\"?><a>t</a>"
+        );
+        assert_eq!(Part::parse(b"\xEF\xBB\xBF<a/>").unwrap().nodes.len(), 1);
     }
 }

@@ -230,6 +230,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - XLSX editor: `xlsx-pivot-ids` (a new relationship id or pivot `cacheId` after the largest id
   wrapped to a negative number past `i64::MAX`, and a `cacheId` could pass `u32::MAX`; a new id
   is now the next free id in the range).
+- XLSX editor: `xml-bom-not-text` (a leading byte order mark of a part was kept as a text node
+  and written back; it is now the encoding signature only, and a part written again has no
+  mark).
 
 ## [1.1.2] — 2026-10-29
 
