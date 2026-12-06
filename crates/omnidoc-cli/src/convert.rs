@@ -1,5 +1,4 @@
-//! The "convert" command (Go `cmd/omnidoc/convert.go`): any supported
-//! input to any supported output.
+//! The "convert" command: any supported input to any supported output.
 
 use std::io::Write;
 use std::num::NonZeroUsize;
@@ -136,7 +135,7 @@ impl ConvertFlags {
     }
 }
 
-/// Go `convertCmd`. The input format comes from the content and the
+/// The "convert" command. The input format comes from the content and the
 /// extension (`--from` wins); the output format from the extension of the
 /// output (`--to` wins).
 pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
@@ -281,7 +280,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
     write_file(&output, |w| doc.write(w, to, &opts))
 }
 
-/// Go `imageLinkPrefix`: the link prefix of the images in `dir`, relative
+/// The link prefix of the images in `dir`, relative
 /// to the directory of the output, so that the links resolve when the two
 /// move together. For stdout, or a directory with no relative path, it is
 /// `dir` as given.
@@ -294,9 +293,9 @@ fn image_link_prefix(dir: &str, output: &str) -> String {
     dir.to_string()
 }
 
-/// Go `filepath.Rel` (on Unix): `target` relative to `base`, or `None`
-/// when one is absolute and the other is not, or when `base` goes up
-/// past the start of `target`.
+/// `target` relative to `base` (both with `/` separators, as text; the
+/// file system is not read), or `None` when one is absolute and the other
+/// is not, or when `base` goes up past the start of `target`.
 fn rel(base: &str, target: &str) -> Option<String> {
     let base = path::clean(base);
     let targ = path::clean(target);
@@ -347,7 +346,7 @@ fn rel(base: &str, target: &str) -> Option<String> {
     Some(targ[t0..].to_string())
 }
 
-/// Go `resolveTargetFormat`: `--to`, else the extension of the output.
+/// The output format: `--to`, else the extension of the output.
 fn resolve_target_format(to_flag: &str, output: &str) -> Result<Format, String> {
     if !to_flag.is_empty() {
         return Format::parse(to_flag).map_err(|e| format!("--to: {}", chain(&e)));
@@ -363,7 +362,7 @@ fn resolve_target_format(to_flag: &str, output: &str) -> Result<Format, String> 
     }
 }
 
-/// Go `resolveInOut`: the input and the output from `--in`, `--out` and
+/// The input and the output from `--in`, `--out` and
 /// the positional arguments (`<input> <output>`).
 fn resolve_in_out(
     in_flag: &str,
@@ -402,7 +401,7 @@ fn resolve_in_out(
     Ok((input, output))
 }
 
-/// Go `openInput`: an http(s) URL is a web page; a file opens as `from`,
+/// Opens the input: an http(s) URL is a web page; a file opens as `from`,
 /// or by its content when `from` is unknown. The page size, the fonts and
 /// print media shape the layout of an input that goes through HTML.
 pub(crate) fn open_input(
@@ -421,7 +420,7 @@ pub(crate) fn open_input(
         ));
     }
     // `Document::open` and `Document::open_as` with HTML fetch an http(s)
-    // URL as a web page (Go `OpenURL`).
+    // URL as a web page.
     if from == Format::Unknown {
         Document::open(input, opts)
     } else {
@@ -430,13 +429,14 @@ pub(crate) fn open_input(
     .map_err(|e| chain(&e))
 }
 
-/// Go `renderPages`: rasterizes the pages and writes one image file for
-/// each (a "%d" in `pattern` is the 1-based page number; more than one page
-/// needs it). A page that fails is reported to stderr and the others are
-/// still written; the first error is returned.
+/// Rasterizes the pages and writes one image file for each (a "%d" in
+/// `pattern` is the 1-based page number; more than one page needs it). A
+/// page that fails is reported to stderr and the others are still written;
+/// the first error is returned.
 ///
-/// Go keeps each raster in memory until all the pages are done; Rust
-/// renders `workers` pages at a time and writes them before the next.
+/// The pages are rendered `workers` at a time, and each group is written
+/// before the next, so that the rasters of all the pages are not in memory
+/// at one time.
 pub(crate) fn render_pages(
     doc: &Document,
     indices: &[usize],
@@ -480,7 +480,7 @@ pub(crate) fn render_pages(
     batch_result(indices.len(), written, first_err)
 }
 
-/// Go `writeSVGPages`: one SVG file for each page, with the contract of
+/// Writes one SVG file for each page, with the contract of
 /// [`render_pages`].
 fn write_svg_pages(
     doc: &Document,
@@ -520,7 +520,7 @@ fn batch_result(total: usize, written: usize, first_err: Option<String>) -> Resu
 }
 
 /// Creates `path` and writes it with `write`. A flush error is reported
-/// only when `write` succeeds (Go: the close error).
+/// only when `write` succeeds.
 fn write_file(
     path: &str,
     write: impl FnOnce(&mut dyn Write) -> Result<(), Error>,

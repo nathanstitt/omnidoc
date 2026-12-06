@@ -1,12 +1,11 @@
-//! The `--crop` and `--crop-size` flags (Go `cmd/omnidoc/crop.go`).
+//! The `--crop` and `--crop-size` flags.
 
 use omnidoc::crop::{Options, Strategy};
 
-/// Go `parseCropSize`: a "WxH" pixel size; both must be positive.
+/// A "WxH" pixel size; both must be positive.
 ///
-/// Go splits at each `x` and drops the empty fields, so "x20x30" and
-/// "20xx30" are 20 × 30. Rust takes exactly one separator (rule
-/// `crop-size-strict`, `docs/port/PORTING.md`).
+/// The size takes exactly one separator (`x` or `X`), so "x20x30" and
+/// "20xx30" are errors (rule `crop-size-strict`, `docs/port/PORTING.md`).
 fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
     let q = format!("{s:?}");
     let parts: Vec<&str> = s.split(['x', 'X']).collect();
@@ -24,7 +23,8 @@ fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
     Ok((w, h))
 }
 
-/// Go `parseCropStrategy`.
+/// The strategy of `--crop`, in any case, with its synonyms ("centre",
+/// "top", "bottom", "right", "left", "smart").
 fn parse_crop_strategy(s: &str) -> Result<Strategy, String> {
     match omnidoc_xml::case::to_lower(s.trim()).as_str() {
         "center" | "centre" => Ok(Strategy::Center),
@@ -39,7 +39,8 @@ fn parse_crop_strategy(s: &str) -> Result<Strategy, String> {
     }
 }
 
-/// Go `cropOptions`: the two flags go together; none is no crop.
+/// The crop options of `--crop` and `--crop-size`: the two flags go
+/// together; none is no crop.
 pub(crate) fn crop_options(mode: &str, size: &str) -> Result<Option<Options>, String> {
     if mode.is_empty() && size.is_empty() {
         return Ok(None);

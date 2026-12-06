@@ -1,5 +1,4 @@
-//! The "rasterize" command and the helpers that "convert" shares with it
-//! (Go `cmd/omnidoc/rasterize.go`).
+//! The "rasterize" command and the helpers that "convert" shares with it.
 
 use std::num::{NonZeroU32, NonZeroUsize};
 
@@ -13,7 +12,8 @@ use crate::{finite, parse_flags, resolve_input, write_help, Io};
 /// The resolution of an image output when `--dpi` is not given.
 const DEFAULT_DPI: f64 = 150.0;
 
-/// Go `runtime.GOMAXPROCS(0)`: the default of `--workers`.
+/// The default of `--workers`: the available parallelism, or 1 if it is
+/// not known.
 pub(crate) fn default_workers() -> i64 {
     std::thread::available_parallelism().map_or(1, |n| i64::try_from(n.get()).unwrap_or(i64::MAX))
 }
@@ -75,7 +75,8 @@ pub(crate) struct RasterizeFlags {
     bundled_fonts: bool,
 }
 
-/// Go `rasterizeCmd`.
+/// The "rasterize" command: checks the flags, opens the input and writes
+/// an image file for each selected page.
 pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
     let Some(flags) = parse_flags::<RasterizeFlags>(args, io)? else {
         return Ok(());
@@ -166,7 +167,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
     render_pages(&doc, &indices, out, &opts, io)
 }
 
-/// Go `--page-size` check.
+/// Checks `--page-size`: "letter", "tall" or empty.
 pub(crate) fn check_page_size(page_size: &str) -> Result<(), String> {
     match page_size {
         "letter" | "tall" | "" => Ok(()),
@@ -176,8 +177,8 @@ pub(crate) fn check_page_size(page_size: &str) -> Result<(), String> {
     }
 }
 
-/// The JPEG quality of the `--quality` flag: Go clamps it to 1–100, and 0
-/// or less is the default (90).
+/// The JPEG quality of the `--quality` flag, clamped to 1–100; 0 or less
+/// is the default (90).
 pub(crate) fn quality(q: i64) -> Option<u8> {
     match q {
         ..=0 => None,
@@ -192,9 +193,9 @@ pub(crate) fn pixels(n: i64) -> Option<NonZeroU32> {
     NonZeroU32::new(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
-/// Go `fitDPI`: with `--max-width` or `--max-height`, a DPI is a ceiling,
-/// so the default of `--dpi` must not become one: an unset `--dpi` is
-/// `None` (the page fills the box).
+/// The DPI of a render. With `--max-width` or `--max-height`, a DPI is a
+/// ceiling, so the default of `--dpi` must not become one: an unset `--dpi`
+/// is `None` (the page fills the box).
 pub(crate) fn fit_dpi(dpi: Option<f64>, max_width: i64, max_height: i64) -> Option<f64> {
     match dpi {
         None if max_width <= 0 && max_height <= 0 => Some(DEFAULT_DPI),
@@ -202,13 +203,13 @@ pub(crate) fn fit_dpi(dpi: Option<f64>, max_width: i64, max_height: i64) -> Opti
     }
 }
 
-/// Go `isHTTPURL`.
+/// Whether the input is an http(s) URL.
 pub(crate) fn is_http_url(input: &str) -> bool {
     input.starts_with("http://") || input.starts_with("https://")
 }
 
-/// Go `htmlOpts`: "letter" paginates onto US Letter pages; "tall" (or
-/// empty) is one tall page.
+/// The open options of an input that goes through HTML: "letter"
+/// paginates onto US Letter pages; "tall" (or empty) is one tall page.
 pub(crate) fn html_opts(page_size: &str, bundled_fonts: bool, print_media: bool) -> OpenOptions {
     let mut o = OpenOptions::new();
     if page_size == "letter" {
@@ -223,7 +224,7 @@ pub(crate) fn html_opts(page_size: &str, bundled_fonts: bool, print_media: bool)
     o
 }
 
-/// Go `resolvePages`: the 0-based pages of `--pages` ("1-3,5", "all"), or
+/// The 0-based pages of `--pages` ("1-3,5", "all"), or
 /// else of `--page`.
 pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Vec<usize>, String> {
     if count == 0 {
@@ -268,7 +269,7 @@ fn atoi(s: &str) -> Result<i64, String> {
         .map_err(|e: std::num::ParseIntError| e.to_string())
 }
 
-/// Go `parseRangePart`: "N" or "N-M" (either order), in `[1, count]`.
+/// One part of a page range: "N" or "N-M" (either order), in `[1, count]`.
 fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
     let (mut lo, mut hi) = match part.find('-') {
         Some(dash) => {
@@ -292,11 +293,9 @@ fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
     Ok((lo, hi))
 }
 
-/// Go `outputPath`: each "%d" of the pattern is the 1-based page number.
-///
-/// Go formats the pattern with `fmt.Sprintf`, so another verb in the name
-/// gives text such as "%!s(MISSING)", and "%%" gives "%". Rust replaces
-/// "%d" only (rule `output-pattern`, `docs/port/PORTING.md`).
+/// The output path of a page: each "%d" of the pattern is the 1-based page
+/// number. Another `%` sequence, "%%" too, stays as written (rule
+/// `output-pattern`, `docs/port/PORTING.md`).
 pub(crate) fn output_path(pattern: &str, index: usize) -> String {
     pattern.replace("%d", &(index + 1).to_string())
 }

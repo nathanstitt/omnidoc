@@ -1,4 +1,4 @@
-//! The omnidoc command line (Go `cmd/omnidoc`). "convert" converts any
+//! The omnidoc command line. "convert" converts any
 //! supported input (a document file or an http(s) URL) to any supported
 //! output, and finds the formats from the content and the extensions;
 //! "rasterize" renders pages of a document to images.
@@ -67,7 +67,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Go `run`: the command of the first argument.
+/// Runs the command of the first argument.
 fn run(args: &[String], io: &mut Io) -> Result<(), String> {
     let Some(command) = args.first() else {
         usage(io.err);
@@ -153,7 +153,7 @@ pub(crate) fn finite(s: &str) -> Result<f64, String> {
     }
 }
 
-/// Go `resolveInput`: the one input document, from `--in` or the one
+/// The one input document, from `--in` or the one
 /// positional argument.
 fn resolve_input(in_flag: &str, positional: &[String]) -> Result<String, String> {
     match (in_flag.is_empty(), positional.len()) {
