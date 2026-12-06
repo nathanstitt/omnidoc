@@ -253,6 +253,7 @@ impl Resolver {
                 }
             }
         }
+        cs.resolve_font_relative();
         cs
     }
 }
@@ -299,6 +300,7 @@ pub fn compute_margin_box(decls: &[Declaration], base: &ComputedStyle) -> Comput
     for d in decls {
         apply_with_base(&mut cs, &d.property, &d.value, font_base);
     }
+    cs.resolve_font_relative();
     cs
 }
 
@@ -649,6 +651,51 @@ mod tests {
         base.font_size_pt = 10.0;
         let decls = parse_declarations("font-size: 3em");
         assert_eq!(compute_margin_box(&decls, &base).font_size_pt, 30.0);
+    }
+
+    // CSS Values 4 §6.1.1: `em` is of the computed font size of the element,
+    // so the order of `font-size` and the declarations that use `em` does not
+    // matter; a line height in `em` or percent computes to a length, which
+    // the children inherit.
+    #[test]
+    fn em_is_of_the_final_font_size() {
+        let r = resolver(
+            "",
+            "html { font-size: 10px } \
+             p { line-height: 2em; transform: translateX(1em) scale(2); font-size: 20px } \
+             q { font: 10px/150% serif; font-size: 30px } \
+             b { font-size: 40px }",
+        );
+        let html = el("html", "", "", &[]);
+        let root = r.compute_root(&html);
+        let html: &'static El = Box::leak(Box::new(html));
+        let child = |tag: &'static str| {
+            let mut child = el(tag, "", "", &[]);
+            child.parent = Some(html);
+            r.compute(&child, &root)
+        };
+        let p = child("p");
+        assert_eq!(p.line_height, Length::new(40.0, LengthUnit::Pt));
+        assert_eq!(
+            (p.transform.e, p.transform.a, p.transform.em_x),
+            (20.0, 2.0, 0.0)
+        );
+        let q = child("q");
+        assert_eq!(q.line_height, Length::new(45.0, LengthUnit::Pt));
+        // A child inherits the computed length, not the `em`.
+        let mut b = el("b", "", "", &[]);
+        b.parent = Some(html);
+        let b = r.compute(&b, &p);
+        assert_eq!(
+            (b.font_size_pt, b.line_height),
+            (40.0, Length::new(40.0, LengthUnit::Pt))
+        );
+        // In a margin box too.
+        let decls = parse_declarations("line-height: 2em; font-size: 7px");
+        assert_eq!(
+            compute_margin_box(&decls, &ComputedStyle::initial()).line_height,
+            Length::new(14.0, LengthUnit::Pt)
+        );
     }
 
     // CSS Syntax 3 §4.3.7 and §4.3.6: escapes in selectors, idents,

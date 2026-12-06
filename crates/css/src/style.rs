@@ -13,7 +13,7 @@ use crate::radius::CornerRadius;
 use crate::stringset::StringSetEntry;
 use crate::text::Text;
 use crate::transform::Transform;
-use crate::value::Length;
+use crate::value::{Length, LengthUnit};
 
 /// The style of one element after the cascade and inheritance. The layout
 /// engine reads it. A keyword property is text; where a comment in this
@@ -160,6 +160,24 @@ pub struct ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// Resolves the `em` and percentages of `line-height` and the `em` of
+    /// `transform` with the computed font size of the element, after its
+    /// declarations are applied (CSS Values 4 §6.1.1; CSS Inline 3
+    /// §4.2: a length or percentage line height computes to an absolute
+    /// length). The order of the declarations does not change the result.
+    pub(crate) fn resolve_font_relative(&mut self) {
+        let size = self.font_size_pt;
+        let lh = self.line_height;
+        match lh.unit {
+            LengthUnit::Em => self.line_height = Length::new(lh.value * size, LengthUnit::Pt),
+            LengthUnit::Percent => {
+                self.line_height = Length::new(lh.value / 100.0 * size, LengthUnit::Pt)
+            }
+            _ => {}
+        }
+        self.transform = self.transform.resolve_em(size);
+    }
+
     /// The initial value of each property.
     pub fn initial() -> ComputedStyle {
         ComputedStyle {

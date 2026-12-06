@@ -2820,6 +2820,16 @@ Go defects that the port copied, then fixed. The tests are in
   `CSS2/visudet/inline-block-baseline-010`, `-012`, `-014` (XHTML: the `<![CDATA[` of the style
   sheet is text in the HTML syntax, and its `[` opens a block that takes the whole sheet, as
   CSS Syntax 3 says; the old scanner dropped only the first rule).
+- `css-em-computed-font-size`: `line-height` and `transform` resolved `em` (and the line height
+  its percentage) with the font size at that point of the declaration order, so
+  `line-height: 2em; font-size: 20px` used the old size; the line height of the `font`
+  shorthand used the size of the shorthand also when a later `font-size` changed it. CSS Values
+  4 §6.1.1: `em` is of the computed font size of the element. The declarations now keep `em`
+  and percentages (a transform translation in `em` is in `Transform::em_x`/`em_y`), and
+  `ComputedStyle::resolve_font_relative` resolves them after the declarations of the element
+  (in the cascade and in a margin box), so a child inherits the computed length. Test:
+  `em_is_of_the_final_font_size` in `crates/css/src/cascade.rs`. No snapshot changes; no WPT
+  test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2894,8 +2904,6 @@ Wrong output (fix):
     makes a wrapper higher but not its `clip_rect`.
 
 - CSS (found 2026-12-05, second batch):
-  - `line-height` and `transform` resolve `em` with the font size at that point of the
-    declaration order (`line-height: 2em; font-size: 20px` uses the old size).
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
     an unset of one grid line also clears the area name.

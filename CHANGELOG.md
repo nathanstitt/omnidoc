@@ -265,6 +265,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-rule-tokens` (a `{` or `}` in a string broke the rules of a sheet, and an at-rule
   with no block, such as `@import` or `@charset`, took the next rule with it; a sheet is now
   read as tokens).
+- CSS: `css-em-computed-font-size` (`line-height: 2em; font-size: 20px` used the font size before
+  the `font-size` declaration; `em` in `line-height`, `font` and `transform` is now of the
+  computed font size of the element).
 
 ## [1.1.2] — 2026-10-29
 

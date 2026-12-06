@@ -247,7 +247,7 @@ fn apply_known(
         "font-size" => cs.font_size_pt = font_size_value(value, parent_font_size)?,
         "font-weight" => cs.bold = font_weight_is_bold(value.trim())?,
         "font-style" => cs.italic = font_style_is_italic(&split_components(value))?,
-        "line-height" => cs.line_height = line_height_value(value, cs.font_size_pt)?,
+        "line-height" => cs.line_height = line_height_value(value)?,
         "text-align" => {
             cs.text_align = match value {
                 "match-parent" => "start".into(),
@@ -266,7 +266,7 @@ fn apply_known(
             cs.text_transform = keyword(value, &["uppercase", "lowercase", "capitalize", "none"])?
         }
         "transform" => {
-            cs.transform = match parse_transform(value, cs.font_size_pt) {
+            cs.transform = match parse_transform(value) {
                 Some(t) => t,
                 None if value.trim().eq_ignore_ascii_case("none") => Transform::IDENTITY,
                 None => return None,
@@ -1289,18 +1289,14 @@ fn font_size_value(s: &str, parent: f64) -> Option<f64> {
     })
 }
 
-/// A `line-height`: `normal` ([`Length::AUTO`]), a number, or a length; em
-/// and percent are resolved with the font size.
-fn line_height_value(value: &str, font_size_pt: f64) -> Option<Length> {
+/// A `line-height`: `normal` ([`Length::AUTO`]), a number, or a length. Em
+/// and percent stay; [`ComputedStyle::resolve_font_relative`] resolves them
+/// with the computed font size of the element.
+fn line_height_value(value: &str) -> Option<Length> {
     if value == "normal" {
         return Some(Length::AUTO);
     }
-    let l = parse_number_or_length(&Tokenizer::new(value).next())?;
-    Some(match l.unit {
-        LengthUnit::Em => Length::new(l.value * font_size_pt, LengthUnit::Pt),
-        LengthUnit::Percent => Length::new(l.value / 100.0 * font_size_pt, LengthUnit::Pt),
-        _ => l,
-    })
+    parse_number_or_length(&Tokenizer::new(value).next())
 }
 
 /// The computed `font-weight` (CSS Fonts 4 §2.2: normal | bold | bolder |
@@ -1375,7 +1371,8 @@ impl FontShorthand {
 /// size. Each part that the value does not give is its initial value. The
 /// variant and the width are valid and not modelled. `None` if a component
 /// is not valid. A relative size is of `parent_font_size`; `em` and
-/// percentages in the line height are of the size that the value gives.
+/// percentages in the line height are of the computed font size, as for
+/// `line-height`.
 fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
     const WIDTHS: [&str; 8] = [
         "ultra-condensed",
@@ -1421,7 +1418,7 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
     let mut rest = &comps[size_idx + 1..];
     let mut line_height = Length::AUTO;
     if rest.first().map(String::as_str) == Some("/") {
-        line_height = line_height_value(rest.get(1)?, size)?;
+        line_height = line_height_value(rest.get(1)?)?;
         rest = &rest[2..];
     }
     if rest.is_empty() || rest.iter().any(|c| c == "/") {
@@ -1447,6 +1444,7 @@ mod tests {
         for (p, v) in decls {
             apply_declaration(&mut cs, p, v, INITIAL_FONT_SIZE);
         }
+        cs.resolve_font_relative();
         cs
     }
 
