@@ -301,8 +301,7 @@ impl Package<'_> {
                     "cy" => &mut cy,
                     _ => continue,
                 };
-                *field =
-                    parse_int(&a.value).map_err(|e| not_pptx(format!("presentation: {}", e.0)))?;
+                *field = parse_int(&a.value).map_err(|e| not_pptx(format!("presentation: {e}")))?;
             }
         }
         let mut pres = Presentation {

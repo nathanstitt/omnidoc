@@ -6,7 +6,70 @@
 //! A decoded part (`path`, `fragment`, `host`, the user name and password)
 //! is a Go string, so it can hold bytes that are not UTF-8 (`%FF`).
 
-use crate::quote_bytes;
+/// A URL that did not parse: the URL, and the cause as the source.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid URL {url:?}")]
+pub struct ParseError {
+    pub url: String,
+    #[source]
+    pub kind: ParseErrorKind,
+}
+
+/// Why a URL did not parse.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ParseErrorKind {
+    /// A `%` that is not followed by two hex digits, or an escape that the
+    /// part does not allow.
+    #[error("invalid escape {0:?}")]
+    Escape(String),
+    /// A host name has a character that must be escaped.
+    #[error("invalid character {0:?} in host name")]
+    HostChar(char),
+    /// The URL starts with a colon.
+    #[error("missing protocol scheme")]
+    MissingScheme,
+    /// The URL has an ASCII control character.
+    #[error("invalid control character")]
+    ControlChar,
+    /// A relative URL has a colon in its first path segment.
+    #[error("first path segment cannot contain a colon")]
+    ColonInFirstSegment,
+    /// The user information has a character that is not allowed.
+    #[error("invalid user information")]
+    Userinfo,
+    /// The port after the host is not digits.
+    #[error("invalid port {0:?} after host")]
+    Port(String),
+    /// A `[` that is not at the start of the host, or an IPv4 address in
+    /// brackets.
+    #[error("invalid IP literal")]
+    IpLiteral,
+    /// A `[` with no `]`.
+    #[error("missing ']' in host")]
+    MissingBracket,
+    /// The address in brackets is not an IPv6 address.
+    #[error("invalid host")]
+    Host(#[source] AddrError),
+}
+
+/// An IP address that did not parse: the text, the reason, and the text at
+/// the place of the failure.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid IP address {addr:?}: {reason}{}", at_suffix(.at.as_deref()))]
+pub struct AddrError {
+    pub addr: String,
+    pub reason: &'static str,
+    pub at: Option<String>,
+}
+
+fn at_suffix(at: Option<&str>) -> String {
+    at.map(|a| format!(" (at {a:?})")).unwrap_or_default()
+}
+
+fn lossy(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
 
 /// The parts of a URL that are escaped by their own rules (Go `encoding`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -67,9 +130,8 @@ fn unhex(c: u8) -> u8 {
     }
 }
 
-/// Go `unescape`. The error is the text of Go `EscapeError` or
-/// `InvalidHostError`.
-fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, String> {
+/// Go `unescape`.
+fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, ParseErrorKind> {
     let mut i = 0;
     while i < s.len() {
         match s[i] {
@@ -79,9 +141,9 @@ fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, String> {
                     || !s[i + 2].is_ascii_hexdigit()
                 {
                     let bad = &s[i..s.len().min(i + 3)];
-                    return Err(format!("invalid URL escape {}", quote_bytes(bad)));
+                    return Err(ParseErrorKind::Escape(lossy(bad)));
                 }
-                let bad = || format!("invalid URL escape {}", quote_bytes(&s[i..i + 3]));
+                let bad = || ParseErrorKind::Escape(lossy(&s[i..i + 3]));
                 if mode == Mode::Host && unhex(s[i + 1]) < 8 && &s[i..i + 3] != b"%25" {
                     return Err(bad());
                 }
@@ -95,10 +157,7 @@ fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, String> {
             }
             c => {
                 if matches!(mode, Mode::Host | Mode::Zone) && c < 0x80 && should_escape(c, mode) {
-                    return Err(format!(
-                        "invalid character {} in host name",
-                        quote_bytes(&s[i..=i])
-                    ));
+                    return Err(ParseErrorKind::HostChar(char::from(c)));
                 }
                 i += 1;
             }
@@ -173,14 +232,17 @@ pub struct Url {
     pub raw_fragment: String,
 }
 
-/// Go `url.Parse`. The error has the text of Go `*url.Error`:
-/// `parse "<url>": <reason>`.
-pub fn parse(raw: &str) -> Result<Url, String> {
+/// Go `url.Parse`. The error names the part of the URL that failed (the
+/// URL with no fragment, unless the fragment failed).
+pub fn parse(raw: &str) -> Result<Url, ParseError> {
     let (u, frag) = match raw.split_once('#') {
         Some((u, f)) => (u, Some(f)),
         None => (raw, None),
     };
-    let wrap = |url: &str, e: String| format!("parse {}: {e}", quote_bytes(url.as_bytes()));
+    let wrap = |url: &str, kind| ParseError {
+        url: url.to_string(),
+        kind,
+    };
     let mut url = parse_no_fragment(u).map_err(|e| wrap(u, e))?;
     if let Some(f) = frag.filter(|f| !f.is_empty()) {
         url.set_fragment(f).map_err(|e| wrap(raw, e))?;
@@ -189,12 +251,12 @@ pub fn parse(raw: &str) -> Result<Url, String> {
 }
 
 /// Go `getScheme`.
-fn get_scheme(raw: &str) -> Result<(&str, &str), String> {
+fn get_scheme(raw: &str) -> Result<(&str, &str), ParseErrorKind> {
     for (i, c) in raw.bytes().enumerate() {
         match c {
             b'a'..=b'z' | b'A'..=b'Z' => {}
             b'0'..=b'9' | b'+' | b'-' | b'.' if i > 0 => {}
-            b':' if i == 0 => return Err("missing protocol scheme".into()),
+            b':' if i == 0 => return Err(ParseErrorKind::MissingScheme),
             b':' => return Ok((&raw[..i], &raw[i + 1..])),
             _ => return Ok(("", raw)),
         }
@@ -203,9 +265,9 @@ fn get_scheme(raw: &str) -> Result<(&str, &str), String> {
 }
 
 /// Go `parse(rawURL, false)`.
-fn parse_no_fragment(raw: &str) -> Result<Url, String> {
+fn parse_no_fragment(raw: &str) -> Result<Url, ParseErrorKind> {
     if raw.bytes().any(|b| b < b' ' || b == 0x7f) {
-        return Err("net/url: invalid control character in URL".into());
+        return Err(ParseErrorKind::ControlChar);
     }
     let mut url = Url::default();
     if raw == "*" {
@@ -227,7 +289,7 @@ fn parse_no_fragment(raw: &str) -> Result<Url, String> {
             return Ok(url);
         }
         if rest.split('/').next().is_some_and(|s| s.contains(':')) {
-            return Err("first path segment in URL cannot contain colon".into());
+            return Err(ParseErrorKind::ColonInFirstSegment);
         }
     }
     if (!url.scheme.is_empty() || !rest.starts_with("///")) && rest.starts_with("//") {
@@ -274,7 +336,7 @@ fn valid_userinfo(s: &str) -> bool {
 }
 
 /// Go `parseAuthority`.
-fn parse_authority(authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), String> {
+fn parse_authority(authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), ParseErrorKind> {
     let at = authority.rfind('@');
     let host = parse_host(at.map_or(authority, |i| &authority[i + 1..]))?;
     let Some(i) = at else {
@@ -282,7 +344,7 @@ fn parse_authority(authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), Strin
     };
     let userinfo = &authority[..i];
     if !valid_userinfo(userinfo) {
-        return Err("net/url: invalid userinfo".into());
+        return Err(ParseErrorKind::Userinfo);
     }
     let user = match userinfo.split_once(':') {
         None => Userinfo {
@@ -304,13 +366,13 @@ fn valid_optional_port(port: &str) -> bool {
 
 /// Go `parseHost` (with `urlstrictcolons=1`, the default of Go 1.26: the
 /// port starts at the first colon).
-fn parse_host(host: &str) -> Result<Vec<u8>, String> {
-    let invalid_port = |p: &str| format!("invalid port {} after host", quote_bytes(p.as_bytes()));
+fn parse_host(host: &str) -> Result<Vec<u8>, ParseErrorKind> {
+    let invalid_port = |p: &str| ParseErrorKind::Port(p.to_string());
     match host.rfind('[') {
-        Some(i) if i > 0 => return Err("invalid IP-literal".into()),
+        Some(i) if i > 0 => return Err(ParseErrorKind::IpLiteral),
         Some(_) => {
             let Some(close) = host.rfind(']') else {
-                return Err("missing ']' in host".into());
+                return Err(ParseErrorKind::MissingBracket);
             };
             let colon_port = &host[close + 1..];
             if !valid_optional_port(colon_port) {
@@ -327,11 +389,11 @@ fn parse_host(host: &str) -> Result<Vec<u8>, String> {
                 None => unescape(name.as_bytes(), Mode::Host)?,
             };
             if parse_addr(&unescaped)
-                .map_err(|e| format!("invalid host: {e}"))?
+                .map_err(ParseErrorKind::Host)?
                 .0
                 .is_ipv4()
             {
-                return Err("invalid IP-literal".into());
+                return Err(ParseErrorKind::IpLiteral);
             }
             unescaped.insert(0, b'[');
             unescaped.push(b']');
@@ -349,35 +411,34 @@ fn parse_host(host: &str) -> Result<Vec<u8>, String> {
     unescape(host.as_bytes(), Mode::Host)
 }
 
-/// Go `netip.ParseAddr`: the address and its zone (after `%`). The error
-/// has the Go text.
-pub fn parse_addr(s: &[u8]) -> Result<(std::net::IpAddr, Option<String>), String> {
+/// Go `netip.ParseAddr`: the address and its zone (after `%`).
+pub fn parse_addr(s: &[u8]) -> Result<(std::net::IpAddr, Option<String>), AddrError> {
     let is_v4 = check_addr(s)?;
     let (addr, zone) = match s.iter().position(|&c| c == b'%') {
-        Some(i) => (
-            &s[..i],
-            Some(String::from_utf8_lossy(&s[i + 1..]).into_owned()),
-        ),
+        Some(i) => (&s[..i], Some(lossy(&s[i + 1..]))),
         None => (s, None),
     };
     // The Go checks passed: the text is an address that Rust can read.
-    let text = std::str::from_utf8(addr).map_err(|_| "ParseAddr: not UTF-8".to_string())?;
+    let fail = || AddrError {
+        addr: lossy(s),
+        reason: "unable to parse IP",
+        at: None,
+    };
+    let text = std::str::from_utf8(addr).map_err(|_| fail())?;
     let ip = if is_v4 {
-        std::net::IpAddr::V4(text.parse().map_err(|e| format!("{e}"))?)
+        std::net::IpAddr::V4(text.parse().map_err(|_| fail())?)
     } else {
-        std::net::IpAddr::V6(text.parse().map_err(|e| format!("{e}"))?)
+        std::net::IpAddr::V6(text.parse().map_err(|_| fail())?)
     };
     Ok((ip, zone))
 }
 
 /// The checks of Go `netip.ParseAddr`: true for an IPv4 address.
-fn check_addr(s: &[u8]) -> Result<bool, String> {
-    let fail = |msg: &str, at: Option<&[u8]>| {
-        let mut e = format!("ParseAddr({}): {msg}", quote_bytes(s));
-        if let Some(at) = at.filter(|a| !a.is_empty()) {
-            e.push_str(&format!(" (at {})", quote_bytes(at)));
-        }
-        e
+fn check_addr(s: &[u8]) -> Result<bool, AddrError> {
+    let fail = |reason: &'static str, at: Option<&[u8]>| AddrError {
+        addr: lossy(s),
+        reason,
+        at: at.filter(|a| !a.is_empty()).map(lossy),
     };
     for &c in s {
         match c {
@@ -390,10 +451,10 @@ fn check_addr(s: &[u8]) -> Result<bool, String> {
     Err(fail("unable to parse IP", None))
 }
 
-type Fail<'a> = dyn Fn(&str, Option<&[u8]>) -> String + 'a;
+type Fail<'a> = dyn Fn(&'static str, Option<&[u8]>) -> AddrError + 'a;
 
 /// Go `parseIPv4Fields`.
-fn parse_ipv4_fields(input: &[u8], off: usize, end: usize, fail: &Fail) -> Result<(), String> {
+fn parse_ipv4_fields(input: &[u8], off: usize, end: usize, fail: &Fail) -> Result<(), AddrError> {
     let s = &input[off..end];
     let (mut val, mut pos, mut digits) = (0u32, 0, 0);
     for (i, &c) in s.iter().enumerate() {
@@ -432,7 +493,7 @@ fn parse_ipv4_fields(input: &[u8], off: usize, end: usize, fail: &Fail) -> Resul
 }
 
 /// Go `parseIPv6`, without the address.
-fn parse_ipv6(input: &[u8], fail: &Fail) -> Result<(), String> {
+fn parse_ipv6(input: &[u8], fail: &Fail) -> Result<(), AddrError> {
     let mut s = input;
     let mut zone_len = None;
     if let Some(i) = s.iter().position(|&c| c == b'%') {
@@ -553,7 +614,7 @@ fn valid_encoded(s: &str, mode: Mode) -> bool {
 
 impl Url {
     /// Go `setPath`.
-    pub fn set_path(&mut self, p: &str) -> Result<(), String> {
+    pub fn set_path(&mut self, p: &str) -> Result<(), ParseErrorKind> {
         self.path = unescape(p.as_bytes(), Mode::Path)?;
         self.raw_path = if escape(&self.path, Mode::Path) == p {
             String::new()
@@ -564,7 +625,7 @@ impl Url {
     }
 
     /// Go `setFragment`.
-    fn set_fragment(&mut self, f: &str) -> Result<(), String> {
+    fn set_fragment(&mut self, f: &str) -> Result<(), ParseErrorKind> {
         self.fragment = unescape(f.as_bytes(), Mode::Fragment)?;
         self.raw_fragment = if escape(&self.fragment, Mode::Fragment) == f {
             String::new()
@@ -764,25 +825,24 @@ mod tests {
 
     #[test]
     fn errors() {
+        let kind = |s: &str| parse(s).unwrap_err().kind;
+        assert_eq!(kind(":x"), ParseErrorKind::MissingScheme);
+        assert_eq!(kind("http://a:b/"), ParseErrorKind::Port(":b".into()));
+        assert_eq!(kind("http://[::1/"), ParseErrorKind::MissingBracket);
+        assert_eq!(kind("http://[1.2.3.4]/"), ParseErrorKind::IpLiteral);
+        assert_eq!(kind("%zz"), ParseErrorKind::Escape("%zz".into()));
+        assert!(matches!(
+            kind("http://[::1::2]/"),
+            ParseErrorKind::Host(AddrError {
+                reason: "multiple :: in address",
+                ..
+            })
+        ));
+        let e = parse("http://a:b/").unwrap_err();
+        assert_eq!(e.to_string(), "invalid URL \"http://a:b/\"");
         assert_eq!(
-            parse(":x").unwrap_err(),
-            "parse \":x\": missing protocol scheme"
-        );
-        assert_eq!(
-            parse("http://a:b/").unwrap_err(),
-            "parse \"http://a:b/\": invalid port \":b\" after host"
-        );
-        assert_eq!(
-            parse("http://[::1/").unwrap_err(),
-            "parse \"http://[::1/\": missing ']' in host"
-        );
-        assert_eq!(
-            parse("http://[1.2.3.4]/").unwrap_err(),
-            "parse \"http://[1.2.3.4]/\": invalid IP-literal"
-        );
-        assert_eq!(
-            parse("%zz").unwrap_err(),
-            "parse \"%zz\": invalid URL escape \"%zz\""
+            std::error::Error::source(&e).map(ToString::to_string),
+            Some("invalid port \":b\" after host".to_string())
         );
     }
 

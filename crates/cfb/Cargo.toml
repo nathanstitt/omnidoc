@@ -8,6 +8,7 @@ description = "A reader of Compound File Binary (OLE2) containers: XLS and other
 
 [dependencies]
 omnidoc-gostd = { path = "../gostd" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

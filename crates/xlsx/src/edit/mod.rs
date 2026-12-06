@@ -19,7 +19,7 @@ pub use styles::{AlignmentPatch, BorderPatch, EdgePatch, FillPatch, FontPatch, S
 use crate::dom::{Element, Part};
 use crate::package::{MAX_PART_SIZE, NS_RELATIONSHIPS};
 use crate::parse::{on_off, StyleTable};
-use crate::Error;
+use crate::{Error, NotXlsx};
 
 use omnidoc_gostd::atoi;
 
@@ -62,7 +62,7 @@ impl Default for File {
 impl File {
     /// Go `Edit`: the workbook in `data`, for changes.
     pub fn edit(data: Vec<u8>) -> Result<File, Error> {
-        let zip = OwnedArchive::new(data).map_err(|e| Error::NotXlsx(e.to_string()))?;
+        let zip = OwnedArchive::new(data).map_err(NotXlsx::Zip)?;
         let f = File {
             zip,
             parsed: HashMap::new(),
@@ -75,7 +75,7 @@ impl File {
             style_cache: None,
         };
         if f.raw_part(WORKBOOK).is_none() {
-            return Err(Error::NotXlsx("missing xl/workbook.xml".into()));
+            return Err(NotXlsx::NoWorkbook.into());
         }
         Ok(f)
     }
@@ -117,8 +117,8 @@ impl File {
         }
         let data = self
             .raw_part(name)
-            .ok_or_else(|| Error::Other(format!("xlsx: missing part {name}")))?;
-        let p = Part::parse(&data).map_err(|e| part_error(name, &e))?;
+            .ok_or_else(|| Error::MissingPart(name.to_string()))?;
+        let p = Part::parse(&data).map_err(|e| part_error(name, e))?;
         self.parsed.insert(name.to_string(), p);
         Ok(())
     }
@@ -127,7 +127,7 @@ impl File {
     pub(crate) fn root(&mut self, name: &str) -> Result<&Element, Error> {
         self.part(name)?
             .root()
-            .ok_or_else(|| Error::Other(format!("xlsx: part {name} has no root element")))
+            .ok_or_else(|| Error::NoRoot(name.to_string()))
     }
 
     /// The root of a part, for a change: the part becomes dirty.
@@ -137,12 +137,12 @@ impl File {
         self.parsed
             .get_mut(name)
             .and_then(Part::root_mut)
-            .ok_or_else(|| Error::Other(format!("xlsx: part {name} has no root element")))
+            .ok_or_else(|| Error::NoRoot(name.to_string()))
     }
 
     /// Go `setPart`: the whole content of a part.
     pub(crate) fn set_part(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        let p = Part::parse(data).map_err(|e| part_error(name, &e))?;
+        let p = Part::parse(data).map_err(|e| part_error(name, e))?;
         self.parsed.insert(name.to_string(), p);
         self.dirty.insert(name.to_string());
         self.deleted.remove(name);
@@ -157,8 +157,10 @@ impl File {
     pub fn save(&self) -> Result<Vec<u8>, Error> {
         let mut w = Writer::new();
         let mut written: HashSet<&[u8]> = HashSet::new();
-        let zip_err = |what: &str, name: &str, e: omnidoc_zip::Error| {
-            Error::Other(format!("xlsx: {what} {name}: {e}"))
+        let zip_err = |op: &'static str, name: &str, source: omnidoc_zip::Error| Error::Zip {
+            op,
+            name: name.to_string(),
+            source,
         };
         for zf in &self.zip.files {
             let name = String::from_utf8_lossy(&zf.name);
@@ -190,8 +192,7 @@ impl File {
             w.add_deflated(name.as_bytes(), &data, time, date)
                 .map_err(|e| zip_err("write", name, e))?;
         }
-        w.finish()
-            .map_err(|e| Error::Other(format!("xlsx: close package: {e}")))
+        w.finish().map_err(|e| zip_err("close", "package", e))
     }
 
     /// Go `invalidateCalc`: the first change of a value or formula drops
@@ -222,9 +223,7 @@ impl File {
     /// Go `workbookSheets`: the `sheet` elements of the workbook.
     fn sheet_elements(&mut self) -> Result<Vec<Element>, Error> {
         let root = self.root(WORKBOOK)?;
-        let sheets = root
-            .child("sheets")
-            .ok_or_else(|| Error::NotXlsx("workbook has no sheets element".into()))?;
+        let sheets = root.child("sheets").ok_or(NotXlsx::NoSheets)?;
         Ok(sheets.elements().cloned().collect())
     }
 
@@ -252,7 +251,7 @@ impl File {
         self.sheet_elements()?
             .into_iter()
             .find(|s| s.attr_or("name", "") == name)
-            .ok_or_else(|| Error::sheet_not_found(name))
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
     /// The workbook `sheet` element with the name, for a change (the
@@ -279,10 +278,7 @@ impl File {
             .map(|a| a.value.clone())
             .unwrap_or_default();
         if rid.is_empty() {
-            return Err(Error::NotXlsx(format!(
-                "sheet {} has no relationship id",
-                omnidoc_gostd::quote(sheet.attr_or("name", ""))
-            )));
+            return Err(NotXlsx::SheetRelId(sheet.attr_or("name", "").to_string()).into());
         }
         let rels = self.root(WORKBOOK_RELS)?;
         for ch in rels.children_named("Relationship") {
@@ -294,9 +290,7 @@ impl File {
                 });
             }
         }
-        Err(Error::NotXlsx(format!(
-            "sheet relationship {rid} unresolved"
-        )))
+        Err(NotXlsx::SheetRel(rid).into())
     }
 
     /// Go `Sheet`: the editor of a sheet.
@@ -316,10 +310,7 @@ impl File {
     /// Go `AddSheet`: a new empty sheet at the end.
     pub fn add_sheet(&mut self, name: &str) -> Result<SheetEdit<'_>, Error> {
         if self.sheet_element(name).is_ok() {
-            return Err(Error::Other(format!(
-                "xlsx: sheet {} already exists",
-                omnidoc_gostd::quote(name)
-            )));
+            return Err(Error::SheetExists(name.to_string()));
         }
         let sheets = self.sheet_elements()?;
         let mut part_num = 1;
@@ -454,10 +445,10 @@ impl File {
         self.sheet_element(name)?;
         let before = self.sheet_elements()?;
         if index < 0 || index >= before.len() as i64 {
-            return Err(Error::BadRef(format!(
-                "sheet index {index} of {}",
-                before.len()
-            )));
+            return Err(Error::SheetIndex {
+                index,
+                count: before.len(),
+            });
         }
         let sheets = self
             .root_mut(WORKBOOK)?
@@ -618,7 +609,7 @@ impl File {
             .iter()
             .position(|e| e.attr_or("name", "") == name)
             .map(|i| i as i64)
-            .ok_or_else(|| Error::sheet_not_found(name))
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
     /// Go `sharedString`.
@@ -736,19 +727,10 @@ fn blank_workbook() -> Vec<u8> {
     w.finish().expect("a small archive")
 }
 
-/// Go `fmt.Errorf("xlsx: part %s: %w", name, err)` of an `xmlpart.Parse`
-/// error: the DOCTYPE refusal has the `xmlpart: ` prefix already, and a
-/// tokenizer error gets it.
-fn part_error(name: &str, e: &crate::dom::XmlError) -> Error {
-    Error::Other(format!("xlsx: part {name}: {}", part_error_text(e)))
-}
-
-/// The text of a Go `xmlpart.Parse` error.
-pub(crate) fn part_error_text(e: &crate::dom::XmlError) -> String {
-    if e.0.starts_with("xmlpart: ") {
-        e.0.clone()
-    } else {
-        format!("xmlpart: {}", e.0)
+fn part_error(name: &str, source: crate::dom::XmlError) -> Error {
+    Error::Part {
+        name: name.to_string(),
+        source,
     }
 }
 

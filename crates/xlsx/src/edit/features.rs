@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use super::sheet::{quote_sheet_name, SheetEdit, WORKSHEET_ORDER};
-use super::{next_rel_id, part_error_text, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
+use super::{next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
 use crate::autofilter::{parse_auto_filter, parse_filter_column, strip_anchors};
 use crate::cf::parse_cf;
 use crate::comments::{parse_comments_part, REL_COMMENTS};
@@ -144,10 +144,8 @@ fn absolute_range(r: &Range) -> String {
 /// filter column), as Go copies it. A fragment with no root element is an
 /// error (Go panics on it).
 fn fragment_root(raw: &[u8]) -> Result<Element, Error> {
-    let part = Part::parse(raw).map_err(|e| Error::Other(part_error_text(&e)))?;
-    part.root()
-        .cloned()
-        .ok_or_else(|| Error::Other("xmlpart: the fragment has no root element".into()))
+    let part = Part::parse(raw).map_err(Error::Fragment)?;
+    part.root().cloned().ok_or(Error::FragmentNoRoot)
 }
 
 /// Inserts `els` at the schema place of `name` (a placeholder that is then
@@ -373,19 +371,21 @@ impl SheetEdit<'_> {
     /// 2079 characters is refused.
     pub fn set_hyperlinks(&mut self, links: &[Hyperlink]) -> Result<(), Error> {
         let mut refs = Vec::with_capacity(links.len());
-        for (i, h) in links.iter().enumerate() {
-            let rng = parse_range(&strip_anchors(&h.r#ref))
-                .map_err(|e| Error::Other(format!("xlsx: hyperlink {i}: {e}")))?;
+        for (index, h) in links.iter().enumerate() {
+            let fail = |e: Error| Error::Hyperlink {
+                index,
+                source: Box::new(e),
+            };
+            let rng = parse_range(&strip_anchors(&h.r#ref)).map_err(|e| fail(e.into()))?;
             if h.url.is_empty() && h.location.is_empty() {
-                return Err(Error::Other(format!(
-                    "hyperlink {i} ({rng}): xlsx: a hyperlink needs a URL or a location"
-                )));
+                return Err(fail(Error::HyperlinkTarget));
             }
-            let n = h.url.chars().count();
-            if n > MAX_HYPERLINK_LEN {
-                return Err(Error::Other(format!(
-                    "xlsx: hyperlink {i} ({rng}) URL is {n} characters; Excel's limit is {MAX_HYPERLINK_LEN}"
-                )));
+            let len = h.url.chars().count();
+            if len > MAX_HYPERLINK_LEN {
+                return Err(fail(Error::HyperlinkLength {
+                    len,
+                    limit: MAX_HYPERLINK_LEN,
+                }));
             }
             refs.push(rng.to_string());
         }
@@ -542,8 +542,7 @@ impl SheetEdit<'_> {
             }
             return self.set_filter_database(None);
         };
-        let rng =
-            parse_range(&strip_anchors(&af.r#ref)).map_err(|e| Error::Other(e.to_string()))?;
+        let rng = parse_range(&strip_anchors(&af.r#ref))?;
         let el = self.file.auto_filter_element(af, &rng)?;
         let same = self.doc()?.child("autoFilter").is_some_and(|old| {
             let mut norm = old.clone();
@@ -677,22 +676,22 @@ impl File {
         el.create_attr("ref", &rng.to_string());
         let width = rng.end_col - rng.start_col + 1;
         let mut seen = std::collections::HashSet::new();
-        for (i, col) in af.columns.iter().enumerate() {
+        for (index, col) in af.columns.iter().enumerate() {
+            let fail = |e: Error| Error::FilterColumn {
+                index,
+                source: Box::new(e),
+            };
             if col.col_id < 0 || col.col_id >= width {
-                return Err(Error::Other(format!(
-                    "xlsx: filter column {i}: ColID {} is outside the {width} columns of {rng}",
-                    col.col_id
-                )));
+                return Err(fail(Error::FilterColumnId {
+                    col_id: col.col_id,
+                    width,
+                    range: rng.to_string(),
+                }));
             }
             if !seen.insert(col.col_id) {
-                return Err(Error::Other(format!(
-                    "xlsx: filter column {i}: ColID {} is already filtered",
-                    col.col_id
-                )));
+                return Err(fail(Error::FilterColumnRepeated(col.col_id)));
             }
-            let ch = self
-                .filter_column_element(col)
-                .map_err(|e| Error::Other(format!("xlsx: filter column {i}: {e}")))?;
+            let ch = self.filter_column_element(col).map_err(fail)?;
             el.add_child(ch);
         }
         for raw in &af.extra {
@@ -725,9 +724,7 @@ impl File {
             .filter(|&&b| b)
             .count();
         if kinds > 1 {
-            return Err(Error::Other(
-                "xlsx: a filter column sets more than one filter kind".into(),
-            ));
+            return Err(Error::FilterKinds);
         }
         let general = crate::numfmt::general;
         let mut el = Element::new("filterColumn");
@@ -762,9 +759,7 @@ impl File {
         } else if let Some(c) = &col.custom {
             let n = c.filters.len();
             if !(1..=2).contains(&n) {
-                return Err(Error::Other(format!(
-                    "xlsx: customFilters holds {n} comparisons; the schema allows 1 or 2"
-                )));
+                return Err(Error::CustomFilterCount(n));
             }
             let ce = el.create_element("customFilters");
             if c.and {

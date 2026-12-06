@@ -8,6 +8,7 @@ description = "Go standard library behaviour that the port reproduces: number sy
 
 [dependencies]
 libm = "0.2"
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

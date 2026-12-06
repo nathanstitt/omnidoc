@@ -41,53 +41,192 @@ pub use autofilter::{
 pub use cf::{CfRule, ConditionalFormatting};
 pub use colwidth::default_col_width_for;
 pub use comments::Comment;
-pub use coords::{cell_ref, column_name, parse_cell_ref, parse_range, Range};
+pub use coords::{cell_ref, column_name, parse_cell_ref, parse_range, BadRef, Range};
 pub use hyperlinks::Hyperlink;
 pub use omnidoc_gostd::time::Time as DateTime;
 pub use value::{serial_1900, serial_from_1900};
 
-/// The errors of the reader.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An error of the reader or the editor.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// The input is not a SpreadsheetML package (Go `ErrNotXLSX`). The text
-    /// is the reason after "not an xlsx file: ".
-    NotXlsx(String),
-    /// The file could not be read (Go `os.ReadFile`).
-    Io(String),
-    /// A sheet name that no sheet has (Go `ErrSheetNotFound`). The text is
-    /// the detail after "xlsx: sheet not found: ", or empty.
+    /// The input is not a SpreadsheetML package.
+    #[error("not an xlsx file")]
+    NotXlsx(#[source] NotXlsx),
+    /// The file could not be read.
+    #[error("read {}", path.display())]
+    Io {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    /// No sheet has this name.
+    #[error("sheet {0:?} not found")]
     SheetNotFound(String),
-    /// An edit would leave no visible sheet (Go `ErrLastVisibleSheet`).
+    /// A sheet of this name exists.
+    #[error("sheet {0:?} already exists")]
+    SheetExists(String),
+    /// An edit would leave no visible sheet.
+    #[error("a workbook must keep at least one visible sheet")]
     LastVisibleSheet,
-    /// A row or column out of range (Go `ErrBadRef`). The text is the
-    /// detail after "xlsx: bad cell reference: ".
-    BadRef(String),
-    /// Another error of the editor, with the Go text.
-    Other(String),
+    /// A cell outside the sheet (rows 1 to 1048576, columns 1 to 16384).
+    #[error("cell ({row}, {col}) outside the sheet")]
+    CellOutOfRange { row: i64, col: i64 },
+    /// A row outside the sheet.
+    #[error("row {0} outside the sheet")]
+    RowOutOfRange(i64),
+    /// A column outside the sheet.
+    #[error("column {0} outside the sheet")]
+    ColumnOutOfRange(i64),
+    /// A sheet position outside the sheet list.
+    #[error("sheet index {index} outside the {count} sheets")]
+    SheetIndex { index: i64, count: usize },
+    /// A cell reference or range that is not valid.
+    #[error(transparent)]
+    Ref(#[from] BadRef),
+    /// A part that the package does not have.
+    #[error("missing part {0}")]
+    MissingPart(String),
+    /// A part that is not well-formed XML.
+    #[error("part {name}")]
+    Part {
+        name: String,
+        #[source]
+        source: omnidoc_xml::dom::XmlError,
+    },
+    /// A part with no root element.
+    #[error("part {0} has no root element")]
+    NoRoot(String),
+    /// A part that is not UTF-8.
+    #[error("part {0} is not UTF-8")]
+    PartUtf8(String),
+    /// A raw XML fragment of an edit that is not well-formed.
+    #[error("XML fragment")]
+    Fragment(#[source] omnidoc_xml::dom::XmlError),
+    /// A raw XML fragment with no element.
+    #[error("XML fragment has no root element")]
+    FragmentNoRoot,
+    /// The package could not be written: the operation (write, copy,
+    /// close) and the entry name.
+    #[error("{op} {name}")]
+    Zip {
+        op: &'static str,
+        name: String,
+        #[source]
+        source: omnidoc_zip::Error,
+    },
+    /// A worksheet with no `sheetData` element.
+    #[error("sheet {0:?} has no sheetData")]
+    NoSheetData(String),
+    /// The styles part has no `cellXfs` element.
+    #[error("styles part has no cellXfs")]
+    NoCellXfs,
+    /// A date before 1900 or after 9999, which a cell cannot hold.
+    #[error("date {0} out of range")]
+    DateOutOfRange(String),
+    /// A frozen pane larger than the sheet.
+    #[error("frozen pane of {rows} rows and {cols} columns is outside the sheet")]
+    FrozenPane { rows: i64, cols: i64 },
+    /// A default row height outside (0, 409] points.
+    #[error("default row height {0} pt is outside (0, 409]")]
+    DefaultRowHeight(f64),
+    /// A default column width outside (0, 255] characters.
+    #[error("default column width {0} is outside (0, 255]")]
+    DefaultColWidth(f64),
+    /// A hyperlink of [`SheetEdit::set_hyperlinks`] that is not valid: its
+    /// index and the cause.
+    #[error("hyperlink {index}")]
+    Hyperlink {
+        index: usize,
+        #[source]
+        source: Box<Error>,
+    },
+    /// A hyperlink with no URL and no location.
+    #[error("a hyperlink needs a URL or a location")]
+    HyperlinkTarget,
+    /// A hyperlink URL longer than the limit of Excel.
+    #[error("URL of {len} characters is longer than the limit of {limit}")]
+    HyperlinkLength { len: usize, limit: usize },
+    /// A filter column of an auto filter that is not valid: its index and
+    /// the cause.
+    #[error("filter column {index}")]
+    FilterColumn {
+        index: usize,
+        #[source]
+        source: Box<Error>,
+    },
+    /// A filter column id outside the columns of the filter range.
+    #[error("column id {col_id} is outside the {width} columns of {range}")]
+    FilterColumnId {
+        col_id: i64,
+        width: i64,
+        range: String,
+    },
+    /// Two filter columns with the same column id.
+    #[error("column id {0} is already filtered")]
+    FilterColumnRepeated(i64),
+    /// A filter column that sets more than one kind of filter.
+    #[error("a filter column sets more than one filter kind")]
+    FilterKinds,
+    /// A custom filter with a number of comparisons other than 1 or 2.
+    #[error("custom filter has {0} comparisons; the schema allows 1 or 2")]
+    CustomFilterCount(usize),
+    /// A pivot table with no target location.
+    #[error("pivot table {0:?} needs a target location")]
+    PivotLocation(String),
+    /// A pivot field that is not a column of the source range: the axis
+    /// (row, column, value) and the name.
+    #[error("pivot {axis} field {name:?} is not a source column")]
+    PivotField { axis: &'static str, name: String },
+    /// A pivot values axis other than "row" or "col".
+    #[error("pivot values axis {0:?} is not \"row\" or \"col\"")]
+    PivotValuesAxis(String),
+    /// A pivot sort order other than "ascending" or "descending".
+    #[error("pivot sort {order:?} for field {field:?} is not \"ascending\" or \"descending\"")]
+    PivotSortOrder { order: String, field: String },
+    /// A pivot sort on a field that is not a row or column field.
+    #[error("pivot sort field {0:?} is not an axis field")]
+    PivotSortField(String),
 }
 
-impl Error {
-    pub(crate) fn sheet_not_found(name: &str) -> Error {
-        Error::SheetNotFound(omnidoc_gostd::quote(name))
+/// Why the input is not a SpreadsheetML package.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NotXlsx {
+    /// The data is not a ZIP archive.
+    #[error("not a zip archive")]
+    Zip(#[from] omnidoc_zip::Error),
+    /// The package has no `[Content_Types].xml`.
+    #[error("missing [Content_Types].xml")]
+    NoContentTypes,
+    /// The package has no workbook part.
+    #[error("missing workbook part")]
+    NoWorkbook,
+    /// The workbook part is not well-formed XML.
+    #[error("malformed workbook part")]
+    Workbook(#[source] omnidoc_xml::dom::XmlError),
+    /// The workbook part has no root element.
+    #[error("workbook part has no root element")]
+    WorkbookEmpty,
+    /// A number of the workbook part does not parse.
+    #[error("invalid number in the workbook part")]
+    WorkbookNumber(#[source] omnidoc_xml::unmarshal::NumError),
+    /// The workbook part has no `sheets` element.
+    #[error("workbook has no sheets element")]
+    NoSheets,
+    /// A sheet element has no relationship id.
+    #[error("sheet {0:?} has no relationship id")]
+    SheetRelId(String),
+    /// A sheet relationship that names no part.
+    #[error("sheet relationship {0} unresolved")]
+    SheetRel(String),
+}
+
+impl From<NotXlsx> for Error {
+    fn from(e: NotXlsx) -> Error {
+        Error::NotXlsx(e)
     }
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotXlsx(why) => write!(f, "not an xlsx file: {why}"),
-            Error::Io(why) | Error::Other(why) => f.write_str(why),
-            Error::SheetNotFound(d) if d.is_empty() => f.write_str("xlsx: sheet not found"),
-            Error::SheetNotFound(d) => write!(f, "xlsx: sheet not found: {d}"),
-            Error::LastVisibleSheet => {
-                f.write_str("xlsx: a workbook must keep at least one visible sheet")
-            }
-            Error::BadRef(d) => write!(f, "xlsx: bad cell reference: {d}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// A parsed workbook: its sheets in workbook order and the workbook facts.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -305,16 +444,20 @@ pub struct Merge {
 impl Workbook {
     /// Reads the workbook at `path`.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Workbook, Error> {
-        let data = std::fs::read(path).map_err(|e| Error::Io(e.to_string()))?;
+        let path = path.as_ref();
+        let data = std::fs::read(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
         Workbook::open_bytes(&data)
     }
 
     /// Parses a workbook in memory.
     pub fn open_bytes(data: &[u8]) -> Result<Workbook, Error> {
-        let archive = omnidoc_zip::Archive::new(data).map_err(|e| Error::NotXlsx(e.to_string()))?;
+        let archive = omnidoc_zip::Archive::new(data).map_err(NotXlsx::Zip)?;
         let pkg = package::Package::new(archive);
         if !pkg.has("[Content_Types].xml") {
-            return Err(Error::NotXlsx("missing [Content_Types].xml".into()));
+            return Err(NotXlsx::NoContentTypes.into());
         }
         parse::parse_workbook(&pkg)
     }

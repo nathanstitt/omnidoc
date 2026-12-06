@@ -80,7 +80,7 @@ pub(super) fn check_cell(row: i64, col: i64) -> Result<(), Error> {
     if (1..=MAX_SHEET_ROWS).contains(&row) && (1..=MAX_SHEET_COLS).contains(&col) {
         Ok(())
     } else {
-        Err(Error::BadRef(format!("({row}, {col})")))
+        Err(Error::CellOutOfRange { row, col })
     }
 }
 
@@ -89,9 +89,7 @@ fn check_col(col: i64) -> Result<(), Error> {
     if (1..=MAX_SHEET_COLS).contains(&col) {
         Ok(())
     } else {
-        Err(Error::Other(format!(
-            "xlsx: column {col} is outside [1, {MAX_SHEET_COLS}]"
-        )))
+        Err(Error::ColumnOutOfRange(col))
     }
 }
 
@@ -124,10 +122,7 @@ impl<'a> SheetEdit<'a> {
             return Ok(());
         }
         if self.file.sheet_element(name).is_ok() {
-            return Err(Error::Other(format!(
-                "xlsx: sheet {} already exists",
-                omnidoc_gostd::quote(name)
-            )));
+            return Err(Error::SheetExists(name.to_string()));
         }
         self.file
             .sheet_element_mut(&self.name)?
@@ -221,9 +216,7 @@ impl<'a> SheetEdit<'a> {
     /// 1048575 and columns 0 to 16383, else an error.
     pub fn set_frozen(&mut self, rows: i64, cols: i64) -> Result<(), Error> {
         if !(0..MAX_SHEET_ROWS).contains(&rows) || !(0..MAX_SHEET_COLS).contains(&cols) {
-            return Err(Error::Other(format!(
-                "xlsx: frozen pane of {rows} rows and {cols} columns is outside the sheet"
-            )));
+            return Err(Error::FrozenPane { rows, cols });
         }
         let root = self.doc_mut()?;
         let views = root.ensure_child_in_order("sheetViews", WORKSHEET_ORDER);
@@ -336,10 +329,7 @@ impl<'a> SheetEdit<'a> {
     /// Go `SetDefaultRowHeight`: 0 < pt <= 409, with `customHeight="1"`.
     pub fn set_default_row_height(&mut self, pt: f64) -> Result<(), Error> {
         if !(pt > 0.0 && pt <= MAX_ROW_HEIGHT_PT) {
-            return Err(Error::Other(format!(
-                "xlsx: default row height {} pt is outside (0, 409]",
-                omnidoc_gostd::format_g(pt)
-            )));
+            return Err(Error::DefaultRowHeight(pt));
         }
         if self.default_row_height() == pt {
             let custom = self
@@ -360,10 +350,7 @@ impl<'a> SheetEdit<'a> {
     /// Go `SetDefaultColWidth`: 0 < chars <= 255.
     pub fn set_default_col_width(&mut self, chars: f64) -> Result<(), Error> {
         if !(chars > 0.0 && chars <= MAX_COL_WIDTH_CHARS) {
-            return Err(Error::Other(format!(
-                "xlsx: default column width {} is outside (0, 255]",
-                omnidoc_gostd::format_g(chars)
-            )));
+            return Err(Error::DefaultColWidth(chars));
         }
         let same = self
             .doc()
@@ -480,9 +467,7 @@ impl<'a> SheetEdit<'a> {
     /// element that has nothing else.
     pub fn set_row_hidden(&mut self, row: i64, hidden: bool) -> Result<(), Error> {
         if !(1..=MAX_SHEET_ROWS).contains(&row) {
-            return Err(Error::Other(format!(
-                "xlsx: row {row} is outside [1, {MAX_SHEET_ROWS}]"
-            )));
+            return Err(Error::RowOutOfRange(row));
         }
         if self.row_hidden(row) == hidden {
             return Ok(());
@@ -666,10 +651,7 @@ impl<'a> SheetEdit<'a> {
     fn cell_for(&mut self, row: i64, col: i64) -> Result<&mut Element, Error> {
         check_cell(row, col)?;
         if self.ensure_row(row).is_none() {
-            return Err(Error::Other(format!(
-                "xlsx: sheet {} has no sheetData",
-                self.name
-            )));
+            return Err(Error::NoSheetData(self.name.clone()));
         }
         self.file.invalidate_calc();
         let row_el = self.ensure_row(row).expect("ensured above");
@@ -713,10 +695,7 @@ impl<'a> SheetEdit<'a> {
     pub fn set_date(&mut self, row: i64, col: i64, t: DateTime) -> Result<(), Error> {
         let date1904 = self.file.date1904();
         let Some(serial) = time_to_serial(&t, date1904) else {
-            return Err(Error::Other(format!(
-                "xlsx: date out of range: {}",
-                t.format_date()
-            )));
+            return Err(Error::DateOutOfRange(t.format_date()));
         };
         self.cell_for(row, col)?
             .create_element("v")
@@ -889,7 +868,7 @@ impl<'a> SheetEdit<'a> {
         let want = if h != 0 || m != 0 || s != 0 { 22 } else { 14 };
         let root = self.file.root_mut("xl/styles.xml")?;
         let Some(cell_xfs) = root.child_mut("cellXfs") else {
-            return Err(Error::Other("xlsx: styles part has no cellXfs".into()));
+            return Err(Error::NoCellXfs);
         };
         let xfs: Vec<Element> = cell_xfs.children_named("xf").cloned().collect();
         let mut clone = match usize::try_from(xf).ok().and_then(|i| xfs.get(i)) {

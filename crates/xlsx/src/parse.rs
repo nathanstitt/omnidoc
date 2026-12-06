@@ -9,8 +9,8 @@ use crate::unmarshal::{
     attr_float, attr_int, attr_last, attr_str, chardata, kids, kids2, NumError,
 };
 use crate::{
-    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, Protection, Sheet,
-    Style, Visibility, Workbook,
+    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
+    Protection, Sheet, Style, Visibility, Workbook,
 };
 
 const REL_OFFICE_DOCUMENT: &str =
@@ -38,16 +38,6 @@ pub(crate) fn on_off_default(v: &str, default: bool) -> bool {
     }
 }
 
-/// The root element of a part as Go `xml.Unmarshal` reads it, or the
-/// error text.
-fn unmarshal_root(data: &[u8]) -> Result<Part, String> {
-    let part = Part::parse(data).map_err(|e| e.to_string())?;
-    if part.root().is_none() {
-        return Err("EOF".into());
-    }
-    Ok(part)
-}
-
 pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
     let mut wb_part = "xl/workbook.xml".to_string();
     if let Some(rel) = pkg.first_rel_of_type("/", REL_OFFICE_DOCUMENT) {
@@ -55,12 +45,10 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
             wb_part = rel.target;
         }
     }
-    let wb_data = pkg
-        .read(&wb_part)
-        .ok_or_else(|| Error::NotXlsx("missing workbook part".into()))?;
-    let part = unmarshal_root(&wb_data).map_err(|e| Error::NotXlsx(format!("workbook: {e}")))?;
+    let wb_data = pkg.read(&wb_part).ok_or(NotXlsx::NoWorkbook)?;
+    let part = Part::parse(&wb_data).map_err(NotXlsx::Workbook)?;
     let Some(root) = part.root() else {
-        return Err(Error::NotXlsx("workbook: EOF".into()));
+        return Err(NotXlsx::WorkbookEmpty.into());
     };
 
     let date1904 = {
@@ -74,8 +62,7 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
     };
     let mut defined_names = Vec::new();
     for dn in kids2(root, "definedNames", "definedName") {
-        let local_sheet = attr_int(dn, "localSheetId")
-            .map_err(|NumError(e)| Error::NotXlsx(format!("workbook: {e}")))?;
+        let local_sheet = attr_int(dn, "localSheetId").map_err(NotXlsx::WorkbookNumber)?;
         defined_names.push(DefinedName {
             name: attr_str(dn, "name"),
             refers_to: chardata(dn).trim().to_string(),
@@ -163,7 +150,7 @@ pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
     let Some(data) = data else {
         return Vec::new();
     };
-    let Ok(part) = unmarshal_root(data) else {
+    let Ok(part) = Part::parse(data) else {
         return Vec::new();
     };
     let Some(root) = part.root() else {
@@ -557,7 +544,7 @@ pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     let Some(data) = data else {
         return st;
     };
-    let Ok(part) = unmarshal_root(data) else {
+    let Ok(part) = Part::parse(data) else {
         return st;
     };
     let Some(Ok(doc)) = part.root().map(styles_doc) else {

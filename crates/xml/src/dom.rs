@@ -9,20 +9,56 @@
 //! well-formed is an error; the two tokenizers do not stop at the same place
 //! in each malformed part.
 
+use quick_xml::events::attributes::AttrError;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::Reader;
 
-/// An XML error. The text is the `quick-xml` text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct XmlError(pub String);
-
-impl std::fmt::Display for XmlError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+/// Why XML data is not well-formed, or is refused.
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum XmlError {
+    /// The tokenizer found a syntax error.
+    #[error("malformed XML")]
+    Syntax(#[from] quick_xml::Error),
+    /// An attribute is malformed.
+    #[error("malformed attribute")]
+    Attr(#[from] AttrError),
+    /// An element or attribute name is not an XML name, or has more than one
+    /// colon.
+    #[error("invalid name {0:?}")]
+    Name(String),
+    /// A reference that is not a character reference or one of the five
+    /// predefined entities.
+    #[error("invalid character entity &{0};")]
+    Entity(String),
+    /// An `&` in an attribute value with no `;` after it.
+    #[error("unterminated character entity")]
+    UnterminatedEntity,
+    /// An attribute value has a `<`.
+    #[error("unescaped < in an attribute value")]
+    LessThanInAttr,
+    /// Text or an attribute value has a character that XML does not allow.
+    #[error("illegal character U+{:04X}", u32::from(*.0))]
+    IllegalChar(char),
+    /// An end element with no start element.
+    #[error("unexpected end element {0:?}")]
+    UnexpectedEnd(String),
+    /// The data ends inside an element.
+    #[error("unexpected end of data")]
+    UnexpectedEof,
+    /// The data has no element.
+    #[error("no element")]
+    NoElement,
+    /// The XML declaration has a version other than 1.0.
+    #[error("unsupported XML version {0:?}")]
+    Version(String),
+    /// The XML declaration has an encoding other than UTF-8.
+    #[error("unsupported encoding {0:?}")]
+    Encoding(String),
+    /// A part has a DOCTYPE, which OOXML does not allow.
+    #[error("DOCTYPE not allowed")]
+    Doctype,
 }
-
-impl std::error::Error for XmlError {}
 
 /// An attribute as written: `space` is the prefix (`r` of `r:id`).
 #[derive(Clone, Debug, PartialEq)]
@@ -84,11 +120,11 @@ fn is_name(name: &str) -> bool {
 /// with two colons is an error.
 fn split_name(name: &str) -> Result<(String, String), XmlError> {
     if !is_name(name) {
-        return Err(XmlError(format!("invalid XML name: {name}")));
+        return Err(XmlError::Name(name.to_string()));
     }
     let colons = name.bytes().filter(|&b| b == b':').count();
     if colons > 1 {
-        return Err(XmlError(format!("invalid name {name:?}")));
+        return Err(XmlError::Name(name.to_string()));
     }
     Ok(match name.split_once(':') {
         Some((space, local)) if !space.is_empty() && !local.is_empty() => {
@@ -112,7 +148,7 @@ fn resolve_ref(name: &str) -> Result<String, XmlError> {
     if name.starts_with('#') {
         return match BytesRef::new(name).resolve_char_ref() {
             Ok(Some(c)) => Ok(c.to_string()),
-            _ => Err(XmlError(format!("invalid character entity &{name};"))),
+            _ => Err(XmlError::Entity(name.to_string())),
         };
     }
     // Not `quick_xml::escape::resolve_predefined_entity`: with the feature
@@ -124,7 +160,7 @@ fn resolve_ref(name: &str) -> Result<String, XmlError> {
         "amp" => "&",
         "apos" => "'",
         "quot" => "\"",
-        _ => return Err(XmlError(format!("invalid character entity &{name};"))),
+        _ => return Err(XmlError::Entity(name.to_string())),
     };
     Ok(text.to_string())
 }
@@ -136,14 +172,12 @@ fn attr_value(raw: &str) -> Result<String, XmlError> {
     let mut rest = raw;
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
-        let semi = rest[amp..]
-            .find(';')
-            .ok_or_else(|| XmlError("invalid character entity".into()))?;
+        let semi = rest[amp..].find(';').ok_or(XmlError::UnterminatedEntity)?;
         out.push_str(&resolve_ref(&rest[amp + 1..amp + semi])?);
         rest = &rest[amp + semi + 1..];
     }
     if rest.contains('<') {
-        return Err(XmlError("unescaped < inside quoted string".into()));
+        return Err(XmlError::LessThanInAttr);
     }
     out.push_str(rest);
     Ok(normalize_newlines(out))
@@ -153,7 +187,7 @@ fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
     let (space, local) = split_name(start.name().as_ref())?;
     let mut attrs = Vec::new();
     for a in start.attributes() {
-        let a = a.map_err(|e| XmlError(e.to_string()))?;
+        let a = a?;
         let (space, key) = split_name(a.key.as_ref())?;
         attrs.push(Attr {
             space,
@@ -197,7 +231,7 @@ impl<'a> Tokenizer<'a> {
         loop {
             let event = match self.reader.read_event() {
                 Ok(e) => e,
-                Err(e) => return Some(Err(XmlError(e.to_string()))),
+                Err(e) => return Some(Err(e.into())),
             };
             let token = match event {
                 Event::Start(s) => start_token(&s),
@@ -637,10 +671,7 @@ fn checked(s: String) -> Result<String, XmlError> {
         .chars()
         .find(|&c| !matches!(c, '\t' | '\n' | '\r') && !is_xml_char(c))
     {
-        Some(c) => Err(XmlError(format!(
-            "illegal character code U+{:04X}",
-            u32::from(c)
-        ))),
+        Some(c) => Err(XmlError::IllegalChar(c)),
         None => Ok(s),
     }
 }
@@ -678,20 +709,16 @@ impl Part {
                     });
                     continue;
                 }
-                Token::End { .. } => {
+                Token::End { local, .. } => {
                     let Some(done) = stack.pop() else {
-                        return Err(XmlError("unexpected end element".into()));
+                        return Err(XmlError::UnexpectedEnd(local));
                     };
                     Node::Element(done)
                 }
                 Token::Text { data, cdata } => Node::Text { data, cdata },
                 Token::Comment(c) => Node::Comment(c),
                 Token::ProcInst { target, inst } => Node::ProcInst { target, inst },
-                Token::Directive(_) => {
-                    return Err(XmlError(
-                        "xmlpart: DOCTYPE directives are not allowed in OOXML parts".into(),
-                    ))
-                }
+                Token::Directive(_) => return Err(XmlError::Doctype),
             };
             match stack.last_mut() {
                 Some(parent) => parent.children.push(node),
@@ -699,7 +726,7 @@ impl Part {
             }
         }
         if !stack.is_empty() {
-            return Err(XmlError("unexpected EOF".into()));
+            return Err(XmlError::UnexpectedEof);
         }
         Ok(Part { nodes: top })
     }
@@ -780,9 +807,15 @@ mod tests {
             String::from_utf8(root.to_bytes()).unwrap(),
             "<a x:y=\"1&amp;2\n\"><b>t&lt;u<![CDATA[v]]>w</b><!--c--></a>"
         );
-        assert!(Part::parse(b"<a>&nbsp;</a>").is_err());
-        assert!(Part::parse(b"<a></b>").is_err());
-        assert!(Part::parse(b"<!DOCTYPE a><a/>").is_err());
+        assert!(matches!(
+            Part::parse(b"<a>&nbsp;</a>"),
+            Err(XmlError::Entity(e)) if e == "nbsp"
+        ));
+        assert!(matches!(Part::parse(b"<a></b>"), Err(XmlError::Syntax(_))));
+        assert!(matches!(
+            Part::parse(b"<!DOCTYPE a><a/>"),
+            Err(XmlError::Doctype)
+        ));
     }
 
     // A byte order mark is the encoding signature, not character data (XML

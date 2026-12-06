@@ -64,7 +64,7 @@ fn errors_like_go() {
     );
     assert_eq!(
         err("http://[::1/x").to_string(),
-        "omnidoc: open url \"http://[::1/x\": parse \"http://[::1/x\": missing ']' in host"
+        "omnidoc: open url \"http://[::1/x\": invalid URL \"http://[::1/x\""
     );
 }
 

@@ -132,10 +132,11 @@ impl<'a> NsDecoder<'a> {
         }))
     }
 
-    /// The next token; the end of the input is the error `EOF` (the readers
-    /// that call this are in an element, where Go gives an error).
+    /// The next token; the end of the input is the error
+    /// [`XmlError::UnexpectedEof`] (the readers that call this are in an
+    /// element).
     pub fn next_token(&mut self) -> Result<NsToken, XmlError> {
-        self.token()?.ok_or_else(|| XmlError("EOF".into()))
+        self.token()?.ok_or(XmlError::UnexpectedEof)
     }
 
     /// Go `Decoder.Skip`: the tokens up to the end of the element whose

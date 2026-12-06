@@ -24,21 +24,11 @@ pub fn cell_ref(row: i64, col: i64) -> String {
     format!("{}{row}", column_name(col))
 }
 
-/// The error of a reference that is not valid.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A cell reference or range that is not valid A1 text, or that names a
+/// cell outside the sheet: the text as given.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("bad cell reference {0:?}")]
 pub struct BadRef(pub String);
-
-impl std::fmt::Display for BadRef {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "xlsx: bad cell reference {}",
-            omnidoc_gostd::quote(&self.0)
-        )
-    }
-}
-
-impl std::error::Error for BadRef {}
 
 /// The one-based (row, column) of an A1 reference. `$` anchors and the
 /// case of the letters are ignored. A cell out of the sheet (past column

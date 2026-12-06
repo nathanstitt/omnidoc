@@ -9,6 +9,7 @@ description = "The XML layer of the OOXML and EPUB readers: Go encoding/xml toke
 [dependencies]
 omnidoc-gostd = { path = "../gostd" }
 quick-xml = { version = "0.42" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

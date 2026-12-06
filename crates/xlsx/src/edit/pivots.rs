@@ -422,13 +422,10 @@ impl File {
     /// relationships and content types.
     pub fn add_pivot_table(&mut self, pt: &PivotTable) -> Result<(), Error> {
         self.sheet(&pt.source_sheet)?;
-        let src = parse_range(&pt.source_range).map_err(|e| Error::Other(e.to_string()))?;
+        let src = parse_range(&pt.source_range)?;
         self.sheet(&pt.target_sheet)?;
         if pt.location.is_empty() {
-            return Err(Error::Other(format!(
-                "xlsx: pivot table {} needs a target location",
-                omnidoc_gostd::quote(&pt.name)
-            )));
+            return Err(Error::PivotLocation(pt.name.clone()));
         }
         // Every part that the wiring changes must exist before the first
         // change, so that a failure leaves the file as it was.
@@ -463,15 +460,13 @@ impl File {
             field_idx.insert(name.clone(), fields.len());
             fields.push(name);
         }
-        let resolve = |names: &[String], what: &str| -> Result<Vec<usize>, Error> {
+        let resolve = |names: &[String], axis: &'static str| -> Result<Vec<usize>, Error> {
             names
                 .iter()
                 .map(|n| {
-                    field_idx.get(n).copied().ok_or_else(|| {
-                        Error::Other(format!(
-                            "xlsx: pivot {what} field {} is not a source column",
-                            omnidoc_gostd::quote(n)
-                        ))
+                    field_idx.get(n).copied().ok_or_else(|| Error::PivotField {
+                        axis,
+                        name: n.clone(),
                     })
                 })
                 .collect()
@@ -480,37 +475,28 @@ impl File {
         let col_idx = resolve(&pt.cols, "column")?;
         let page_idx = resolve(&pt.filters, "filter")?;
         if !matches!(pt.values_axis.as_str(), "" | "row" | "col") {
-            return Err(Error::Other(format!(
-                r#"xlsx: pivot ValuesAxis {} is not "row" or "col""#,
-                omnidoc_gostd::quote(&pt.values_axis)
-            )));
+            return Err(Error::PivotValuesAxis(pt.values_axis.clone()));
         }
         let mut sort_of: HashMap<usize, &str> = HashMap::new();
         let on_axis =
             |n: &String| pt.rows.contains(n) || pt.cols.contains(n) || pt.filters.contains(n);
         for (name, order) in &pt.axis_sort {
             if order != "ascending" && order != "descending" {
-                return Err(Error::Other(format!(
-                    r#"xlsx: pivot sort {} for field {} is not "ascending" or "descending""#,
-                    omnidoc_gostd::quote(order),
-                    omnidoc_gostd::quote(name)
-                )));
+                return Err(Error::PivotSortOrder {
+                    order: order.clone(),
+                    field: name.clone(),
+                });
             }
             if !on_axis(name) {
-                return Err(Error::Other(format!(
-                    "xlsx: pivot sort field {} is not an axis field",
-                    omnidoc_gostd::quote(name)
-                )));
+                return Err(Error::PivotSortField(name.clone()));
             }
             sort_of.insert(field_idx[name], order);
         }
         let mut data_fields = Vec::with_capacity(pt.values.len());
         for v in &pt.values {
-            let idx = *field_idx.get(&v.field).ok_or_else(|| {
-                Error::Other(format!(
-                    "xlsx: pivot value field {} is not a source column",
-                    omnidoc_gostd::quote(&v.field)
-                ))
+            let idx = *field_idx.get(&v.field).ok_or_else(|| Error::PivotField {
+                axis: "value",
+                name: v.field.clone(),
             })?;
             let agg = if v.aggregation.is_empty() {
                 "sum"
@@ -587,12 +573,8 @@ impl File {
         let table = pivot_table_xml(pt, cache_id, &layout);
         match table {
             Some(t) => self.set_part(&table_part, t.as_bytes())?,
-            // Go writes the bytes and fails to parse them.
-            None => {
-                return Err(Error::Other(format!(
-                    "xlsx: part {table_part}: xmlpart: invalid UTF-8"
-                )))
-            }
+            // A field name that is not UTF-8 cannot be written.
+            None => return Err(Error::PartUtf8(table_part)),
         }
         let rel_to_cache = rel_path(&path_dir(&table_part), &cache_part);
         self.set_part(

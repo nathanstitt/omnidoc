@@ -386,7 +386,7 @@ impl SheetEdit<'_> {
     /// The `s` of a cell, created when absent, and whether it had one.
     fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
         if row < 1 || col < 1 {
-            return Err(Error::BadRef(format!("({row}, {col})")));
+            return Err(Error::CellOutOfRange { row, col });
         }
         let Some(row_el) = self.ensure_row(row) else {
             return Err(self.no_sheet_data());
@@ -404,13 +404,13 @@ impl SheetEdit<'_> {
     }
 
     fn no_sheet_data(&self) -> Error {
-        Error::Other(format!("xlsx: sheet {} has no sheetData", self.name()))
+        Error::NoSheetData(self.name().to_string())
     }
 
     /// Go `PatchCellStyle`: the patch over the style of a cell.
     pub fn patch_cell_style(&mut self, row: i64, col: i64, p: &StylePatch) -> Result<(), Error> {
         if row < 1 || col < 1 {
-            return Err(Error::BadRef(format!("({row}, {col})")));
+            return Err(Error::CellOutOfRange { row, col });
         }
         if p.is_empty() {
             return Ok(());
@@ -445,7 +445,7 @@ impl SheetEdit<'_> {
     /// Go `PatchRowStyle`.
     pub fn patch_row_style(&mut self, row: i64, p: &StylePatch) -> Result<(), Error> {
         if row < 1 {
-            return Err(Error::BadRef(format!("row {row}")));
+            return Err(Error::RowOutOfRange(row));
         }
         if p.is_empty() {
             return Ok(());
@@ -466,7 +466,7 @@ impl SheetEdit<'_> {
     /// Go `SetRowStyle`.
     pub fn set_row_style(&mut self, row: i64, st: &Style) -> Result<(), Error> {
         if row < 1 {
-            return Err(Error::BadRef(format!("row {row}")));
+            return Err(Error::RowOutOfRange(row));
         }
         if self.ensure_row(row).is_none() {
             return Err(self.no_sheet_data());

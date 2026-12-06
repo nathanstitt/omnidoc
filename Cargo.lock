@@ -840,6 +840,7 @@ name = "omnidoc-cfb"
 version = "0.0.0"
 dependencies = [
  "omnidoc-gostd",
+ "thiserror",
 ]
 
 [[package]]
@@ -924,6 +925,7 @@ name = "omnidoc-gostd"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "thiserror",
 ]
 
 [[package]]
@@ -1155,6 +1157,7 @@ dependencies = [
  "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
+ "thiserror",
 ]
 
 [[package]]
@@ -1163,6 +1166,7 @@ version = "0.0.0"
 dependencies = [
  "omnidoc-gostd",
  "quick-xml",
+ "thiserror",
 ]
 
 [[package]]
