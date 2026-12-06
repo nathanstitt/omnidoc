@@ -252,6 +252,51 @@ fn rounded_box_paints_its_inset_shadow() {
     }
 }
 
+// CSS Cascade 4 §2.1: an `@import` is read, and its rules come before the
+// rules of the sheet, with the media type of the `@import`; a sheet that
+// imports itself is not read again. CSS Values 4 §4.5.1: a URL in a linked
+// sheet is relative to the sheet, not to the document.
+#[test]
+fn linked_sheets_import_and_resolve_urls() {
+    let mut map = std::collections::HashMap::new();
+    let mut add = |name: &str, css: &str| {
+        let resource = omnidoc_resource::Resource {
+            data: css.as_bytes().to_vec(),
+            content_type: "text/css".into(),
+        };
+        map.insert(name.to_string(), resource);
+    };
+    add(
+        "css/a.css",
+        "@import 'b.css' print; @import url(a.css); p { background-image: url(img/x.png) }",
+    );
+    add("css/b.css", "@import '../css/b.css'; div { color: red }");
+    let loader = omnidoc_resource::MapLoader(map);
+    let html = r#"<html><head><link rel=stylesheet href="css/a.css">
+        <style>@import "css/b.css"; q { color: blue }</style></head><body></body></html>"#;
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let (tree, log) = omnidoc_testlog::messages(|| build(&doc, Some(&loader), Media::Print));
+    let sheets: Vec<_> = tree
+        .author_sheets
+        .iter()
+        .map(|s| {
+            let r = &s.rules[0];
+            (r.declarations[0].value.as_str(), r.media)
+        })
+        .collect();
+    assert_eq!(
+        sheets,
+        [
+            ("red", Media::All),
+            ("blue", Media::All),
+            ("red", Media::Print),
+            ("url(\"css/img/x.png\")", Media::All),
+        ]
+    );
+    let cycles = log.iter().filter(|m| m.contains("imports itself")).count();
+    assert_eq!(cycles, 3, "{log:?}");
+}
+
 // CSS Tables 3 §3.9.2: the width of a column box is the least width of its
 // column, also when no cell is in the column.
 #[test]

@@ -1,6 +1,7 @@
 //! Stylesheets and declaration lists. Port of Go `parse.go`.
 
 use crate::fontface::{parse_font_face, FontFace};
+use crate::import::{parse_import, Import};
 use crate::media::{media_from_prelude, Media};
 use crate::page::{parse_page_rule, PageRule};
 use crate::selector::{parse_selector_list, Selector};
@@ -48,6 +49,9 @@ pub struct Stylesheet {
     pub rules: Vec<Rule>,
     pub font_faces: Vec<FontFace>,
     pub pages: Vec<PageRule>,
+    /// The `@import` rules, in source order. The caller loads them: their
+    /// rules come before the rules of this sheet (CSS Cascade 4 §2.1).
+    pub imports: Vec<Import>,
     /// The constructs that made a selector of this sheet be dropped; each
     /// (construct, selector) one time, 64 at most. A dropped selector never
     /// matches, with no other sign, so a caller with a logger reports
@@ -70,10 +74,23 @@ impl Stylesheet {
     fn parse_nested(src: &str, depth: usize) -> Stylesheet {
         let mut sheet = Stylesheet::default();
         let mut scanner = RuleScanner { src, pos: 0 };
+        // An `@import` after a rule other than `@charset`, an `@layer`
+        // statement and `@import` is not valid (CSS Cascade 4 §2.1).
+        let mut imports_allowed = depth == 0;
         while let Some((prelude, body)) = scanner.next_rule() {
             let prelude = prelude.trim();
             if prelude.is_empty() {
                 continue;
+            }
+            if let Some(rest) = at_keyword(prelude, "@import") {
+                if let Some(import) = parse_import(rest).filter(|_| imports_allowed) {
+                    sheet.imports.push(import);
+                }
+                continue;
+            }
+            let statement = |k| at_keyword(prelude, k).is_some() && body.is_empty();
+            if !statement("@charset") && !statement("@layer") {
+                imports_allowed = false;
             }
             if !starts_at_keyword(prelude) {
                 let (selectors, diag) = parse_selector_list(prelude);
@@ -518,6 +535,14 @@ mod tests {
         assert_eq!((sheet.font_faces.len(), sheet.pages.len()), (1, 1));
         assert_eq!(sheet.rules_for_media(Media::Screen).len(), 4);
         assert_eq!(sheet.rules[4].declarations, []);
+        // CSS Cascade 4 §2.1: an `@import` after a style rule is not valid.
+        assert!(sheet.imports.is_empty());
+        let sheet = Stylesheet::parse(
+            "@charset \"utf-8\"; @layer a; @import 'a.css' print; @import url(b.css);\
+             p { } @import 'c.css'; @media print { @import 'd.css'; }",
+        );
+        let urls: Vec<_> = sheet.imports.iter().map(|i| (&*i.url, i.media)).collect();
+        assert_eq!(urls, [("a.css", Media::Print), ("b.css", Media::All)]);
         // Deep nesting does not use the stack without limit.
         let deep = format!(
             "{}p {{ color: red }}{}",

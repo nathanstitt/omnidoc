@@ -42,8 +42,6 @@ css/CSS2/box/negative-margin-inline-001.html 2298 pixels differ
 css/CSS2/box/negative-margin-inline-002.html 2300 pixels differ
 css/CSS2/box/negative-margin-inline-003.html 16 pixels differ
 css/CSS2/box/negative-margin-inline-004.html 4453 pixels differ
-css/CSS2/cascade/at-import-002.xht 389 pixels differ
-css/CSS2/cascade/at-import-006.xht 389 pixels differ
 css/CSS2/cascade/specificity-001.xht 400 pixels differ
 css/CSS2/colors/color-175.xht 1232 pixels differ
 css/CSS2/colors/color-176.xht 848 pixels differ
@@ -120,9 +118,6 @@ css/CSS2/margin-padding-clear/margin-bottom-102.xht 8800 pixels differ
 css/CSS2/margin-padding-clear/margin-top-101.xht 8800 pixels differ
 css/CSS2/margin-padding-clear/padding-bottom-027.xht 8800 pixels differ
 css/CSS2/margin-padding-clear/padding-top-003.xht 4800 pixels differ
-css/CSS2/media/media-dependency-002.xht 389 pixels differ
-css/CSS2/media/media-dependency-004.xht 389 pixels differ
-css/CSS2/media/media-dependency-005.xht 389 pixels differ
 css/CSS2/normal-flow/block-formatting-context-height-001.xht 13224 pixels differ
 css/CSS2/normal-flow/block-in-inline-margins-004.html 10844 pixels differ
 css/CSS2/normal-flow/height-039.xht 18624 pixels differ

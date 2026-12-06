@@ -31,6 +31,7 @@ mod inline_layout;
 mod marginbox;
 mod paginate;
 mod replaced;
+mod sheets;
 mod split;
 mod svg;
 mod table;

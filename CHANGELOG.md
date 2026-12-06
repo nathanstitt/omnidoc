@@ -304,6 +304,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   new).
 - Layout: `table-col-width-no-cells` (a column of `col` boxes with a width and no cell had the
   width 0).
+- HTML: `css-import-sheet-urls` (`@import` was not read; a URL in a linked sheet was resolved
+  against the document, not the sheet; `Stylesheet::imports`, `Stylesheet::map_urls` and
+  `omnidoc_css::Import` are new).
 
 ## [1.1.2] — 2026-10-29
 

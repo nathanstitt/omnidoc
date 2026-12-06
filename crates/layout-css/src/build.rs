@@ -15,6 +15,7 @@ use crate::boxtree::{
 use crate::control::{classify_control, control_text};
 use crate::counters::resolve_counters;
 use crate::fixup::{fixup_flex_grid, fixup_tables};
+use crate::sheets::add_author_sheet;
 
 /// The boxes of a document, and what the layout needs with them.
 #[derive(Debug, Clone, Default)]
@@ -46,17 +47,34 @@ pub fn build(doc: &Document, loader: Option<&dyn ResourceLoader>, media: Media) 
         sheet: ua_stylesheet().clone(),
         origin: Origin::UserAgent,
     }];
-    let author = |sheet: Stylesheet| OriginSheet {
-        sheet,
-        origin: Origin::Author,
-    };
-    sheets.extend(doc.style_sheets.iter().cloned().map(author));
+    // Each sheet comes after the sheets that it imports.
+    let mut chain = Vec::new();
+    for sheet in &doc.style_sheets {
+        add_author_sheet(
+            &mut sheets,
+            sheet.clone(),
+            None,
+            Media::All,
+            loader,
+            &mut chain,
+        );
+    }
     if let Some(loader) = loader {
         for reference in &doc.link_refs {
             match loader.load(reference) {
-                Ok(resource) => sheets.push(author(Stylesheet::parse(&String::from_utf8_lossy(
-                    &resource.data,
-                )))),
+                Ok(resource) => {
+                    let sheet = Stylesheet::parse(&String::from_utf8_lossy(&resource.data));
+                    chain.push(reference.clone());
+                    add_author_sheet(
+                        &mut sheets,
+                        sheet,
+                        Some(reference),
+                        Media::All,
+                        Some(loader),
+                        &mut chain,
+                    );
+                    chain.pop();
+                }
                 Err(e) => tracing::warn!("link stylesheet {reference:?}: {e} (skipped)"),
             }
         }

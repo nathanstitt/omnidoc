@@ -2962,6 +2962,20 @@ Go defects that the port copied, then fixed. The tests are in
   `col-definite-size-001` is now as in its reference. That test still fails: a column with no
   cell and an auto or percentage width keeps its border spacing, and its reference has none
   (not fixed: CSS Tables 3 does not define it).
+- `css-import-sheet-urls` (HTML, found 2026-12-05): a URL in a linked stylesheet (`url()`,
+  `@font-face` `src`) was resolved against the document, not against the stylesheet (CSS
+  Values 4 §4.5.1), and `@import` was not read. Now `Stylesheet::imports` has each `@import`
+  before the first other rule (CSS Cascade 4 §2.1; `@charset` and an `@layer` statement can
+  come before it), and `Stylesheet::map_urls` resolves each URL of a linked sheet against
+  the URL of the sheet (`crates/layout-css/src/sheets.rs`). The imported sheets are read
+  through the same `ResourceLoader`, before the sheet that imports them, with the media type
+  of the `@import`; 16 levels at most, and a sheet that is in the chain of its importers is
+  not read again (each skip is logged). Tests: `import_preludes`, `value_urls`
+  (`crates/css/src/import.rs`), `sheets` (`crates/css/src/parse.rs`),
+  `urls_against_a_sheet` (`crates/layout-css/src/sheets.rs`) and
+  `linked_sheets_import_and_resolve_urls` (`crates/layout-css/tests/layout.rs`). WPT: 5 now
+  pass (`CSS2/cascade/at-import-002`, `-006`, `CSS2/media/media-dependency-002`, `-004`,
+  `-005`). No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2996,9 +3010,6 @@ Wrong output (fix):
     inline image with a full key and its abbreviation, the `BTreeMap` order selects the key.
   - The soft mask is one group for each shown string; this differs from a mask for each glyph
     where glyphs overlap with partial alpha.
-- HTML (found 2026-12-05): a URL in a linked stylesheet (`url()`, `@font-face` `src`) is
-  resolved against the document, not against the stylesheet (CSS Values 4 §4.5.1), and
-  `@import` is not read.
 
 - SVG (found 2026-12-05):
   - The clip, mask and marker memos have the id as their only key: content built in one

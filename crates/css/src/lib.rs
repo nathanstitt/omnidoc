@@ -20,6 +20,7 @@ mod fontface;
 mod gradient;
 mod grid;
 mod hints;
+mod import;
 mod longhand;
 mod media;
 mod number;
@@ -55,6 +56,7 @@ pub use grid::{
     GridAreas, GridLine, GridPlacement, GridRect, LineKind, SizingFn, TrackKind, TrackList,
     TrackSize,
 };
+pub use import::Import;
 pub use media::Media;
 pub use number::parse_number;
 pub use page::{MarginBoxRule, MarginBoxSlot, PagePseudo, PageRule, UsedMarginBox, UsedPage};
