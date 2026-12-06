@@ -128,8 +128,8 @@ impl<'a, 'b> Writer<'a, 'b> {
     }
 
     fn block(&mut self, b: &BoxNode, depth: usize) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.heading(b, depth);
+        if let Some(lvl) = b.heading_level() {
+            self.heading(b, lvl, depth);
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b, depth);
         } else if b.sem_tag == "pre" {
@@ -153,12 +153,11 @@ impl<'a, 'b> Writer<'a, 'b> {
         }
     }
 
-    fn heading(&mut self, b: &BoxNode, depth: usize) {
+    fn heading(&mut self, b: &BoxNode, lvl: u8, depth: usize) {
         // The heading tag gives the bold; the bold of the UA sheet is dropped.
         let text = self.inline(b, true, false);
         let text = text.trim();
         if !text.is_empty() {
-            let lvl = b.heading_lvl;
             self.line(depth, &format!("<h{lvl}>{text}</h{lvl}>"));
         }
     }

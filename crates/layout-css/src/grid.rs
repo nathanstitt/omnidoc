@@ -359,15 +359,16 @@ fn axis_span(start: &GridLine, end: &GridLine) -> i64 {
     1
 }
 
-/// The start track that a line number fixes on one axis; -1 for none.
-fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> i64 {
+/// The start track that a line number fixes on one axis; `None` for none
+/// (and for a line before the grid).
+fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> Option<i64> {
     if start.kind == LineKind::Num {
-        return line_index(start.n, explicit);
+        return Some(line_index(start.n, explicit)).filter(|&i| i >= 0);
     }
     if end.kind == LineKind::Num {
-        return (line_index(end.n, explicit) - axis_span(start, end)).max(0);
+        return Some((line_index(end.n, explicit) - axis_span(start, end)).max(0));
     }
-    -1
+    None
 }
 
 /// The lines (start, end) of one axis of an absolutely positioned child
@@ -522,12 +523,12 @@ impl Placer {
         if self.dense {
             (flow_pos, cross_pos) = (0, 0);
         }
-        if cross_locked >= 0 {
-            (cross_pos, flow_pos) = (cross_locked, 0);
+        if let Some(locked) = cross_locked {
+            (cross_pos, flow_pos) = (locked, 0);
         }
-        let flow_axis_locked = cross_locked < 0 && flow_locked >= 0;
-        if flow_axis_locked {
-            flow_pos = flow_locked;
+        let flow_axis_locked = cross_locked.is_none() && flow_locked.is_some();
+        if let Some(locked) = flow_locked.filter(|_| flow_axis_locked) {
+            flow_pos = locked;
             flow_extent = flow_extent.max(flow_pos + flow_span);
         }
         let max_occupied = if column_flow {
@@ -538,7 +539,7 @@ impl Placer {
         let cross_bound = max_occupied + cross_span + flow_extent + 2;
         while cross_pos <= cross_bound {
             if !flow_axis_locked && flow_pos + flow_span > flow_extent {
-                if cross_locked >= 0 {
+                if cross_locked.is_some() {
                     flow_extent = flow_pos + flow_span;
                 } else {
                     flow_pos = 0;

@@ -109,6 +109,8 @@ A Rust workspace replaces the Go module. The record of the port is in
     `Option<usize>`; `omnidoc_pdfwrite::Options`: `page_width_pt` and `page_height_pt` are
     `Option<f64>`, `title` is `Option<String>`, `workers` is `Option<NonZeroUsize>`;
     `omnidoc_svgwrite::Options::title` is `Option<String>`.
+- `omnidoc_layout_css::BoxNode::heading_lvl` is `Option<u8>` (`None` for a box that is not a
+  heading, not 0). `BoxNode::heading_level()` gives the level when it is 1 to 6.
 
 ### Added
 

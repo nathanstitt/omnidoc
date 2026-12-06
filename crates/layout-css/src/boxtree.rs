@@ -179,8 +179,9 @@ pub struct BoxNode {
     /// The role of the element for a text or Markdown conversion (`p`,
     /// `em`, `h2`); empty for none.
     pub sem_tag: &'static str,
-    /// 1 to 6 for a heading.
-    pub heading_lvl: i64,
+    /// The level of a heading, 1 to 6; `None` for a box that is not a
+    /// heading. Read it with [`BoxNode::heading_level`].
+    pub heading_lvl: Option<u8>,
     /// The `href` of a link.
     pub href: String,
     /// The box of an HTML `body` element, whose background the canvas can
@@ -189,6 +190,11 @@ pub struct BoxNode {
 }
 
 impl BoxNode {
+    /// The level of a heading, 1 to 6; a level outside is not a heading.
+    pub fn heading_level(&self) -> Option<u8> {
+        self.heading_lvl.filter(|l| (1..=6).contains(l))
+    }
+
     /// Reports whether the box is block-level in its parent: an
     /// inline-block, inline-flex and inline-grid box is not.
     pub(crate) fn is_block_level_outer(&self) -> bool {

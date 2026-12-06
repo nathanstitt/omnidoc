@@ -103,7 +103,7 @@ struct Chapter<'a> {
 /// Go `collectBlocks`: the blocks of the tree in order, through the
 /// wrappers, as the structure writers walk them.
 fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
-    let whole = (1..=6).contains(&b.heading_lvl)
+    let whole = b.heading_level().is_some()
         || matches!(b.sem_tag, "blockquote" | "pre" | "hr")
         || b.display == DisplayKind::Table
         || is_list_container(b)
@@ -123,7 +123,7 @@ fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
 fn split_chapters<'a>(blocks: &[&'a BoxNode]) -> Vec<Chapter<'a>> {
     let mut out: Vec<Chapter> = Vec::new();
     for &b in blocks {
-        if b.heading_lvl == 1 {
+        if b.heading_lvl == Some(1) {
             out.push(Chapter {
                 heading: Some(b),
                 title: String::new(),

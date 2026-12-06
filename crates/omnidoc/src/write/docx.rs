@@ -152,8 +152,8 @@ fn color(c: Rgba8) -> docx::Color {
 
 impl Writer<'_> {
     fn block(&mut self, b: &BoxNode, out: &mut Vec<docx::Block>) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.append_paragraph(out, b, &format!("Heading{}", b.heading_lvl));
+        if let Some(lvl) = b.heading_level() {
+            self.append_paragraph(out, b, &format!("Heading{lvl}"));
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b, out);
         } else if b.sem_tag == "pre" {
@@ -197,7 +197,7 @@ impl Writer<'_> {
             if is_block_container(c)
                 && has_inline_content(c)
                 && (c.sem_tag.is_empty() || c.sem_tag == "p")
-                && c.heading_lvl == 0
+                && c.heading_lvl.is_none()
             {
                 self.append_paragraph(out, c, "Quote");
                 continue;

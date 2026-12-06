@@ -123,8 +123,8 @@ impl<'a> Writer<'a> {
     /// A block-level box; a box that is no construct is transparent.
     /// `depth` is the depth of list nesting.
     fn block(&mut self, b: &BoxNode, depth: usize) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.heading(b);
+        if let Some(lvl) = b.heading_level() {
+            self.heading(b, lvl);
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b, depth);
         } else if b.sem_tag == "pre" {
@@ -151,7 +151,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn heading(&mut self, b: &BoxNode) {
+    fn heading(&mut self, b: &BoxNode, lvl: u8) {
         // The hashes give the emphasis; the bold of the UA sheet is dropped.
         let text = self.inline(b, true, false);
         let text = text.trim();
@@ -161,7 +161,7 @@ impl<'a> Writer<'a> {
         if self.plain {
             self.emit(text);
         } else {
-            let hashes = "#".repeat(b.heading_lvl as usize);
+            let hashes = "#".repeat(usize::from(lvl));
             self.emit(&format!("{hashes} {text}"));
         }
     }

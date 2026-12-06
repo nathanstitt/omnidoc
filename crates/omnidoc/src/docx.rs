@@ -294,15 +294,16 @@ fn paragraph_style(eff: &EffectiveParagraph) -> ComputedStyle {
 }
 
 /// Go `paragraphSemantics`: the role of a paragraph style.
-fn paragraph_semantics(style_id: &str) -> (&'static str, i64) {
+fn paragraph_semantics(style_id: &str) -> (&'static str, Option<u8>) {
+    const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
     let key = omnidoc_xml::case::to_lower(&style_id.replace(' ', ""));
     if let Some(n) = key
         .strip_prefix("heading")
         .and_then(|n| n.parse::<i64>().ok())
         .filter(|&n| n >= 1)
     {
-        let n = n.min(6);
-        return (["h1", "h2", "h3", "h4", "h5", "h6"][n as usize - 1], n);
+        let n = n.min(6) as u8;
+        return (HEADINGS[usize::from(n) - 1], Some(n));
     }
     let role = match key.as_str() {
         "title" => "h1",
@@ -312,7 +313,7 @@ fn paragraph_semantics(style_id: &str) -> (&'static str, i64) {
         "horizontalrule" => "hr",
         _ => "",
     };
-    (role, 0)
+    (role, None)
 }
 
 fn text_box(text: &str, style: ComputedStyle) -> BoxNode {

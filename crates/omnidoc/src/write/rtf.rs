@@ -121,8 +121,8 @@ impl Writer<'_> {
     }
 
     fn block(&mut self, b: &BoxNode) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.heading(b);
+        if let Some(lvl) = b.heading_level() {
+            self.heading(b, lvl);
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b);
         } else if b.sem_tag == "pre" {
@@ -148,10 +148,10 @@ impl Writer<'_> {
 
     /// The `heading N` style and `\outlinelevel`, with bold and a size, so
     /// that a reader with no style sheet also shows a heading.
-    fn heading(&mut self, b: &BoxNode) {
+    fn heading(&mut self, b: &BoxNode, lvl: u8) {
         // Half points, as the HTML defaults (h1 24pt to h6 8pt).
         const SIZES: [u32; 6] = [48, 36, 28, 24, 20, 16];
-        let lvl = b.heading_lvl as usize;
+        let lvl = usize::from(lvl);
         let props = format!("\\s{lvl}\\outlinelevel{}\\b\\fs{}", lvl - 1, SIZES[lvl - 1]);
         let runs = self.inline_runs(b);
         self.emit_paragraph(&runs, &props, justify_of(b));
@@ -170,7 +170,7 @@ impl Writer<'_> {
             if is_block_container(c)
                 && has_inline_content(c)
                 && (c.sem_tag.is_empty() || c.sem_tag == "p")
-                && c.heading_lvl == 0
+                && c.heading_lvl.is_none()
             {
                 let runs = self.inline_runs(c);
                 self.emit_paragraph(&runs, &props, justify_of(c));

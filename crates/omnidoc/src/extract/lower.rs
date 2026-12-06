@@ -142,7 +142,7 @@ fn lower_block(b: &Block) -> BoxNode {
     match b.kind {
         BlockKind::Heading => {
             bx.sem_tag = HEADING_TAGS[usize::from(b.level.clamp(1, 6)) - 1];
-            bx.heading_lvl = i64::from(b.level);
+            bx.heading_lvl = Some(b.level).filter(|l| (1..=6).contains(l));
             st.font_size_pt = size;
             // A heading is bold: the writers read the bold of the style.
             st.set_bold(true);
@@ -343,7 +343,7 @@ mod tests {
             ]
         );
         assert!(out[0].style.bold());
-        assert_eq!(out[0].heading_lvl, 1);
+        assert_eq!(out[0].heading_lvl, Some(1));
         assert_eq!(out[0].style.font_size_pt, 20.0);
     }
 

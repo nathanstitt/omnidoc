@@ -156,15 +156,15 @@ impl<'a> Writer<'a> {
     }
 
     fn block(&mut self, b: &'a BoxNode) {
-        let level = b.heading_lvl;
-        if level == 1 || level == 2 {
+        let level = b.heading_level();
+        if let Some(1 | 2) = level {
             self.flush_text();
             let (runs, any) = self.inline_runs(b, &|_| true);
             self.slides.push(Slide {
                 title: any.then_some(runs),
                 shapes: Vec::new(),
             });
-        } else if (3..=6).contains(&level) {
+        } else if let Some(level) = level {
             crate::warn(&format!(
                 "pptxwrite: heading level {level} becomes a bold body paragraph"
             ));
