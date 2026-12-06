@@ -1019,12 +1019,12 @@ pub(crate) fn has_filter(b: &BoxNode) -> bool {
         .is_some_and(|fs| fs.iter().any(|f| !matches!(f, Function::Url(_))))
 }
 
-/// Takes the background colour of the root box, or of the body if the
-/// root has none, for the canvas (CSS 2.1 §14.2). The box no longer has
-/// the colour.
+/// Takes the background colour of the root box, or of the first `body`
+/// child of the root if the root has none, for the canvas (CSS 2.1 §14.2,
+/// CSS Backgrounds 3 §2.11.2). The box no longer has the colour.
 pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
     let source = if root.style.background_color.a == 0 {
-        match root.children.iter_mut().find(|c| c.kind == BoxKind::Block) {
+        match root.children.iter_mut().find(|c| c.is_body) {
             Some(body) => body,
             None => root,
         }

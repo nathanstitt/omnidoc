@@ -2869,6 +2869,11 @@ Go defects that the port copied, then fixed. The tests are in
   `relative_offset` takes the definite height (`cb_height`) or `None`. Test:
   `relative_percentage_offset_uses_a_definite_height` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes; no WPT test changes.
+- `canvas-body-background`: `propagate_canvas_background` took the first block child of the
+  root as the body, so a `head` with `display: block` gave the canvas its background. CSS
+  Backgrounds 3 §2.11.2: the first `body` child of the root. `BoxNode::is_body` marks the box
+  of a `body` element. Test: `canvas_takes_the_body_background` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2931,8 +2936,6 @@ Wrong output (fix):
   - The fixed heights of flex and grid containers ignore `box-sizing`.
   - An absolute box with `top` and `bottom` and an auto height gives its children no definite
     height.
-  - `propagate_canvas_background` takes the first block child of the root as the body, not the
-    `body` element (CSS Backgrounds 3 §2.11.2).
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`

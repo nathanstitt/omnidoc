@@ -183,6 +183,9 @@ pub struct BoxNode {
     pub heading_lvl: i64,
     /// The `href` of a link.
     pub href: String,
+    /// The box of an HTML `body` element, whose background the canvas can
+    /// take (CSS Backgrounds 3 §2.11.2).
+    pub is_body: bool,
 }
 
 impl BoxNode {

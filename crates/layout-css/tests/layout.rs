@@ -502,3 +502,17 @@ fn relative_percentage_offset_uses_a_definite_height() {
     // `top` is `auto` here, so `bottom` gives the offset.
     assert_eq!(ys(rgb(0, 255, 0)), [190.0]);
 }
+
+// CSS Backgrounds 3 §2.11.2: if the root has no background, the canvas
+// takes the background of the `body` element, not of another block child
+// of the root.
+#[test]
+fn canvas_takes_the_body_background() {
+    let doc = Document::parse(
+        b"<html><head><style>head { display: block; background: rgb(255,0,0) }</style></head>\
+          <body style='background: rgb(0,0,255)'>x</body></html>",
+    )
+    .unwrap();
+    let mut tree = build(&doc, None, Media::Screen);
+    assert_eq!(propagate_canvas_background(&mut tree.root), rgb(0, 0, 255));
+}

@@ -280,6 +280,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   positioned ancestor as its containing block, not the padding box).
 - Layout: `rel-offset-percent-height` (a relative `top` or `bottom` percentage was 0 also with
   a definite containing block height; with no definite height it is now `auto`).
+- Layout: `canvas-body-background` (the canvas took the background of the first block child of
+  the root, not of the `body` element; `BoxNode` has `is_body`).
 
 ## [1.1.2] — 2026-10-29
 

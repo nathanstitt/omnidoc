@@ -312,6 +312,7 @@ fn attr_snapshot(e: ElementRef, keys: &[&str]) -> BTreeMap<String, String> {
 /// The role of an element for a text or Markdown conversion.
 fn apply_semantics(b: &mut BoxNode, e: ElementRef) {
     let tag = e.tag();
+    b.is_body = tag == "body";
     const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
     if let Some(level) = HEADINGS.iter().position(|h| *h == tag) {
         (b.sem_tag, b.heading_lvl) = (HEADINGS[level], level as i64 + 1);
