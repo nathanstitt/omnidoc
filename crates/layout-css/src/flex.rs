@@ -10,7 +10,7 @@ use crate::engine::{
 };
 use crate::floats::FloatContext;
 use crate::fragment::FragId;
-use crate::geom::len_or_zero;
+use crate::geom::{len_or_zero, HeightLimits};
 use crate::inline_layout::effective_direction;
 
 /// The sizes of one item on the main axis, and its margins.
@@ -270,17 +270,18 @@ impl FlexLine {
     }
 }
 
+/// The items in flex lines: one line, or with `wrap`, a line break before
+/// an item that would make the line longer than `limit`.
 fn collect_lines(
     sizings: &[FlexItemSizing],
     wrap: bool,
-    inner_main: f64,
+    limit: Option<f64>,
     main_gap: f64,
-    main_definite: bool,
 ) -> Vec<FlexLine> {
     let n = sizings.len();
-    if !wrap || !main_definite || n == 0 {
+    let Some(inner_main) = limit.filter(|_| wrap && n > 0) else {
         return vec![FlexLine::new(0, n)];
-    }
+    };
     let mut lines = Vec::new();
     let (mut start, mut used) = (0, 0.0);
     for (i, sz) in sizings.iter().enumerate() {
@@ -477,7 +478,7 @@ impl<'a> Engine<'a> {
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
-        _band_origin_y: f64,
+        auto_h: Option<HeightLimits>,
         flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let FlowCtx {
@@ -521,7 +522,17 @@ impl<'a> Engine<'a> {
         let (column_gap, row_gap) = (gap(s.column_gap, fs, content_w), gap(s.row_gap, fs, height));
         let main_gap = if ax.vertical { row_gap } else { column_gap };
         let wrap = matches!(s.flex_wrap.as_str(), "wrap" | "wrap-reverse");
-        let mut lines = collect_lines(&sizings, wrap, inner_main, main_gap, main_definite);
+        // The lines break at the main size, or, for a column with an `auto`
+        // height, at the largest height that `max-height` allows (CSS
+        // Flexbox 1 §9.2 step 2: the space available in that dimension).
+        let line_limit = if main_definite {
+            Some(inner_main)
+        } else if ax.vertical {
+            auto_h.and_then(|l| l.max).map(|m| m.max(0.0))
+        } else {
+            None
+        };
+        let mut lines = collect_lines(&sizings, wrap, line_limit, main_gap);
 
         let mut line_main = Vec::with_capacity(lines.len());
         for ln in &mut lines {
@@ -538,6 +549,14 @@ impl<'a> Engine<'a> {
                         .fold(gaps, |sum, sz| sum + sz.outer_main(sz.hypothetical)),
                 );
             }
+        }
+        // A column with an `auto` height is as high as its longest line, in
+        // its height limits (CSS Flexbox 1 §9.3 step 4), and each line is
+        // aligned in that height (§9.5).
+        if ax.vertical && !main_definite {
+            let longest = line_main.iter().fold(0.0f64, |m, v| m.max(*v));
+            let main = auto_h.map_or(longest, |l| l.clamp(longest));
+            line_main.iter_mut().for_each(|v| *v = main);
         }
 
         // The items at their used main size; the cross size of each line.

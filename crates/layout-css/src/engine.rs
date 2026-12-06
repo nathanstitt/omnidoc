@@ -371,8 +371,18 @@ impl<'a> Engine<'a> {
             fixed_h
         };
         let own_cb_h = self.cb_height;
+        // The limits of an `auto` height.
+        let auto_h =
+            (fixed_h.is_none() && !is_anonymous(b)).then(|| HeightLimits::of(b, own_cb_h, &ed));
         let mut inner = self.with_cb_height(child_cb_h, |e| {
-            e.layout_interior(b, content_w, content_x, child_band_origin, child_flow)
+            e.layout_interior(
+                b,
+                content_w,
+                content_x,
+                child_band_origin,
+                auto_h,
+                child_flow,
+            )
         });
         // A table and an inline grid shrink to their content.
         let shrinks =
@@ -517,12 +527,15 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out the content of a box in its formatting context.
+    /// `auto_h` is the limits of the content height when the height is
+    /// `auto`.
     fn layout_interior(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         band_origin_y: f64,
+        auto_h: Option<HeightLimits>,
         flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let FlowCtx {
@@ -576,7 +589,7 @@ impl<'a> Engine<'a> {
                     pos_ctx,
                     pos_cb,
                 };
-                self.layout_flex(b, content_w, content_x, child_band, flow)
+                self.layout_flex(b, content_w, content_x, auto_h, flow)
             }
             FormattingContext::Grid => {
                 let flow = FlowCtx {

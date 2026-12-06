@@ -232,21 +232,39 @@ pub(crate) fn is_height_auto(b: &BoxNode, cb_h: Option<f64>) -> bool {
 
 /// A content height in the limits of `min-height` and `max-height`. A
 /// percentage limit with no definite `cb_h` is `none` (max) or 0 (min).
-fn clamp_height(b: &BoxNode, mut h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
-    let s = &*b.style;
-    let fs = s.font_size_pt;
-    let insets = if s.box_sizing == "border-box" {
-        ed.insets_y()
-    } else {
-        0.0
-    };
-    if let Some(max_h) = resolve_height_len(s.max_height, fs, cb_h) {
-        h = h.min(max_h - insets);
+fn clamp_height(b: &BoxNode, h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
+    HeightLimits::of(b, cb_h, ed).clamp(h)
+}
+
+/// The content heights that `min-height` and `max-height` give.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct HeightLimits {
+    pub min: f64,
+    /// `None` for `none`.
+    pub max: Option<f64>,
+}
+
+impl HeightLimits {
+    /// The limits of a box. A percentage limit with no definite `cb_h` is
+    /// `none` (max) or 0 (min).
+    pub(crate) fn of(b: &BoxNode, cb_h: Option<f64>, ed: &Edges) -> HeightLimits {
+        let s = &*b.style;
+        let insets = if s.box_sizing == "border-box" {
+            ed.insets_y()
+        } else {
+            0.0
+        };
+        let len = |l| resolve_height_len(l, s.font_size_pt, cb_h).map(|h| h - insets);
+        HeightLimits {
+            min: len(s.min_height).unwrap_or(0.0),
+            max: len(s.max_height),
+        }
     }
-    if let Some(min_h) = resolve_height_len(s.min_height, fs, cb_h) {
-        h = h.max(min_h - insets);
+
+    /// `h` in the limits; `min-height` wins over `max-height`.
+    pub(crate) fn clamp(&self, h: f64) -> f64 {
+        self.max.map_or(h, |m| h.min(m)).max(self.min).max(0.0)
     }
-    h.max(0.0)
 }
 
 /// An `auto` content height in the limits of min-height and max-height.

@@ -893,3 +893,84 @@ fn positioned_boxes_paint_in_tree_order() {
     );
     assert_eq!(top_colour(&z), [0, 0, 255]);
 }
+
+// Rule `css-flex-column-max-height-wrap`: CSS Flexbox 1 §9.2 step 2, §9.3
+// step 5: a multi-line column flex container with an `auto` height breaks
+// its lines at its `max-height`.
+#[test]
+fn column_flex_wraps_at_its_max_height() {
+    let layout = |container: &str| {
+        let items = (1..=4)
+            .map(|i| {
+                format!("<div style='width:30px; height:40px; background:rgb({i},0,0)'></div>")
+            })
+            .collect::<String>();
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:flex; flex-direction:column; \
+             flex-wrap:wrap; align-content:flex-start; width:200px; {container}'>{items}</div>\
+             <div style='height:5px; background:rgb(0,0,255)'></div></body></html>"
+        );
+        let page = &pages(&html, 200.0, 0.0)[0];
+        let mut boxes: Vec<(f64, f64)> = (1..=4)
+            .flat_map(|i| backgrounds(page, rgb(i, 0, 0)))
+            .map(|r| (r.x_pt, r.y_pt))
+            .collect();
+        let after = backgrounds(page, rgb(0, 0, 255))[0].y_pt;
+        boxes.push((0.0, after));
+        boxes
+    };
+    assert_eq!(
+        layout("max-height:100px"),
+        [
+            (0.0, 0.0),
+            (0.0, 40.0),
+            (30.0, 0.0),
+            (30.0, 40.0),
+            (0.0, 80.0)
+        ]
+    );
+    assert_eq!(
+        layout("max-height:90px; padding:5px; box-sizing:border-box"),
+        [
+            (5.0, 5.0),
+            (5.0, 45.0),
+            (35.0, 5.0),
+            (35.0, 45.0),
+            (0.0, 90.0)
+        ]
+    );
+    // With no max-height, there is one line.
+    assert_eq!(
+        layout(""),
+        [
+            (0.0, 0.0),
+            (0.0, 40.0),
+            (0.0, 80.0),
+            (0.0, 120.0),
+            (0.0, 160.0)
+        ]
+    );
+    // §9.3 step 4, §9.5: each line is aligned in the used height of the
+    // container (the longest line, in the height limits), so a short line
+    // of a column-reverse is at the bottom.
+    let reverse = |container: &str, heights: &[u8]| {
+        let items: String = heights
+            .iter()
+            .map(|h| {
+                format!("<div style='width:30px; height:{h}px; background:rgb({h},0,0)'></div>")
+            })
+            .collect();
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:flex; flex-flow:column-reverse \
+             wrap; align-content:flex-start; width:200px; {container}'>{items}</div></body></html>"
+        );
+        let page = &pages(&html, 200.0, 0.0)[0];
+        let tops: Vec<f64> = heights
+            .iter()
+            .map(|h| backgrounds(page, rgb(*h, 0, 0))[0].y_pt)
+            .collect();
+        tops
+    };
+    assert_eq!(reverse("max-height:100px", &[40, 80]), [40.0, 0.0]);
+    assert_eq!(reverse("min-height:100px", &[40]), [60.0]);
+}
