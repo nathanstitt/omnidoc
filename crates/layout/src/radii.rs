@@ -1,4 +1,4 @@
-//! Rounded corners. Port of Go `borderradius.go`.
+//! Rounded corners.
 
 use omnidoc_render::Path;
 
@@ -160,7 +160,6 @@ mod tests {
         assert_eq!(all(20.0).spread(-25.0), all(0.0));
     }
 
-    // Go TestCornerRadii*.
     #[test]
     fn correct_and_inset() {
         assert!(CornerRadii::default().is_zero() && !all(1.0).is_zero());
@@ -180,7 +179,6 @@ mod tests {
         );
     }
 
-    // Go TestAppendRoundedRect*.
     #[test]
     fn rounded_rect() {
         let mut p = Path::new();

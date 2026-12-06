@@ -1,5 +1,5 @@
 //! Laid-out pages: the positioned items that a layout engine (HTML, DOCX)
-//! gives to the painter. Port of Go `pkg/internal/layout`.
+//! gives to the painter.
 //!
 //! Coordinates are in points, y down, from the top-left corner of the page.
 
@@ -463,8 +463,7 @@ mod tests {
         assert_eq!("".chars().collect::<Runes>(), Runes::None);
         assert_eq!("a".chars().collect::<Runes>(), Runes::One('a'));
         assert_eq!("ffi".chars().collect::<Runes>().as_slice(), ['f', 'f', 'i']);
-        // An item is small: a page has thousands. (The Go struct has each
-        // payload in each item.)
+        // An item is small: a page has thousands.
         assert!(
             std::mem::size_of::<Item>() <= 112,
             "{}",
