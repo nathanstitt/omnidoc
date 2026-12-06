@@ -1001,6 +1001,29 @@ pub(crate) fn open_detected(
     }
 }
 
+/// The pages of `layout`, or one empty `w` × `h` page and a log event when
+/// it panics. The guard is needed: the line layout calls `unicode_bidi`,
+/// whose reordering asserts its line range, and `harfrust`, whose lookups
+/// unwrap inside `shape`.
+fn layout_or_empty_page(w: f64, h: f64, layout: impl FnOnce() -> Pages) -> Pages {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(layout)).unwrap_or_else(|p| {
+        let what = p
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        tracing::warn!("css layout: recovered from panic: {what}");
+        Pages {
+            pages: vec![omnidoc_layout::Page {
+                width_pt: w,
+                height_pt: h,
+                items: Vec::new(),
+            }],
+            canvas_background: Rgba8::default(),
+        }
+    })
+}
+
 /// A DOCX document: the boxes of the document, laid out on the pages of
 /// its section with the bundled fonts only.
 fn docx_document(doc: &omnidoc_docx::Document) -> Document {
@@ -1022,19 +1045,8 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         ),
         running: Some(&running),
     };
-    // A panic of the layout becomes one empty page. The guard is needed:
-    // the line layout calls `unicode_bidi`, whose reordering asserts
-    // its line range, and `harfrust`, whose lookups unwrap inside `shape`.
-    let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let pages = layout_or_empty_page(w, h, || {
         Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
-    }));
-    let pages = laid.unwrap_or_else(|_| Pages {
-        pages: vec![omnidoc_layout::Page {
-            width_pt: w,
-            height_pt: h,
-            items: Vec::new(),
-        }],
-        canvas_background: Rgba8::default(),
     });
     Document {
         renderer: Renderer::Reflow {
@@ -1068,29 +1080,11 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         pages: tree.pages.clone(),
         running: Some(&tree.running),
     };
-    // A panic of the layout becomes one empty page and a log event, for the
-    // reason given in `docx_document`.
-    let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let h = if opts.paged { opts.page_height_pt } else { 0.0 };
+    let mut pages = layout_or_empty_page(opts.viewport_pt, h, || {
         let mut engine = Engine::new(faces.clone(), loader.as_deref());
         engine.set_author_sheets(tree.author_sheets.clone());
         engine.layout_paged_doc(&tree.root, &cfg)
-    }));
-    let mut pages = laid.unwrap_or_else(|p| {
-        let what = p
-            .downcast_ref::<String>()
-            .cloned()
-            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
-            .unwrap_or_default();
-        tracing::warn!("css layout: recovered from panic: {what}");
-        let h = if opts.paged { opts.page_height_pt } else { 0.0 };
-        Pages {
-            pages: vec![omnidoc_layout::Page {
-                width_pt: opts.viewport_pt,
-                height_pt: h,
-                items: Vec::new(),
-            }],
-            canvas_background: Rgba8::default(),
-        }
     });
     pages.canvas_background = canvas;
     Ok(Document {
@@ -1101,4 +1095,21 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         },
         format: Format::Html,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A layout panic of each format (DOCX and HTML use this guard) gives one
+    // empty page and a log event, not a silent empty page.
+    #[test]
+    fn layout_panic_is_logged() {
+        let (pages, log) =
+            omnidoc_testlog::messages(|| layout_or_empty_page(612.0, 792.0, || panic!("boom")));
+        assert_eq!(pages.pages.len(), 1);
+        let p = &pages.pages[0];
+        assert_eq!((p.width_pt, p.height_pt, p.items.len()), (612.0, 792.0, 0));
+        assert_eq!(log, ["css layout: recovered from panic: boom"]);
+    }
 }
