@@ -8,6 +8,7 @@ use super::builder::{fragment_id, func_iri, gradient_coord, is_func_iri, SceneBu
 use super::{Marker, MarkerOrient};
 use crate::doc::Element;
 use crate::geom::{parse_angle, ViewBox};
+use crate::style::Style;
 
 /// The largest depth of markers in the content of markers.
 const MAX_MARKER_CHAIN_DEPTH: usize = 64;
@@ -89,7 +90,13 @@ impl<'a> SceneBuilder<'a> {
 
         let ctx = self.plain_ctx();
         let inherited = self.inherited_style_for(el_id, &ctx);
-        let self_style = inherited.apply(el_id, &ctx);
+        // `display` does not apply to a marker or its ancestors (SVG 2, "The
+        // `marker` element"): the marker is drawn where it is used, also where
+        // they are `none`. A child with `display: none` is still not drawn.
+        let self_style = Style {
+            display: true,
+            ..inherited.apply(el_id, &ctx)
+        };
         let orient = marker_orient(el);
 
         self.vp = Viewport {

@@ -688,6 +688,31 @@ mod tests {
         assert_eq!(got[0].opacity, 1.0);
     }
 
+    // Rule `svg-display-referenced`: `display` does not apply to a
+    // `clipPath` (CSS Masking 1 §6.1) or a `marker` (SVG 2), nor to their
+    // ancestors: their content is used where they are referenced. A child
+    // with `display: none` is still left out.
+    #[test]
+    fn display_none_does_not_hide_clip_paths_and_markers() {
+        let kids = r#"<rect width="1" height="1"/><rect width="2" height="2" display="none"/>"#;
+        for wrap in [
+            ("<g>", "</g>", ""),
+            (r#"<g display="none">"#, "</g>", ""),
+            ("<g>", "</g>", r#" display="none""#),
+        ] {
+            let (open, close, own) = wrap;
+            let src = format!(
+                r##"<svg {NS}>{open}<clipPath id="c"{own}>{kids}</clipPath><marker id="k"{own}>{kids}</marker>{close}<path d="M0 0L1 1" clip-path="url(#c)" marker-start="url(#k)"/></svg>"##
+            );
+            let scene = Scene::parse(src.as_bytes()).unwrap();
+            let shape = all_shapes(&scene.root)[0];
+            let clip = shape.clip_path.as_ref().expect("clipped");
+            assert_eq!(clip.kids.len(), 1, "{src}");
+            let marker = shape.marker_start.as_ref().expect("a marker");
+            assert_eq!(all_shapes(&marker.kids).len(), 1, "{src}");
+        }
+    }
+
     /// The shapes of a group and its descendants, in document order.
     fn all_shapes(g: &Group) -> Vec<&Shape> {
         g.kids

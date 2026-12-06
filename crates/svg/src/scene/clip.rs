@@ -65,7 +65,13 @@ impl<'a> SceneBuilder<'a> {
 
         let ctx = self.plain_ctx();
         let inherited = self.inherited_style_for(el_id, &ctx);
-        let self_style = inherited.apply(el_id, &ctx);
+        // `display` does not apply to a clip path or its ancestors (CSS
+        // Masking 1 §6.1): the clip path is used also where they are
+        // `none`. A child with `display: none` still does not clip.
+        let self_style = Style {
+            display: true,
+            ..inherited.apply(el_id, &ctx)
+        };
         let mut cp = ClipPath {
             m: self.element_transform(el_id),
             units: if el.attr("clipPathUnits") == Some("objectBoundingBox") {
