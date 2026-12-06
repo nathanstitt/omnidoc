@@ -1,0 +1,325 @@
+//! Image output (Go `image_backend.go`): a page as a PNG, a JPEG or a
+//! WebP image, with an optional crop to an exact size.
+
+use std::io::Write;
+
+use omnidoc_render::{AlphaKind, Pixmap};
+
+use crate::crop::{self, Rect};
+use crate::{Document, Error, ErrorKind, Format, RasterOptions};
+
+/// The options of image output ([`Document::write_image`], [`encode_image`],
+/// and a conversion to [`Format::Png`], [`Format::Jpeg`] or
+/// [`Format::WebP`]).
+#[derive(Clone, Default)]
+pub struct ImageOptions {
+    /// The encoding: [`Format::Png`] (the default for
+    /// [`Format::Unknown`]), [`Format::Jpeg`] or [`Format::WebP`].
+    pub format: Format,
+    /// The JPEG quality, 1 to 100; 90 if 0. PNG and WebP are lossless
+    /// (WebP output is always VP8L).
+    pub quality: u8,
+    /// The page that a conversion writes (an output holds one image).
+    /// [`Document::write_image`] takes its page as a parameter.
+    pub page: usize,
+    /// The rasterization of the page.
+    pub raster: RasterOptions,
+    /// When set, the image is cropped and resized to exactly
+    /// `width` × `height` before it is encoded.
+    pub crop: Option<crop::Options>,
+}
+
+impl ImageOptions {
+    fn format(&self) -> Format {
+        match self.format {
+            Format::Unknown => Format::Png,
+            f => f,
+        }
+    }
+
+    fn quality(&self) -> u8 {
+        match self.quality {
+            0 => 90,
+            q => q.min(100),
+        }
+    }
+}
+
+impl Document {
+    /// Go `WriteImage`: rasterizes page `index` and encodes it to `out`.
+    /// It works on each format of document.
+    pub fn write_image(
+        &self,
+        out: &mut dyn Write,
+        index: usize,
+        opts: &ImageOptions,
+    ) -> Result<(), Error> {
+        self.write_image_rect(out, index, opts).map(|_| ())
+    }
+
+    /// Go `WriteImageRect`: [`Document::write_image`], and the rectangle of
+    /// the rasterized page that was cropped (all the page with no crop).
+    pub fn write_image_rect(
+        &self,
+        out: &mut dyn Write,
+        index: usize,
+        opts: &ImageOptions,
+    ) -> Result<Rect, Error> {
+        let img = self.rasterize_page(index, &opts.raster)?;
+        encode_image_rect(out, &img, opts)
+    }
+}
+
+/// Go `EncodeImage`: encodes an image that is already rasterized.
+pub fn encode_image(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
+    encode_image_rect(out, img, opts).map(|_| ())
+}
+
+/// Go `EncodeImageRect`: [`encode_image`], and the rectangle of `img` that
+/// it cropped (all of `img` with no crop).
+pub fn encode_image_rect(
+    out: &mut dyn Write,
+    img: &Pixmap,
+    opts: &ImageOptions,
+) -> Result<Rect, Error> {
+    let Some(c) = &opts.crop else {
+        encode(out, img, opts)?;
+        return Ok(Rect::new(0, 0, img.width as i32, img.height as i32));
+    };
+    let (cropped, r) = crop::scale_rect(img, c).map_err(|e| e.context("omnidoc: crop image"))?;
+    encode(out, &cropped, opts)?;
+    Ok(r)
+}
+
+/// Go `encodeImageTo`.
+fn encode(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
+    let data = match opts.format() {
+        Format::Png => {
+            encode_png(img).map_err(|e| Error::other(format!("omnidoc: encode png: {e}")))?
+        }
+        Format::Jpeg => encode_jpeg(img, opts.quality())
+            .map_err(|e| Error::other(format!("omnidoc: encode jpeg: {e}")))?,
+        Format::WebP => {
+            encode_webp(img).map_err(|e| Error::other(format!("omnidoc: encode webp: {e}")))?
+        }
+        f => {
+            return Err(Error::new(
+                ErrorKind::UnsupportedFormat,
+                format!("omnidoc: encode image: {f} is not an image format: unsupported format"),
+            ))
+        }
+    };
+    out.write_all(&data)
+        .map_err(|e| Error::other(format!("omnidoc: write image: {e}")))
+}
+
+fn is_opaque(img: &Pixmap) -> bool {
+    img.data.chunks_exact(4).all(|p| p[3] == 255)
+}
+
+/// The pixels with straight alpha (Go `color.NRGBAModel`).
+fn straight(img: &Pixmap) -> Vec<u8> {
+    match img.alpha {
+        AlphaKind::Straight => img.data.clone(),
+        AlphaKind::Premultiplied => img
+            .data
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let a = u32::from(p[3]) * 0x101;
+                let c = |v: u8| match a {
+                    0 => 0,
+                    0xffff => v,
+                    _ => ((u32::from(v) * 0x101 * 0xffff / a) >> 8) as u8,
+                };
+                [c(p[0]), c(p[1]), c(p[2]), p[3]]
+            })
+            .collect(),
+    }
+}
+
+/// The colour bytes with premultiplied alpha, without the alpha (Go
+/// `color.RGBA()` shifted to 8 bits): what the JPEG encoder of Go reads.
+fn premultiplied_rgb(img: &Pixmap) -> Vec<u8> {
+    img.data
+        .chunks_exact(4)
+        .flat_map(|p| {
+            let c = |v: u8| match img.alpha {
+                AlphaKind::Premultiplied => v,
+                AlphaKind::Straight => ((u32::from(v) * 0x101 * u32::from(p[3]) / 0xff) >> 8) as u8,
+            };
+            [c(p[0]), c(p[1]), c(p[2])]
+        })
+        .collect()
+}
+
+/// Go `png.Encode`: RGB for an opaque image, else RGBA with straight alpha.
+fn encode_png(img: &Pixmap) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut enc = png::Encoder::new(&mut out, img.width, img.height);
+    enc.set_depth(png::BitDepth::Eight);
+    let data = if is_opaque(img) {
+        enc.set_color(png::ColorType::Rgb);
+        img.data
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect()
+    } else {
+        enc.set_color(png::ColorType::Rgba);
+        straight(img)
+    };
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(&data).map_err(|e| e.to_string())?;
+    w.finish().map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Go `jpeg.Encode` (4:2:0, baseline).
+fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, String> {
+    if img.width > 65535 || img.height > 65535 {
+        return Err("image is too large to encode".into());
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .encode(
+            &premultiplied_rgb(img),
+            img.width,
+            img.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The largest side of a WebP image.
+const WEBP_MAX_DIMENSION: u32 = 16383;
+
+/// Go `webp.Encode`: lossless VP8L with straight alpha.
+fn encode_webp(img: &Pixmap) -> Result<Vec<u8>, String> {
+    if img.width == 0 || img.height == 0 {
+        return Err(format!(
+            "webp: encode: degenerate image size {}x{}",
+            img.width, img.height
+        ));
+    }
+    if img.width > WEBP_MAX_DIMENSION || img.height > WEBP_MAX_DIMENSION {
+        return Err(format!(
+            "webp: encode: image is {}x{}, exceeding the format's {WEBP_MAX_DIMENSION}-pixel limit",
+            img.width, img.height
+        ));
+    }
+    let mut out = Vec::new();
+    image_webp::WebPEncoder::new(&mut out)
+        .encode(
+            &straight(img),
+            img.width,
+            img.height,
+            image_webp::ColorType::Rgba8,
+        )
+        .map_err(|e| format!("webp: encode: {e}"))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode_png(data: &[u8]) -> (png::ColorType, Vec<u8>) {
+        let mut r = png::Decoder::new(std::io::Cursor::new(data))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; r.output_buffer_size().unwrap()];
+        let info = r.next_frame(&mut buf).unwrap();
+        buf.truncate(info.buffer_size());
+        (info.color_type, buf)
+    }
+
+    #[test]
+    fn png_colour_types() {
+        let mut p = Pixmap::new(2, 1, AlphaKind::Premultiplied);
+        p.data = vec![10, 20, 30, 255, 50, 0, 0, 128];
+        let opts = ImageOptions::default();
+        let mut out = Vec::new();
+        encode_image(&mut out, &p, &opts).unwrap();
+        let (ct, data) = decode_png(&out);
+        assert_eq!(ct, png::ColorType::Rgba);
+        // 50 premultiplied at alpha 128: 50 × 0x101 × 0xffff / 0x8080 >> 8.
+        assert_eq!(data, [10, 20, 30, 255, 99, 0, 0, 128]);
+        p.data[7] = 255;
+        out.clear();
+        encode_image(&mut out, &p, &opts).unwrap();
+        assert_eq!(
+            decode_png(&out),
+            (png::ColorType::Rgb, vec![10, 20, 30, 50, 0, 0])
+        );
+    }
+
+    #[test]
+    fn formats_and_errors() {
+        let p = Pixmap::new(4, 4, AlphaKind::Premultiplied);
+        let mut out = Vec::new();
+        let e = encode_image(
+            &mut out,
+            &p,
+            &ImageOptions {
+                format: Format::Pdf,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::UnsupportedFormat);
+        assert_eq!(
+            e.to_string(),
+            "omnidoc: encode image: pdf is not an image format: unsupported format"
+        );
+        for f in [Format::Jpeg, Format::WebP] {
+            out.clear();
+            encode_image(
+                &mut out,
+                &p,
+                &ImageOptions {
+                    format: f,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert!(!out.is_empty());
+        }
+        let r = encode_image_rect(
+            &mut out,
+            &p,
+            &ImageOptions {
+                crop: Some(crop::Options {
+                    width: 2,
+                    height: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(r, Rect::new(0, 1, 4, 3));
+        let e = encode_image_rect(
+            &mut out,
+            &p,
+            &ImageOptions {
+                crop: Some(crop::Options::default()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidSize);
+        assert!(e.to_string().starts_with("omnidoc: crop image: crop: 0x0"));
+    }
+
+    #[test]
+    fn quality_defaults_and_clamps() {
+        let q = |quality| {
+            ImageOptions {
+                quality,
+                ..Default::default()
+            }
+            .quality()
+        };
+        assert_eq!((q(0), q(1), q(100), q(200)), (90, 1, 100, 100));
+    }
+}

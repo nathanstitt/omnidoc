@@ -7,8 +7,9 @@ skip into real output.
 
 ## Parsing and decoding
 
-- **Remaining scan filter** — JPX/JPEG2000 only (`pkg/internal/filter/filter.go`, `ErrUnsupported`); no
-  viable pure-Go decoder exists (JBIG2 shipped via a vendored Apache-2.0 decoder — see FEATURES.md).
+- **Remaining scan filter** — JPX/JPEG2000 only (`crates/filter/src/lib.rs`, `ErrorKind::Unsupported`).
+  No JPX decoder is a dependency (JBIG2 uses `hayro-jbig2`; see FEATURES.md and
+  [DEPENDENCIES.md](DEPENDENCIES.md)).
 
 - **Encryption follow-ups** — non-empty user/owner passwords (no password API today), per-stream
   `/Crypt` overrides, `/Perms` validation.
@@ -29,11 +30,12 @@ skip into real output.
 ## Writing
 
 - **Fuller paged-media in the PDF-writer path** — carry the CSS Paged Media features into
-  `pkg/internal/pdfwrite`.
+  `crates/pdfwrite`.
 
 ## Extraction
 
-- **PDF-extraction quality** — the PDF → Markdown/HTML path ships (`pkg/internal/extract`); the top lifts
-  are **ToUnicode CMap parsing** (Type0/CID text — CJK / subsetted fonts currently yield `Rune==0`),
+- **PDF-extraction quality** — the PDF → Markdown/HTML path ships (`crates/omnidoc/src/extract/`); the top lifts
+  are **ToUnicode CMap parsing** (Type0/CID text — CJK / subsetted fonts currently yield `rune == 0`
+  in `omnidoc_content::Glyph`),
   font weight/slant through `GlyphSource` (emphasis + weight-based heading detection), and
   scanned-PDF OCR.

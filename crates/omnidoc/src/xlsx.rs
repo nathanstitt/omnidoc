@@ -1,0 +1,149 @@
+//! The XLSX and XLS frontends (Go `xlsx_frontend.go`, `xls_frontend.go`):
+//! the sheets of a workbook as HTML tables.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
+
+use omnidoc_xlsx::{Cell, Sheet, Visibility, Workbook};
+
+use crate::error::{Error, ErrorKind};
+use crate::frontends::escape_into;
+
+/// The HTML of a workbook: Go `OpenXLSXBytes` before the HTML pipeline.
+pub fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+    let wb = Workbook::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+    let sheets = select_sheets(&wb, names)?;
+    Ok(workbook_to_html(&sheets))
+}
+
+/// The HTML of a legacy workbook: Go `OpenXLSBytes` before the HTML
+/// pipeline. The .xls reader gives the model of the .xlsx reader, so the
+/// rest is the XLSX frontend.
+pub fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+    let wb = omnidoc_xls::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+    let sheets = select_sheets(&wb, names)?;
+    Ok(workbook_to_html(&sheets))
+}
+
+/// Go `selectSheets`: the visible sheets, or the named sheets in the order
+/// of the names (a hidden sheet too). A name that no sheet has is an error.
+fn select_sheets<'a>(wb: &'a Workbook, names: &[String]) -> Result<Vec<&'a Sheet>, Error> {
+    if names.is_empty() {
+        return Ok(wb
+            .sheets
+            .iter()
+            .filter(|s| s.visibility == Visibility::Visible)
+            .collect());
+    }
+    // A later sheet with the same name wins, as in the Go map.
+    let by_name: HashMap<&str, &Sheet> = wb.sheets.iter().map(|s| (s.name.as_str(), s)).collect();
+    names
+        .iter()
+        .map(|name| {
+            by_name.get(name.as_str()).copied().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::SheetNotFound,
+                    format!(
+                        "omnidoc: xlsx: sheet {}: xlsx: sheet not found",
+                        omnidoc_gostd::quote(name)
+                    ),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Go `workbookToHTML`. A sheet has a heading only when there is more than
+/// one sheet.
+fn workbook_to_html(sheets: &[&Sheet]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend_from_slice(
+        b"<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n\
+body { font-family: sans-serif; margin: 32px; }\n\
+table { border-collapse: collapse; margin-bottom: 16px; }\n\
+th, td { border: 1px solid #d0d7de; padding: 6px 13px; }\n\
+</style>\n</head>\n<body>\n",
+    );
+    for s in sheets {
+        if sheets.len() > 1 {
+            b.extend_from_slice(b"<h2>");
+            escape_into(&mut b, s.name.as_bytes());
+            b.extend_from_slice(b"</h2>\n");
+        }
+        sheet_to_html(&mut b, s);
+    }
+    b.extend_from_slice(b"</body>\n</html>\n");
+    b
+}
+
+/// Go `sheetToHTML`: a merge is a colspan and a rowspan on its first cell;
+/// the cells that it covers are not written.
+fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
+    if s.cells.is_empty() {
+        return;
+    }
+    let mut origin: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
+    let mut covered: HashSet<(usize, usize)> = HashSet::new();
+    for m in &s.merges {
+        // Go writes the later of two merges with the same origin.
+        origin.insert((m.row, m.col), (m.row_span, m.col_span));
+        for r in m.row..m.row + m.row_span {
+            for c in m.col..m.col + m.col_span {
+                if (r, c) != (m.row, m.col) {
+                    covered.insert((r, c));
+                }
+            }
+        }
+    }
+    b.extend_from_slice(b"<table>\n");
+    for (r, row) in s.cells.iter().enumerate() {
+        b.extend_from_slice(b"<tr>");
+        for (c, cell) in row.iter().enumerate() {
+            if covered.contains(&(r, c)) {
+                continue;
+            }
+            let mut open = String::from("<td");
+            if let Some(&(rows, cols)) = origin.get(&(r, c)) {
+                if cols > 1 {
+                    let _ = write!(open, " colspan=\"{cols}\"");
+                }
+                if rows > 1 {
+                    let _ = write!(open, " rowspan=\"{rows}\"");
+                }
+            }
+            let style = cell_style_attr(cell);
+            if !style.is_empty() {
+                let _ = write!(open, " style=\"{style}\"");
+            }
+            open.push('>');
+            b.extend_from_slice(open.as_bytes());
+            escape_into(b, cell.text.as_bytes());
+            b.extend_from_slice(b"</td>");
+        }
+        b.extend_from_slice(b"</tr>\n");
+    }
+    b.extend_from_slice(b"</table>\n");
+}
+
+/// Go `cellStyleAttr`: bold, italic, a solid fill with an RGB colour, and a
+/// left, center or right alignment. The values are not escaped, as in Go.
+fn cell_style_attr(c: &Cell) -> String {
+    let st = &c.style;
+    let mut parts: Vec<String> = Vec::new();
+    if st.font.bold {
+        parts.push("font-weight: bold".into());
+    }
+    if st.font.italic {
+        parts.push("font-style: italic".into());
+    }
+    if st.fill.pattern == "solid" && !st.fill.fg.rgb.is_empty() {
+        parts.push(format!("background-color: #{}", st.fill.fg.rgb));
+    }
+    if matches!(
+        st.alignment.horizontal.as_str(),
+        "left" | "center" | "right"
+    ) {
+        parts.push(format!("text-align: {}", st.alignment.horizontal));
+    }
+    parts.join("; ")
+}

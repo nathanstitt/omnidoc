@@ -1,48 +1,83 @@
 # Omnidoc
 
-Pure-Go, MIT-licensed document toolkit. Long-term goal: convert any document to any other format,
-author/sign PDF/DOCX/HTML, and rasterize pages to images. The core pipeline (parse → interpret →
-raster) works end to end and renders real-world PDF, DOCX, HTML, EPUB, and SVG faithfully.
+Document toolkit in Rust, MIT licence. The goal: convert any document to any other
+format, write and sign PDF/DOCX/HTML, and rasterize pages to images. The pipeline
+(parse → interpret → raster) works from start to end. It renders real-world PDF,
+DOCX, HTML, EPUB and SVG.
+
+The code is a Cargo workspace at the repository root (`Cargo.toml`, `crates/*`). The
+library facade is `crates/omnidoc`. The CLI is `crates/omnidoc-cli` (binary
+`omnidoc`). The workspace is a port of a Go module. The Go code is deleted.
 
 ## Where things are written down
 
-This file holds only how to WORK here. The technical reference lives in `docs/`:
+This file holds only how to WORK here. The technical reference is in `docs/`:
 
 | File | What it covers |
 | --- | --- |
-| [FEATURES.md](FEATURES.md) | The inventory of everything that has SHIPPED. Keep it current — every feature that lands gets a bullet in the same PR. It is NOT a CHANGELOG, keep it grounded in current state, not listing the history of each feature.|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, the pipelines, and the `Device` seam. Read before adding a package or crossing a boundary. |
-| [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | Pure-Go / licensing constraints and the approved dependency list. Non-negotiable. |
-| [docs/TESTING.md](docs/TESTING.md) | Corpora, golden-image rules, and the traps that have cost real time. |
-| [docs/GO-PRACTICES.md](docs/GO-PRACTICES.md) | Error handling, API shape, concurrency conventions. |
-| [docs/SCOPE.md](docs/SCOPE.md) | What is deliberately in/out of scope. |
+| [FEATURES.md](FEATURES.md) | The list of everything that has SHIPPED. Keep it current: each feature gets a bullet in the same PR. It is NOT a CHANGELOG. Write the current state, not the history of each feature. |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Layers, crates, the pipelines, and the `Device` seam. Read it before you add a crate or cross a boundary. |
+| [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | The licence and native-code rules, and the approved dependency list. Mandatory. |
+| [docs/TESTING.md](docs/TESTING.md) | The tests, the commands, and the traps that cost time before. |
+| [docs/SCOPE.md](docs/SCOPE.md) | What is in scope and what is out of scope. |
+| [docs/port/PORTING.md](docs/port/PORTING.md) | The record of the port: which Go item became which Rust item, intended differences, Go quirks kept, Go defects not copied, owner decisions. |
+| [docs/port/PARITY-CONTRACT.md](docs/port/PARITY-CONTRACT.md) | The contract of the port against the Go output. |
 
-Per-subsystem open work — what is NOT done, and why each item was deferred:
+Open work for each subsystem (what is NOT done, and why each item was deferred):
 
 [docs/PDF.md](docs/PDF.md) · [docs/DOCX.md](docs/DOCX.md) · [docs/CSS-LAYOUT.md](docs/CSS-LAYOUT.md) ·
-[docs/SVG.md](docs/SVG.md) · [docs/BACKLOG.md](docs/BACKLOG.md) (the single per-item checklist,
-across every subsystem, with the rationale for each deferral).
+[docs/SVG.md](docs/SVG.md) · [docs/BACKLOG.md](docs/BACKLOG.md) (the one checklist for each
+item, across all subsystems, with the reason for each deferral).
 
-Those files hold **only outstanding work**. Shipped features belong in FEATURES.md — if you find a
-"DONE" entry in a subsystem doc, move it.
+These files hold **only open work**. Shipped features go in FEATURES.md. If you find a
+"DONE" item in a subsystem file, move it.
+
+## Commands
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run --release -p html-bench -- <file.html>   # time the HTML pipeline
+dist build                                         # a local release archive (cargo-dist)
+```
+
+Run all three checks before you push. CI runs them on Linux, and `cargo test` also on
+macOS and Windows. CI also runs `cargo check` for `armv7-unknown-linux-gnueabihf` and
+`cargo audit`. The toolchain is stable Rust, 1.92 or later.
+
+## Decisions that are fixed
+
+- **No cancellation.** The API has no context, token or deadline (owner decision). See
+  "Cancellation" in [docs/port/PORTING.md](docs/port/PORTING.md). Do not add one
+  unless a caller needs it.
+- **No region rendering.** Go `RasterizePageRegion` is not ported (owner decision).
+  See "Region rendering" in [docs/port/PORTING.md](docs/port/PORTING.md).
+- The raster backend is `vello_cpu`. The HTTP loader is `ureq` with `rustls`.
+- The only C code in the build is `ring` (TLS for the HTTP loader). Do not add native
+  code or bindings.
 
 ## Working directives
 
-- **Always implement the maximal, most browser-faithful option.** For any feature with a
-  fidelity/scope choice (which CSS values, how complete the algorithm, edge cases), pick the fullest
-  spec-compliant behavior — do NOT ask which subset to do. Lean to thoroughness; only surface a
-  question for a genuine product decision that cannot be inferred, and even then default to maximal.
-- **Every feature lands with tests AND a visual entry.** Add unit/golden tests for each part, and
-  add the feature to the `testdata/htmldoc/` showcase (a new section + regenerated, eyeballed
-  goldens) so it is visually exercised end to end.
-- **Each engine feature/sub-project is its own branch → PR off `main`**, merged when CI is green.
-  Keep changes additive and byte-identical for untouched callers (DOCX/PDF, pages not using the
-  feature). Design rationale lives in the commit and PR history — read `git log` for the area you
-  are extending; each sub-project's PR body carries the reasoning and the alternatives rejected.
-- **Degrade honestly.** An unsupported case skips with a debug log and a test covering that
-  behavior. If a degradation cannot log (no logger on that path), say so in FEATURES.md rather than
-  implying it does — a claim that something "degrades with a log" when it is silent is worse than
-  admitting the gap.
-- **Verify claims before repeating them.** Measure rather than infer, and re-check a result that
-  came from somewhere else before acting on it. Several bugs in this repo's history were found only
-  because a passing test or a confident report was checked against the actual pixels.
+- **Always implement the fullest option, the one nearest to a browser.** When a feature
+  has a fidelity or scope choice (which CSS values, how complete the algorithm, edge
+  cases), select the fullest behaviour that the specification gives. Do NOT ask which
+  subset to do. Ask a question only for a real product decision that you cannot
+  infer. Even then, select the fullest option by default.
+- **Each feature includes tests.** Add unit or integration tests for each part.
+- **Each engine feature or sub-project is its own branch and PR from `main`.** Merge it
+  when CI passes. Keep changes additive. Do not change the output for callers that do
+  not use the feature (DOCX/PDF, pages that do not use it). The design rationale is in
+  the commit and PR history. Read `git log` for the area that you change. Each PR body
+  gives the reasons and the alternatives that were rejected.
+- **Degrade honestly.** An unsupported case skips with a log line, and a test covers
+  that behaviour. If a degradation cannot log (there is no logger on that path), write
+  this in FEATURES.md. Do not write that something "degrades with a log" when it is
+  silent. That is worse than to tell about the gap.
+- **Do not copy Go defects.** The Go defects that the port kept are listed in
+  [docs/port/PORTING.md](docs/port/PORTING.md) ("Quirks kept", "Go defects to fix
+  after the port"). When you fix one, update that file.
+- **Verify claims before you repeat them.** Measure, do not infer. Check a result that
+  came from a different source before you act on it. Some bugs in this repository were
+  found only because a person checked a passing test or a confident report against the
+  real pixels.

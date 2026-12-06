@@ -1,82 +1,108 @@
 # Testing
 
-This project lives or dies on its test corpus.
+The quality of this project depends on its tests.
 
-- **Every layer has unit tests**: parser (objects, xref tables AND streams, object streams), filters
-  (round-trip + predictors), interpreter (per-operator behavior), rasterizer (shapes), and the CSS
-  engine (box-gen, per-algorithm unit suites, fragment-geometry).
-- **Prefer generating test PDFs deterministically** with the hermetic Go generator (`testdata/gen`),
-  one fixture per feature so failures localize. **Committing real PDFs is fine** when a fixture is
-  impractical to generate (complex real-world files, specific producers, fidelity/integration cases)
-  — keep them small and note provenance/license in the PR. `cmd/dumpfixtures` materializes generated
-  fixtures for inspection.
-- **Core corpus (`gen.Core` in `testdata/gen/core.go`)**: 35 fixtures — file structure (`flate`,
-  `multipage`, `rotated`, `xref-stream`, `objstm`, `bad-xref`, `encrypted-rc4`), vector paint
-  (`vector`, `stroke-joins`, `even-odd`, `alpha`, `blend-*`, `form-xobject`), every shading type
-  (`shading-*`), images in every colour model and filter (`image-*`, `inline-image`), and every font
-  kind (`text`, `embedded-truetype`, `type0`, `cff`, `type1`, `symbolic-truetype`) — each locking
-  one must-always-work path from parse through raster. Range over it where a uniform sweep
-  fits (parser round-trip, golden rendering, the parallel-render benchmark). When you add a fixture
-  for a new core path, add it to `gen.Core`.
-- **SVG corpus (`testdata/svg/resvg`, 867 fixtures)**: curated from resvg-test-suite (MIT, pinned
-  commit), one feature per file, with our own committed goldens under
-  `pkg/omnidoc/testdata/golden/svg-resvg/`. Provenance and every curation/exclusion decision live
-  in that directory's README — read it before adding or excluding a fixture.
-  - **The `.png` beside each fixture is NOT resvg's output.** The suite's README says `results.csv`
-    holds "results of manual testing via `tools/vdiff`", and `vdiff` renders each SVG *live* across
-    Chrome, QtSvg, Inkscape, librsvg and Batik for a human to compare — so those PNGs are curated
-    expected-result images. Verified: `shapes/circle/simple-case.png`, a plain circle, differs from a
-    fresh resvg render by 0.66% along the antialiased edge alone. **Do not try to "refresh" them from
-    a resvg build** — that is not a meaningful operation, and one attempt reported 45% of the corpus
-    as stale before the premise was caught.
-  - They are still the right thing to eyeball against: compare *intent and geometry*, not pixels,
-    since our bundled fonts and rasterizer differ. Vendor a fixture only when its geometric claim
-    stays verifiable under font substitution; otherwise skip it with a recorded reason rather than
-    committing a golden that locks in a substituted rendering as correct.
-  - When a fidelity question turns on what resvg *actually does*, build it and look
-    (`~/code/vendor/resvg`, `cargo` works out of the box). Reading `usvg`'s resolved tree settled in
-    minutes a cyclic-mask question that days of pixel archaeology could not — and revealed that one
-    committed reference was simply out of step with current resvg.
-- **Golden-image tests** (`pkg/internal/raster/golden_test.go`, plus the `pkg/omnidoc` `docx-*` /
-  `html-*` / `htmldoc-*` goldens): render at 72 DPI, compare to committed PNGs with a per-pixel
-  tolerance (±4/channel) + 0.2% differing-pixel budget. Regenerate an intentional render change with
-  `go test ./pkg/internal/raster -run TestGolden -update`, then **eyeball every changed PNG in the PR**
-  — an unexplained golden diff is a regression. Goldens are committed; the fixtures that produce them
-  are generated, so the chain stays hermetic. HTML/DOCX also carry WPT-style reftests.
-  - **`-update` rewriting a golden does NOT mean it was stale.** A handful of goldens
-    (`docx-model-specimen`, `md-specimen`, and some masking ones) get new BYTES on every
-    `-update` while remaining pixel-identical or well inside tolerance — PNG encoding is not
-    byte-stable across runs even when the rendered pixels are. Rendering itself IS
-    deterministic (verified: repeated renders hash identically). Judge staleness by the
-    tolerance check, never by `git status`.
-  - **Compare PNGs by decoded pixels, not raw bytes.** These files use per-row PNG filters
-    (Paeth/Average/Sub/Up), so a byte-level diff reads filter RESIDUALS, where one changed
-    pixel perturbs every byte after it — a 1/255 difference can look like 7% of the file.
-    Use the harness's own `compareImages`, or decode properly, before concluding anything.
-- **Benchmarks**: `BenchmarkRasterizePages` proves goroutine speedup vs. `--workers 1`. Run the
-  race detector (`go test -race ./...`) since concurrency is core.
-- Tests must be hermetic and fast: no network (HTTP paths use `net/http/httptest` loopback).
-- New feature ⇒ new fixture + test + showcase entry in the same PR. Unsupported features must
-  degrade gracefully (skip + debug log / typed error), and that behavior must be covered by a test.
+## Commands
 
-## Two lessons that cost real time
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
 
-Both come from audit rounds whose full write-ups are in git history (the `GAPS-REMEDIATION*.md`
-files, removed once their findings shipped). They are here because they apply to the NEXT test,
-not to any finished work.
+To test one crate, use `cargo test -p <crate>`, for example
+`cargo test -p omnidoc-layout-css`.
 
-- **Assert on a specific colour, not on "something was painted."** A family of bugs — an
-  unresolvable `font-family` deleting text, `sysfont` substituting the wrong face, emphasis
-  elements rendering unstyled — all shared one failure mode: *the engine treated "cannot resolve"
-  as "draw nothing", and treated a wrong answer as a right one.* Every one of them survived a
-  full test suite, because an assertion that some ink landed passes just as happily on the wrong
-  ink. Sample the expected colour, or count non-greyscale pixels; do not assert on coverage.
+CI runs the same checks. It runs `cargo test --workspace --locked` on Linux, macOS and
+Windows, `cargo check` for `armv7-unknown-linux-gnueabihf`, and `cargo audit`. See
+[CONTRIBUTING.md](../CONTRIBUTING.md).
 
-- **A sound measurement can carry an unsound inference.** In one nine-finding report, three
-  diagnoses pointed at the wrong mechanism (`line-height` was broken only in its *unitless* form;
-  `margin` was dropped only on *flex children*; the "never shrink-wraps" box was a shrink-to-fit
-  question, not a `width` one) and two did not reproduce at all. The pixel measurements were
-  correct in every case; what failed was the leap from them to a cause. A probe that isolates one
-  variable — a `line-height: 40px` control beside the unitless case, a block-vs-flex margin pair —
-  catches this before it becomes an afternoon of work on the wrong code.
+## What the tests are
 
+- **Unit tests** are in the `#[cfg(test)]` module of each source file. They test each
+  layer: the PDF parser, the filters, the interpreter, the rasterizer, the CSS cascade
+  and the CSS engine, the fonts, the writers.
+- **Integration tests** are in `crates/<crate>/tests/`:
+  - `crates/content/tests/resources.rs`: the interpreter paths for images, shadings,
+    patterns, tint transforms, soft masks and the operator limit, with a `Device` that
+    records each call (`tests/support/recorder.rs`).
+  - `crates/filter/tests/filter.rs`: the PDF stream filters.
+  - `crates/raster/tests/device.rs` and `scale.rs`: the raster device and the DPI of a
+    page.
+  - `crates/omnidoc/tests/limits.rs`: documents made to use much memory or time. Each
+    must open and rasterize in the limits of the layout.
+  - `crates/omnidoc/tests/open_url.rs`: `Document::open_url` against a local server.
+  - `crates/omnidoc/tests/os_fonts.rs`: the installed fonts and the bundled fonts for a
+    document opened from a file.
+
+The differential tests against the Go code were deleted at the cut-over to Rust. Some
+crates had their coverage only from those tests, and now have few or no tests:
+`omnidoc-docx`, `omnidoc-xls`, `omnidoc-cfb`, `omnidoc-heif`, `omnidoc-hevc` and
+`omnidoc-xlsx`. When you change one of these crates, add tests for the behaviour that
+you change. [port/PORTING.md](port/PORTING.md) records what the differential tests
+measured.
+
+## Rules
+
+- **Tests are hermetic and fast.** They do not use the network. An HTTP test uses a
+  local `TcpListener` on `127.0.0.1` (see `crates/omnidoc/tests/open_url.rs`).
+- **Make test inputs in the test** when you can, with one input for each feature, so
+  that a failure shows the cause. `limits.rs` and `open_url.rs` make their documents
+  and images in code. You can commit a real file when you cannot make it in code (a
+  complex real-world file, a specific producer). Keep it small, and record its source
+  and licence. `crates/layout-font/testdata/PROVENANCE.md` is an example.
+- **A test that depends on the system is skipped, not failed, when the system cannot
+  run it.** `os_fonts.rs` skips when no common font family is installed. One test in
+  `crates/layout-font/src/scan.rs` reads each system font. It is `#[ignore]`. Run it with
+  `cargo test -p omnidoc-layout-font -- --ignored`.
+- **A new feature gets a test in the same PR.** An unsupported feature must degrade
+  (a skip with a log line, or a typed error), and a test must cover that behaviour.
+- **Threads.** `Document::rasterize_pages` renders on many threads. The workspace has
+  no `unsafe` code, so the compiler rejects data races. There is no race detector
+  step.
+
+## Images
+
+- **Compare PNGs by decoded pixels, not by raw bytes.** PNG filters (Paeth, Average,
+  Sub, Up) work on each row. A byte diff thus reads the filter residuals, where one
+  changed pixel changes each byte after it. A difference of 1/255 can look like 7% of
+  the file. Decode the two images before you compare them.
+- When a fidelity question depends on what resvg *really does*, build resvg and look
+  (`cargo` builds it with no setup). To read the resolved tree of `usvg` settled a
+  cyclic-mask question in minutes. Days of pixel comparison did not settle it.
+
+## Performance
+
+`html-bench` times the HTML pipeline (parse, boxes, layout, paint and raster) on one
+document. It reads linked fonts, images and stylesheets from the directory of the file.
+The times are the median of the iterations.
+
+```sh
+cargo run --release -p html-bench -- <file.html> [--size WxH] [--iters N] [--png out.png] [--by-kind]
+```
+
+- `--size WxH`: the page size (default `1920x480`).
+- `--iters N`: the number of iterations (default 9).
+- `--png out.png`: write the last render to a PNG file.
+- `--by-kind`: also give the time of each kind of item alone, to find what is slow.
+
+## Two lessons that cost time
+
+These come from audit rounds. They apply to the NEXT test, not to finished work.
+
+- **Assert on a specific colour, not on "something was painted."** A group of bugs (a
+  `font-family` that could not be resolved deleted text, `sysfont` used the wrong face,
+  emphasis elements rendered with no style) had one failure mode: *the engine read
+  "cannot resolve" as "draw nothing", and read a wrong answer as a correct one.* Each of
+  them passed a full test suite, because an assertion that some ink is there also
+  passes on the wrong ink. Sample the expected colour, or count the pixels that are not
+  grey. Do not assert on coverage.
+
+- **A correct measurement can give an incorrect cause.** In one report of nine
+  findings, three diagnoses pointed at the wrong mechanism. `line-height` failed only in
+  its *unitless* form. `margin` was dropped only on *flex children*. The box that "never
+  shrink-wraps" was a shrink-to-fit problem, not a `width` problem. Two findings did not
+  occur again at all. The pixel measurements were correct in each case. The step from
+  them to a cause was wrong. Use a probe that changes one variable only: a
+  `line-height: 40px` control beside the unitless case, a block and a flex margin pair.
+  This finds the error before you work on the wrong code.

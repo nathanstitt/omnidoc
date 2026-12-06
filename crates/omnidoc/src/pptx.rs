@@ -1,0 +1,986 @@
+//! The PPTX reader (Go `pkg/internal/pptx`) and the PPTX frontend (Go
+//! `pptx_frontend.go`). The reader takes the shapes of each visible slide:
+//! text frames with the format of their paragraphs and runs, pictures, and
+//! tables, with the frames of placeholders from the layout and the master
+//! when the slide gives none. Animations, transitions, SmartArt, charts
+//! and the theme are not read. The frontend lays each slide out as one
+//! page of the slide size, with each shape at its position.
+
+use std::collections::HashMap;
+
+use omnidoc_gostd::path;
+use omnidoc_xml::decoder::Decoder;
+use omnidoc_xml::dom::{Attr, Token};
+use omnidoc_xml::unmarshal::{attr_str, kids, kids2, parse_int, root};
+
+use crate::frontends::{base64, escape_into};
+
+/// The cap on one decompressed part.
+const MAX_PART_SIZE: usize = 256 << 20;
+
+/// EMU in a point (914400 EMU and 72 pt in an inch).
+const EMU_PER_PT: f64 = 12700.0;
+
+const REL_OFFICE_DOCUMENT: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+const REL_SLIDE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+const REL_SLIDE_LAYOUT: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+const REL_SLIDE_MASTER: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
+const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
+
+/// Go `ErrNotPPTX` with its detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PptxError(String);
+
+impl std::fmt::Display for PptxError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not a pptx file: {}", self.0)
+    }
+}
+
+impl std::error::Error for PptxError {}
+
+/// A parsed presentation: the slide size and the visible slides in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Presentation {
+    pub slide_w_pt: f64,
+    pub slide_h_pt: f64,
+    pub slides: Vec<Slide>,
+}
+
+/// The shapes of a slide in document order (a later shape paints on top).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Slide {
+    pub shapes: Vec<Shape>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShapeKind {
+    /// A text frame (`p:sp`).
+    Text,
+    /// An embedded image (`p:pic`).
+    Picture,
+    /// A table (`p:graphicFrame` with an `a:tbl`).
+    Table,
+}
+
+/// A shape at its frame in points. A zero width or height is a frame that
+/// the source does not give.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shape {
+    pub kind: ShapeKind,
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub w_pt: f64,
+    pub h_pt: f64,
+    /// A `title` or `ctrTitle` placeholder.
+    pub is_title: bool,
+    pub paragraphs: Vec<Paragraph>,
+    /// The picture (`ShapeKind::Picture`).
+    pub image: Option<ImageRef>,
+    /// The cells (`ShapeKind::Table`).
+    pub table: Vec<Vec<TableCell>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Bullet {
+    #[default]
+    None,
+    /// A glyph bullet (`a:buChar`).
+    Char,
+    /// A numbered bullet (`a:buAutoNum`).
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Center,
+    Right,
+    Justify,
+}
+
+impl Align {
+    fn css(self) -> &'static str {
+        match self {
+            Align::Center => "center",
+            Align::Right => "right",
+            Align::Justify => "justify",
+        }
+    }
+}
+
+/// An `a:p`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Paragraph {
+    /// The indent level from 0 (Go `strconv.Atoi` of `lvl`, so it can be
+    /// negative or a limit of `i64`).
+    pub level: i64,
+    pub bullet: Bullet,
+    pub align: Option<Align>,
+    pub runs: Vec<Run>,
+}
+
+/// An `a:r`. A line break (`a:br`) is a run with the text "\n".
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// The font size in points, 0 when not set.
+    pub size_pt: f64,
+    /// The solid fill as "RRGGBB", or "".
+    pub color_rgb: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageRef {
+    pub data: Vec<u8>,
+    /// The part name (`ppt/media/image1.png`).
+    pub name: String,
+}
+
+/// An `a:tc`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TableCell {
+    pub paragraphs: Vec<Paragraph>,
+    /// The spans, 1 or more.
+    pub grid_span: i64,
+    pub row_span: i64,
+    /// A cell that the span of another cell covers.
+    pub merged: bool,
+}
+
+fn not_pptx(detail: impl Into<String>) -> PptxError {
+    PptxError(detail.into())
+}
+
+impl Presentation {
+    /// Go `OpenBytes`.
+    pub fn open_bytes(data: &[u8]) -> Result<Presentation, PptxError> {
+        let zr = omnidoc_zip::Archive::new(data).map_err(|e| not_pptx(e.to_string()))?;
+        let mut parts = HashMap::new();
+        for (i, f) in zr.files.iter().enumerate() {
+            parts.insert(clean_part(&f.name).to_vec(), i);
+        }
+        if !parts.contains_key(&b"[Content_Types].xml"[..]) {
+            return Err(not_pptx("missing [Content_Types].xml"));
+        }
+        Package { zr, parts }.presentation()
+    }
+}
+
+fn clean_part(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"/").unwrap_or(name)
+}
+
+/// A relationship; the target of an internal one is a part name.
+#[derive(Debug, Clone)]
+struct Rel {
+    id: String,
+    typ: String,
+    target: String,
+}
+
+/// The relationships of a part, one for each id (a later one replaces an
+/// earlier one with the same id).
+#[derive(Default)]
+struct Rels(Vec<Rel>);
+
+impl Rels {
+    fn get(&self, id: &str) -> Option<&Rel> {
+        self.0.iter().find(|r| r.id == id)
+    }
+
+    /// The first relationship of a type. Go takes it from a map, so with
+    /// two of the type Go takes either; this takes the first in the part.
+    fn first_of_type(&self, typ: &str) -> Option<&Rel> {
+        self.0.iter().find(|r| r.typ == typ)
+    }
+}
+
+/// A placeholder key: its type and its index.
+type PhKey = (String, String);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Frame {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    has: bool,
+}
+
+struct Package<'a> {
+    zr: omnidoc_zip::Archive<'a>,
+    parts: HashMap<Vec<u8>, usize>,
+}
+
+impl Package<'_> {
+    /// The bytes of a part, or `None` when it is missing, does not read,
+    /// or is over the cap.
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        let &i = self.parts.get(clean_part(name.as_bytes()))?;
+        let data = self
+            .zr
+            .read(&self.zr.files[i], MAX_PART_SIZE as u64 + 1)
+            .ok()?;
+        (data.len() <= MAX_PART_SIZE).then_some(data)
+    }
+
+    /// Go `relsOf`: the relationships of a part ("" is the package), with
+    /// internal targets resolved against the directory of the part. `None`
+    /// when the relationship part is missing or does not parse.
+    fn rels_of(&self, part: &str) -> Option<Rels> {
+        let part = part.strip_prefix('/').unwrap_or(part);
+        let (dir, rels_name) = if part.is_empty() {
+            (".".to_string(), "_rels/.rels".to_string())
+        } else {
+            let dir = path::dir(part);
+            let name = path::join(&[&dir, "_rels", &format!("{}.rels", path::base(part))]);
+            (dir, name)
+        };
+        let doc = root(&self.read(&rels_name)?).ok()?;
+        let mut rels = Rels::default();
+        for r in kids(&doc, "Relationship") {
+            let mut target = attr_str(r, "Target");
+            if attr_str(r, "TargetMode") != "External" {
+                let joined = path::clean(&path::join(&[&dir, &target]));
+                target = joined.strip_prefix('/').unwrap_or(&joined).to_string();
+            }
+            let rel = Rel {
+                id: attr_str(r, "Id"),
+                typ: attr_str(r, "Type"),
+                target,
+            };
+            match rels.0.iter_mut().find(|r| r.id == rel.id) {
+                Some(old) => *old = rel,
+                None => rels.0.push(rel),
+            }
+        }
+        Some(rels)
+    }
+
+    fn first_rel_of_type(&self, part: &str, typ: &str) -> Option<Rel> {
+        self.rels_of(part)?.first_of_type(typ).cloned()
+    }
+
+    /// Go `parsePresentation`.
+    fn presentation(&self) -> Result<Presentation, PptxError> {
+        let main = self
+            .first_rel_of_type("/", REL_OFFICE_DOCUMENT)
+            .filter(|r| self.read(&r.target).is_some())
+            .map_or_else(|| "ppt/presentation.xml".to_string(), |r| r.target);
+        let data = self
+            .read(&main)
+            .ok_or_else(|| not_pptx("missing presentation part"))?;
+        let doc = root(&data).map_err(|e| not_pptx(format!("presentation: {e}")))?;
+        // `xml.Unmarshal` into int64 fields: a repeated `sldSz` is read into
+        // the same struct, and the first value that does not parse fails.
+        let (mut cx, mut cy) = (0i64, 0i64);
+        for sz in kids(&doc, "sldSz") {
+            for a in &sz.attrs {
+                let field = match a.key.as_str() {
+                    "cx" => &mut cx,
+                    "cy" => &mut cy,
+                    _ => continue,
+                };
+                *field =
+                    parse_int(&a.value).map_err(|e| not_pptx(format!("presentation: {}", e.0)))?;
+            }
+        }
+        let mut pres = Presentation {
+            slide_w_pt: cx as f64 / EMU_PER_PT,
+            slide_h_pt: cy as f64 / EMU_PER_PT,
+            slides: Vec::new(),
+        };
+        if pres.slide_w_pt <= 0.0 || pres.slide_h_pt <= 0.0 {
+            // The default of the standard (4:3, 10in × 7.5in).
+            (pres.slide_w_pt, pres.slide_h_pt) = (720.0, 540.0);
+        }
+
+        let rels = self.rels_of(&main).unwrap_or_default();
+        // `r:id` and `id` have the same local name: the later one is read.
+        for sld in kids2(&doc, "sldIdLst", "sldId") {
+            let Some(rel) = rels.get(&attr_str(sld, "id")) else {
+                continue;
+            };
+            if rel.typ != REL_SLIDE {
+                continue;
+            }
+            let Some(slide_data) = self.read(&rel.target) else {
+                continue;
+            };
+            if slide_hidden(&slide_data) {
+                continue;
+            }
+            let frames = self.placeholder_frames(&rel.target);
+            let slide_rels = self.rels_of(&rel.target).unwrap_or_default();
+            pres.slides
+                .push(self.slide(&slide_data, &frames, &slide_rels)?);
+        }
+        Ok(pres)
+    }
+
+    /// The frames of the placeholders of the layout of a slide, over those
+    /// of its master.
+    fn placeholder_frames(&self, slide_part: &str) -> HashMap<PhKey, Frame> {
+        let mut frames = HashMap::new();
+        let Some(layout) = self.first_rel_of_type(slide_part, REL_SLIDE_LAYOUT) else {
+            return frames;
+        };
+        if let Some(master) = self.first_rel_of_type(&layout.target, REL_SLIDE_MASTER) {
+            collect_placeholders(self.read(&master.target), &mut frames);
+        }
+        collect_placeholders(self.read(&layout.target), &mut frames);
+        frames
+    }
+
+    /// Go `parseSlidePart`: the shapes of a slide, with the inherited
+    /// frames and the image bytes.
+    fn slide(
+        &self,
+        data: &[u8],
+        inherited: &HashMap<PhKey, Frame>,
+        rels: &Rels,
+    ) -> Result<Slide, PptxError> {
+        let mut slide = Slide::default();
+        for sh in scan_shapes(data)? {
+            let mut frame = sh.frame;
+            if let (false, Some((typ, idx))) = (frame.has, &sh.ph) {
+                // The exact key, then the type only, then the index only.
+                let keys = [
+                    (typ.clone(), idx.clone()),
+                    (typ.clone(), String::new()),
+                    (String::new(), idx.clone()),
+                ];
+                if let Some(f) = keys.iter().find_map(|k| inherited.get(k).filter(|f| f.has)) {
+                    frame = *f;
+                }
+            }
+            let image = (sh.kind == ShapeKind::Picture && !sh.blip_rel.is_empty())
+                .then(|| rels.get(&sh.blip_rel))
+                .flatten()
+                .filter(|r| r.typ == REL_IMAGE)
+                .and_then(|r| {
+                    self.read(&r.target).map(|data| ImageRef {
+                        data,
+                        name: r.target.clone(),
+                    })
+                });
+            // Keep text frames with text, pictures with bytes, and tables
+            // with rows.
+            let keep = match sh.kind {
+                ShapeKind::Text => has_text(&sh.paras),
+                ShapeKind::Picture => image.is_some(),
+                ShapeKind::Table => !sh.table.is_empty(),
+            };
+            if !keep {
+                continue;
+            }
+            slide.shapes.push(Shape {
+                kind: sh.kind,
+                x_pt: frame.x,
+                y_pt: frame.y,
+                w_pt: frame.w,
+                h_pt: frame.h,
+                is_title: sh
+                    .ph
+                    .as_ref()
+                    .is_some_and(|(typ, _)| typ == "title" || typ == "ctrTitle"),
+                paragraphs: sh.paras,
+                image,
+                table: sh.table,
+            });
+        }
+        Ok(slide)
+    }
+}
+
+/// Go `slideHidden`: `show="0"` (or "false") on a `sld` root.
+fn slide_hidden(data: &[u8]) -> bool {
+    let mut dec = Decoder::new(data);
+    loop {
+        match dec.token() {
+            Ok(Some(Token::Start { local, attrs, .. })) => {
+                return local == "sld"
+                    && attrs
+                        .iter()
+                        .any(|a| a.key == "show" && (a.value == "0" || a.value == "false"));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return false,
+        }
+    }
+}
+
+/// The placeholders with a frame of a layout or a master. Each frame is
+/// also kept under its type alone and its index alone, so a slide
+/// placeholder that gives one of them finds it.
+fn collect_placeholders(data: Option<Vec<u8>>, frames: &mut HashMap<PhKey, Frame>) {
+    let Some(Ok(shapes)) = data.map(|d| scan_shapes(&d)) else {
+        return;
+    };
+    for sh in shapes {
+        let (Some((typ, idx)), true) = (sh.ph, sh.frame.has) else {
+            continue;
+        };
+        frames.insert((typ.clone(), idx.clone()), sh.frame);
+        if !typ.is_empty() {
+            frames.insert((typ, String::new()), sh.frame);
+        }
+        if !idx.is_empty() {
+            frames.insert((String::new(), idx), sh.frame);
+        }
+    }
+}
+
+/// A shape as scanned.
+struct RawShape {
+    kind: ShapeKind,
+    ph: Option<PhKey>,
+    frame: Frame,
+    paras: Vec<Paragraph>,
+    blip_rel: String,
+    table: Vec<Vec<TableCell>>,
+}
+
+impl RawShape {
+    fn new(kind: ShapeKind) -> Self {
+        RawShape {
+            kind,
+            ph: None,
+            frame: Frame::default(),
+            paras: Vec::new(),
+            blip_rel: String::new(),
+            table: Vec::new(),
+        }
+    }
+
+    /// `a:off` and `a:ext` (of a transform, or of any other element with
+    /// the name, as in Go).
+    fn frame_attr(&mut self, local: &str, attrs: &[Attr]) {
+        match local {
+            "off" => {
+                (self.frame.x, self.frame.y) = (emu_attr(attrs, "x"), emu_attr(attrs, "y"));
+                self.frame.has = true;
+            }
+            "ext" => {
+                (self.frame.w, self.frame.h) = (emu_attr(attrs, "cx"), emu_attr(attrs, "cy"));
+                self.frame.has = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Go `scanShapes`: each `sp`, `pic` and `graphicFrame` of a part, at any
+/// depth.
+fn scan_shapes(data: &[u8]) -> Result<Vec<RawShape>, PptxError> {
+    let mut dec = Decoder::new(data);
+    let mut shapes = Vec::new();
+    loop {
+        let token = dec.token().map_err(|e| not_pptx(e.to_string()))?;
+        let Some(token) = token else {
+            return Ok(shapes);
+        };
+        let Token::Start { local, .. } = token else {
+            continue;
+        };
+        let shape = match local.as_str() {
+            "sp" => parse_sp(&mut dec)?,
+            "pic" => parse_pic(&mut dec)?,
+            "graphicFrame" => parse_graphic_frame(&mut dec)?,
+            _ => continue,
+        };
+        shapes.push(shape);
+    }
+}
+
+/// Go `consumeShape`: the tokens up to the end of the element `end` (its
+/// start is read), with `handle` called on each start element.
+fn consume(
+    dec: &mut Decoder,
+    end: &str,
+    mut handle: impl FnMut(&mut Decoder, &str, &[Attr]) -> Result<(), PptxError>,
+) -> Result<(), PptxError> {
+    let mut depth = 1usize;
+    while depth > 0 {
+        let token = dec
+            .token()
+            .map_err(|e| not_pptx(format!("{end}: {e}")))?
+            .ok_or_else(|| not_pptx(format!("{end}: unexpected EOF")))?;
+        match token {
+            Token::Start { local, attrs, .. } => {
+                handle(dec, &local, &attrs)?;
+                if local == end {
+                    depth += 1;
+                }
+            }
+            Token::End { local, .. } if local == end => depth -= 1,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn parse_sp(dec: &mut Decoder) -> Result<RawShape, PptxError> {
+    let mut sh = RawShape::new(ShapeKind::Text);
+    consume(dec, "sp", |dec, local, attrs| {
+        match local {
+            "ph" => {
+                let mut key = PhKey::default();
+                for a in attrs {
+                    match a.key.as_str() {
+                        "type" => key.0.clone_from(&a.value),
+                        "idx" => key.1.clone_from(&a.value),
+                        _ => {}
+                    }
+                }
+                sh.ph = Some(key);
+            }
+            "p" => sh.paras.push(parse_paragraph(dec)?),
+            _ => sh.frame_attr(local, attrs),
+        }
+        Ok(())
+    })?;
+    Ok(sh)
+}
+
+fn parse_pic(dec: &mut Decoder) -> Result<RawShape, PptxError> {
+    let mut sh = RawShape::new(ShapeKind::Picture);
+    consume(dec, "pic", |_, local, attrs| {
+        if local == "blip" {
+            for a in attrs.iter().filter(|a| a.key == "embed") {
+                sh.blip_rel.clone_from(&a.value);
+            }
+        } else {
+            sh.frame_attr(local, attrs);
+        }
+        Ok(())
+    })?;
+    Ok(sh)
+}
+
+fn parse_graphic_frame(dec: &mut Decoder) -> Result<RawShape, PptxError> {
+    let mut sh = RawShape::new(ShapeKind::Table);
+    consume(dec, "graphicFrame", |dec, local, attrs| {
+        if local == "tr" {
+            sh.table.push(parse_table_row(dec)?);
+        } else {
+            sh.frame_attr(local, attrs);
+        }
+        Ok(())
+    })?;
+    Ok(sh)
+}
+
+fn parse_table_row(dec: &mut Decoder) -> Result<Vec<TableCell>, PptxError> {
+    let mut row = Vec::new();
+    consume(dec, "tr", |dec, local, attrs| {
+        if local != "tc" {
+            return Ok(());
+        }
+        let mut cell = TableCell {
+            paragraphs: Vec::new(),
+            grid_span: 1,
+            row_span: 1,
+            merged: false,
+        };
+        for a in attrs {
+            match a.key.as_str() {
+                "gridSpan" | "rowSpan" => {
+                    if let Some(n) = omnidoc_gostd::atoi(&a.value).filter(|&n| n > 1) {
+                        if a.key == "gridSpan" {
+                            cell.grid_span = n;
+                        } else {
+                            cell.row_span = n;
+                        }
+                    }
+                }
+                "hMerge" | "vMerge" if a.value == "1" || a.value == "true" => cell.merged = true,
+                _ => {}
+            }
+        }
+        consume(dec, "tc", |dec, inner, _| {
+            if inner == "p" {
+                cell.paragraphs.push(parse_paragraph(dec)?);
+            }
+            Ok(())
+        })?;
+        row.push(cell);
+        Ok(())
+    })?;
+    Ok(row)
+}
+
+fn is_true(v: &str) -> bool {
+    v == "1" || v == "true"
+}
+
+/// Go `parseParagraph`: an `a:p` (its start is read), its properties and
+/// its runs.
+fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
+    let mut para = Paragraph::default();
+    let mut depth = 1usize;
+    let mut cur: Option<usize> = None;
+    let mut in_text = false;
+    while depth > 0 {
+        let token = dec
+            .token()
+            .map_err(|e| not_pptx(format!("a:p: {e}")))?
+            .ok_or_else(|| not_pptx("a:p: unexpected EOF"))?;
+        match token {
+            Token::Start { local, attrs, .. } => match local.as_str() {
+                "p" => depth += 1,
+                "pPr" => {
+                    for a in &attrs {
+                        match (a.key.as_str(), a.value.as_str()) {
+                            ("lvl", v) => para.level = omnidoc_gostd::atoi_go(v).0,
+                            ("algn", "ctr") => para.align = Some(Align::Center),
+                            ("algn", "r") => para.align = Some(Align::Right),
+                            ("algn", "just") => para.align = Some(Align::Justify),
+                            _ => {}
+                        }
+                    }
+                }
+                "buNone" => para.bullet = Bullet::None,
+                "buChar" => para.bullet = Bullet::Char,
+                "buAutoNum" => para.bullet = Bullet::Auto,
+                "r" => {
+                    para.runs.push(Run::default());
+                    cur = Some(para.runs.len() - 1);
+                }
+                "br" => {
+                    para.runs.push(Run {
+                        text: "\n".into(),
+                        ..Run::default()
+                    });
+                    cur = None;
+                }
+                "rPr" => {
+                    if let Some(run) = cur.map(|i| &mut para.runs[i]) {
+                        for a in &attrs {
+                            match a.key.as_str() {
+                                "b" => run.bold = is_true(&a.value),
+                                "i" => run.italic = is_true(&a.value),
+                                "sz" => {
+                                    if let Some(n) = omnidoc_gostd::atoi(&a.value) {
+                                        run.size_pt = n as f64 / 100.0;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                "srgbClr" => {
+                    if let Some(run) = cur.map(|i| &mut para.runs[i]) {
+                        if run.color_rgb.is_empty() {
+                            for a in attrs
+                                .iter()
+                                .filter(|a| a.key == "val" && a.value.len() == 6)
+                            {
+                                run.color_rgb = omnidoc_gostd::to_upper(&a.value);
+                            }
+                        }
+                    }
+                }
+                "t" => in_text = cur.is_some(),
+                _ => {}
+            },
+            Token::Text { data, .. } => {
+                if let (true, Some(i)) = (in_text, cur) {
+                    para.runs[i].text.push_str(&data);
+                }
+            }
+            Token::End { local, .. } => match local.as_str() {
+                "t" => in_text = false,
+                "r" => cur = None,
+                "p" => depth -= 1,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    Ok(para)
+}
+
+/// Go `emuAttr`: the first attribute with the name that parses as an
+/// `int64`, in points, or 0.
+fn emu_attr(attrs: &[Attr], name: &str) -> f64 {
+    attrs
+        .iter()
+        .filter(|a| a.key == name)
+        .find_map(|a| omnidoc_gostd::atoi(&a.value))
+        .map_or(0.0, |n| n as f64 / EMU_PER_PT)
+}
+
+/// A run has text other than white space.
+fn has_text(paras: &[Paragraph]) -> bool {
+    paras
+        .iter()
+        .flat_map(|p| &p.runs)
+        .any(|r| !r.text.trim().is_empty())
+}
+
+/// Go `pt`: a number of points with the shortest digits.
+fn pt(v: f64) -> String {
+    omnidoc_gostd::format_f(v)
+}
+
+/// Go `presentationToHTML`: each slide as a page, with each shape at its
+/// position.
+pub fn presentation_to_html(p: &Presentation) -> Vec<u8> {
+    let (w, h) = (pt(p.slide_w_pt), pt(p.slide_h_pt));
+    let mut b =
+        String::from("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
+    b.push_str("body { margin: 0; font-family: sans-serif; }\n");
+    b.push_str(&format!("@page {{ size: {w}px {h}px; margin: 0 }}\n"));
+    b.push_str(&format!(
+        ".slide {{ position: relative; width: {w}px; height: {h}px; overflow: hidden }}\n"
+    ));
+    b.push_str(".shape { position: absolute }\n");
+    b.push_str("table { border-collapse: collapse; width: 100% }\n");
+    b.push_str("td, th { border: 1px solid #b0b6bc; padding: 2px 6px; vertical-align: top }\n");
+    b.push_str("ul, ol { margin: 0; padding-left: 1.2em }\n");
+    b.push_str("h2, p { margin: 0 }\n");
+    b.push_str("</style>\n</head>\n<body>\n");
+    let mut out = b.into_bytes();
+    for (i, slide) in p.slides.iter().enumerate() {
+        out.extend_from_slice(if i > 0 {
+            b"<div class=\"slide\" style=\"break-before: page\">\n"
+        } else {
+            b"<div class=\"slide\">\n"
+        });
+        for sh in reading_order(&slide.shapes) {
+            write_shape(&mut out, sh);
+        }
+        out.extend_from_slice(b"</div>\n");
+    }
+    out.extend_from_slice(b"</body>\n</html>\n");
+    out
+}
+
+/// Go `readingOrder`: titles first, then from the top, then from the left
+/// (a stable sort). The paint is absolute, so the order only changes the
+/// structure writers and the stacking.
+fn reading_order(shapes: &[Shape]) -> Vec<&Shape> {
+    let less = |a: &Shape, b: &Shape| {
+        if a.is_title != b.is_title {
+            return a.is_title;
+        }
+        if a.y_pt != b.y_pt {
+            return a.y_pt < b.y_pt;
+        }
+        a.x_pt < b.x_pt
+    };
+    let mut out: Vec<&Shape> = shapes.iter().collect();
+    out.sort_by(|a, b| {
+        if less(a, b) {
+            std::cmp::Ordering::Less
+        } else if less(b, a) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    out
+}
+
+fn write_shape(b: &mut Vec<u8>, sh: &Shape) {
+    let mut pos = format!("left:{}px;top:{}px", pt(sh.x_pt), pt(sh.y_pt));
+    if sh.w_pt > 0.0 {
+        pos.push_str(&format!(";width:{}px", pt(sh.w_pt)));
+    }
+    // A text frame keeps the height of its content (the page clips it).
+    if sh.h_pt > 0.0 && sh.kind != ShapeKind::Text {
+        pos.push_str(&format!(";height:{}px", pt(sh.h_pt)));
+    }
+    b.extend_from_slice(format!("<div class=\"shape\" style=\"{pos}\">").as_bytes());
+    match sh.kind {
+        ShapeKind::Text => write_text_shape(b, sh),
+        ShapeKind::Picture => {
+            let data = sh.image.as_ref().map_or(&[][..], |i| &i.data);
+            b.extend_from_slice(
+                format!(
+                    "<img src=\"data:{};base64,{}\" width=\"{}\" height=\"{}\">",
+                    omnidoc_gostd::sniff::detect_content_type(data),
+                    base64(data),
+                    pt(sh.w_pt),
+                    pt(sh.h_pt)
+                )
+                .as_bytes(),
+            );
+        }
+        ShapeKind::Table => write_table_shape(b, sh),
+    }
+    b.extend_from_slice(b"</div>\n");
+}
+
+/// Go `writeTextShape`: a title as a heading, consecutive bulleted
+/// paragraphs as (nested) lists, the others as paragraphs.
+fn write_text_shape(b: &mut Vec<u8>, sh: &Shape) {
+    let paras = &sh.paragraphs;
+    let mut i = 0;
+    while i < paras.len() {
+        let para = &paras[i];
+        if sh.is_title || para.bullet == Bullet::None {
+            let tag = if sh.is_title { "h2" } else { "p" };
+            b.extend_from_slice(format!("<{tag}{}>", align_attr(para.align)).as_bytes());
+            write_runs(b, &para.runs);
+            b.extend_from_slice(format!("</{tag}>").as_bytes());
+            i += 1;
+            continue;
+        }
+        let j = i + paras[i..]
+            .iter()
+            .take_while(|p| p.bullet != Bullet::None)
+            .count();
+        write_bullet_run(b, &paras[i..j]);
+        i = j;
+    }
+}
+
+/// Go `writeBulletRun`: consecutive bulleted paragraphs nested by level. A
+/// deeper list opens in the open `<li>` (a nested list is a child of its
+/// item), so an item closes when the walk comes back to its level or above.
+fn write_bullet_run(b: &mut Vec<u8>, paras: &[Paragraph]) {
+    let tag = |p: &Paragraph| if p.bullet == Bullet::Auto { "ol" } else { "ul" };
+    let mut stack: Vec<&str> = Vec::new();
+    let mut open_li = false;
+    let close_one = |b: &mut Vec<u8>, stack: &mut Vec<&str>, open_li: &mut bool| {
+        if *open_li {
+            b.extend_from_slice(b"</li>");
+        }
+        let t = stack.pop().expect("a list is open");
+        b.extend_from_slice(format!("</{t}>").as_bytes());
+        *open_li = !stack.is_empty();
+    };
+    for p in paras {
+        // Go int arithmetic: the level can be a limit of int.
+        let want = p.level.wrapping_add(1);
+        let len = |s: &Vec<&str>| s.len() as i64;
+        // Go indexes `stack[-1]` and panics when the level is negative
+        // (or `lvl` is a limit of int, so that `want` wraps); only the open
+        // lists close here, and the item has no list.
+        while len(&stack) > want && !stack.is_empty() {
+            close_one(b, &mut stack, &mut open_li);
+        }
+        // A switch of the bullet kind at the open level starts a new list.
+        if len(&stack) == want && stack.last().is_some_and(|&t| t != tag(p)) {
+            close_one(b, &mut stack, &mut open_li);
+        }
+        if len(&stack) == want && open_li {
+            b.extend_from_slice(b"</li>");
+        }
+        while len(&stack) < want {
+            let t = tag(p);
+            b.extend_from_slice(format!("<{t}>").as_bytes());
+            stack.push(t);
+        }
+        b.extend_from_slice(b"<li>");
+        write_runs(b, &p.runs);
+        open_li = true;
+    }
+    while !stack.is_empty() {
+        close_one(b, &mut stack, &mut open_li);
+    }
+}
+
+fn write_table_shape(b: &mut Vec<u8>, sh: &Shape) {
+    b.extend_from_slice(b"<table>");
+    for row in &sh.table {
+        b.extend_from_slice(b"<tr>");
+        for cell in row.iter().filter(|c| !c.merged) {
+            b.extend_from_slice(b"<td");
+            if cell.grid_span > 1 {
+                b.extend_from_slice(format!(" colspan=\"{}\"", cell.grid_span).as_bytes());
+            }
+            if cell.row_span > 1 {
+                b.extend_from_slice(format!(" rowspan=\"{}\"", cell.row_span).as_bytes());
+            }
+            b.push(b'>');
+            for para in &cell.paragraphs {
+                write_runs(b, &para.runs);
+            }
+            b.extend_from_slice(b"</td>");
+        }
+        b.extend_from_slice(b"</tr>");
+    }
+    b.extend_from_slice(b"</table>");
+}
+
+/// Go `writeRuns`: each run with its direct format.
+fn write_runs(b: &mut Vec<u8>, runs: &[Run]) {
+    for r in runs {
+        if r.text == "\n" {
+            b.extend_from_slice(b"<br>");
+            continue;
+        }
+        let mut styles = Vec::new();
+        if r.size_pt > 0.0 {
+            styles.push(format!("font-size:{}px", pt(r.size_pt)));
+        }
+        if !r.color_rgb.is_empty() {
+            styles.push(format!("color:#{}", r.color_rgb));
+        }
+        let (mut open, mut closer) = (String::new(), String::new());
+        if !styles.is_empty() {
+            open.push_str(&format!("<span style=\"{}\">", styles.join(";")));
+            closer.insert_str(0, "</span>");
+        }
+        if r.bold {
+            open.push_str("<b>");
+            closer.insert_str(0, "</b>");
+        }
+        if r.italic {
+            open.push_str("<i>");
+            closer.insert_str(0, "</i>");
+        }
+        b.extend_from_slice(open.as_bytes());
+        escape_into(b, r.text.as_bytes());
+        b.extend_from_slice(closer.as_bytes());
+    }
+}
+
+fn align_attr(align: Option<Align>) -> String {
+    align.map_or_else(String::new, |a| {
+        format!(" style=\"text-align:{}\"", a.css())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_level_does_not_panic() {
+        let para = |level, bullet| Paragraph {
+            level,
+            bullet,
+            runs: vec![Run {
+                text: "x".into(),
+                ..Run::default()
+            }],
+            ..Paragraph::default()
+        };
+        let mut b = Vec::new();
+        write_bullet_run(
+            &mut b,
+            &[
+                para(1, Bullet::Char),
+                para(-2, Bullet::Char),
+                para(i64::MAX, Bullet::Auto),
+            ],
+        );
+        assert_eq!(
+            String::from_utf8(b).unwrap(),
+            "<ul><ul><li>x</li></ul></li></ul><li>x<li>x"
+        );
+        let mut b = Vec::new();
+        write_bullet_run(&mut b, &[para(0, Bullet::Char), para(-1, Bullet::Char)]);
+        assert_eq!(String::from_utf8(b).unwrap(), "<ul><li>x</li></ul><li>x");
+    }
+}

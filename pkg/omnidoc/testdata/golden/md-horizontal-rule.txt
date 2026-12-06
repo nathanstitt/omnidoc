@@ -1,5 +1,0 @@
-Section one.
-
----
-
-Section two.

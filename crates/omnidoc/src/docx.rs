@@ -1,0 +1,924 @@
+//! A DOCX document to boxes, and the paged layout of the boxes. Port of Go
+//! `pkg/internal/style` (the style cascade), `pkg/internal/cssbox` (the
+//! lowering) and `docxDocument` of `reflow_backend.go`.
+//!
+//! The model comes from `omnidoc-docx`. Each paragraph is a block with an
+//! inline formatting context; a run of numbered paragraphs is a list; a
+//! table is a CSS table. The page size and the margins of the last section
+//! go to the layout as an `@page` rule, and the default header and footer
+//! as running elements.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use omnidoc_css::{format_counter, ComputedStyle, Length, LengthUnit, Stylesheet};
+use omnidoc_docx::{
+    Block, Border, BoxBorders, BreakKind, CellProps, CellVAlign, Color, Document as Docx, Drawing,
+    HeaderFooter, Justify, LineRule, NumFmt, NumLevel, Numbering, ParaChild, Paragraph,
+    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, Table, TableProps, Twips,
+    VMerge, VertAlign, Wrap,
+};
+use omnidoc_layout_css::{
+    BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, MarkerContent, ReplacedContent,
+};
+use omnidoc_render::Rgba8;
+use omnidoc_resource::{MapLoader, Resource};
+
+type Rels = BTreeMap<String, Relationship>;
+
+pub(crate) const RUNNING_HEADER: &str = "docxheader";
+pub(crate) const RUNNING_FOOTER: &str = "docxfooter";
+
+/// The deepest list level that gets its own container. Word has levels 0
+/// to 8; Go makes one container for each level up to `ilvl`, so a crafted
+/// `ilvl` of 2000000000 makes that many.
+const MAX_LIST_LEVEL: i64 = 8;
+
+/// The widest span of a cell, as the HTML `colspan` limit. Go keeps the span
+/// of the document, and a `gridSpan` of 2000000000 makes the table layout
+/// use gigabytes.
+const MAX_GRID_SPAN: i64 = 1000;
+
+// ------------------------------------------------------------- the cascade
+
+/// The run properties after the cascade (Go `style.EffectiveRun`).
+struct EffectiveRun {
+    family: String,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    size_pt: f64,
+    color: Rgba8,
+    strike: bool,
+    vert_align: VertAlign,
+    highlight: Option<Rgba8>,
+    shading: Option<Rgba8>,
+    caps: bool,
+    small_caps: bool,
+    style_id: String,
+}
+
+/// The paragraph properties after the cascade (Go
+/// `style.EffectiveParagraph`).
+struct EffectiveParagraph {
+    justify: Justify,
+    space_before_pt: f64,
+    space_after_pt: f64,
+    /// The rule and the value: 240ths of a line for `auto`, points else.
+    line: Option<(LineRule, f64)>,
+    indent_left_pt: f64,
+    indent_right_pt: f64,
+    first_line_pt: f64,
+    page_break_before: bool,
+}
+
+/// Go `style.Resolver`: the properties of each style with its `basedOn`
+/// chain merged, and the document defaults.
+pub(crate) struct Resolver<'d> {
+    doc: &'d Docx,
+    run: HashMap<&'d str, RunProps>,
+    para: HashMap<&'d str, ParagraphProps>,
+}
+
+fn rgba(c: Color) -> Rgba8 {
+    Rgba8::new(c.r, c.g, c.b, 255)
+}
+
+impl<'d> Resolver<'d> {
+    pub(crate) fn new(doc: &'d Docx) -> Resolver<'d> {
+        let mut r = Resolver {
+            doc,
+            run: HashMap::new(),
+            para: HashMap::new(),
+        };
+        if let Some(styles) = &doc.styles {
+            for id in styles.by_id.keys() {
+                // The chain from the style to its last base; a style seen
+                // twice ends it (a `basedOn` cycle).
+                let mut chain = Vec::new();
+                let mut at = Some(id.as_str());
+                while let Some(st) = at.and_then(|id| styles.by_id.get(id)) {
+                    if chain.iter().any(|s: &&omnidoc_docx::Style| s.id == st.id) {
+                        break;
+                    }
+                    chain.push(st);
+                    at = (!st.based_on.is_empty()).then_some(st.based_on.as_str());
+                }
+                let (mut run, mut para) = (RunProps::default(), ParagraphProps::default());
+                for st in chain.iter().rev() {
+                    run = merge_run(run, &st.run);
+                    para = merge_para(para, &st.para);
+                }
+                r.run.insert(id, run);
+                r.para.insert(id, para);
+            }
+        }
+        r
+    }
+
+    fn para_style_id<'p>(&'p self, p: &'p ParagraphProps) -> &'p str {
+        if !p.style_id.is_empty() {
+            return &p.style_id;
+        }
+        self.doc
+            .styles
+            .as_ref()
+            .map_or("", |s| s.default_para_id.as_str())
+    }
+
+    fn effective_run(&self, p: &ParagraphProps, run: &RunProps) -> EffectiveRun {
+        let mut merged = self
+            .doc
+            .styles
+            .as_ref()
+            .map(|s| s.doc_default_run.clone())
+            .unwrap_or_default();
+        let id = self.para_style_id(p);
+        if !id.is_empty() {
+            if let Some(st) = self.run.get(id) {
+                merged = merge_run(merged, st);
+            }
+        }
+        let m = merge_run(merged, run);
+        EffectiveRun {
+            family: m.family.unwrap_or_else(|| "Calibri".into()),
+            bold: m.bold.unwrap_or(false),
+            italic: m.italic.unwrap_or(false),
+            underline: m.underline.unwrap_or(false),
+            size_pt: m.size_half_pts.map_or(11.0, |h| h as f64 / 2.0),
+            color: m.color.map_or(Rgba8::new(0, 0, 0, 255), rgba),
+            strike: m.strike.unwrap_or(false),
+            vert_align: m.vert_align,
+            highlight: m.highlight.map(rgba),
+            shading: m.shading.map(rgba),
+            caps: m.caps.unwrap_or(false),
+            small_caps: m.small_caps.unwrap_or(false),
+            style_id: m.style_id,
+        }
+    }
+
+    fn effective_paragraph(&self, p: &ParagraphProps) -> EffectiveParagraph {
+        let mut merged = self
+            .doc
+            .styles
+            .as_ref()
+            .map(|s| s.doc_default_para.clone())
+            .unwrap_or_default();
+        let id = self.para_style_id(p);
+        if !id.is_empty() {
+            if let Some(st) = self.para.get(id) {
+                merged = merge_para(merged, st);
+            }
+        }
+        let m = merge_para(merged, p);
+        let pts = |t: Option<Twips>| t.map_or(0.0, Twips::points);
+        EffectiveParagraph {
+            justify: m.justify.unwrap_or_default(),
+            space_before_pt: pts(m.spacing_before),
+            space_after_pt: pts(m.spacing_after),
+            line: m.line.map(|l| match m.line_rule {
+                LineRule::Auto => (LineRule::Auto, l.0 as f64),
+                rule => (rule, l.points()),
+            }),
+            indent_left_pt: pts(m.indent_left),
+            indent_right_pt: pts(m.indent_right),
+            first_line_pt: pts(m.first_line),
+            page_break_before: m.page_break_before,
+        }
+    }
+}
+
+/// Go `mergeRun`: the properties that `over` sets win.
+fn merge_run(mut out: RunProps, over: &RunProps) -> RunProps {
+    if over.family.is_some() {
+        out.family.clone_from(&over.family);
+    }
+    out.bold = over.bold.or(out.bold);
+    out.italic = over.italic.or(out.italic);
+    out.underline = over.underline.or(out.underline);
+    out.size_half_pts = over.size_half_pts.or(out.size_half_pts);
+    out.color = over.color.or(out.color);
+    out.strike = over.strike.or(out.strike);
+    if over.vert_align != VertAlign::Baseline {
+        out.vert_align = over.vert_align;
+    }
+    out.highlight = over.highlight.or(out.highlight);
+    out.shading = over.shading.or(out.shading);
+    out.caps = over.caps.or(out.caps);
+    out.small_caps = over.small_caps.or(out.small_caps);
+    if !over.style_id.is_empty() {
+        out.style_id.clone_from(&over.style_id);
+    }
+    out
+}
+
+/// Go `mergePara`.
+fn merge_para(mut out: ParagraphProps, over: &ParagraphProps) -> ParagraphProps {
+    out.justify = over.justify.or(out.justify);
+    out.spacing_before = over.spacing_before.or(out.spacing_before);
+    out.spacing_after = over.spacing_after.or(out.spacing_after);
+    if over.line.is_some() {
+        out.line = over.line;
+        out.line_rule = over.line_rule;
+    }
+    out.indent_left = over.indent_left.or(out.indent_left);
+    out.indent_right = over.indent_right.or(out.indent_right);
+    out.first_line = over.first_line.or(out.first_line);
+    out.page_break_before |= over.page_break_before;
+    if over.borders.is_some() {
+        out.borders.clone_from(&over.borders);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- styles
+
+fn pt(v: f64) -> Length {
+    Length::new(v, LengthUnit::Pt)
+}
+
+fn block_style() -> ComputedStyle {
+    ComputedStyle {
+        display: "block".into(),
+        ..ComputedStyle::initial()
+    }
+}
+
+fn block_box(style: ComputedStyle, formatting: FormattingContext) -> BoxNode {
+    BoxNode {
+        kind: BoxKind::Block,
+        display: DisplayKind::Block,
+        formatting,
+        style: Arc::new(style),
+        ..BoxNode::default()
+    }
+}
+
+fn align(j: Justify) -> &'static str {
+    match j {
+        Justify::Center => "center",
+        Justify::Right => "right",
+        Justify::Both => "justify",
+        Justify::Left => "left",
+    }
+}
+
+fn paragraph_style(eff: &EffectiveParagraph) -> ComputedStyle {
+    let mut cs = block_style();
+    cs.text_align = align(eff.justify).into();
+    if eff.page_break_before {
+        cs.break_before = "page".into();
+    }
+    cs.margin_top = pt(eff.space_before_pt);
+    cs.margin_bottom = pt(eff.space_after_pt);
+    cs.margin_left = pt(eff.indent_left_pt);
+    cs.margin_right = pt(eff.indent_right_pt);
+    cs.text_indent = pt(eff.first_line_pt);
+    match eff.line {
+        None => cs.line_height = Length::AUTO,
+        Some((LineRule::Exact, v)) => cs.line_height = pt(v),
+        Some((LineRule::AtLeast, v)) => {
+            cs.line_height = Length::AUTO;
+            cs.line_height_min = pt(v);
+        }
+        Some((LineRule::Auto, v)) => {
+            let mult = v / 240.0;
+            cs.line_height = if mult > 0.0 {
+                Length::new(mult, LengthUnit::Em)
+            } else {
+                Length::AUTO
+            };
+        }
+    }
+    cs
+}
+
+/// Go `paragraphSemantics`: the role of a paragraph style.
+fn paragraph_semantics(style_id: &str) -> (&'static str, i64) {
+    let key = omnidoc_gostd::to_lower(&style_id.replace(' ', ""));
+    if let Some(n) = key
+        .strip_prefix("heading")
+        .and_then(omnidoc_gostd::atoi)
+        .filter(|&n| n >= 1)
+    {
+        let n = n.min(6);
+        return (["h1", "h2", "h3", "h4", "h5", "h6"][n as usize - 1], n);
+    }
+    let role = match key.as_str() {
+        "title" => "h1",
+        "subtitle" => "h2",
+        "quote" | "intensequote" => "blockquote",
+        "codeblock" => "pre",
+        "horizontalrule" => "hr",
+        _ => "",
+    };
+    (role, 0)
+}
+
+fn text_box(text: &str, style: ComputedStyle) -> BoxNode {
+    BoxNode {
+        kind: BoxKind::Text,
+        display: DisplayKind::Inline,
+        text: text.to_string(),
+        style: Arc::new(style),
+        ..BoxNode::default()
+    }
+}
+
+/// Go `runTextBox`: a text box with the paragraph style and the run style.
+fn run_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode {
+    let mut cs = para.clone();
+    cs.display = "inline".into();
+    cs.white_space = "normal".into();
+    cs.font_family = er.family.clone().into();
+    cs.bold = er.bold;
+    cs.italic = er.italic;
+    cs.font_size_pt = er.size_pt;
+    cs.color = er.color;
+    cs.text_decoration_line = if er.strike {
+        "line-through"
+    } else if er.underline {
+        "underline"
+    } else {
+        "none"
+    }
+    .into();
+    match er.vert_align {
+        VertAlign::Superscript => {
+            cs.vertical_align = "super".into();
+            cs.font_size_pt = er.size_pt * 0.75;
+        }
+        VertAlign::Subscript => {
+            cs.vertical_align = "sub".into();
+            cs.font_size_pt = er.size_pt * 0.75;
+        }
+        VertAlign::Baseline => {}
+    }
+    // A highlight paints over the shading of the run.
+    if let Some(c) = er.highlight.or(er.shading) {
+        cs.background_color = c;
+    }
+    if er.caps || er.small_caps {
+        cs.text_transform = "uppercase".into();
+    }
+    let mut b = text_box(text, cs);
+    let key = omnidoc_gostd::to_lower(&er.style_id.replace(' ', ""));
+    if key == "codechar" || key == "code" {
+        b.sem_tag = "code";
+    }
+    b
+}
+
+fn note_marker(id: i64, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode {
+    let mut b = run_text_box(&id.to_string(), er, para);
+    let cs = Arc::make_mut(&mut b.style);
+    cs.vertical_align = "super".into();
+    cs.font_size_pt = er.size_pt * 0.75;
+    b
+}
+
+fn link_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle, href: &str) -> BoxNode {
+    let mut b = run_text_box(text, er, para);
+    let cs = Arc::make_mut(&mut b.style);
+    cs.color = Rgba8::new(0, 0, 0xEE, 0xFF);
+    cs.text_decoration_line = "underline".into();
+    b.sem_tag = "a";
+    b.href = href.to_string();
+    b
+}
+
+/// A line or column break: a preserved line end.
+fn hard_break_box(para: &ComputedStyle) -> BoxNode {
+    let mut cs = para.clone();
+    cs.display = "inline".into();
+    cs.white_space = "pre-line".into();
+    text_box("\n", cs)
+}
+
+/// Go `drawingBox`: an inline image; `src` is the relationship id, which
+/// [`media_loader`] resolves. The size attributes are in points, which the
+/// layout reads as its unit.
+fn drawing_box(dr: &Drawing, para: &ComputedStyle) -> BoxNode {
+    let mut cs = para.clone();
+    cs.display = "inline-block".into();
+    cs.margin_left = Length::default();
+    cs.margin_right = Length::default();
+    cs.margin_top = Length::default();
+    cs.margin_bottom = Length::default();
+    cs.text_indent = Length::default();
+    let mut attrs = BTreeMap::from([("src".to_string(), dr.rel_id.clone())]);
+    const EMU_PER_PT: i64 = 12700;
+    if dr.width_emu > 0 {
+        attrs.insert("width".into(), (dr.width_emu / EMU_PER_PT).to_string());
+    }
+    if dr.height_emu > 0 {
+        attrs.insert("height".into(), (dr.height_emu / EMU_PER_PT).to_string());
+    }
+    BoxNode {
+        kind: BoxKind::Replaced,
+        display: DisplayKind::InlineBlock,
+        style: Arc::new(cs),
+        replaced: Some(Box::new(ReplacedContent {
+            tag: "img".into(),
+            attrs,
+            ..ReplacedContent::default()
+        })),
+        ..BoxNode::default()
+    }
+}
+
+/// An anchored square-wrapped image aligned left or right floats.
+fn drawing_float(dr: &Drawing) -> FloatKind {
+    if !dr.anchored || dr.wrap != Some(Wrap::Square) {
+        return FloatKind::None;
+    }
+    match dr.align_h.as_str() {
+        "left" => FloatKind::Left,
+        "right" => FloatKind::Right,
+        _ => FloatKind::None,
+    }
+}
+
+/// Go `effectiveContent`: the content with the insertions accepted and the
+/// deletions and comment marks removed.
+fn effective_content<'a>(children: &'a [ParaChild], out: &mut Vec<&'a ParaChild>) {
+    for ch in children {
+        match ch {
+            ParaChild::Revision(r) => {
+                if r.kind == RevisionKind::Insert {
+                    effective_content(&r.content, out);
+                }
+            }
+            ParaChild::CommentStart(_) | ParaChild::CommentEnd(_) => {}
+            ParaChild::Run(r) if matches!(r.content, RunContent::CommentRef(_)) => {}
+            _ => out.push(ch),
+        }
+    }
+}
+
+fn hyperlink_url<'a>(h: &'a omnidoc_docx::Hyperlink, rels: Option<&'a Rels>) -> &'a str {
+    if !h.target.is_empty() {
+        return &h.target;
+    }
+    if h.rel_id.is_empty() {
+        return "";
+    }
+    rels.and_then(|r| r.get(&h.rel_id))
+        .map_or("", |rel| rel.target.as_str())
+}
+
+// -------------------------------------------------------------- lowering
+
+struct Lower<'d> {
+    r: &'d Resolver<'d>,
+    num: Option<&'d Numbering>,
+    rels: Option<&'d Rels>,
+}
+
+/// Go `listCounter`: the last value of each level of each list.
+#[derive(Default)]
+struct ListCounter(BTreeMap<i64, BTreeMap<i64, i64>>);
+
+impl ListCounter {
+    fn next(&mut self, num_id: i64, ilvl: i64, start: i64) -> i64 {
+        let m = self.0.entry(num_id).or_default();
+        let v = match m.get(&ilvl) {
+            None => start,
+            Some(v) => v.wrapping_add(1),
+        };
+        m.insert(ilvl, v);
+        // A deeper level starts again after this one.
+        m.retain(|&l, _| l <= ilvl);
+        v
+    }
+}
+
+impl Lower<'_> {
+    fn blocks(&self, blocks: &[Block], ctr: &mut ListCounter) -> Vec<BoxNode> {
+        let numbered = |b: &Block| matches!(b, Block::Paragraph(p) if p.props.num_id.is_some());
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < blocks.len() {
+            match &blocks[i] {
+                Block::Paragraph(_) if self.num.is_some() && numbered(&blocks[i]) => {
+                    let j = i + blocks[i..].iter().take_while(|b| numbered(b)).count();
+                    out.push(self.list_run(&blocks[i..j], ctr));
+                    i = j;
+                }
+                Block::Paragraph(p) => {
+                    out.extend(self.paragraph(p));
+                    i += 1;
+                }
+                Block::Table(t) => {
+                    out.push(self.table(t));
+                    i += 1;
+                }
+            }
+        }
+        out
+    }
+
+    /// Go `lowerParagraph`: the floats of the paragraph, then its blocks (a
+    /// page break starts a new block).
+    fn paragraph(&self, p: &Paragraph) -> Vec<BoxNode> {
+        let eff = self.r.effective_paragraph(&p.props);
+        let (sem, lvl) = paragraph_semantics(&p.props.style_id);
+        let new_block = || {
+            let mut b = block_box(paragraph_style(&eff), FormattingContext::Inline);
+            b.sem_tag = sem;
+            b.heading_lvl = lvl;
+            b
+        };
+        let mut blocks = Vec::new();
+        let mut floats = Vec::new();
+        let mut cur = new_block();
+        let mut content = Vec::new();
+        effective_content(&p.content, &mut content);
+        for child in content {
+            let run = match child {
+                ParaChild::Hyperlink(h) => {
+                    let href = hyperlink_url(h, self.rels);
+                    for run in h.runs.iter().filter(|r| !r.text().is_empty()) {
+                        let er = self.r.effective_run(&p.props, &run.props);
+                        cur.children
+                            .push(link_text_box(run.text(), &er, &cur.style, href));
+                    }
+                    continue;
+                }
+                ParaChild::Drawing(d) => {
+                    let fk = drawing_float(d);
+                    let mut b = drawing_box(d, &cur.style);
+                    if fk == FloatKind::None {
+                        cur.children.push(b);
+                    } else {
+                        b.display = DisplayKind::Block;
+                        Arc::make_mut(&mut b.style).display = "block".into();
+                        b.float = fk;
+                        floats.push(b);
+                    }
+                    continue;
+                }
+                ParaChild::Run(r) => r,
+                _ => continue,
+            };
+            let er = || self.r.effective_run(&p.props, &run.props);
+            match &run.content {
+                RunContent::FootnoteRef(id) | RunContent::EndnoteRef(id) if *id > 0 => {
+                    cur.children.push(note_marker(*id, &er(), &cur.style));
+                }
+                RunContent::Break(BreakKind::Page) => {
+                    let mut next = new_block();
+                    Arc::make_mut(&mut next.style).break_before = "page".into();
+                    blocks.push(std::mem::replace(&mut cur, next));
+                }
+                RunContent::Break(_) => cur.children.push(hard_break_box(&cur.style)),
+                RunContent::Text(t) if !t.is_empty() => {
+                    cur.children.push(run_text_box(t, &er(), &cur.style));
+                }
+                _ => {}
+            }
+        }
+        blocks.push(cur);
+        floats.extend(blocks);
+        floats
+    }
+
+    /// Go `lowerListRun`: nested containers by level, a list item for each
+    /// paragraph.
+    fn list_run(&self, blocks: &[Block], ctr: &mut ListCounter) -> BoxNode {
+        let container = || BoxNode {
+            kind: BoxKind::Block,
+            display: DisplayKind::Block,
+            style: Arc::new(block_style()),
+            ..BoxNode::default()
+        };
+        // stack[l] receives the items of level l; the boxes are put in
+        // their parents when a level closes.
+        let mut stack = vec![container()];
+        for blk in blocks {
+            let Block::Paragraph(p) = blk else { continue };
+            let lvl = p.props.ilvl.clamp(0, MAX_LIST_LEVEL) as usize;
+            while stack.len() > lvl + 1 {
+                close_level(&mut stack);
+            }
+            while stack.len() <= lvl {
+                stack.push(container());
+            }
+            let items = self.list_paragraph(p, ctr);
+            stack[lvl].children.extend(items);
+        }
+        while stack.len() > 1 {
+            close_level(&mut stack);
+        }
+        stack.pop().unwrap_or_default()
+    }
+
+    fn list_paragraph(&self, p: &Paragraph, ctr: &mut ListCounter) -> Vec<BoxNode> {
+        let mut blocks = self.paragraph(p);
+        let at = blocks
+            .iter()
+            .position(|b| b.float == FloatKind::None)
+            .unwrap_or(0);
+        let Some(first) = blocks.get_mut(at) else {
+            return blocks;
+        };
+        first.display = DisplayKind::ListItem;
+        Arc::make_mut(&mut first.style).display = "list-item".into();
+        let mt = self.marker_text(&p.props, ctr);
+        if !mt.is_empty() {
+            let er = self.r.effective_run(&p.props, &RunProps::default());
+            let marker = run_text_box(&mt, &er, &first.style);
+            first.children.insert(0, marker);
+        }
+        first.marker = Some(MarkerContent {
+            text: mt,
+            outside: true,
+        });
+        blocks
+    }
+
+    fn marker_text(&self, pp: &ParagraphProps, ctr: &mut ListCounter) -> String {
+        let num_id = pp.num_id.unwrap_or(0);
+        let Some((num, lvl)) = self
+            .num
+            .and_then(|n| n.level(num_id, pp.ilvl).map(|l| (n, l)))
+        else {
+            return "• ".into();
+        };
+        match lvl.format {
+            NumFmt::Bullet => {
+                let glyph = if lvl.text.is_empty() {
+                    "•"
+                } else {
+                    &lvl.text
+                };
+                format!("{glyph} ")
+            }
+            NumFmt::None => String::new(),
+            _ => {
+                let v = ctr.next(num_id, pp.ilvl, num.start_at(num_id, pp.ilvl));
+                format_marker(lvl, v)
+            }
+        }
+    }
+
+    fn table(&self, tb: &Table) -> BoxNode {
+        let mut table = BoxNode {
+            kind: BoxKind::Block,
+            display: DisplayKind::Table,
+            formatting: FormattingContext::Table,
+            style: Arc::new(table_style(&tb.props)),
+            ..BoxNode::default()
+        };
+        let spans = row_spans(tb);
+        for (ri, row) in tb.rows.iter().enumerate() {
+            let mut row_box = BoxNode {
+                kind: BoxKind::Block,
+                display: DisplayKind::TableRow,
+                formatting: FormattingContext::Table,
+                style: Arc::new(ComputedStyle::initial()),
+                ..BoxNode::default()
+            };
+            for (ci, cell) in row.cells.iter().enumerate() {
+                if cell.v_merge == VMerge::Continue {
+                    continue;
+                }
+                let mut cs = cell_style(&cell.props);
+                if row.props.is_header {
+                    cs.bold = true;
+                }
+                let mut cell_box = BoxNode {
+                    kind: BoxKind::Block,
+                    display: DisplayKind::TableCell,
+                    formatting: FormattingContext::Block,
+                    style: Arc::new(cs),
+                    col_span: cell.grid_span.clamp(1, MAX_GRID_SPAN),
+                    row_span: spans.get(&(ri, ci)).copied().unwrap_or(0),
+                    ..BoxNode::default()
+                };
+                cell_box.children = self.blocks(&cell.blocks, &mut ListCounter::default());
+                row_box.children.push(cell_box);
+            }
+            table.children.push(row_box);
+        }
+        table
+    }
+}
+
+/// Puts the top container of the stack in the last item of its parent (or
+/// in the parent when it has no items).
+fn close_level(stack: &mut Vec<BoxNode>) {
+    let Some(sub) = stack.pop() else { return };
+    let Some(parent) = stack.last_mut() else {
+        return;
+    };
+    match parent.children.last_mut() {
+        Some(last) => last.children.push(sub),
+        None => parent.children.push(sub),
+    }
+}
+
+/// Go `formatMarker`: the value in the style of the level, put in the
+/// first `%N` of the level text.
+fn format_marker(lvl: &NumLevel, value: i64) -> String {
+    let style = match lvl.format {
+        NumFmt::LowerRoman => "lower-roman",
+        NumFmt::UpperRoman => "upper-roman",
+        NumFmt::LowerLetter => "lower-alpha",
+        NumFmt::UpperLetter => "upper-alpha",
+        _ => "decimal",
+    };
+    let num = format_counter(value, style);
+    let b = lvl.text.as_bytes();
+    let at = (0..b.len().saturating_sub(1)).find(|&i| b[i] == b'%' && b[i + 1].is_ascii_digit());
+    match at {
+        Some(i) => format!("{}{num}{} ", &lvl.text[..i], &lvl.text[i + 2..]),
+        None => format!("{num}. "),
+    }
+}
+
+/// The row span of each cell that starts a vertical merge, by (row, cell).
+/// A cell of the column with no `vMerge` ends the merge; Go keeps it open,
+/// so a later `continue` cell extends a merge above an unmerged cell.
+fn row_spans(tb: &Table) -> HashMap<(usize, usize), i64> {
+    let mut spans = HashMap::new();
+    let mut active: HashMap<i64, (usize, usize)> = HashMap::new();
+    for (ri, row) in tb.rows.iter().enumerate() {
+        let mut col: i64 = 0;
+        for (ci, cell) in row.cells.iter().enumerate() {
+            match cell.v_merge {
+                VMerge::Restart => {
+                    active.insert(col, (ri, ci));
+                    spans.insert((ri, ci), 1);
+                }
+                VMerge::Continue => {
+                    if let Some(k) = active.get(&col) {
+                        *spans.entry(*k).or_insert(0) += 1;
+                    }
+                }
+                VMerge::None => {
+                    active.remove(&col);
+                }
+            }
+            col = col.wrapping_add(cell.grid_span.max(1));
+        }
+    }
+    spans
+}
+
+fn apply_edge(width: &mut Length, style: &mut omnidoc_css::Text, color: &mut Rgba8, e: &Border) {
+    if e.none || e.size_eighth_pt == 0 {
+        return;
+    }
+    *width = pt(e.size_eighth_pt as f64 / 8.0);
+    *style = "solid".into();
+    if let Some(c) = e.color {
+        *color = rgba(c);
+    }
+}
+
+fn apply_borders(cs: &mut ComputedStyle, b: &BoxBorders) {
+    apply_edge(
+        &mut cs.border_top_width,
+        &mut cs.border_top_style,
+        &mut cs.border_top_color,
+        &b.top,
+    );
+    apply_edge(
+        &mut cs.border_bottom_width,
+        &mut cs.border_bottom_style,
+        &mut cs.border_bottom_color,
+        &b.bottom,
+    );
+    apply_edge(
+        &mut cs.border_left_width,
+        &mut cs.border_left_style,
+        &mut cs.border_left_color,
+        &b.left,
+    );
+    apply_edge(
+        &mut cs.border_right_width,
+        &mut cs.border_right_style,
+        &mut cs.border_right_color,
+        &b.right,
+    );
+}
+
+fn table_style(p: &TableProps) -> ComputedStyle {
+    let mut cs = ComputedStyle::initial();
+    cs.display = "table".into();
+    cs.border_collapse = "collapse".into();
+    if p.width_dxa.0 > 0 {
+        cs.width = pt(p.width_dxa.points());
+    } else if p.width_pct > 0 {
+        // A `pct` width is in fiftieths of a percent.
+        cs.width = Length::new(p.width_pct as f64 / 50.0, LengthUnit::Percent);
+    }
+    apply_borders(&mut cs, &p.borders);
+    if let Some(c) = p.shading {
+        cs.background_color = rgba(c);
+    }
+    cs
+}
+
+fn cell_style(p: &CellProps) -> ComputedStyle {
+    let mut cs = ComputedStyle::initial();
+    cs.display = "table-cell".into();
+    if p.width_dxa.0 > 0 {
+        cs.width = pt(p.width_dxa.points());
+    }
+    cs.vertical_align = match p.v_align {
+        CellVAlign::Center => "middle",
+        CellVAlign::Bottom => "bottom",
+        CellVAlign::Top => "top",
+    }
+    .into();
+    apply_borders(&mut cs, &p.borders);
+    if let Some(c) = p.shading {
+        cs.background_color = rgba(c);
+    }
+    cs
+}
+
+/// Go `cssbox.Lower`: the root and the body, with the blocks of the body.
+pub(crate) fn lower(doc: &Docx, r: &Resolver<'_>) -> BoxNode {
+    let lw = Lower {
+        r,
+        num: doc.numbering.as_ref(),
+        rels: Some(&doc.rels),
+    };
+    let mut body = block_box(block_style(), FormattingContext::Block);
+    body.children = lw.blocks(&doc.body, &mut ListCounter::default());
+    let mut root = block_box(block_style(), FormattingContext::Block);
+    root.children.push(body);
+    root
+}
+
+/// Go `LowerRunning`: the default header and footer of the section, as
+/// running elements.
+pub(crate) fn lower_running(doc: &Docx, r: &Resolver<'_>) -> BTreeMap<String, BoxNode> {
+    let lw = Lower {
+        r,
+        num: doc.numbering.as_ref(),
+        rels: None,
+    };
+    let running = |hf: &HeaderFooter| {
+        let mut b = block_box(ComputedStyle::initial(), FormattingContext::Block);
+        b.children = lw.blocks(&hf.blocks, &mut ListCounter::default());
+        b
+    };
+    let mut out = BTreeMap::new();
+    let s = &doc.section;
+    if let Some(hf) = doc.headers.get(&s.header_ref_default) {
+        out.insert(RUNNING_HEADER.to_string(), running(hf));
+    }
+    if let Some(hf) = doc.footers.get(&s.footer_ref_default) {
+        out.insert(RUNNING_FOOTER.to_string(), running(hf));
+    }
+    out
+}
+
+/// Go `MediaLoader`: the media of each internal relationship, by its id.
+pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
+    let mut m = HashMap::new();
+    for (id, rel) in doc.rels.iter().filter(|(_, r)| !r.external) {
+        if let Some(data) = doc.media.get(&rel.target) {
+            m.insert(
+                id.clone(),
+                Resource {
+                    data: data.clone(),
+                    content_type: String::new(),
+                },
+            );
+        }
+    }
+    MapLoader(m)
+}
+
+/// Go `docxPageSheet`: an `@page` rule with the size and the margins of the
+/// section, and the running header and footer. Points are written as px,
+/// which the layout reads as the same unit.
+pub(crate) fn page_sheet(doc: &Docx, header: bool, footer: bool) -> Stylesheet {
+    let s = &doc.section;
+    let px = |t: Twips| format!("{}px", omnidoc_gostd::format_f(t.points()));
+    let mut boxes = String::new();
+    if header {
+        boxes.push_str(&format!(
+            " @top-center {{ content: element({RUNNING_HEADER}) }}"
+        ));
+    }
+    if footer {
+        boxes.push_str(&format!(
+            " @bottom-center {{ content: element({RUNNING_FOOTER}) }}"
+        ));
+    }
+    Stylesheet::parse(&format!(
+        "@page {{ size: {} {}; margin: {} {} {} {}{boxes} }}",
+        px(s.page_w),
+        px(s.page_h),
+        px(s.margin_top),
+        px(s.margin_right),
+        px(s.margin_bottom),
+        px(s.margin_left),
+    ))
+}
