@@ -3080,6 +3080,11 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- Image headers (found 2026-12-06): `image_config.rs` gives 0 × 0 for a WebP whose `VP8 `
+  frame is not a key frame; the first frame of a lossy WebP must be a key frame (RFC 9649
+  §2.5), so it is an error. The tests that PORTING names for this module
+  (`crates/omnidoc/tests/image_config.rs`, `detect.rs`, `epub.rs`, `crates/zip/tests/zip.rs`)
+  are not in the repository; the unit tests in `image_config.rs` are new (2026-12-06).
 - Found while narrowing visibility (2026-12-06):
   - `crates/omnidoc/src/pptx.rs` `write_bullet_run`: a large `lvl` opens that many `<ul>`
     elements (no memory limit); a negative `lvl` writes an `<li>` outside a list. DOCX has

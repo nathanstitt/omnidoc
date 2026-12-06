@@ -519,3 +519,74 @@ fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PNG signature and an IHDR chunk of the size, 8-bit RGBA.
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = b"IHDR".to_vec();
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        out.extend_from_slice(&13u32.to_be_bytes());
+        out.extend_from_slice(&ihdr);
+        out.extend_from_slice(&crc32::checksum(&ihdr).to_be_bytes());
+        out
+    }
+
+    fn size(data: &[u8]) -> Result<(&'static str, i64, i64), ConfigError> {
+        decode_config(data).map(|c| (c.kind, c.width, c.height))
+    }
+
+    #[test]
+    fn sizes_from_headers() {
+        assert_eq!(size(&png_header(64, 32)).unwrap(), ("png", 64, 32));
+        let jpeg = b"\xff\xd8\xff\xc0\x00\x0b\x08\x00\x10\x00\x20\x01\x01\x11\x00\
+                     \xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00";
+        assert_eq!(size(jpeg).unwrap(), ("jpeg", 32, 16));
+        let gif = b"GIF89a\x10\x00\x20\x00\x00\x00\x00";
+        assert_eq!(size(gif).unwrap(), ("gif", 16, 32));
+        let vp8 =
+            b"RIFF\x1e\x00\x00\x00WEBPVP8 \x0a\x00\x00\x00\x00\x00\x00\x9d\x01\x2a\x10\x00\x20\x00";
+        assert_eq!(size(vp8).unwrap(), ("webp", 16, 32));
+    }
+
+    #[test]
+    fn bad_headers_are_errors() {
+        let mut bad_crc = png_header(64, 64);
+        bad_crc[29] ^= 1;
+        assert!(matches!(size(&bad_crc), Err(ConfigError::Png(_))));
+        assert!(matches!(
+            size(&png_header(64, 64)[..20]),
+            Err(ConfigError::Truncated)
+        ));
+        assert!(matches!(size(&png_header(0, 64)), Err(ConfigError::Png(_))));
+        let lossless = b"\xff\xd8\xff\xc3\x00\x0b\x08\x00\x10\x00\x20\x01\x01\x11\x00\xff\xda";
+        assert!(matches!(
+            size(lossless),
+            Err(ConfigError::JpegUnsupported(_))
+        ));
+        let twelve_bit = b"\xff\xd8\xff\xc1\x00\x0b\x0c\x00\x10\x00\x20\x01\x01\x11\x00\xff\xda";
+        assert!(matches!(
+            size(twelve_bit),
+            Err(ConfigError::JpegUnsupported(_))
+        ));
+        assert!(matches!(
+            size(b"GIF89b\x10\x00\x20\x00\x00\x00\x00"),
+            Err(ConfigError::UnknownFormat | ConfigError::GifVersion(_))
+        ));
+        assert!(matches!(
+            size(b"GIF89a\x10\x00\x20\x00\x80\x00\x00"),
+            Err(ConfigError::Truncated)
+        ));
+        assert!(matches!(
+            size(b"RIFF\x04\x00\x00\x00WAVE"),
+            Err(ConfigError::Webp | ConfigError::Riff(_))
+        ));
+        let vp8l = b"RIFF\x1a\x00\x00\x00WEBPVP8L\x05\x00\x00\x00\x00\x0f\x00\x00\x00";
+        assert!(size(vp8l).is_err());
+    }
+}
