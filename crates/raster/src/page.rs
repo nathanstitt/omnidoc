@@ -1,7 +1,6 @@
 //! A PDF page on a device: the page matrix, the page resources, and the
 //! bitmap entry point. Port of Go `page.go` and `pkg/internal/pageres`.
 
-use std::fmt;
 use std::sync::Arc;
 
 use omnidoc_content::{
@@ -9,7 +8,7 @@ use omnidoc_content::{
 };
 use omnidoc_font::Provider;
 use omnidoc_function::Function;
-use omnidoc_gostd::format_g;
+use omnidoc_gostd::ErrorChain;
 use omnidoc_pdf::{number, Dict, Document, Object, Page};
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
@@ -29,17 +28,24 @@ pub struct Options {
     pub font_provider: Option<Arc<dyn Provider>>,
 }
 
-/// A page cannot be rendered.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RasterError(String);
-
-impl fmt::Display for RasterError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "raster: {}", self.0)
-    }
+/// A page cannot be rendered. Sizes are in points for the MediaBox and in
+/// pixels for the others.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RasterError {
+    /// The MediaBox has no positive, finite size.
+    #[error("invalid MediaBox {width}x{height}")]
+    MediaBox { width: f64, height: f64 },
+    /// The page size at the resolution is not positive and finite.
+    #[error("page size {width}x{height} at the resolution is not positive")]
+    ScaledSize { width: f64, height: f64 },
+    /// The page has more pixels than the limit at the resolution.
+    #[error("page of {width}x{height} pixels is larger than the limit of {} pixels; use a lower resolution", MAX_PIXELS)]
+    TooLarge { width: f64, height: f64 },
+    /// The device cannot make a bitmap of this size.
+    #[error("no device for a page of {width}x{height} pixels")]
+    Device { width: u32, height: u32 },
 }
-
-impl std::error::Error for RasterError {}
 
 pub(crate) fn log(message: impl FnOnce() -> String) {
     tracing::warn!("{}", message());
@@ -63,24 +69,23 @@ pub fn render_page(
     let (wpt, hpt) = (page.media_box.width(), page.media_box.height());
     let positive = |v: f64| v > 0.0 && v.is_finite();
     if !positive(wpt) || !positive(hpt) {
-        return Err(RasterError(format!(
-            "invalid MediaBox {}x{}",
-            format_g(wpt),
-            format_g(hpt)
-        )));
+        return Err(RasterError::MediaBox {
+            width: wpt,
+            height: hpt,
+        });
     }
     let (fw, fh) = ((wpt * scale).ceil(), (hpt * scale).ceil());
     if !positive(fw) || !positive(fh) {
-        return Err(RasterError(format!(
-            "degenerate scaled size {}x{}",
-            format_g(fw),
-            format_g(fh)
-        )));
+        return Err(RasterError::ScaledSize {
+            width: fw,
+            height: fh,
+        });
     }
     if fw * fh > MAX_PIXELS as f64 {
-        return Err(RasterError(format!(
-            "page too large ({fw:.0}x{fh:.0} px exceeds {MAX_PIXELS}-pixel cap; lower DPI)"
-        )));
+        return Err(RasterError::TooLarge {
+            width: fw,
+            height: fh,
+        });
     }
     let (mut w, mut h) = (fw as u32, fh as u32);
     if page.rotate == 90 || page.rotate == 270 {
@@ -88,8 +93,10 @@ pub fn render_page(
     }
     let background = opts.background.unwrap_or(Rgba8::new(255, 255, 255, 255));
     let device = || {
-        RasterDevice::new(w, h, background)
-            .ok_or_else(|| RasterError(format!("degenerate page size {w}x{h}")))
+        RasterDevice::new(w, h, background).ok_or(RasterError::Device {
+            width: w,
+            height: h,
+        })
     };
     let mut dev = device()?;
     let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -119,7 +126,7 @@ pub fn run_page(
     let content = match page.content_bytes(doc) {
         Ok(content) => content,
         Err(e) => {
-            log(|| format!("raster: page content unavailable: {e}"));
+            log(|| format!("raster: page content unavailable: {}", ErrorChain(&e)));
             return;
         }
     };
@@ -209,7 +216,7 @@ impl PageResources {
         let data = match doc.decoded_stream(&s) {
             Ok((data, _)) => data.into_owned(),
             Err(e) => {
-                log(|| format!("{}: {desc}: {e}", self.prefix));
+                log(|| format!("{}: {desc}: {}", self.prefix, ErrorChain(&e)));
                 return None;
             }
         };
@@ -303,7 +310,7 @@ impl Resources for PageResources {
         match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref()) {
             Ok(font) => Some(font),
             Err(e) => {
-                log(|| format!("{}: font {name:?}: {e}", self.prefix));
+                log(|| format!("{}: font {name:?}: {}", self.prefix, ErrorChain(&e)));
                 None
             }
         }
@@ -321,7 +328,7 @@ impl Resources for PageResources {
         match decode_image_xobject(&self.doc, &s, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(|| format!("raster: image {name:?}: {e}"));
+                log(|| format!("raster: image {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -331,7 +338,7 @@ impl Resources for PageResources {
         match decode_inline_image(&self.doc, dict, data, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(|| format!("raster: inline image: {e}"));
+                log(|| format!("raster: inline image: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -350,7 +357,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, self.entry("Shading", name).as_ref()) {
             Ok(shader) => Some(shader),
             Err(e) => {
-                log(|| format!("raster: shading {name:?}: {e}"));
+                log(|| format!("raster: shading {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -369,7 +376,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, dict.get("Shading")) {
             Ok(shader) => Some((shader, form_matrix(&self.doc, dict.get("Matrix")))),
             Err(e) => {
-                log(|| format!("raster: pattern {name:?}: {e}"));
+                log(|| format!("raster: pattern {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -424,7 +431,12 @@ impl Resources for PageResources {
                 alternate_comps,
             })),
             Err(e) => {
-                log(|| format!("raster: {family} color space {name:?} tint /Function: {e}"));
+                log(|| {
+                    format!(
+                        "raster: {family} color space {name:?} tint /Function: {}",
+                        ErrorChain(&e)
+                    )
+                });
                 None
             }
         }

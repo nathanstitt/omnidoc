@@ -858,6 +858,7 @@ dependencies = [
 name = "omnidoc-content"
 version = "0.0.0"
 dependencies = [
+ "omnidoc-gostd",
  "omnidoc-pdf",
  "omnidoc-render",
  "tracing",
@@ -1065,6 +1066,7 @@ dependencies = [
  "omnidoc-gostd",
  "omnidoc-pdf",
  "omnidoc-render",
+ "thiserror",
  "tracing",
  "vello_cpu",
  "zune-jpeg",

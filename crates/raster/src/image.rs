@@ -4,10 +4,57 @@
 use omnidoc_pdf::{debug, number, Dict, Document, Name, Object, Stream};
 use omnidoc_render::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, AlphaKind, Pixmap, Rgba8};
 
+use omnidoc_gostd::ErrorChain;
+
 use crate::page::log;
 
 /// The limit on the pixels of a page and of an image.
 pub(crate) const MAX_PIXELS: u64 = 1 << 27;
+
+/// An image or a colour space that cannot be decoded.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ImageError {
+    #[error("malformed /Indexed color space")]
+    IndexedArray,
+    #[error("/Indexed base is itself Indexed")]
+    IndexedBase,
+    #[error("/Indexed hival {0} out of range")]
+    Hival(i64),
+    #[error("unsupported BitsPerComponent {0}")]
+    BitsPerComponent(i64),
+    #[error("bad image dimensions {width}x{height}")]
+    Dimensions { width: i64, height: i64 },
+    #[error(
+        "image of {width}x{height} pixels is larger than the limit of {} pixels",
+        MAX_PIXELS
+    )]
+    TooLarge { width: usize, height: usize },
+    /// The samples are fewer than the dimensions need.
+    #[error("{what} data of {len} bytes, want {want}")]
+    Short {
+        what: &'static str,
+        len: usize,
+        want: usize,
+    },
+    #[error("JPEG")]
+    Jpeg(#[source] zune_jpeg::errors::DecodeErrors),
+    #[error("JPEG has no image info")]
+    JpegInfo,
+    /// The JBIG2 decoder failed: the stage (new decoder, decode) and the
+    /// cause.
+    #[error("JBIG2 {stage}")]
+    Jbig2 {
+        stage: &'static str,
+        #[source]
+        source: hayro_jbig2::DecodeError,
+    },
+    #[error("JBIG2 file has no page")]
+    Jbig2NoPage,
+    #[error("unsupported image filter {0}")]
+    Filter(String),
+    #[error("image stream")]
+    Stream(#[source] omnidoc_pdf::Error),
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CsKind {
@@ -49,17 +96,24 @@ impl ImageCs {
 /// overflows its stack.)
 const MAX_CS_DEPTH: usize = 16;
 
-pub(crate) fn resolve_image_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, String> {
+pub(crate) fn resolve_image_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, ImageError> {
     resolve_cs_depth(doc, cs, 0)
 }
 
 /// The colour space of a shading, as [`resolve_image_cs`]. (Go resolved a
 /// shading space with no logger, so its fallbacks to RGB were not logged.)
-pub(crate) fn resolve_shading_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, String> {
+pub(crate) fn resolve_shading_cs(
+    doc: &Document,
+    cs: Option<&Object>,
+) -> Result<ImageCs, ImageError> {
     resolve_cs_depth(doc, cs, 0)
 }
 
-fn resolve_cs_depth(doc: &Document, cs: Option<&Object>, depth: usize) -> Result<ImageCs, String> {
+fn resolve_cs_depth(
+    doc: &Document,
+    cs: Option<&Object>,
+    depth: usize,
+) -> Result<ImageCs, ImageError> {
     match doc.resolve_opt(cs) {
         Some(Object::Name(name)) => Ok(image_cs_by_name(name.as_bytes())),
         Some(Object::Array(arr)) => resolve_cs_array(doc, &arr, depth),
@@ -91,7 +145,7 @@ fn kind_for_comps(n: usize) -> CsKind {
     }
 }
 
-fn resolve_cs_array(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, String> {
+fn resolve_cs_array(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, ImageError> {
     let rgb = || Ok(ImageCs::of(CsKind::Rgb));
     let Some(first) = arr.first() else {
         return rgb();
@@ -133,17 +187,17 @@ fn resolve_cs_array(doc: &Document, arr: &[Object], depth: usize) -> Result<Imag
     }
 }
 
-fn resolve_indexed_cs(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, String> {
+fn resolve_indexed_cs(doc: &Document, arr: &[Object], depth: usize) -> Result<ImageCs, ImageError> {
     if arr.len() < 4 {
-        return Err("malformed /Indexed color space".into());
+        return Err(ImageError::IndexedArray);
     }
     let base = resolve_cs_depth(doc, Some(&arr[1]), depth + 1)?;
     if base.kind == CsKind::Indexed {
-        return Err("/Indexed base may not be Indexed".into());
+        return Err(ImageError::IndexedBase);
     }
     let hival = doc.get_int(Some(&arr[2])).unwrap_or(0);
     if !(0..=255).contains(&hival) {
-        return Err(format!("/Indexed hival {hival} out of range"));
+        return Err(ImageError::Hival(hival));
     }
     let lookup: Vec<u8> = match doc.resolve(&arr[3]) {
         Object::String(s) => s,
@@ -267,24 +321,30 @@ pub(crate) fn decode_raw_image(
     h: usize,
     bpc: i64,
     cs: &ImageCs,
-) -> Result<RgbaImage, String> {
+) -> Result<RgbaImage, ImageError> {
     if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
-        return Err(format!("unsupported BitsPerComponent {bpc}"));
+        return Err(ImageError::BitsPerComponent(bpc));
     }
     if w == 0 || h == 0 {
-        return Err(format!("bad image dimensions {w}x{h}"));
+        return Err(ImageError::Dimensions {
+            width: w as i64,
+            height: h as i64,
+        });
     }
     if w as u64 > MAX_PIXELS / h as u64 {
-        return Err(format!("image {w}x{h} exceeds the {MAX_PIXELS}-pixel cap"));
+        return Err(ImageError::TooLarge {
+            width: w,
+            height: h,
+        });
     }
     let bpc = bpc as usize;
     let row_bytes = (w * cs.n_comps * bpc).div_ceil(8);
     if data.len() < row_bytes * h {
-        return Err(format!(
-            "short sample data: {} < {}",
-            data.len(),
-            row_bytes * h
-        ));
+        return Err(ImageError::Short {
+            what: "sample",
+            len: data.len(),
+            want: row_bytes * h,
+        });
     }
     let max_val = f64::from((1u32 << bpc) - 1);
     let mut img = RgbaImage::new(w, h);
@@ -355,16 +415,14 @@ fn decode_numbers(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
 /// PORT-NOTE: the decoder is `zune-jpeg`, not Go `image/jpeg`; a sample can
 /// differ by 2 (docs/port/PARITY-CONTRACT.md). No fixture has a CMYK JPEG, so that path
 /// is not compared with Go.
-fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, String> {
+fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, ImageError> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
 
     let headers = {
         let mut probe = zune_jpeg::JpegDecoder::new(ZCursor::new(data));
-        probe
-            .decode_headers()
-            .map_err(|e| format!("jpeg decode: {e}"))?;
+        probe.decode_headers().map_err(ImageError::Jpeg)?;
         probe.input_colorspace()
     };
     let cmyk = matches!(headers, Some(ColorSpace::CMYK | ColorSpace::YCCK));
@@ -378,8 +436,8 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, String>
     };
     let options = DecoderOptions::default().jpeg_set_out_colorspace(out_space);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let samples = decoder.decode().map_err(|e| format!("jpeg decode: {e}"))?;
-    let info = decoder.info().ok_or("jpeg decode: no image info")?;
+    let samples = decoder.decode().map_err(ImageError::Jpeg)?;
+    let info = decoder.info().ok_or(ImageError::JpegInfo)?;
     let (w, h) = (usize::from(info.width), usize::from(info.height));
     let remap = |s: u8, c: usize, dec: &[f64]| {
         clamp8(dec[2 * c] + f64::from(s) / 255.0 * (dec[2 * c + 1] - dec[2 * c]))
@@ -419,8 +477,13 @@ fn decode_jbig2(
     globals: Option<&[u8]>,
     w: usize,
     h: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, ImageError> {
     use hayro_jbig2::{DecodeSettings, Decoder, File, Globals, Page};
+
+    let new_decoder = |source| ImageError::Jbig2 {
+        stage: "new decoder",
+        source,
+    };
 
     const FILE_MAGIC: [u8; 8] = [0x97, b'J', b'B', b'2', 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -459,9 +522,7 @@ fn decode_jbig2(
 
     let settings = DecodeSettings::default();
     let globals = match globals {
-        Some(g) => {
-            Some(Globals::new(g, &settings).map_err(|e| format!("jbig2: new decoder: {e}"))?)
-        }
+        Some(g) => Some(Globals::new(g, &settings).map_err(new_decoder)?),
         None => None,
     };
     // A PDF stream is in the embedded organization. Some producers put a
@@ -473,18 +534,16 @@ fn decode_jbig2(
     let file;
     let page = if data.starts_with(&FILE_MAGIC) {
         match jbig2_file_segments(data) {
-            Some(segments) => Page::new_embedded(segments, globals.as_ref(), &settings)
-                .map_err(|e| format!("jbig2: new decoder: {e}"))?,
+            Some(segments) => {
+                Page::new_embedded(segments, globals.as_ref(), &settings).map_err(new_decoder)?
+            }
             None => {
-                file =
-                    File::new(data, &settings).map_err(|e| format!("jbig2: new decoder: {e}"))?;
-                file.page(0)
-                    .ok_or("jbig2: new decoder: the file has no page")?
+                file = File::new(data, &settings).map_err(new_decoder)?;
+                file.page(0).ok_or(ImageError::Jbig2NoPage)?
             }
         }
     } else {
-        Page::new_embedded(data, globals.as_ref(), &settings)
-            .map_err(|e| format!("jbig2: new decoder: {e}"))?
+        Page::new_embedded(data, globals.as_ref(), &settings).map_err(new_decoder)?
     };
     let row_bytes = w.div_ceil(8);
     let mut rows = Rows {
@@ -501,8 +560,10 @@ fn decode_jbig2(
             rows.out[y * row_bytes + x / 8] |= 0x80 >> (x % 8);
         }
     }
-    page.decode(&mut rows)
-        .map_err(|e| format!("jbig2: decode: {e}"))?;
+    page.decode(&mut rows).map_err(|source| ImageError::Jbig2 {
+        stage: "decode",
+        source,
+    })?;
     Ok(rows.out)
 }
 
@@ -580,14 +641,14 @@ fn decode_image_mask(
     h: usize,
     inverted: bool,
     fill: Rgba8,
-) -> Result<RgbaImage, String> {
+) -> Result<RgbaImage, ImageError> {
     let row_bytes = w.div_ceil(8);
     if data.len() < row_bytes * h {
-        return Err(format!(
-            "short image-mask data: {} < {}",
-            data.len(),
-            row_bytes * h
-        ));
+        return Err(ImageError::Short {
+            what: "image-mask",
+            len: data.len(),
+            want: row_bytes * h,
+        });
     }
     // With the default `/Decode [0 1]` a 0 sample paints.
     let paint_bit = u8::from(inverted);
@@ -612,7 +673,7 @@ fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
     let (data, filter) = match doc.decoded_stream(&sm) {
         Ok(decoded) => decoded,
         Err(e) => {
-            log(|| format!("raster: image /SMask: {e}"));
+            log(|| format!("raster: image /SMask: {}", ErrorChain(&e)));
             return;
         }
     };
@@ -695,16 +756,22 @@ pub(crate) fn decode_image_xobject(
     doc: &Document,
     s: &Stream,
     fill: Rgba8,
-) -> Result<Pixmap, String> {
-    let (data, filter) = doc.decoded_stream(s).map_err(|e| e.to_string())?;
+) -> Result<Pixmap, ImageError> {
+    let (data, filter) = doc.decoded_stream(s).map_err(ImageError::Stream)?;
     let dim = |key: &str| doc.get_int(s.dict.get(key)).unwrap_or(0);
     let (w, h) = (dim("Width"), dim("Height"));
     if w <= 0 || h <= 0 {
-        return Err(format!("bad dimensions {w}x{h}"));
+        return Err(ImageError::Dimensions {
+            width: w,
+            height: h,
+        });
     }
     let (w, h) = (w as usize, h as usize);
     if w as u64 > MAX_PIXELS / h as u64 {
-        return Err(format!("image {w}x{h} exceeds the {MAX_PIXELS}-pixel cap"));
+        return Err(ImageError::TooLarge {
+            width: w,
+            height: h,
+        });
     }
     let mut data = data;
     let mut filter = filter;
@@ -740,7 +807,7 @@ pub(crate) fn decode_image_xobject(
             };
             decode_raw_image(&data, w, h, bpc, &cs)?
         }
-        Some(other) => return Err(format!("unsupported image filter {other}")),
+        Some(other) => return Err(ImageError::Filter(other.to_string())),
     };
     apply_soft_mask(doc, s, &mut base);
     Ok(base.into_pixmap())
@@ -753,7 +820,7 @@ pub(crate) fn decode_inline_image(
     dict: &Dict,
     data: &[u8],
     fill: Rgba8,
-) -> Result<Pixmap, String> {
+) -> Result<Pixmap, ImageError> {
     let full_key = |k: &Name| match k.as_bytes() {
         b"W" => "Width",
         b"H" => "Height",

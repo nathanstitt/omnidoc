@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use omnidoc_gostd::ErrorChain;
 use omnidoc_pdf::{number, ContentItem, ContentScanner, Object};
 use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
@@ -200,7 +201,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         loop {
             let op = match scanner.next_item() {
                 Err(e) => {
-                    tracing::warn!("content: tokenizer stopped: content token: {e}");
+                    tracing::warn!("content: tokenizer stopped: {}", ErrorChain(&e));
                     return;
                 }
                 Ok(None) => return,
@@ -880,7 +881,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let (dict, data) = match scanner.read_inline_image() {
             Ok(image) => image,
             Err(e) => {
-                tracing::warn!("content: inline image: {e}");
+                tracing::warn!("content: inline image: {}", ErrorChain(&e));
                 return;
             }
         };

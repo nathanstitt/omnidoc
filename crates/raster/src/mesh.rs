@@ -9,6 +9,7 @@ use omnidoc_pdf::{number, Dict, Document, Stream};
 use omnidoc_render::{Rgba8, Shader};
 
 use crate::image::{components_to_rgba, resolve_shading_cs, CsKind};
+use crate::shading::ShadingError;
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Vertex {
@@ -273,16 +274,23 @@ pub(crate) fn new_mesh_shader(
     dict: &Dict,
     stream: &Stream,
     shading_type: i64,
-) -> Result<Arc<dyn Shader>, String> {
+) -> Result<Arc<dyn Shader>, ShadingError> {
     let (data, _) = doc
         .decoded_stream(stream)
-        .map_err(|e| format!("shading: mesh stream decode: {e}"))?;
-    let cs = resolve_shading_cs(doc, dict.get("ColorSpace"))
-        .map_err(|e| format!("shading: mesh color space: {e}"))?;
-    let function = match dict.get("Function") {
-        Some(obj) => {
-            Some(Function::parse(doc, obj).map_err(|e| format!("shading: mesh /Function: {e}"))?)
+        .map_err(ShadingError::MeshStream)?;
+    let cs = resolve_shading_cs(doc, dict.get("ColorSpace")).map_err(|source| {
+        ShadingError::ColorSpace {
+            shading_type,
+            source,
         }
+    })?;
+    let function = match dict.get("Function") {
+        Some(obj) => Some(
+            Function::parse(doc, obj).map_err(|source| ShadingError::Function {
+                kind: "mesh",
+                source,
+            })?,
+        ),
         None => None,
     };
     let int = |key: &str| doc.get_int(dict.get(key)).unwrap_or(0);
@@ -292,9 +300,10 @@ pub(crate) fn new_mesh_shader(
         int("BitsPerFlag"),
     );
     if !(1..=32).contains(&bits_coord) || !(1..=16).contains(&bits_comp) {
-        return Err(format!(
-            "shading: mesh bad BitsPerCoordinate/Component {bits_coord}/{bits_comp}"
-        ));
+        return Err(ShadingError::MeshBits {
+            coord: bits_coord,
+            comp: bits_comp,
+        });
     }
     let n_comps = match (&function, cs.kind) {
         (Some(_), _) | (None, CsKind::Gray) => 1,
@@ -310,11 +319,10 @@ pub(crate) fn new_mesh_shader(
         })
         .unwrap_or_default();
     if decode.len() < 4 + 2 * n_comps {
-        return Err(format!(
-            "shading: mesh /Decode too short ({}, need {})",
-            decode.len(),
-            4 + 2 * n_comps
-        ));
+        return Err(ShadingError::MeshDecode {
+            len: decode.len(),
+            want: 4 + 2 * n_comps,
+        });
     }
     let mut decoder = Decoder {
         data: &data,
@@ -335,15 +343,15 @@ pub(crate) fn new_mesh_shader(
         5 => {
             let vpr = int("VerticesPerRow");
             if vpr < 2 {
-                return Err(format!("shading: type 5 mesh bad /VerticesPerRow {vpr}"));
+                return Err(ShadingError::VerticesPerRow(vpr));
             }
             decoder.decode_type5(vpr as usize)
         }
         6 | 7 => decoder.decode_patches(shading_type),
-        other => return Err(format!("shading: unsupported mesh /ShadingType {other}")),
+        other => return Err(ShadingError::UnsupportedType(other)),
     };
     if triangles.is_empty() {
-        return Err("shading: mesh decoded no triangles".into());
+        return Err(ShadingError::NoTriangles);
     }
     Ok(Arc::new(MeshShading { triangles }))
 }

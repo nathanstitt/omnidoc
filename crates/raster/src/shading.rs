@@ -7,7 +7,51 @@ use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Object};
 use omnidoc_render::{Matrix, Rgba8, Shader, ShadingDesc, ShadingKind, ShadingStop, SpreadMode};
 
-use crate::image::{components_to_rgba, resolve_shading_cs, CsKind};
+use crate::image::{components_to_rgba, resolve_shading_cs, CsKind, ImageError};
+
+/// A shading that cannot be used. `kind` names the shading type (axial,
+/// radial, mesh, ...).
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ShadingError {
+    #[error("shading is not a dictionary or stream")]
+    NotDict,
+    #[error("shading has no /ShadingType")]
+    NoType,
+    #[error("unsupported /ShadingType {0}")]
+    UnsupportedType(i64),
+    #[error("mesh /ShadingType {0} needs a stream")]
+    MeshNotStream(i64),
+    #[error("color space of a type {shading_type} shading")]
+    ColorSpace {
+        shading_type: i64,
+        #[source]
+        source: ImageError,
+    },
+    #[error("{0} shading has no /Function")]
+    NoFunction(&'static str),
+    #[error("{kind} shading /Function")]
+    Function {
+        kind: &'static str,
+        #[source]
+        source: omnidoc_function::Error,
+    },
+    #[error("{kind} /Coords has {len} numbers, want {want}")]
+    Coords {
+        kind: &'static str,
+        len: usize,
+        want: usize,
+    },
+    #[error("mesh stream")]
+    MeshStream(#[source] omnidoc_pdf::Error),
+    #[error("mesh BitsPerCoordinate {coord} or BitsPerComponent {comp} out of range")]
+    MeshBits { coord: i64, comp: i64 },
+    #[error("mesh /Decode has {len} numbers, want {want}")]
+    MeshDecode { len: usize, want: usize },
+    #[error("type 5 mesh /VerticesPerRow {0} is below 2")]
+    VerticesPerRow(i64),
+    #[error("mesh has no triangles")]
+    NoTriangles,
+}
 
 /// A colour function that is not a PDF function (an SVG or CSS gradient
 /// ramp): parameter to components `r g b a`.
@@ -309,28 +353,32 @@ pub(crate) fn form_matrix(doc: &Document, o: Option<&Object>) -> Matrix {
 }
 
 /// Makes the shader of a shading object.
-pub(crate) fn new_shader(doc: &Document, obj: Option<&Object>) -> Result<Arc<dyn Shader>, String> {
+pub(crate) fn new_shader(
+    doc: &Document,
+    obj: Option<&Object>,
+) -> Result<Arc<dyn Shader>, ShadingError> {
     let stream = doc.get_stream(obj);
-    let dict = shading_dict(doc, obj).ok_or("shading: object is not a dict or stream")?;
+    let dict = shading_dict(doc, obj).ok_or(ShadingError::NotDict)?;
     let shading_type = doc
         .get_int(dict.get("ShadingType"))
-        .ok_or("shading: missing /ShadingType")?;
+        .ok_or(ShadingError::NoType)?;
     if (4..=7).contains(&shading_type) {
         let Some(stream) = stream else {
-            return Err(format!(
-                "shading: mesh /ShadingType {shading_type} requires a stream"
-            ));
+            return Err(ShadingError::MeshNotStream(shading_type));
         };
         return crate::mesh::new_mesh_shader(doc, &dict, &stream, shading_type);
     }
-    let cs = resolve_shading_cs(doc, dict.get("ColorSpace"))
-        .map_err(|e| format!("shading: color space: {e}"))?;
-    let function = |kind: &str| -> Result<Option<ColorFn>, String> {
+    let cs = resolve_shading_cs(doc, dict.get("ColorSpace")).map_err(|source| {
+        ShadingError::ColorSpace {
+            shading_type,
+            source,
+        }
+    })?;
+    let function = |kind: &'static str| -> Result<Option<ColorFn>, ShadingError> {
         // An absent `/Function` is an error, as in Go.
-        let obj = dict.get("Function").ok_or(format!(
-            "shading: {kind} /Function: function: nil function object"
-        ))?;
-        let f = Function::parse(doc, obj).map_err(|e| format!("shading: {kind} /Function: {e}"))?;
+        let obj = dict.get("Function").ok_or(ShadingError::NoFunction(kind))?;
+        let f =
+            Function::parse(doc, obj).map_err(|source| ShadingError::Function { kind, source })?;
         Ok(Some(ColorFn::Pdf(f)))
     };
     let domain2 = first_numbers::<2>(doc, dict.get("Domain")).unwrap_or([0.0, 1.0]);
@@ -357,19 +405,27 @@ pub(crate) fn new_shader(doc: &Document, obj: Option<&Object>) -> Result<Arc<dyn
         }
         2 => {
             let Some(axis) = first_numbers::<4>(doc, dict.get("Coords")) else {
-                let n = doc.get_array(dict.get("Coords")).map_or(0, |a| a.len());
-                return Err(format!("shading: axial /Coords needs 4 numbers, got {n}"));
+                let len = doc.get_array(dict.get("Coords")).map_or(0, |a| a.len());
+                return Err(ShadingError::Coords {
+                    kind: "axial",
+                    len,
+                    want: 4,
+                });
             };
             (Geometry::Axial(axis), function("axial")?, domain2)
         }
         3 => {
             let Some(circles) = first_numbers::<6>(doc, dict.get("Coords")) else {
-                let n = doc.get_array(dict.get("Coords")).map_or(0, |a| a.len());
-                return Err(format!("shading: radial /Coords needs 6 numbers, got {n}"));
+                let len = doc.get_array(dict.get("Coords")).map_or(0, |a| a.len());
+                return Err(ShadingError::Coords {
+                    kind: "radial",
+                    len,
+                    want: 6,
+                });
             };
             (Geometry::Radial(circles), function("radial")?, domain2)
         }
-        other => return Err(format!("shading: unsupported /ShadingType {other}")),
+        other => return Err(ShadingError::UnsupportedType(other)),
     };
     Ok(Arc::new(Shading {
         geometry,

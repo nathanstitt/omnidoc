@@ -7,6 +7,7 @@ publish = false
 description = "PDF content-stream interpreter: operators to Device calls."
 
 [dependencies]
+omnidoc-gostd = { path = "../gostd" }
 omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
