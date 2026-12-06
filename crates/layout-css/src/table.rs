@@ -763,7 +763,12 @@ impl<'a> Engine<'a> {
             let mut fc = FloatContext::new(content_x, content_x + table_content_w);
             let flow = FlowCtx::page(&mut fc, &mut pos);
             let res = self.layout_block(node, table_content_w, content_x, 0.0, 0.0, flow);
-            let h = self.frags.0[res.frag].h;
+            // The relatively positioned descendants are painted by the
+            // caption, as those of a cell by the cell (rule
+            // caption-positioned; Go dropped them).
+            let f = &mut self.frags.0[res.frag];
+            consume_pending_positioned(f, res.pending_positioned);
+            let h = f.h;
             self.resolve_absolute(&mut pos, res.frag, table_content_w, h);
             (res.frag, h, node.style.caption_side == "bottom")
         });

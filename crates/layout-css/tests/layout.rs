@@ -294,3 +294,18 @@ fn relative_offset_moves_rules_and_transforms() {
         "{centre:?}"
     );
 }
+
+// A relatively positioned box in a table caption is painted, as it is in a
+// cell.
+#[test]
+fn table_caption_keeps_positioned_descendants() {
+    let html = r#"<html><body style="margin:0"><table style="border-spacing:0">
+        <caption><div style="position:relative; top:5px; height:10px; background:rgb(255,0,0)"></div></caption>
+        <tr><td><div style="position:relative; top:5px; height:10px; width:10px; background:rgb(0,0,255)"></div></td></tr>
+        </table></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let red: Vec<_> = backgrounds(page, rgb(255, 0, 0)).iter().map(rect).collect();
+    assert_eq!(red.len(), 1, "{red:?}");
+    assert_eq!(red[0].1, 5.0);
+    assert_eq!(backgrounds(page, rgb(0, 0, 255)).len(), 1);
+}

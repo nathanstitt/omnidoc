@@ -638,7 +638,6 @@ Design differences from Go:
 
 Quirks kept:
 
-- The positioned descendants of a table caption that wait for a stacking context are dropped.
 - The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
   the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
   a zero matrix.
@@ -2439,6 +2438,16 @@ Go defects that the port copied, then fixed. The tests are in
   `relative_offset_moves_rules_and_transforms` in `crates/layout-css/tests/layout.rs`. No
   snapshot changes: the corpus has no relatively positioned box with a rule or a transform in
   its first pages.
+- `caption-positioned`: the relatively positioned descendants of a table caption, which wait
+  for a stacking context to paint them (`BlockResult::pending_positioned`), were dropped by the
+  table layout, so they were not drawn. Two causes: the table layout did not take them from the
+  caption (it does for a cell), and a caption was not a block formatting context, so its
+  fragment would not paint a positioned list. CSS 2.1 §9.4.1: a table caption establishes a
+  new block formatting context. `establishes_new_bfc` now includes `TableCaption`, and the
+  caption fragment takes its positioned descendants, as a cell does. Test:
+  `table_caption_keeps_positioned_descendants` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes: the corpus has no caption with a positioned descendant, and no caption whose
+  margins or floats a new formatting context changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2467,8 +2476,7 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; positioned descendants of a table caption dropped; bidi is
-  not the full rule L2.
+  children move again on each page; bidi is not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.

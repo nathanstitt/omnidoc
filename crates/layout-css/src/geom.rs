@@ -150,6 +150,7 @@ pub(crate) fn establishes_new_bfc(b: &BoxNode) -> bool {
         || matches!(
             b.display,
             D::TableCell
+                | D::TableCaption
                 | D::Table
                 | D::Flex
                 | D::InlineFlex
