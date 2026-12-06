@@ -7,6 +7,7 @@ use super::builder::{
     fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport, BBOX_VIEWPORT,
 };
 use super::{Mask, MaskKind, Units};
+use crate::cascade::CascadeCtx;
 use crate::doc::Element;
 use crate::style::{MaskType, Style};
 
@@ -42,26 +43,26 @@ impl<'a> SceneBuilder<'a> {
         self.resolve_mask(fragment_id(iri)?, depth)
     }
 
-    /// True if the `mask` attributes from this value lead back to the mask
-    /// `from`, or to a mask that is being built.
-    fn mask_ref_cycles(&self, value: &str, from: &str) -> bool {
-        let mut seen: HashSet<&str> = HashSet::from([from]);
-        let mut value = value;
+    /// True if the `mask` properties from this value lead back to the mask
+    /// `from`, or to a mask that is being built. The property of each mask
+    /// is its cascaded value: an attribute, a `style` or a sheet.
+    fn mask_ref_cycles(&self, value: &str, from: &str, ctx: &CascadeCtx<'a>) -> bool {
+        let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+        let mut value = value.to_string();
         for _ in 0..MAX_MASK_CHAIN_DEPTH {
-            let Some(id) = mask_ref_id(value) else {
+            let Some(id) = mask_ref_id(&value) else {
                 return false;
             };
-            if !seen.insert(id) || self.building_mask.contains(id) {
+            if !seen.insert(id.to_string()) || self.building_mask.contains(id) {
                 return true;
             }
-            let next = self
-                .svg_element(id)
-                .filter(|(_, el)| el.local == "mask")
-                .and_then(|(_, el)| el.attr("mask"));
-            match next {
-                Some(next) => value = next,
-                None => return false,
-            }
+            let Some((el_id, _)) = self.svg_element(id).filter(|(_, el)| el.local == "mask") else {
+                return false;
+            };
+            value = self
+                .inherited_style_for(el_id, ctx)
+                .apply(el_id, ctx)
+                .mask_ref;
         }
         false
     }
@@ -91,7 +92,8 @@ impl<'a> SceneBuilder<'a> {
             Units::UserSpaceOnUse
         };
         let mut mask = None;
-        if !self_style.mask_ref.is_empty() && !self.mask_ref_cycles(&self_style.mask_ref, id) {
+        if !self_style.mask_ref.is_empty() && !self.mask_ref_cycles(&self_style.mask_ref, id, &ctx)
+        {
             mask = self.resolve_mask_ref_at(&self_style.mask_ref, depth + 1);
         }
         // The content inherits from the mask element, as the children of a

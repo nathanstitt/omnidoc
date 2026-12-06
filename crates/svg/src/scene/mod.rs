@@ -635,6 +635,30 @@ mod tests {
         }
     }
 
+    // Rule `svg-mask-cycle-cascade`: the cycle check follows the cascaded
+    // `mask` property of each mask, also when a `style` attribute or a
+    // sheet sets it, so a mask on a cycle of masks is not masked.
+    #[test]
+    fn mask_cycle_check_reads_the_cascade() {
+        let rect = r#"<rect width="1" height="1" fill="white"/>"#;
+        let cases = [
+            format!(
+                r#"<mask id="m1" style="mask: url(#m2)">{rect}</mask><mask id="m2" style="mask: url(#m1)">{rect}</mask>"#
+            ),
+            format!(
+                "<style>#m1 {{ mask: url(#m2) }} #m2 {{ mask: url(#m1) }}</style><mask id=\"m1\">{rect}</mask><mask id=\"m2\">{rect}</mask>"
+            ),
+        ];
+        for body in cases {
+            let src =
+                format!(r#"<svg {NS}>{body}<rect width="1" height="1" mask="url(#m1)"/></svg>"#);
+            let scene = Scene::parse(src.as_bytes()).unwrap();
+            let shape = all_shapes(&scene.root)[0];
+            let mask = shape.mask.as_ref().expect("masked");
+            assert!(mask.mask.is_none(), "{body}");
+        }
+    }
+
     // Rule `svg-mask-inherit`: the content of a mask inherits from the
     // `mask` element and its ancestors, not from the element that uses the
     // mask (CSS Masking 1 §7.1, SVG 2 §8.3: a `mask` is a container). The
