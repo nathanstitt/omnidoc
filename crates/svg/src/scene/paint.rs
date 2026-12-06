@@ -303,8 +303,9 @@ fn resolve_stop_color(el: ElId, ctx: &CascadeCtx<'_>) -> Rgba8 {
     let opacity = not_inherited(el, ctx, "stop-opacity")
         .and_then(|v| fraction(&v))
         .unwrap_or(1.0);
-    // The alpha of the colour is replaced, not multiplied (as in Go).
-    c.a = (opacity * 255.0) as u8;
+    // `stop-opacity` multiplies the alpha of the colour, as `fill-opacity`
+    // does (`compose_alpha`).
+    c.a = (f64::from(c.a) * opacity).round() as u8;
     c
 }
 
@@ -511,5 +512,22 @@ mod tests {
             r#"<g color="red"><linearGradient id="g" stop-color="lime" stop-opacity="0"><stop stop-color="currentColor"/><stop stop-color="inherit"/><stop stop-color="blue" stop-opacity="inherit"/></linearGradient></g>"#,
         );
         assert_eq!(got, [RED, LIME, Rgba8::new(0, 0, 255, 0)]);
+    }
+
+    // Rule `svg-stop-opacity-multiply`: `stop-opacity` multiplies the alpha
+    // of `stop-color` (SVG 2 §14.3, CSS Color 4 §4.2).
+    #[test]
+    fn stop_opacity_multiplies_the_alpha() {
+        let got = stop_colors(
+            r##"<linearGradient id="g"><stop stop-color="#ff000080" stop-opacity="0.5"/><stop stop-color="rgba(0,0,255,0.5)"/><stop stop-color="transparent" stop-opacity="1"/></linearGradient>"##,
+        );
+        assert_eq!(
+            got,
+            [
+                Rgba8::new(255, 0, 0, 64),
+                Rgba8::new(0, 0, 255, 128),
+                Rgba8::new(0, 0, 0, 0)
+            ]
+        );
     }
 }

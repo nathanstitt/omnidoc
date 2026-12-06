@@ -2505,6 +2505,15 @@ Go defects that the port copied, then fixed. The tests are in
   `color` of the stop. Test: `stop_properties_use_the_cascade` in
   `crates/svg/src/scene/paint.rs`. No snapshot changes: the corpus has no stop with a `style`,
   a rule, or a value that its ancestors give.
+- `svg-stop-opacity-multiply`: Go set the alpha of a stop to `stop-opacity`, so the alpha of
+  `stop-color` was lost (`hsla(60, 100%, 50%, 0.5)` was opaque). SVG 2 §14.3: the stop colour
+  is `stop-color` with its alpha multiplied by `stop-opacity`. Now the two multiply, with the
+  rounding of `fill-opacity` (`compose_alpha`; Go truncated). Test:
+  `stop_opacity_multiplies_the_alpha` in `crates/svg/src/scene/paint.rs`. Snapshots:
+  `paint-servers/{linearGradient,radialGradient,stop}/hsla-color.svg` (the `hsla` stop is half
+  transparent, was opaque); `stop-opacity/50percent.svg`,
+  `linearGradient/single-stop-with-opacity-used-by-fill-and-stroke.svg` and
+  `structure/use/complex-style-resolving-order.svg` change by 1 in a channel (the rounding).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2555,7 +2564,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: `stop-opacity` replaces the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
+- SVG: mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
@@ -2602,7 +2611,6 @@ function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 
-- `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
 - The content of a mask inherits from the ancestors of the `mask` element, not from the
   `mask` element.
 - A percentage on a shape attribute (`width="50%"`) is 0, with a log message.

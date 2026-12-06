@@ -173,6 +173,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - SVG: `svg-stop-style` (a `style` attribute or a stylesheet rule on a gradient `stop` had no
   effect, and `currentColor` and `inherit` on a stop did not see its ancestors; `stop-color` and
   `stop-opacity` now take the cascade).
+- SVG: `svg-stop-opacity-multiply` (`stop-opacity` replaced the alpha of `stop-color`, so a
+  stop colour such as `hsla(…, 0.5)` was opaque; the two now multiply).
 
 ## [1.1.2] — 2026-10-29
 
