@@ -3056,6 +3056,16 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- Rust patterns (found 2026-12-06):
+  - `omnidoc_xml::case::equal_fold` matches İ (U+0130) with `i`, and does not match ς with σ
+    or Σ (Unicode simple case folding does).
+  - `next_date_chunk` (`crates/xlsx/src/time.rs`) panics on a layout that is not a date
+    layout; only constant layouts reach it now.
+  - Four `catch_unwind` guards protect only our own code: `crates/pdfwrite/src/page.rs`,
+    `crates/omnidoc/src/extract/collect.rs`, and two in `crates/heif/src/lib.rs`. To remove
+    them, the code below them must be shown free of panics; a fuzz harness is the way to find
+    the inputs that panic.
+  - Many "Go `X`" doc comments and Go-style message texts remain.
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.
