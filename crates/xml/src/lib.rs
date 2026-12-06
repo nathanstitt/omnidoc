@@ -6,6 +6,7 @@
 //! XML and HTML output ([`escape`]).
 
 pub mod case;
+mod case_fold_table;
 pub mod decoder;
 pub mod dom;
 pub mod escape;

@@ -6,6 +6,8 @@
 //! rule. These functions keep the length in characters, so that a name
 //! that the readers compare maps the same way in each place.
 
+use crate::case_fold_table::SIMPLE_FOLD;
+
 /// The simple lower case of one character.
 fn lower_char(c: char) -> char {
     if c.is_ascii() {
@@ -45,23 +47,29 @@ pub fn to_upper(s: &str) -> String {
         .collect()
 }
 
-/// Equal when each pair of characters has the same simple lower case, or
-/// folds to the same ASCII letter: `ſ` (U+017F) is `s` and the Kelvin sign
-/// (U+212A) is `k`.
+/// The Unicode simple case folding of one character (CaseFolding.txt,
+/// status C and S).
+fn simple_fold(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    SIMPLE_FOLD
+        .binary_search_by_key(&c, |&(from, _)| from)
+        .map_or(c, |i| SIMPLE_FOLD[i].1)
+}
+
+/// Equal when each pair of characters has the same Unicode simple case
+/// folding: `ſ` (U+017F) is `s`, the Kelvin sign (U+212A) is `k` and `ς`
+/// is `σ`; `İ` (U+0130), which has only a full folding, is only itself.
 pub fn equal_fold(a: &str, b: &str) -> bool {
     if a.is_ascii() && b.is_ascii() {
         return a.eq_ignore_ascii_case(b);
     }
-    let fold = |c: char| match c {
-        '\u{17F}' => 's',
-        '\u{212A}' => 'k',
-        _ => lower_char(c),
-    };
     let (mut x, mut y) = (a.chars(), b.chars());
     loop {
         match (x.next(), y.next()) {
             (None, None) => return true,
-            (Some(p), Some(q)) if p == q || fold(p) == fold(q) => {}
+            (Some(p), Some(q)) if p == q || simple_fold(p) == simple_fold(q) => {}
             _ => return false,
         }
     }
@@ -81,5 +89,29 @@ mod tests {
         assert!(equal_fold("None", "nONE") && !equal_fold("none", "non"));
         assert!(equal_fold("in\u{17F}et", "inset") && equal_fold("\u{212A}", "k"));
         assert!(equal_fold("\u{C9}", "\u{E9}") && !equal_fold("a", "\u{E1}"));
+    }
+
+    // Unicode simple case folding (CaseFolding.txt, status C and S): two
+    // strings are equal when each pair of characters folds to the same
+    // character.
+    #[test]
+    fn equal_fold_is_simple_case_folding() {
+        // U+0130 has only a full (F) and a Turkic (T) folding, so its simple
+        // folding is itself: it does not match `i` or `I`.
+        assert!(!equal_fold("\u{130}", "i") && !equal_fold("i", "\u{130}"));
+        assert!(!equal_fold("\u{130}", "I"));
+        // Final sigma folds to sigma.
+        assert!(equal_fold("\u{3C2}", "\u{3C3}") && equal_fold("\u{3C2}", "\u{3A3}"));
+        assert!(equal_fold("\u{3A3}\u{3C3}\u{3C2}", "\u{3C3}\u{3C3}\u{3C3}"));
+        // Status S: capital sharp s folds to sharp s; U+1FD3 to U+0390.
+        assert!(equal_fold("\u{1E9E}", "\u{DF}") && !equal_fold("\u{DF}", "ss"));
+        assert!(equal_fold("\u{1FD3}", "\u{390}"));
+        // Symbols that fold to letters, and Cherokee (lower to upper).
+        assert!(equal_fold("\u{3D0}", "\u{392}") && equal_fold("\u{3D1}", "\u{398}"));
+        assert!(equal_fold("\u{2126}", "\u{3C9}") && equal_fold("\u{212B}", "\u{E5}"));
+        assert!(equal_fold("\u{AB70}", "\u{13A0}"));
+        assert!(equal_fold("\u{10400}", "\u{10428}"));
+        // A character with no folding matches only itself.
+        assert!(equal_fold("\u{4E00}", "\u{4E00}") && !equal_fold("\u{4E00}", "\u{4E01}"));
     }
 }
