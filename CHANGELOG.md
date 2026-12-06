@@ -276,6 +276,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-font-weight-number` (the weight was a bool, so `bolder` in a parent of weight 300
   was bold; `ComputedStyle::font_weight` is now the computed number, `bold()` and `set_bold`
   replace the `bold` field, and `<b>` and `<strong>` are `bolder`).
+- Layout: `abs-cb-padding-box` (an absolutely positioned box used the content box of its
+  positioned ancestor as its containing block, not the padding box).
 
 ## [1.1.2] — 2026-10-29
 

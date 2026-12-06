@@ -2858,6 +2858,11 @@ Go defects that the port copied, then fixed. The tests are in
   `bold()` is a weight above 500, the face that font matching selects (§5.2). `ua.css` now
   has `b, strong { font-weight: bolder }` (HTML §15.3.3). Test: `font_weight_is_a_number` in
   `crates/css/src/cascade.rs`. No snapshot changes; no WPT test changes.
+- `abs-cb-padding-box`: `resolve_absolute` used the content box of the positioned ancestor as
+  the containing block, so offsets and percentages of an absolute box did not include the
+  padding. CSS 2.1 §10.1: it is the padding box. Test: `absolute_box_uses_the_padding_box` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test passes or fails from
+  it (the pixel counts of 5 failing tests change).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2909,8 +2914,6 @@ Wrong output (fix):
     against the specification).
 
 - Layout (found 2026-12-05):
-  - `resolve_absolute` uses the content box of the positioned ancestor; CSS 2.1 §10.1 says the
-    padding box.
   - The outer `box-shadow` of a rounded box is painted rectangular.
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).

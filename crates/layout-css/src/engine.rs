@@ -761,15 +761,16 @@ impl<'a> Engine<'a> {
             let (node, owner) = (pos_ctx.deferred[i].node, pos_ctx.deferred[i].cb);
             i += 1;
             let cb_frag = owner.frag.filter(|_| !owner.is_page);
+            // The padding box of the positioned ancestor (CSS 2.1 §10.1).
             let cb = match (cb_frag, owner.node) {
                 (Some(id), Some(owner_node)) => {
                     let f = &self.frags.0[id];
                     let ed = used_edges(owner_node, f.w);
                     Rect {
-                        x: f.x + ed.bl + ed.pl,
-                        y: f.y + ed.bt + ed.pt,
-                        w: f.w - ed.insets_x(),
-                        h: f.h - ed.insets_y(),
+                        x: f.x + ed.bl,
+                        y: f.y + ed.bt,
+                        w: f.w - ed.bl - ed.br,
+                        h: f.h - ed.bt - ed.bb,
                     }
                 }
                 _ => page_rect,

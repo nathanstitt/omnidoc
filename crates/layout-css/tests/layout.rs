@@ -462,3 +462,23 @@ fn small_and_big_change_the_font_size() {
     assert!((size("s") - 20.0).abs() < 1e-9, "{}", size("s"));
     assert!((size("b") - 28.8).abs() < 1e-9, "{}", size("b"));
 }
+
+// CSS 2.1 §10.1: the containing block of an absolutely positioned box is
+// the padding box of its positioned ancestor; offsets and percentages are
+// of that box.
+#[test]
+fn absolute_box_uses_the_padding_box() {
+    let html = r#"<html><body style="margin:0">
+        <div style="position:relative; width:100px; height:60px; border:5px solid rgb(0,255,0);
+                    padding:20px">
+          <div style="position:absolute; left:0; top:0; width:50%; height:10px;
+                      background:rgb(255,0,0)"></div>
+          <div style="position:absolute; right:0; bottom:0; width:10px; height:10px;
+                      background:rgb(0,0,255)"></div>
+        </div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let red: Vec<_> = backgrounds(page, rgb(255, 0, 0)).iter().map(rect).collect();
+    let blue: Vec<_> = backgrounds(page, rgb(0, 0, 255)).iter().map(rect).collect();
+    assert_eq!(red, [(5.0, 5.0, 70.0, 10.0)]);
+    assert_eq!(blue, [(135.0, 95.0, 10.0, 10.0)]);
+}

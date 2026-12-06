@@ -303,7 +303,7 @@ css/css-break/box-decoration-break-clone-split-inline.html 9181 pixels differ
 css/css-break/break-inside-avoid-multicol-001-print.html blank
 css/css-break/break-nested-float-in-table-001-print.html blank
 css/css-break/contain-strict-with-opacity-and-oof.html 14800 pixels differ
-css/css-break/fieldset-001.html 180908 pixels differ
+css/css-break/fieldset-001.html 180075 pixels differ
 css/css-break/fieldset-002.html 100980 pixels differ
 css/css-break/fieldset-003.html 9680 pixels differ
 css/css-break/fieldset-004.html 100870 pixels differ
@@ -520,8 +520,8 @@ css/css-flexbox/flexbox_flex-N-1-auto-shrink.html 8861 pixels differ
 css/css-flexbox/flexbox_flex-N-N-0-unitless.html 21149 pixels differ
 css/css-flexbox/flexbox_flex-N-N-N.html 21149 pixels differ
 css/css-flexbox/flexbox_flex-N-N-auto-shrink.html 8861 pixels differ
-css/css-grid/abspos/descendant-static-position-001.html 6634 pixels differ
-css/css-grid/abspos/descendant-static-position-003.html 13614 pixels differ
+css/css-grid/abspos/descendant-static-position-001.html 6566 pixels differ
+css/css-grid/abspos/descendant-static-position-003.html 13632 pixels differ
 css/css-grid/abspos/grid-abspos-staticpos-align-items-center-large-border-padding.html 9916 pixels differ
 css/css-grid/abspos/grid-abspos-staticpos-align-items-end-large-border-padding.html 4608 pixels differ
 css/css-grid/abspos/grid-abspos-staticpos-align-items-flex-end-large-border-padding.html 4608 pixels differ
@@ -556,7 +556,7 @@ css/css-grid/abspos/positioned-grid-items-016.html 90064 pixels differ
 css/css-grid/abspos/positioned-grid-items-019.html 700 pixels differ
 css/css-grid/abspos/positioned-grid-items-023.html 10100 pixels differ
 css/css-grid/abspos/positioned-grid-items-negative-indices-001.html 118568 pixels differ
-css/css-grid/abspos/positioned-grid-items-negative-indices-003.html 65500 pixels differ
+css/css-grid/abspos/positioned-grid-items-negative-indices-003.html 78520 pixels differ
 css/css-grid/alignment/grid-baseline-002.html 77598 pixels differ
 css/css-grid/alignment/grid-baseline-align-001.html 10392 pixels differ
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-explicit-row.html 10400 pixels differ
@@ -614,7 +614,7 @@ css/css-grid/placement/grid-layout-lines-shorthands.html 9000 pixels differ
 css/css-grid/placement/grid-layout-placement-shorthands.html 5250 pixels differ
 css/css-grid/placement/grid-template-areas-must-keep-named-columns-order-001.html 180800 pixels differ
 css/css-grid/stretch-grid-item-checkbox-input.html 77 pixels differ
-css/css-grid/subgrid/abs-pos-002.html 5496 pixels differ
+css/css-grid/subgrid/abs-pos-002.html 1513 pixels differ
 css/css-grid/subgrid/auto-track-sizing-002.html 3840 pixels differ
 css/css-grid/subgrid/grid-gap-003.html 4476 pixels differ
 css/css-grid/subgrid/grid-gap-011.html 25000 pixels differ
