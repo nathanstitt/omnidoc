@@ -2108,8 +2108,21 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   cap on the boxes (or the layout memory) of one document, with an error or a cut at the cap;
   smaller boxes (the cost for each cell and row above); an open that streams pages instead of a
   layout of the whole document. Measure on the armv7 board first.
-- The PDF writer keeps the content of all pages, and then the whole file, in memory before it
-  writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
+- Done (2026-12-06): the PDF writer kept the content of all pages, and then the whole file, in
+  memory before it wrote to `out` (as Go does). It now writes each page to `out` when it is
+  painted (`pdfwrite/src/page.rs`, `render_and_write`); a painter does not start a page more
+  than `2 * workers` pages ahead of the writer. The page content is compressed on the painter
+  thread. The objects are in the order that they are written, not in id order (the page tree,
+  id 1, is written last); each object is byte for byte the same. Measured (release, median of 3,
+  M4 Pro): a 535-page document from 2.2 MB of generated HTML, letter pages, peak resident 1013
+  MB before, 709 MB after (the open alone: 660 MB); time 16.6 s before, 14.1 s after. Evidence:
+  for each of the 907 corpus inputs that write a PDF, all pages of the old and new PDF raster
+  to the same pixels, and the files have the same length; for the 535-page file, each object
+  by id and the trailer are the same.
+- The PDF writer reads all the items of a layout page for each band of it: the glyph pass
+  (`FontEmbedder::use_glyph` for each band) and `band_items`. A tall page cut into `n` bands
+  costs `n` times its items (in the run above, the glyph pass alone takes seconds). Follow-up:
+  read each page one time.
 
 ### Fixed after the port (2026-12-05)
 

@@ -166,6 +166,11 @@ A Rust workspace replaces the Go module. The record of the port is in
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where
   0 or less was `auto`, are removed. `BgSizeKind` is no longer `Eq`.
+- The PDF writer writes each page to the output when it is painted, not the whole file at the
+  end. The painters stay at most two pages for each thread ahead of the writer. The objects of
+  the file are in the order that they are written (the page tree is last); each object is the
+  same. A 535-page document (2.2 MB of HTML) needs 709 MB of resident memory, not 1013 MB (the
+  laid-out document alone is 660 MB), and is written in 14.1 s, not 16.6 s.
 
 ### Added
 

@@ -2,7 +2,7 @@
 //! into one file.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 use omnidoc_layout::{Item, Page, Pages};
 use omnidoc_render::Matrix;
@@ -26,7 +26,9 @@ struct Band<'p> {
 
 /// The content of a band and its resources.
 struct Rendered {
-    content: String,
+    /// The content stream, with the matrix that flips the page into PDF
+    /// space, compressed (zlib) by the painter thread.
+    content: Vec<u8>,
     res: Resources,
     pdf_w: f64,
     pdf_h: f64,
@@ -120,26 +122,55 @@ pub fn write_document(
         tracing::warn!("pdfwrite: CSS filter painted UNFILTERED (a PDF writer has no offscreen raster surface to run the pixel math on); the content is present and correctly placed");
     }
 
-    let rendered = render_parallel(&bands, &embed, opts);
-    let data = assemble(&rendered, &embed, opts)?;
-    out.write_all(&data).map_err(Error::Write)
+    let mut w = Writer::new(out);
+    let pages_ref = w.alloc();
+    let fonts = embed.emit_all(&mut w);
+    let kids = render_and_write(&bands, &embed, opts, &mut w, pages_ref, &fonts);
+    finish(w, pages_ref, kids, opts)
 }
 
-/// Renders the bands on a pool of threads. The results are in band order;
-/// a band that panics is `None`.
-fn render_parallel(
+/// The state that the painters and the writer share.
+struct Queue {
+    /// The band results that are not written yet: `None` while a band is
+    /// painted, `Some(None)` for a band that panicked.
+    results: Vec<Option<Option<Rendered>>>,
+    /// The bands written so far.
+    written: usize,
+    /// The output failed: the painters stop.
+    stop: bool,
+}
+
+/// Paints the bands on a pool of threads, and writes each page to `w` in
+/// band order as soon as it is painted; the page objects, in order. A band
+/// that panics is left out.
+///
+/// A painter does not start a band more than `2 * workers` bands ahead of
+/// the writer, so the pages that wait in memory are bounded, not the whole
+/// document.
+fn render_and_write(
     bands: &[Band<'_>],
     embed: &FontEmbedder,
     opts: &Options,
-) -> Vec<Option<Rendered>> {
+    w: &mut Writer<'_>,
+    pages_ref: Ref,
+    fonts: &Dict,
+) -> Vec<Obj> {
     let workers = opts
         .workers
         .or_else(|| std::thread::available_parallelism().ok())
         .map_or(1, |n| n.get())
         .min(bands.len());
-    let results: Mutex<Vec<Option<Rendered>>> = Mutex::new(bands.iter().map(|_| None).collect());
+    let window = 2 * workers.max(1);
+    let queue = Mutex::new(Queue {
+        results: bands.iter().map(|_| None).collect(),
+        written: 0,
+        stop: false,
+    });
+    let ready = Condvar::new();
+    let lock = || queue.lock().unwrap_or_else(|e| e.into_inner());
     let next = AtomicUsize::new(0);
     let trace = omnidoc_render::TraceContext::capture();
+    let mut kids = Vec::new();
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
@@ -148,11 +179,20 @@ fn render_parallel(
                     let Some(b) = bands.get(i) else {
                         break;
                     };
+                    {
+                        let mut q = lock();
+                        while i >= q.written + window && !q.stop {
+                            q = ready.wait(q).unwrap_or_else(|e| e.into_inner());
+                        }
+                        if q.stop {
+                            break;
+                        }
+                    }
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         render_band(b, embed)
                     }));
-                    match r {
-                        Ok(r) => results.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r),
+                    let r = match r {
+                        Ok(r) => Some(r),
                         Err(p) => {
                             let msg = p
                                 .downcast_ref::<&str>()
@@ -160,13 +200,37 @@ fn render_parallel(
                                 .or_else(|| p.downcast_ref::<String>().cloned())
                                 .unwrap_or_default();
                             tracing::warn!("pdfwrite: page {i} panicked: {msg}");
+                            None
                         }
-                    }
+                    };
+                    lock().results[i] = Some(r);
+                    ready.notify_all();
                 })
             });
         }
+        for i in 0..bands.len() {
+            let r = {
+                let mut q = lock();
+                loop {
+                    if let Some(r) = q.results[i].take() {
+                        q.written = i + 1;
+                        break r;
+                    }
+                    q = ready.wait(q).unwrap_or_else(|e| e.into_inner());
+                }
+            };
+            ready.notify_all();
+            if let Some(rp) = r {
+                kids.push(Obj::Ref(write_page(w, &rp, pages_ref, fonts)));
+            }
+            if w.failed() {
+                lock().stop = true;
+                ready.notify_all();
+                break;
+            }
+        }
     });
-    results.into_inner().unwrap_or_else(|e| e.into_inner())
+    kids
 }
 
 /// Paints the band with its top at the top of the content area.
@@ -190,47 +254,42 @@ fn render_band(b: &Band<'_>, embed: &FontEmbedder) -> Rendered {
     } else {
         omnidoc_layout_paint::paint_page(&mut dev, b.page, mat);
     }
-    let (content, res) = dev.finish();
+    let (body, res) = dev.finish();
+    let mut content = format!("1 0 0 -1 0 {} cm\n", format_real(b.pdf_h));
+    content.push_str(&body);
+    drop(body);
     Rendered {
-        content,
+        content: miniz_oxide::deflate::compress_to_vec_zlib(content.as_bytes(), 6),
         res,
         pdf_w: b.pdf_w,
         pdf_h: b.pdf_h,
     }
 }
 
-/// Writes the file: the fonts one time, then each page with its resources.
-fn assemble(
-    rendered: &[Option<Rendered>],
-    embed: &FontEmbedder,
-    opts: &Options,
-) -> Result<Vec<u8>, Error> {
-    let mut w = Writer::default();
-    let pages_ref = w.alloc();
-    let fonts = embed.emit_all(&mut w);
-    let mut kids = Vec::new();
-    for rp in rendered.iter().flatten() {
-        let mut content = format!("1 0 0 -1 0 {} cm\n", format_real(rp.pdf_h));
-        content.push_str(&rp.content);
-        let content_ref = w.add_stream(Dict::new(), content.as_bytes());
-        let res = resources(&mut w, &rp.res, &fonts);
-        let page = w.put1(Obj::Dict(dict([
-            ("Type", Obj::name("Page")),
-            ("Parent", Obj::Ref(pages_ref)),
-            (
-                "MediaBox",
-                Obj::Array(vec![
-                    Obj::Int(0),
-                    Obj::Int(0),
-                    Obj::Real(rp.pdf_w),
-                    Obj::Real(rp.pdf_h),
-                ]),
-            ),
-            ("Contents", Obj::Ref(content_ref)),
-            ("Resources", Obj::Dict(res)),
-        ])));
-        kids.push(Obj::Ref(page));
-    }
+/// Writes one page: its content stream, its resources and the page object.
+fn write_page(w: &mut Writer<'_>, rp: &Rendered, pages_ref: Ref, fonts: &Dict) -> Ref {
+    let content_ref = w.add_zlib_stream(Dict::new(), &rp.content);
+    let res = resources(w, &rp.res, fonts);
+    w.put1(Obj::Dict(dict([
+        ("Type", Obj::name("Page")),
+        ("Parent", Obj::Ref(pages_ref)),
+        (
+            "MediaBox",
+            Obj::Array(vec![
+                Obj::Int(0),
+                Obj::Int(0),
+                Obj::Real(rp.pdf_w),
+                Obj::Real(rp.pdf_h),
+            ]),
+        ),
+        ("Contents", Obj::Ref(content_ref)),
+        ("Resources", Obj::Dict(res)),
+    ])))
+}
+
+/// Writes the page tree, the catalog and the information, then the
+/// cross-reference table.
+fn finish(mut w: Writer<'_>, pages_ref: Ref, kids: Vec<Obj>, opts: &Options) -> Result<(), Error> {
     let count = kids.len() as i64;
     w.put(
         pages_ref,
@@ -252,7 +311,7 @@ fn assemble(
         )])));
         w.set_info(info);
     }
-    w.serialize()
+    w.finish()
 }
 
 /// The resource dictionary of a content stream: the fonts, images, forms
@@ -322,10 +381,10 @@ fn embed_image(w: &mut Writer, img: &EncodedImage) -> Ref {
     };
     let mut d = base("DeviceRGB");
     if let Some(alpha) = &img.alpha {
-        let smask = w.add_zlib_stream(base("DeviceGray"), alpha.clone());
+        let smask = w.add_zlib_stream(base("DeviceGray"), alpha);
         d.insert("SMask".into(), Obj::Ref(smask));
     }
-    w.add_zlib_stream(d, img.rgb.clone())
+    w.add_zlib_stream(d, &img.rgb)
 }
 
 /// Writes a Form XObject that is a transparency group, with its own
@@ -569,9 +628,11 @@ mod tests {
                 margin: 0.0,
             };
             let r = render_band(&b, &embed);
-            assert!(r.content.starts_with("q\n0 0 100 100 re\nW n\n"));
+            let data = miniz_oxide::inflate::decompress_to_vec_zlib(&r.content).unwrap();
+            let content = String::from_utf8(data).unwrap();
+            assert!(content.starts_with("1 0 0 -1 0 100 cm\nq\n0 0 100 100 re\nW n\n"));
             // One rule in each band.
-            assert_eq!(r.content.matches("\nf\n").count(), 1);
+            assert_eq!(content.matches("\nf\n").count(), 1);
         }
     }
 
@@ -609,11 +670,13 @@ mod tests {
             )],
             ..Resources::default()
         };
-        let mut w = Writer::default();
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
         resources(&mut w, &res, &Dict::new());
         let root = w.put1(Obj::Dict(Dict::new()));
         w.set_root(root);
-        let s = String::from_utf8_lossy(&w.serialize().unwrap()).into_owned();
+        w.finish().unwrap();
+        let s = String::from_utf8_lossy(&out).into_owned();
         assert!(s.contains("/S /Alpha"), "{s}");
     }
 
@@ -642,6 +705,52 @@ mod tests {
         assert!(s.contains("/Count 1"));
         assert!(s.contains("/MediaBox [0 0 612 792]"));
         assert!(s.ends_with("%%EOF\n"));
+    }
+
+    #[test]
+    fn pages_are_written_in_order() {
+        let pages = Pages {
+            pages: (1..=40)
+                .map(|h| Page {
+                    width_pt: 50.0,
+                    height_pt: f64::from(h),
+                    items: vec![rule(0.0, 1.0)],
+                })
+                .collect(),
+            ..Pages::default()
+        };
+        let opts = Options {
+            workers: std::num::NonZeroUsize::new(3),
+            ..Options::default()
+        };
+        let mut out = Vec::new();
+        write_document(&mut out, &pages, &opts).unwrap();
+        let s = String::from_utf8_lossy(&out);
+        assert!(s.contains("/Count 40"));
+        let mut at = 0;
+        for h in 1..=40 {
+            let found = s[at..].find(&format!("/MediaBox [0 0 50 {h}]"));
+            at += found.unwrap_or_else(|| panic!("page {h} out of order"));
+        }
+    }
+
+    #[test]
+    fn output_error_is_the_error() {
+        struct Full;
+        impl std::io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let pages = Pages {
+            pages: vec![Page::default(); 30],
+            ..Pages::default()
+        };
+        let r = write_document(&mut Full, &pages, &Options::default());
+        assert!(matches!(r, Err(Error::Write(_))));
     }
 
     #[test]
