@@ -2370,6 +2370,18 @@ Go defects that the port copied, then fixed. The tests are in
   `crates/css/src/gradient.rs`, `others` and `backgrounds` in `crates/css/src/apply.rs`,
   `offsets_from_the_end_edge` in `crates/layout-css/src/background.rs`. No snapshot changes:
   the corpus has no position of three or four components.
+- `css-var-shorthand-unset`: the `unset` of an invalid `var()` (`css-var-invalid-later`) was by
+  property name, so `padding: 10px; padding-top: var(--none)` kept the top padding, and
+  `margin: var(--none)` did not unset an earlier `margin-top`. CSS Variables 1 §3.1 and Cascade
+  5 §1.2: the invalid declaration makes each longhand of its property `unset` in its place. The
+  cascade now applies the declarations in order, and at an invalid `var()` copies each longhand
+  of the property from the style before the declarations (the inherited or initial value). The
+  new `crates/css/src/longhand.rs` has the longhands of each property (aliases such as
+  `word-wrap` are their longhand) and the fields of each longhand. Tests:
+  `invalid_var_unsets_longhands` in `crates/css/src/cascade.rs`; `longhands_hold_each_field`
+  in `crates/css/src/longhand.rs` applies a value of each property that the style models and
+  checks that its longhands hold each field that it sets. No snapshot changes: the corpus has no
+  invalid `var()`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2379,10 +2391,6 @@ tests are deleted: each fix now gets a test, its snapshot changes in `testdata/s
 rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
-
-- CSS (found 2026-12-05):
-  - The `unset` of an invalid `var()` is by property name only; a shorthand and its longhands do
-    not affect each other there.
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).

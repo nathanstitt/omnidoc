@@ -136,6 +136,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-position-3-4` (positions of three and four components, such as
   `right 10px bottom 20px`, were invalid; they now give offsets from an edge in
   `background-position`, `object-position` and the `at` of a radial gradient).
+- CSS: `css-var-shorthand-unset` (an invalid `var()` unset only declarations with the same
+  property name; now it unsets each longhand of a shorthand, and a longhand of an earlier
+  shorthand, in its place in the cascade).
 
 ## [1.1.2] — 2026-10-29
 

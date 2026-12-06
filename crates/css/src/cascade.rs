@@ -2,12 +2,13 @@
 //! to the inherited style. Port of the resolver of Go `cascade.go`.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::apply::apply_declaration;
 use crate::customprop::is_custom_property;
 use crate::dom::Node;
 use crate::hints::{dir_auto_requested, presentational_hints};
+use crate::longhand::{copy_longhand, longhands};
 use crate::media::Media;
 use crate::parse::{parse_declarations, Declaration, Stylesheet};
 use crate::selector::Specificity;
@@ -235,33 +236,21 @@ impl Resolver {
             .collect();
 
         // A declaration with a `var()` that is invalid at computed-value
-        // time (CSS Variables 1 §3.1) makes its property behave as `unset`:
-        // the declarations of the property before it do not apply, and
-        // those after it apply as usual. It is valid if the property
-        // accepts the substituted value. A declaration with no `var()`
-        // that is not valid changes nothing (it is invalid at parse time).
-        let mut unset_through: HashMap<&str, usize> = HashMap::new();
-        for (i, (d, value)) in ordered.iter().zip(&values).enumerate() {
-            if custom(d) || !contains_var(&d.value) {
-                continue;
-            }
-            let valid = value
+        // time (CSS Variables 1 §3.1) makes each longhand of its property
+        // `unset` in its place: the inherited value of an inherited
+        // property, else the initial value, which is the style before the
+        // declarations. It is valid if the property accepts the
+        // substituted value. A declaration with no `var()` that is not
+        // valid changes nothing (it is invalid at parse time).
+        let unset = cs.clone();
+        for (d, value) in ordered.iter().zip(&values) {
+            let applied = value
                 .as_deref()
-                .is_some_and(|v| apply_with_base(&mut cs.clone(), &d.property, v, base));
-            if !valid {
-                unset_through.insert(&d.property, i);
-            }
-        }
-
-        for (i, (d, value)) in ordered.iter().zip(&values).enumerate() {
-            if unset_through
-                .get(d.property.as_str())
-                .is_some_and(|&last| i <= last)
-            {
-                continue;
-            }
-            if let Some(value) = value {
-                apply_with_base(&mut cs, &d.property, value, base);
+                .is_some_and(|v| apply_with_base(&mut cs, &d.property, v, base));
+            if !applied && !custom(d) && contains_var(&d.value) {
+                for name in longhands(&d.property) {
+                    copy_longhand(&mut cs, &unset, name);
+                }
             }
         }
         cs
@@ -501,6 +490,74 @@ mod tests {
             (24415, false, 24416, true)
         );
         assert_eq!(cs.color, Rgba8::new(0, 0, 0, 255));
+    }
+
+    // CSS Variables 1 §3.1 and Cascade 5 §1.2: an invalid `var()` in a
+    // shorthand makes each of its longhands `unset` in its place; a later
+    // longhand still applies. An invalid `var()` in a longhand unsets only
+    // that longhand of an earlier shorthand.
+    #[test]
+    fn invalid_var_unsets_longhands() {
+        let px = |v| Length::new(v, LengthUnit::Px);
+        let r = resolver(
+            "",
+            "div { margin: 10px; margin: var(--none); margin-left: 5px; \
+             padding: 10px; padding-top: var(--none); \
+             border-top: 2px solid red; border: var(--none); border-left: 3px solid; \
+             overflow-x: hidden; overflow: var(--none); \
+             flex: 2 3 7px; flex-grow: var(--none); \
+             background: url(a.png) red; background-image: var(--none); \
+             grid-template: 10px / 20px; grid: var(--none); grid-template-rows: 30px }",
+        );
+        let cs = r.compute_root(&el("div", "", "", &[]));
+        assert_eq!(
+            (cs.margin_top, cs.margin_right, cs.margin_left),
+            (px(0.0), px(0.0), px(5.0))
+        );
+        assert_eq!(
+            (cs.padding_top, cs.padding_right, cs.padding_left),
+            (px(0.0), px(10.0), px(10.0))
+        );
+        let initial = ComputedStyle::initial();
+        assert_eq!(
+            (cs.border_top_width, &cs.border_top_style),
+            (initial.border_top_width, &initial.border_top_style)
+        );
+        assert_eq!(
+            (cs.border_left_width, cs.border_left_style.as_str()),
+            (px(3.0), "solid")
+        );
+        assert_eq!(cs.overflow.as_str(), "visible");
+        assert_eq!(
+            (cs.flex_grow, cs.flex_shrink, cs.flex_basis),
+            (0.0, 3.0, px(7.0))
+        );
+        assert_eq!(
+            (cs.background_image.as_str(), cs.background_color),
+            ("", Rgba8::new(255, 0, 0, 255))
+        );
+        assert_eq!(
+            (
+                cs.grid_template_rows.is_empty(),
+                cs.grid_template_columns.is_empty()
+            ),
+            (false, true)
+        );
+
+        // An inherited longhand is unset to the value of the parent.
+        let r = resolver(
+            "",
+            "div { font: italic bold 30px/2 mono } p { font: italic 12px serif; font: var(--none); font-family: sans }",
+        );
+        let parent = r.compute_root(&el("div", "", "", &[]));
+        let parent_el: &'static El = Box::leak(Box::new(el("div", "", "", &[])));
+        let mut child = el("p", "", "", &[]);
+        child.parent = Some(parent_el);
+        let cs = r.compute(&child, &parent);
+        assert_eq!(
+            (cs.italic, cs.bold, cs.font_size_pt, cs.font_family.as_str()),
+            (true, true, 30.0, "sans")
+        );
     }
 
     // CSS Values 4 §6.1.1: `rem` is the font size of the root element. On

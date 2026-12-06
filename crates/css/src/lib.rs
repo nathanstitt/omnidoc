@@ -20,6 +20,7 @@ mod fontface;
 mod gradient;
 mod grid;
 mod hints;
+mod longhand;
 mod media;
 mod number;
 mod page;
