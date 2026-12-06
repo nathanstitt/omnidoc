@@ -3,6 +3,7 @@ package docx
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"testing"
 )
 
@@ -83,4 +84,59 @@ func pkgWithParts(t *testing.T, parts map[string]string) *pkgReader {
 		t.Fatalf("openPackage: %v", err)
 	}
 	return pkg
+}
+
+// TestHeaderFooterPartRels covers the OPC rule that relationship ids are scoped
+// to their source part: a header's r:embed / r:id resolve through its own
+// word/_rels/header1.xml.rels, even where the same id names something else in
+// the document rels. The header reuses the body's rId5 for a different link.
+func TestHeaderFooterPartRels(t *testing.T) {
+	const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+	pkg := pkgWithParts(t, map[string]string{
+		"word/document.xml": `<?xml version="1.0"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>
+<w:p><w:hyperlink r:id="rId5"><w:r><w:t>body link</w:t></w:r></w:hyperlink></w:p>
+<w:sectPr><w:headerReference w:type="default" r:id="rId10"/><w:footerReference w:type="default" r:id="rId11"/></w:sectPr>
+</w:body></w:document>`,
+		"word/_rels/document.xml.rels": `<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId5" Type="` + rel + `hyperlink" Target="https://body.example/" TargetMode="External"/>
+  <Relationship Id="rId10" Type="` + rel + `header" Target="header1.xml"/>
+  <Relationship Id="rId11" Type="` + rel + `footer" Target="footer1.xml"/>
+</Relationships>`,
+		"word/header1.xml": `<?xml version="1.0"?>
+<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+       xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<w:p><w:hyperlink r:id="rId5"><w:r><w:t>header link</w:t></w:r></w:hyperlink></w:p></w:hdr>`,
+		"word/_rels/header1.xml.rels": `<?xml version="1.0"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="` + rel + `image" Target="media/logo.png"/>
+  <Relationship Id="rId5" Type="` + rel + `hyperlink" Target="https://header.example/" TargetMode="External"/>
+</Relationships>`,
+		"word/footer1.xml": `<?xml version="1.0"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p/></w:ftr>`,
+	})
+	doc, err := parsePackage(context.Background(), pkg)
+	if err != nil {
+		t.Fatalf("parsePackage: %v", err)
+	}
+	hdr := doc.Headers["rId10"]
+	if hdr == nil {
+		t.Fatal("header rId10 not parsed")
+	}
+	if got := hdr.Rels["rId1"]; got.Target != "word/media/logo.png" || got.External {
+		t.Errorf("header Rels[rId1] = %+v, want internal word/media/logo.png", got)
+	}
+	if h := hdr.Blocks[0].Paragraph.Content[0].Hyperlink; h == nil || h.Target != "https://header.example/" {
+		t.Errorf("header hyperlink = %+v, want Target from the header's own rels", h)
+	}
+	if h := doc.Body[0].Paragraph.Content[0].Hyperlink; h == nil || h.Target != "https://body.example/" {
+		t.Errorf("body hyperlink = %+v, want Target from the document rels", h)
+	}
+	// A part without a rels part has no relationships, not the document's:
+	// empty, since nil would mean a hand-built part borrowing Document.Rels.
+	if ftr := doc.Footers["rId11"]; ftr == nil || ftr.Rels == nil || len(ftr.Rels) != 0 {
+		t.Errorf("footer = %+v, want parsed with empty non-nil Rels", ftr)
+	}
 }

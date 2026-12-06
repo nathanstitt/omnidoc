@@ -781,6 +781,15 @@ bullet's design rationale is in its PR:
   synthesized `@page` stylesheet. The old flat model and engine are deleted.
 - **DOCX fidelity**: lists/numbering, tables, images, headers/footers, and multi-section documents.
   Lowering lets most of these reuse the CSS engine's existing vocabulary.
+- **Header/footer parts resolve their own relationships.** OPC scopes a relationship id to its
+  source part, so a header's or footer's images and hyperlinks resolve through its own
+  `word/_rels/headerN.xml.rels` (`HeaderFooter.Rels`), never the document's — the two sets
+  routinely reuse ids, so the document's would paint the wrong image or none. Lowering keys a header/footer image by its media part name, which cannot
+  collide with a body rel id (an `xsd:ID` has no `/`); body images keep their rel-id `src`. An id
+  the part does not define renders as a sized blank — silently, as the lowering path has no
+  logger. `Write` emits each part's own rels part; a hand-built header with nil `Rels` borrows the
+  document's ids (e.g. from `AddImage`) and gets the ones it uses copied into its rels. Only the
+  default header/footer is rendered. `header-image` core fixture + golden, colour-asserted.
 
 **HTML/DOCX → PDF writer** (`pkg/internal/pdfwrite`, `WritePDF`):
 
@@ -1123,7 +1132,7 @@ document model consumed externally by tinycld/text):
   Letter defaults. `ErrInvalidDocument` hard-fails rather than dropping content. Adds
   `DefaultStyles()`/`AddImage` constructors, and the package doc declares the vocabulary plus an
   additive-only stability promise. The Parse∘Write ≡ id round-trip contract is pinned by a
-  15-fixture modelCore corpus, a 200-doc seeded randomized sweep, per-fixture determinism, and a
+  16-fixture modelCore corpus, a 200-doc seeded randomized sweep, per-fixture determinism, and a
   byte-level second-write fixed point over the gen corpus. The `model-specimen` core fixture
   renders the construct→Write→reopen path into a golden.
 

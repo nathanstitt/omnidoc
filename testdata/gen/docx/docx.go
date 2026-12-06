@@ -8,6 +8,9 @@ package docx
 import (
 	"archive/zip"
 	"bytes"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -25,6 +28,7 @@ type Builder struct {
 	media        map[string][]byte // part name -> bytes (e.g. "word/media/image1.png")
 	extraRels    []rel             // additional document relationships
 	parts        []part            // arbitrary extra parts (headers/footers/footnotes)
+	partRels     map[string][]rel  // extra part name (under word/) -> its own relationships
 }
 
 // rel is one extra relationship to emit into document.xml.rels.
@@ -87,6 +91,18 @@ func (b *Builder) AddPart(name, contentType, xml string) *Builder {
 	return b
 }
 
+// AddPartRel adds a relationship owned by an extra part (e.g. "header1.xml"),
+// written to that part's own word/_rels/<part>.rels. OPC scopes relationship ids
+// to their source part, so the id may repeat one in the document rels. mode is
+// as for AddRel.
+func (b *Builder) AddPartRel(partName, id, typ, target, mode string) *Builder {
+	if b.partRels == nil {
+		b.partRels = map[string][]rel{}
+	}
+	b.partRels[partName] = append(b.partRels[partName], rel{id: id, typ: typ, target: target, mode: mode})
+	return b
+}
+
 // Bytes serializes the package to .docx bytes. It writes the required OPC parts:
 // [Content_Types].xml, the package and document relationships, the main document,
 // and the optional styles part.
@@ -112,12 +128,16 @@ func (b *Builder) Bytes() []byte {
 	if b.numberingXML != "" {
 		write("word/numbering.xml", b.numberingXML)
 	}
-	for name, data := range b.media {
+	// Sorted, so a fixture with several media parts stays byte-reproducible.
+	for _, name := range slices.Sorted(maps.Keys(b.media)) {
 		w, _ := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: fixedModTime})
-		_, _ = w.Write(data)
+		_, _ = w.Write(b.media[name])
 	}
 	for _, p := range b.parts {
 		write(p.name, p.xml)
+		if rels, ok := b.partRels[strings.TrimPrefix(p.name, "word/")]; ok {
+			write("word/_rels/"+strings.TrimPrefix(p.name, "word/")+".rels", relsXML(rels))
+		}
 	}
 	_ = zw.Close()
 	return buf.Bytes()
@@ -166,7 +186,19 @@ func docRels(withStyles, withNumbering bool, extra []rel) string {
 		s += `
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>`
 	}
-	for _, r := range extra {
+	return s + relEntries(extra) + "\n</Relationships>"
+}
+
+// relsXML renders a complete relationships part holding only rels.
+func relsXML(rels []rel) string {
+	return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + relEntries(rels) + "\n</Relationships>"
+}
+
+// relEntries renders one <Relationship> element per rel.
+func relEntries(rels []rel) string {
+	var s string
+	for _, r := range rels {
 		mode := ""
 		if r.mode != "" {
 			mode = ` TargetMode="` + r.mode + `"`
@@ -174,5 +206,5 @@ func docRels(withStyles, withNumbering bool, extra []rel) string {
 		s += `
   <Relationship Id="` + r.id + `" Type="` + r.typ + `" Target="` + r.target + `"` + mode + `/>`
 	}
-	return s + "\n</Relationships>"
+	return s
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -72,6 +73,64 @@ func TestDOCXGolden(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDOCXHeaderImageColours checks the header-image fixture by colour rather
+// than by "something was painted": each part's image is a distinct solid
+// colour, and the header's image shares its r:embed id with the body's. A
+// renderer resolving header ids through the document rels paints the body's
+// blue in the header and nothing in the footer.
+func TestDOCXHeaderImageColours(t *testing.T) {
+	t.Parallel()
+	var fixture gendocx.CoreFixture
+	for _, f := range gendocx.Core {
+		if f.Name == "header-image" {
+			fixture = f
+		}
+	}
+	doc, err := OpenDOCXBytes(fixture.Bytes())
+	if err != nil {
+		t.Fatalf("OpenDOCXBytes: %v", err)
+	}
+	img, err := doc.RasterizePage(context.Background(), 0, RasterOptions{DPI: goldenDPI, BundledFonts: true})
+	if err != nil {
+		t.Fatalf("RasterizePage: %v", err)
+	}
+	rgba := img.(*image.RGBA)
+	// Letter at 72 DPI is 612x792; 1in margins, header/footer 0.5in from the edge.
+	bands := []struct {
+		name   string
+		y0, y1 int
+	}{{"header", 0, 72}, {"body", 72, 720}, {"footer", 720, 792}}
+	want := map[string]color.RGBA{
+		"header": gendocx.HeaderImageHeader, "body": gendocx.HeaderImageBody, "footer": gendocx.HeaderImageFooter,
+	}
+	for _, band := range bands {
+		for part, c := range want {
+			n := countColour(rgba, band.y0, band.y1, c)
+			if part == band.name && n == 0 {
+				t.Errorf("%s band: no pixels of the %s image's colour %v", band.name, part, c)
+			}
+			if part != band.name && n > 0 {
+				t.Errorf("%s band: %d pixels of the %s image's colour %v", band.name, n, part, c)
+			}
+		}
+	}
+}
+
+// countColour counts the pixels in rows [y0, y1) within pixelTolerance of c.
+func countColour(img *image.RGBA, y0, y1 int, c color.RGBA) int {
+	n := 0
+	b := img.Bounds()
+	for y := max(y0, b.Min.Y); y < min(y1, b.Max.Y); y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			p := img.RGBAAt(x, y)
+			if absU8(p.R, c.R) <= pixelTolerance && absU8(p.G, c.G) <= pixelTolerance && absU8(p.B, c.B) <= pixelTolerance {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func compareImages(want, got *image.RGBA) (differ bool, beyond int) {

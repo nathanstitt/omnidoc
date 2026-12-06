@@ -94,13 +94,19 @@ type wpart struct {
 	data []byte
 }
 
-// docWriter accumulates the serialization state for one Write call.
+// docWriter accumulates the serialization state for one Write call. It writes
+// one source part's relationships: the main part's, or (partWriter) a header's
+// or footer's, since OPC scopes relationship ids to their source part.
 type docWriter struct {
 	doc *Document
-	// rels is the outgoing relationship set for the main part, keyed by id —
-	// the document's own rels plus any the writer allocates (structural parts,
+	// rels is the outgoing relationship set for the part, keyed by id — the
+	// part's own rels plus any the writer allocates (structural parts,
 	// Target-only hyperlinks).
 	rels map[string]Relationship
+	// fallback, when set, resolves an id rels lacks; the relationship is then
+	// copied into rels so the part's own rels part carries it. A header/footer
+	// built by hand (nil HeaderFooter.Rels) uses the main part's rels this way.
+	fallback map[string]Relationship
 	// linkRel memoizes allocated hyperlink rel ids by URL so one URL gets one id.
 	linkRel map[string]string
 	// nextRel is the next numeric suffix for allocated "rIdN" ids.
@@ -110,14 +116,46 @@ type docWriter struct {
 }
 
 func newDocWriter(doc *Document) *docWriter {
+	return newRelsWriter(doc, doc.Rels)
+}
+
+// newRelsWriter returns a writer for a part whose relationships are rels.
+func newRelsWriter(doc *Document, rels map[string]Relationship) *docWriter {
 	dw := &docWriter{doc: doc, rels: map[string]Relationship{}, linkRel: map[string]string{}, nextRel: 1}
-	for id, rel := range doc.Rels {
+	for id, rel := range rels {
 		dw.rels[id] = rel
 		if n, ok := relNum(id); ok && n >= dw.nextRel {
 			dw.nextRel = n + 1
 		}
 	}
 	return dw
+}
+
+// partWriter returns a writer for a header/footer part: its relationships are
+// hf.Rels, or — for a hand-built part with nil Rels — whatever it references in
+// the main part's (dw's), copied over on use. Ids it allocates then start past
+// the main part's, so they cannot collide with one copied later. Drawing ids
+// continue dw's count; the caller folds it back.
+func (dw *docWriter) partWriter(hf *HeaderFooter) *docWriter {
+	pw := newRelsWriter(dw.doc, hf.Rels)
+	if hf.Rels == nil {
+		pw.fallback = dw.rels
+		pw.nextRel = dw.nextRel
+	}
+	pw.drawings = dw.drawings
+	return pw
+}
+
+// rel resolves a relationship id for the part being written (see fallback).
+func (dw *docWriter) rel(id string) (Relationship, bool) {
+	if r, ok := dw.rels[id]; ok {
+		return r, true
+	}
+	r, ok := dw.fallback[id]
+	if ok {
+		dw.rels[id] = r
+	}
+	return r, ok
 }
 
 // relNum extracts the numeric suffix of an "rIdN" relationship id.
@@ -161,7 +199,7 @@ func (dw *docWriter) ensureRelOfType(relType, target string) string {
 // a Target-only link gets an allocated external rel, deduped per URL.
 func (dw *docWriter) hyperlinkRelID(h *Hyperlink) (string, error) {
 	if h.RelID != "" {
-		if _, ok := dw.rels[h.RelID]; !ok {
+		if _, ok := dw.rel(h.RelID); !ok {
 			return "", fmt.Errorf("docx: %w: hyperlink references unknown relationship %q", ErrInvalidDocument, h.RelID)
 		}
 		return h.RelID, nil
@@ -277,18 +315,18 @@ func (dw *docWriter) assemble(ctx context.Context) ([]wpart, error) {
 		return nil, err
 	}
 	for _, hp := range headerParts {
-		p, err := dw.hdrFtrXML(doc.Headers[hp.relID], "hdr")
+		ps, err := dw.hdrFtrParts(hp.name, doc.Headers[hp.relID], "hdr")
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, wpart{hp.name, p})
+		parts = append(parts, ps...)
 	}
 	for _, fp := range footerParts {
-		p, err := dw.hdrFtrXML(doc.Footers[fp.relID], "ftr")
+		ps, err := dw.hdrFtrParts(fp.name, doc.Footers[fp.relID], "ftr")
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, wpart{fp.name, p})
+		parts = append(parts, ps...)
 	}
 	for _, name := range sortedKeys(doc.Media) {
 		parts = append(parts, wpart{name, doc.Media[name]})
@@ -351,10 +389,15 @@ const rootRelsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </Relationships>
 `
 
-// documentRelsXML renders the main part's relationships, ids sorted for
-// determinism. Internal targets are relativized against word/ (the parser
-// resolved them to package-absolute names).
+// documentRelsXML renders the main part's relationships.
 func (dw *docWriter) documentRelsXML() string {
+	return dw.relsXML("word/")
+}
+
+// relsXML renders the part's relationships, ids sorted for determinism.
+// Internal targets are relativized against dir, the source part's directory
+// (the parser resolved them to package-absolute names).
+func (dw *docWriter) relsXML(dir string) string {
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n" +
 		`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` + "\n")
@@ -374,7 +417,7 @@ func (dw *docWriter) documentRelsXML() string {
 		rel := dw.rels[id]
 		target := rel.Target
 		if !rel.External {
-			target = relativeToWord(target)
+			target = relativeTo(dir, target)
 		}
 		sb.WriteString(`<Relationship Id="` + escXMLAttr.Replace(id) + `" Type="` + escXMLAttr.Replace(rel.Type) + `" Target="` + escXMLAttr.Replace(target) + `"`)
 		if rel.External {
@@ -386,13 +429,13 @@ func (dw *docWriter) documentRelsXML() string {
 	return sb.String()
 }
 
-// relativeToWord expresses a package-absolute part name relative to word/
-// (the main part's directory), the form a rels part requires.
-func relativeToWord(target string) string {
-	if strings.HasPrefix(target, "word/") {
-		return target[len("word/"):]
+// relativeTo expresses a package-absolute part name relative to dir (the source
+// part's directory, e.g. "word/"), the form a rels part requires.
+func relativeTo(dir, target string) string {
+	if strings.HasPrefix(target, dir) {
+		return target[len(dir):]
 	}
-	return "../" + path.Clean(target)
+	return strings.Repeat("../", strings.Count(dir, "/")) + path.Clean(target)
 }
 
 // contentTypesXML declares the part content types: defaults for rels/xml and

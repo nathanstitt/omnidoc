@@ -9,6 +9,8 @@
 // tests):
 //
 //   - a Target-only external Hyperlink gains an allocated relationship id;
+//   - a hand-built HeaderFooter with nil Rels gains its own relationships
+//     (those its drawings and hyperlinks use); a parsed one is never nil;
 //   - a Run carries text OR a break/reference (the parser splits combined
 //     runs into that shape, so parse-shaped documents round-trip literally);
 //   - a table cell always holds at least one block (an empty paragraph is

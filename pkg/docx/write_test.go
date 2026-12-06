@@ -31,7 +31,8 @@ func mustRoundTrip(t *testing.T, doc *Document) *Document {
 // identical:
 //   - hyperlink relationship ids: a Target-only link gains an allocated id on
 //     write, so links compare by URL (RelID cleared wherever Target is known);
-//   - the rel table itself (structural rels are allocated on write);
+//   - the rel tables themselves, the document's and each header/footer's
+//     (structural rels are allocated on write);
 //   - Sections is recomputed from the paragraph section breaks + body section;
 //   - a zero SectionProps means "Letter defaults" (what Write emits and the
 //     parser substitutes);
@@ -99,6 +100,11 @@ func normalizeForCompare(d *Document) {
 	}
 	d.Sections = append(sections, d.Section)
 	d.Rels = nil
+	for _, m := range []map[string]*HeaderFooter{d.Headers, d.Footers} {
+		for _, hf := range m {
+			hf.Rels = nil // a part's rel table, like the document's
+		}
+	}
 	if d.Styles != nil {
 		for _, s := range d.Styles.ByID {
 			if s.Type == "" {
@@ -352,6 +358,16 @@ var modelCore = []modelFixture{
 			Body: []Block{paraOf(ParagraphProps{}, textRun("body", RunProps{}))},
 		}
 	}},
+	{"header-drawing", func() *Document {
+		doc := &Document{Section: SectionProps{HeaderRefDefault: "rId20"}}
+		relID := doc.AddImage("logo.png", []byte("\x89PNG\r\n\x1a\nlogo"))
+		doc.Headers = map[string]*HeaderFooter{"rId20": {Blocks: []Block{
+			paraOf(ParagraphProps{}, ParaChild{Drawing: &Drawing{RelID: relID, WidthEMU: 914400, HeightEMU: 228600}}),
+			paraOf(ParagraphProps{}, ParaChild{Hyperlink: &Hyperlink{Target: "https://example.com/", Runs: []Run{{Text: "site"}}}}),
+		}}}
+		doc.Body = []Block{paraOf(ParagraphProps{}, textRun("body", RunProps{}))}
+		return doc
+	}},
 }
 
 // TestModelRoundTrip pins the writer contract on the constructed corpus:
@@ -379,6 +395,63 @@ func TestWriteDeterministic(t *testing.T) {
 		if !bytes.Equal(a, b) {
 			t.Errorf("%s: two writes differ", f.name)
 		}
+	}
+}
+
+// TestWriteHeaderPartRels pins that a header's drawings and hyperlinks are
+// written against the header part's own relationships (OPC scopes ids to their
+// source part), whether the header carries its own Rels (parsed, where the ids
+// collide with the document's) or borrows Document.Rels (built by hand).
+func TestWriteHeaderPartRels(t *testing.T) {
+	// Parsed shape: the header's rId1 is an image, the document's rId1 is not.
+	parsed := &Document{
+		Section: SectionProps{HeaderRefDefault: "rId9"},
+		Rels: map[string]Relationship{
+			"rId1": {ID: "rId1", Target: "https://body.example/", External: true, Type: relTypeHyperlink},
+			"rId3": {ID: "rId3", Target: "word/media/logo.png", Type: relTypeImage},
+			"rId9": {ID: "rId9", Target: "word/header1.xml", Type: relTypeHeader},
+		},
+		Media: map[string][]byte{"word/media/logo.png": []byte("LOGO")},
+		Headers: map[string]*HeaderFooter{"rId9": {
+			Rels: map[string]Relationship{"rId1": {ID: "rId1", Target: "word/media/logo.png", Type: relTypeImage}},
+			Blocks: []Block{paraOf(ParagraphProps{},
+				ParaChild{Drawing: &Drawing{RelID: "rId1", WidthEMU: 914400, HeightEMU: 228600}})},
+		}},
+	}
+	got := mustRoundTrip(t, parsed)
+	if rel := got.Headers["rId9"].Rels["rId1"]; rel.Target != "word/media/logo.png" || rel.External {
+		t.Errorf("parsed header: reopened header Rels[rId1] = %+v, want the logo", rel)
+	}
+	if rel := got.Rels["rId1"]; rel.Target != "https://body.example/" {
+		t.Errorf("parsed header: document Rels[rId1] = %+v, want the body link untouched", rel)
+	}
+
+	// Hand-built shape: nil Rels borrows the document's; Write gives the
+	// header its own rels part holding exactly what it uses.
+	var built *Document
+	for _, f := range modelCore {
+		if f.name == "header-drawing" {
+			built = f.build()
+		}
+	}
+	got = mustRoundTrip(t, built)
+	hdr := got.Headers["rId20"]
+	if len(hdr.Rels) != 2 {
+		t.Fatalf("hand-built header: reopened Rels = %+v, want the image and the link", hdr.Rels)
+	}
+	dr := hdr.Blocks[0].Paragraph.Content[0].Drawing
+	if rel := hdr.Rels[dr.RelID]; rel.Target != "word/media/logo.png" {
+		t.Errorf("hand-built header: drawing %q resolves to %+v, want word/media/logo.png", dr.RelID, rel)
+	}
+	if h := hdr.Blocks[1].Paragraph.Content[0].Hyperlink; h.Target != "https://example.com/" || hdr.Rels[h.RelID].Target != h.Target {
+		t.Errorf("hand-built header: link = %+v, want its URL in the header's rels", h)
+	}
+
+	// An id the header's own Rels lack is dangling, like one in the body —
+	// even though the document's rels define it (rId3).
+	parsed.Headers["rId9"].Blocks[0].Paragraph.Content[0].Drawing.RelID = "rId3"
+	if _, err := Bytes(context.Background(), parsed); !errors.Is(err, ErrInvalidDocument) {
+		t.Errorf("dangling header drawing rel: want ErrInvalidDocument, got %v", err)
 	}
 }
 
