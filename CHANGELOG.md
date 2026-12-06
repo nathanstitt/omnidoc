@@ -197,6 +197,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - PDF functions: `function-not` (Type 4 values had no type, so `1 not` gave 0; integers, reals
   and booleans now have the PostScript types, and `not` is logical for a boolean and bitwise for
   an integer).
+- PDF functions: `postscript-number-syntax` (Type 4 numbers followed the Go float syntax, so
+  `1_000`, `0x1p3`, `inf` and `nan` were numbers; they now follow ISO 32000-1 7.3.3, and an
+  unknown word is a parse error).
 
 ## [1.1.2] — 2026-10-29
 

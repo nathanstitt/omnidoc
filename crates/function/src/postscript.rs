@@ -143,12 +143,9 @@ fn tokenize(data: &[u8]) -> Vec<Word> {
                     .count();
                 let word = String::from_utf8_lossy(&data[i..i + len]);
                 i += len;
-                words.push(if let Ok(v) = word.parse::<i64>() {
-                    Word::Value(Value::Int(v))
-                } else if let Some(v) = omnidoc_gostd::parse_float(&word) {
-                    Word::Value(Value::Real(v))
-                } else {
-                    Word::Operator(word.into())
+                words.push(match number(&word) {
+                    Some(v) => Word::Value(v),
+                    None => Word::Operator(word.into()),
                 });
             }
         }
@@ -156,7 +153,43 @@ fn tokenize(data: &[u8]) -> Vec<Word> {
     words
 }
 
-/// Parses the body of a block; the `{` is consumed already.
+/// A number in the syntax of ISO 32000-1 7.3.3: an optional sign, then
+/// digits with at most one decimal point and at least one digit. With no
+/// decimal point it is an integer; an integer above the range of `i64` is a
+/// real (PLRM 3.2.2). Other forms (an exponent, a radix, `inf`, `nan`,
+/// underscores) are not numbers.
+fn number(word: &str) -> Option<Value> {
+    let digits = word.strip_prefix(['+', '-']).unwrap_or(word);
+    let (int_part, frac_part) = match digits.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (digits, None),
+    };
+    let all_digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    if !all_digits(int_part)
+        || !frac_part.is_none_or(all_digits)
+        || int_part.len() + frac_part.map_or(0, str::len) == 0
+    {
+        return None;
+    }
+    if frac_part.is_none() {
+        if let Ok(v) = word.parse::<i64>() {
+            return Some(Value::Int(v));
+        }
+    }
+    // The text is digits, a sign and a point only, which `f64` parses.
+    word.parse::<f64>().ok().map(Value::Real)
+}
+
+/// The operators of ISO 32000-1 Table 42.
+const OPERATORS: &[&str] = &[
+    "abs", "add", "atan", "ceiling", "cos", "cvi", "cvr", "div", "exp", "floor", "idiv", "ln",
+    "log", "mod", "mul", "neg", "round", "sin", "sqrt", "sub", "truncate", "and", "bitshift", "eq",
+    "false", "ge", "gt", "le", "lt", "ne", "not", "or", "true", "xor", "if", "ifelse", "copy",
+    "dup", "exch", "index", "pop", "roll",
+];
+
+/// Parses the body of a block; the `{` is consumed already. A word that is
+/// not a number and not an operator of Table 42 is an error.
 fn parse_block<'a>(words: &mut impl Iterator<Item = &'a Word>) -> Result<Vec<Token>, Error> {
     let mut body = Vec::new();
     loop {
@@ -165,7 +198,12 @@ fn parse_block<'a>(words: &mut impl Iterator<Item = &'a Word>) -> Result<Vec<Tok
             Some(Word::RightBrace) => return Ok(body),
             Some(Word::LeftBrace) => Token::Procedure(parse_block(words)?),
             Some(Word::Value(v)) => Token::Value(*v),
-            Some(Word::Operator(op)) => Token::Operator(op.clone()),
+            Some(Word::Operator(op)) if OPERATORS.contains(&&**op) => Token::Operator(op.clone()),
+            Some(Word::Operator(op)) => {
+                return err(format!(
+                    "Type 4 parse: {op:?} is not a number or an operator"
+                ))
+            }
         });
     }
 }
@@ -557,7 +595,57 @@ mod tests {
             run("{ 5 0 idiv 5 0 mod 5 0 div }", &[]),
             Some(vec![Int(0), Int(0), Real(0.0)])
         );
-        assert_eq!(run("{ 1e300 cvi }", &[]), None, "rangecheck");
+        assert_eq!(run("{ 99999999999999999999 cvi }", &[]), None, "rangecheck");
+    }
+
+    fn parses(program: &str) -> bool {
+        let words = tokenize(program.as_bytes());
+        let mut words = words.iter();
+        matches!(words.next(), Some(Word::LeftBrace)) && parse_block(&mut words).is_ok()
+    }
+
+    // Rule `postscript-number-syntax`.
+    #[test]
+    fn numbers_follow_the_pdf_syntax() {
+        assert_eq!(
+            run("{ +1 -2 007 1. -.5 +3.25 0.0 }", &[]),
+            Some(vec![
+                Int(1),
+                Int(-2),
+                Int(7),
+                Real(1.0),
+                Real(-0.5),
+                Real(3.25),
+                Real(0.0)
+            ])
+        );
+        // An integer above the range of `i64` is a real (PLRM 3.2.2).
+        assert_eq!(run("{ 99999999999999999999 }", &[]), Some(vec![Real(1e20)]));
+        for word in [
+            "1_000", "0x1p3", "0x10", "inf", "+Inf", "nan", "NaN", "1e5", "1E-5", "8#17", "1.2.3",
+            "+", "-", ".", "-.", "1-",
+        ] {
+            assert!(!parses(&format!("{{ {word} }}")), "{word} is not a number");
+        }
+    }
+
+    #[test]
+    fn an_unknown_word_is_a_parse_error() {
+        assert!(!parses("{ bogus }"));
+        assert!(!parses("{ 1 { 2 Add } if }"), "in a procedure also");
+        assert!(parses("{ 1 { 2 add } if }"));
+    }
+
+    #[test]
+    fn each_operator_is_known_to_the_interpreter() {
+        for &op in OPERATORS {
+            let mut st = Vec::new();
+            let result = exec_op(op, &mut st, &mut Vec::new());
+            assert!(
+                !matches!(result, Err(ExecError("undefined"))),
+                "{op} is not executed"
+            );
+        }
     }
 
     // Rule `function-not`.
@@ -617,7 +705,7 @@ mod tests {
     // Rule `function-error-range`.
     #[test]
     fn program_error_gives_zeros_clamped_to_the_range() {
-        let f = function("[0.25 1 -1 -0.5 -1 1]", "{ pop bogus }");
+        let f = function("[0.25 1 -1 -0.5 -1 1]", "{ pop add }");
         assert_eq!(f.eval(&[0.5]), [0.25, -0.5, 0.0]);
     }
 

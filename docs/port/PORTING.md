@@ -232,8 +232,6 @@ that `crates/pdf/src/differential.rs` compares.
   keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
   function with one sub-function (an accepted Go defect).
-- Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
-  between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
 - Function: a short stack is right-aligned in the outputs; `div`, `idiv` and `mod` by zero give
   0.
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
@@ -2595,6 +2593,17 @@ Go defects that the port copied, then fixed. The tests are in
   forms of the earlier tests (`integer_edges_do_not_panic` changed for `idiv`) in
   `crates/function/src/postscript.rs`. No snapshot changes: the one corpus Type 4 program
   (`pdf-gen/shading-function.pdf`, `{ 0 exch }`) has no boolean.
+- `postscript-number-syntax`: a Type 4 word was a number if Go `strconv.ParseFloat` accepted it
+  (underscores between digits, hexadecimal floats, exponents, `inf`, `nan`), and each other word
+  was an operator that failed only when it ran. ISO 32000-1 7.3.3 and 7.10.5.1: a number is an
+  optional sign and digits with at most one decimal point; the operators are those of Table 42.
+  A number now follows that syntax (an integer above the `i64` range is a real, PLRM 3.2.2), and
+  a word that is neither a number nor an operator of Table 42 is a parse error of the function.
+  Tests: `numbers_follow_the_pdf_syntax`, `an_unknown_word_is_a_parse_error` and
+  `each_operator_is_known_to_the_interpreter` in `crates/function/src/postscript.rs`;
+  `program_error_gives_zeros_clamped_to_the_range` now fails with `add` on a short stack (its
+  unknown word is now a parse error), and `integer_edges_do_not_panic` gives `cvi` a large
+  integer, not `1e300`. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2677,7 +2686,6 @@ error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
 - Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters,
   woff): checked arithmetic, or the clamp of the specification.
 

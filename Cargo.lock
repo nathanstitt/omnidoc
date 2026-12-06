@@ -914,7 +914,6 @@ name = "omnidoc-function"
 version = "0.0.0"
 dependencies = [
  "libm",
- "omnidoc-gostd",
  "omnidoc-pdf",
  "tracing",
 ]
