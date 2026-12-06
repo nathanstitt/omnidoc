@@ -2494,6 +2494,29 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- Layout (found 2026-12-05):
+  - `resolve_absolute` uses the content box of the positioned ancestor; CSS 2.1 §10.1 says the
+    padding box.
+  - The outer `box-shadow` of a rounded box is painted rectangular.
+  - An absolutely positioned grid child with grid lines does not use its grid area as its
+    containing block (CSS Grid §9.1).
+  - A relative `top`/`bottom` percentage is 0, also when the containing block height is
+    definite.
+  - `add_column_hint` stops at `MAX_GRID_COLS` with no log line.
+  - In a vertical writing mode, `own_height` uses the raw value.
+  - `background-repeat` has no two-value syntax and no `space` or `round`.
+  - The replaced "percentage height … no basis" log line also comes when the basis is
+    indefinite.
+  - The fixed heights of flex and grid containers ignore `box-sizing`.
+  - An absolute box with `top` and `bottom` and an auto height gives its children no definite
+    height.
+  - `propagate_canvas_background` takes the first block child of the root as the body, not the
+    `body` element (CSS Backgrounds 3 §2.11.2).
+  - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
+    relatively positioned body can lose its positioned descendants in paged mode); a split block
+    that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`
+    makes a wrapper higher but not its `clip_rect`.
+
 - CSS (found 2026-12-05, second batch):
   - The rule scanner of `parse.rs` is not token-based: a `{` or `}` in a string
     (`content: "}"`) breaks the rule.
