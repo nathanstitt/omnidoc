@@ -107,6 +107,34 @@ fn bold_and_italic_from_the_descriptor() {
     assert!(md.contains("\n_Flag words here_\n"), "{md}");
 }
 
+// Rule `pdfwrite-font-descriptor`: the PDF writer names each font by its
+// PostScript name and gives the flags and the italic angle of the face
+// (ISO 32000-1 9.6.4, 9.8), so bold and italic survive a round trip.
+#[test]
+fn written_pdf_keeps_bold_and_italic() {
+    for family in ["Helvetica", "Times", "Go"] {
+        let html = format!(
+            "<body style=\"font-family: {family}\"><p>Plain words here</p>\
+             <p><b>Bold words here</b></p><p><i>Slanted words here</i></p>\
+             <p><b><i>Both words here</i></b></p></body>"
+        );
+        let doc = Document::open_bytes_as(
+            omnidoc::Format::Html,
+            html.into_bytes(),
+            OpenOptions::new().bundled_fonts(),
+        )
+        .expect("the HTML opens");
+        let mut pdf = Vec::new();
+        doc.write_pdf(&mut pdf, &omnidoc::PdfOptions::default())
+            .expect("the PDF is written");
+        let md = markdown(pdf);
+        assert!(md.contains("\nPlain words here\n"), "{family}: {md}");
+        assert!(md.contains("\n**Bold words here**\n"), "{family}: {md}");
+        assert!(md.contains("\n_Slanted words here_\n"), "{family}: {md}");
+        assert!(md.contains("\n_**Both words here**_\n"), "{family}: {md}");
+    }
+}
+
 // Bold words in a line of plain words are a bold run.
 #[test]
 fn bold_run_in_a_line() {

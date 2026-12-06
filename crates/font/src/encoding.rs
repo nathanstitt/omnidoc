@@ -40,6 +40,22 @@ impl BaseEncoding {
     }
 }
 
+/// Reports whether a character is in the standard Latin character set of
+/// ISO 32000-1 Annex D: a code of `StandardEncoding`, `MacRomanEncoding` or
+/// `WinAnsiEncoding` gives it. A font with a character outside the set is
+/// symbolic (9.8.2).
+pub fn is_standard_latin(r: char) -> bool {
+    let r = u32::from(r);
+    r != 0
+        && [
+            BaseEncoding::Standard,
+            BaseEncoding::MacRoman,
+            BaseEncoding::WinAnsi,
+        ]
+        .into_iter()
+        .any(|e| (0..=u8::MAX).any(|c| e.code_to_rune(c) == r))
+}
+
 /// The standard glyph name of a character; empty if it has none.
 pub(crate) fn rune_to_glyph_name(r: u32) -> &'static str {
     if r == 0 {

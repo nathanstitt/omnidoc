@@ -26,6 +26,109 @@ pub struct Style {
     pub italic: bool,
 }
 
+/// What a font program says of its face, for a PDF font descriptor (ISO
+/// 32000-1 9.8). See [`Face::info`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaceInfo {
+    /// The PostScript name, if the program has one.
+    pub postscript_name: Option<String>,
+    /// Degrees counter-clockwise from the vertical: negative for glyphs
+    /// that lean to the right.
+    pub italic_angle: f64,
+    /// All the glyphs have the same width.
+    pub fixed_pitch: bool,
+    /// The glyphs have serifs.
+    pub serif: bool,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// The [`FaceInfo`] of the tables of an SFNT. A table that is missing or
+/// short gives the default of its values.
+fn sfnt_info(tables: &crate::sfnt::SfntTables<'_>) -> FaceInfo {
+    let table = |tag: &[u8; 4]| tables.get(tag).copied().unwrap_or_default();
+    let u16_at = |t: &[u8], at: usize| t.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let (post, os2, head) = (table(b"post"), table(b"OS/2"), table(b"head"));
+    // `post`: italicAngle is a 16.16 fixed number at 4, isFixedPitch a
+    // 32-bit value at 12.
+    let italic_angle = post.get(4..8).map_or(0.0, |b| {
+        f64::from(i32::from_be_bytes([b[0], b[1], b[2], b[3]])) / 65536.0
+    });
+    let fixed_pitch = post.get(12..16).is_some_and(|b| b.iter().any(|&x| x != 0));
+    // `OS/2`: usWeightClass at 4, sFamilyClass at 30, the PANOSE bytes at
+    // 32 (family kind, then serif style), fsSelection at 62.
+    let weight = u16_at(os2, 4).unwrap_or(400);
+    let selection = u16_at(os2, 62).unwrap_or(0);
+    let serif = match u16_at(os2, 30).map(|c| c >> 8) {
+        // The IBM classes with serifs: oldstyle, transitional, modern,
+        // Clarendon, slab and freeform serifs.
+        Some(1..=5 | 7) => true,
+        Some(0) | None => match os2.get(32..34) {
+            // Latin text, with a serif style other than sans.
+            Some(&[2, style]) => (2..=10).contains(&style),
+            _ => false,
+        },
+        Some(_) => false,
+    };
+    // `head`: macStyle at 44, bit 0 bold, bit 1 italic.
+    let mac_style = u16_at(head, 44).unwrap_or(0);
+    FaceInfo {
+        postscript_name: tables.get(b"name").and_then(|t| select_name(t, 6)),
+        italic_angle,
+        fixed_pitch,
+        serif,
+        bold: weight >= 600 || mac_style & 1 != 0 || selection & (1 << 5) != 0,
+        // fsSelection bit 0 is italic, bit 9 oblique.
+        italic: italic_angle != 0.0
+            || mac_style & 2 != 0
+            || selection & 1 != 0
+            || selection & (1 << 9) != 0,
+    }
+}
+
+/// The [`FaceInfo`] of a Type 1 program (PFA or PFB): the `def`s of the
+/// clear text before `eexec`.
+fn type1_info(data: &[u8]) -> FaceInfo {
+    let end = data
+        .windows(5)
+        .position(|w| w == b"eexec")
+        .unwrap_or(data.len());
+    let text = String::from_utf8_lossy(&data[..end]);
+    // The token after a key: `/FontName /Name def`, `/ItalicAngle -12 def`,
+    // `/Weight (Bold) readonly def`.
+    let value = |key: &str| -> Option<String> {
+        let at = text.find(key)? + key.len();
+        let rest = text[at..].trim_start();
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        Some(match rest.strip_prefix('(') {
+            Some(s) => s.split(')').next()?.to_string(),
+            None => rest
+                .split(|c: char| c.is_whitespace() || "/()[]{}<>%".contains(c))
+                .next()?
+                .to_string(),
+        })
+    };
+    let name = value("/FontName").filter(|n| !n.is_empty());
+    let italic_angle = value("/ItalicAngle")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|a| a.is_finite())
+        .unwrap_or(0.0);
+    let weight = value("/Weight").unwrap_or_default().to_ascii_lowercase();
+    let lower_name = name.as_deref().unwrap_or_default().to_ascii_lowercase();
+    FaceInfo {
+        italic_angle,
+        fixed_pitch: value("/isFixedPitch").as_deref() == Some("true"),
+        serif: false,
+        bold: ["bold", "black", "heavy", "demi"]
+            .iter()
+            .any(|w| weight.contains(w)),
+        italic: italic_angle != 0.0
+            || lower_name.contains("italic")
+            || lower_name.contains("oblique"),
+        postscript_name: name,
+    }
+}
+
 /// A font file cannot become a [`Face`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -251,6 +354,21 @@ impl Face {
         })
     }
 
+    /// What the program says of the face for a PDF font descriptor (ISO
+    /// 32000-1 9.8). An SFNT gives the PostScript name (name ID 6), the
+    /// `post` italic angle and fixed pitch, the `OS/2` weight, selection
+    /// flags and family class, and the `head` style bits. A Type 1 program
+    /// gives `/FontName`, `/ItalicAngle`, `/isFixedPitch` and `/Weight`
+    /// from its clear text; it has no serif data.
+    pub fn info(&self) -> FaceInfo {
+        let data = self.prog.data();
+        if self.is_open_type() {
+            first_face_tables(data).map_or_else(FaceInfo::default, |t| sfnt_info(&t))
+        } else {
+            type1_info(data)
+        }
+    }
+
     pub fn units_per_em(&self) -> f64 {
         self.prog.units_per_em()
     }
@@ -460,5 +578,31 @@ mod tests {
         // Glyph 0 of the bundled face is blank: the box is made.
         assert_eq!(face.notdef_glyph().1, NOTDEF_ADVANCE_EM);
         assert!(!face.is_open_type() && face.family_name().is_none());
+    }
+
+    // Rule `pdfwrite-font-descriptor`: the descriptor values of a Type 1
+    // program (the bundled faces) and of an SFNT.
+    #[test]
+    fn face_info() {
+        let info = |family: &str, bold, italic| {
+            Face::load_standard(family, Style { bold, italic })
+                .unwrap()
+                .info()
+        };
+        let plain = info("Helvetica", false, false);
+        assert!(!plain.bold && !plain.italic && !plain.fixed_pitch);
+        assert!(plain.postscript_name.is_some_and(|n| !n.is_empty()));
+        let bold = info("Helvetica", true, false);
+        assert!(bold.bold && !bold.italic);
+        let slanted = info("Times", false, true);
+        assert!(slanted.italic && slanted.italic_angle < 0.0 && !slanted.bold);
+        // An SFNT (Inconsolata): fixed pitch from `post`.
+        let mono = info("Courier", false, false);
+        assert!(mono.fixed_pitch && !mono.italic && !mono.bold);
+
+        let ttf = include_bytes!("../assets/gofont/Go-Bold-Italic.ttf");
+        let go = Face::load_sfnt(ttf).unwrap().info();
+        assert!(go.bold && go.italic && go.italic_angle < 0.0 && !go.fixed_pitch);
+        assert_eq!(go.postscript_name.as_deref(), Some("Go-BoldItalic"));
     }
 }

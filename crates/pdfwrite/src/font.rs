@@ -13,7 +13,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use omnidoc_font::{build_sfnt, parse_sfnt_tables, Face, ProgramKind, SfntTables};
+use omnidoc_font::{
+    build_sfnt, is_standard_latin, parse_sfnt_tables, Face, FaceInfo, ProgramKind, SfntTables,
+};
 
 use crate::object::{dict, Dict, Obj, Ref, Writer};
 
@@ -132,11 +134,14 @@ impl FontEmbedder {
     /// `/Font` resource dictionary.
     pub(crate) fn emit_all(&self, w: &mut Writer) -> Dict {
         let mut fonts = Dict::new();
-        for fu in self.uses.iter().filter(|fu| !fu.order.is_empty()) {
+        for (i, fu) in self.uses.iter().enumerate() {
+            if fu.order.is_empty() {
+                continue;
+            }
             let r = match &fu.model {
-                Model::TrueType(sfnt) => emit_type0(w, fu, sfnt, false),
-                Model::OpenType(sfnt) => emit_type0(w, fu, sfnt, true),
-                Model::Type1 { prog, lengths } => emit_type1(w, fu, prog, *lengths),
+                Model::TrueType(sfnt) => emit_type0(w, fu, i, sfnt, false),
+                Model::OpenType(sfnt) => emit_type0(w, fu, i, sfnt, true),
+                Model::Type1 { prog, lengths } => emit_type1(w, fu, i, prog, *lengths),
             };
             fonts.insert(fu.name.clone(), Obj::Ref(r));
         }
@@ -197,14 +202,15 @@ fn single_sfnt(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     Some(Cow::Owned(build_sfnt(flavor, &tables)))
 }
 
-/// The font descriptor. The metrics are fixed values that are always
-/// valid; a reader takes the real ones from the program.
-fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
+/// The font descriptor: the name, the flags and the italic angle of the
+/// face (ISO 32000-1 9.8). The other metrics are fixed values that are
+/// always valid; a reader takes the real ones from the program.
+fn descriptor(w: &mut Writer, fu: &FaceUse, base_font: &str, file_key: &str, file: Ref) -> Ref {
+    let info = fu.face.info();
     let mut d = dict([
         ("Type", Obj::name("FontDescriptor")),
-        ("FontName", Obj::name(BASE_FONT)),
-        // Symbolic.
-        ("Flags", Obj::Int(4)),
+        ("FontName", Obj::name(base_font)),
+        ("Flags", Obj::Int(flags(&info, fu))),
         (
             "FontBBox",
             Obj::Array(vec![
@@ -214,7 +220,7 @@ fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
                 Obj::Int(2000),
             ]),
         ),
-        ("ItalicAngle", Obj::Int(0)),
+        ("ItalicAngle", Obj::Real(info.italic_angle)),
         ("Ascent", Obj::Int(800)),
         ("Descent", Obj::Int(-200)),
         ("CapHeight", Obj::Int(700)),
@@ -224,33 +230,91 @@ fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
     w.put1(Obj::Dict(d))
 }
 
-const BASE_FONT: &str = "DTACUL+Embedded";
+/// The descriptor flags (ISO 32000-1 Table 123): FixedPitch, Serif,
+/// Italic and ForceBold from the face. Symbolic or Nonsymbolic, exactly one:
+/// the font is symbolic if it draws a character outside the standard Latin
+/// character set (9.8.2).
+fn flags(info: &FaceInfo, fu: &FaceUse) -> i64 {
+    const FIXED_PITCH: i64 = 1;
+    const SERIF: i64 = 1 << 1;
+    const SYMBOLIC: i64 = 1 << 2;
+    const NONSYMBOLIC: i64 = 1 << 5;
+    const ITALIC: i64 = 1 << 6;
+    const FORCE_BOLD: i64 = 1 << 18;
+    let latin = fu.runes.values().flatten().all(|&r| is_standard_latin(r));
+    [
+        (info.fixed_pitch, FIXED_PITCH),
+        (info.serif, SERIF),
+        (!latin, SYMBOLIC),
+        (latin, NONSYMBOLIC),
+        (info.italic, ITALIC),
+        (info.bold, FORCE_BOLD),
+    ]
+    .into_iter()
+    .filter(|&(on, _)| on)
+    .map(|(_, bit)| bit)
+    .sum()
+}
+
+/// The base font name: the PostScript name of the face, or its family
+/// name, or `Font<n>`, with only the characters that a PostScript name may
+/// have. A subset gets a tag of six capital letters and `+` (ISO 32000-1
+/// 9.6.4), different for each font of the file: the index `n` in base 26.
+fn base_font(fu: &FaceUse, n: usize, subset: bool) -> String {
+    let clean = |s: String| -> Option<String> {
+        let s: String = s
+            .chars()
+            .filter(|c| c.is_ascii_graphic() && !"()<>[]{}/%#".contains(*c))
+            .take(120)
+            .collect();
+        (!s.is_empty()).then_some(s)
+    };
+    let info = fu.face.info();
+    let name = info
+        .postscript_name
+        .and_then(clean)
+        .or_else(|| fu.face.family_name().and_then(clean))
+        .unwrap_or_else(|| format!("Font{n}"));
+    if !subset {
+        return name;
+    }
+    let mut tag = [b'A'; 6];
+    let mut rest = n;
+    for slot in tag.iter_mut().rev() {
+        *slot = b'A' + (rest % 26) as u8;
+        rest /= 26;
+    }
+    format!("{}+{name}", String::from_utf8_lossy(&tag))
+}
 
 /// An advance in 1000 units of the em: plus 0.5, then truncated toward 0.
 fn width(face: &Face, gid: u16) -> Obj {
     Obj::Int((face.glyph_advance(u32::from(gid)) * 1000.0 + 0.5) as i64)
 }
 
-/// Writes a Type0 font with Identity-H codes (the glyph ids).
-fn emit_type0(w: &mut Writer, fu: &FaceUse, sfnt: &[u8], cff: bool) -> Ref {
+/// Writes a Type0 font with Identity-H codes (the glyph ids). `n` is the
+/// index of the font, for its subset tag.
+fn emit_type0(w: &mut Writer, fu: &FaceUse, n: usize, sfnt: &[u8], cff: bool) -> Ref {
     let mut gids = fu.order.clone();
     gids.sort_unstable();
-    let (file_key, descendant) = if cff {
+    let (file_key, descendant, subset) = if cff {
         let file = w.add_stream(dict([("Subtype", Obj::name("OpenType"))]), sfnt);
-        ("FontFile3", (file, "CIDFontType0"))
+        ("FontFile3", (file, "CIDFontType0"), false)
     } else {
         // A program that cannot be subset is embedded whole.
         let prog = subset_true_type(sfnt, &gids);
+        let subset = prog.is_some();
         let prog = prog.as_deref().unwrap_or(sfnt);
         let file = w.add_stream(dict([("Length1", Obj::Int(prog.len() as i64))]), prog);
-        ("FontFile2", (file, "CIDFontType2"))
+        ("FontFile2", (file, "CIDFontType2"), subset)
     };
     let (file, subtype) = descendant;
-    let desc = descriptor(w, file_key, file);
+    let name = base_font(fu, n, subset);
+    let desc = descriptor(w, fu, &name, file_key, file);
     let mut cid = dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name(subtype)),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&name)),
         (
             "CIDSystemInfo",
             Obj::Dict(dict([
@@ -274,10 +338,17 @@ fn emit_type0(w: &mut Writer, fu: &FaceUse, sfnt: &[u8], cff: bool) -> Ref {
     }
     let cid = w.put1(Obj::Dict(cid));
     let to_uni = w.add_stream(Dict::new(), to_unicode_cmap(fu, true).as_bytes());
+    // ISO 32000-1 Table 121: the name of a CIDFontType0 descendant, a
+    // hyphen and the CMap name; the name of a CIDFontType2 descendant.
+    let type0_name = if cff {
+        format!("{name}-Identity-H")
+    } else {
+        name
+    };
     w.put1(Obj::Dict(dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name("Type0")),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&type0_name)),
         ("Encoding", Obj::name("Identity-H")),
         ("DescendantFonts", Obj::Array(vec![Obj::Ref(cid)])),
         ("ToUnicode", Obj::Ref(to_uni)),
@@ -285,8 +356,8 @@ fn emit_type0(w: &mut Writer, fu: &FaceUse, sfnt: &[u8], cff: bool) -> Ref {
 }
 
 /// Writes a simple Type 1 font, the codes in a `/Differences`
-/// encoding.
-fn emit_type1(w: &mut Writer, fu: &FaceUse, prog: &[u8], lengths: [usize; 3]) -> Ref {
+/// encoding. The whole program is embedded, so the name has no subset tag.
+fn emit_type1(w: &mut Writer, fu: &FaceUse, n: usize, prog: &[u8], lengths: [usize; 3]) -> Ref {
     let file = w.add_stream(
         dict([
             ("Length1", Obj::Int(lengths[0] as i64)),
@@ -318,12 +389,13 @@ fn emit_type1(w: &mut Writer, fu: &FaceUse, prog: &[u8], lengths: [usize; 3]) ->
         prev = i32::from(c);
         widths.push(adv);
     }
-    let desc = descriptor(w, "FontFile", file);
+    let name = base_font(fu, n, false);
+    let desc = descriptor(w, fu, &name, "FontFile", file);
     let to_uni = w.add_stream(Dict::new(), to_unicode_cmap(fu, false).as_bytes());
     w.put1(Obj::Dict(dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name("Type1")),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&name)),
         ("FirstChar", Obj::Int(i64::from(first))),
         ("LastChar", Obj::Int(i64::from(last))),
         ("Widths", Obj::Array(widths)),
