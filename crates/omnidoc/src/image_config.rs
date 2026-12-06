@@ -1,6 +1,6 @@
 //! Go `image.DecodeConfig` for the formats the omnidoc binary registers:
 //! PNG, JPEG, GIF, WebP (`golang.org/x/image/webp`) and HEIF. Each reader
-//! is a port of the header part of the Go decoder, with its error texts.
+//! is a port of the header part of the Go decoder.
 
 use omnidoc_zip::crc32;
 
@@ -11,10 +11,44 @@ pub(crate) struct Config {
     pub height: i64,
 }
 
-const UNEXPECTED_EOF: &str = "unexpected EOF";
+/// The header of an image that cannot be read. The texts of the malformed
+/// and unsupported variants tell what is wrong.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ConfigError {
+    #[error("unknown image format")]
+    UnknownFormat,
+    #[error("image data is cut")]
+    Truncated,
+    #[error("HEIF")]
+    Heif(#[source] omnidoc_heif::Error),
+    #[error("malformed PNG: {0}")]
+    Png(&'static str),
+    #[error("malformed PNG: chunk length {0}")]
+    PngChunkLength(u32),
+    #[error("unsupported PNG feature: {0}")]
+    PngUnsupported(&'static str),
+    #[error("unsupported PNG bit depth {depth} with color type {color}")]
+    PngDepth { depth: u8, color: u8 },
+    #[error("malformed JPEG: {0}")]
+    Jpeg(&'static str),
+    #[error("unsupported JPEG feature: {0}")]
+    JpegUnsupported(&'static str),
+    /// The GIF signature is not GIF87a or GIF89a. The text is the
+    /// signature.
+    #[error("unknown GIF version {0:?}")]
+    GifVersion(String),
+    #[error("malformed RIFF container: {0}")]
+    Riff(&'static str),
+    #[error("malformed WebP file")]
+    Webp,
+    #[error("malformed WebP file: {0}")]
+    WebpHeader(&'static str),
+}
+
+const UNEXPECTED_EOF: ConfigError = ConfigError::Truncated;
 
 /// Go `image.DecodeConfig`: the format by its magic bytes, then its header.
-pub(crate) fn decode_config(data: &[u8]) -> Result<Config, String> {
+pub(crate) fn decode_config(data: &[u8]) -> Result<Config, ConfigError> {
     let matches = |magic: &[u8]| {
         data.len() >= magic.len() && magic.iter().zip(data).all(|(&m, &b)| m == b'?' || m == b)
     };
@@ -34,10 +68,10 @@ pub(crate) fn decode_config(data: &[u8]) -> Result<Config, String> {
     {
         let size = omnidoc_heif::config(data)
             .map(|(w, h)| (w as i64, h as i64))
-            .map_err(|e| e.to_string());
+            .map_err(ConfigError::Heif);
         ("heif", size)
     } else {
-        return Err("image: unknown format".into());
+        return Err(ConfigError::UnknownFormat);
     };
     let (width, height) = size?;
     Ok(Config {
@@ -59,7 +93,7 @@ struct Bytes<'a> {
 }
 
 impl<'a> Bytes<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], ConfigError> {
         let b = self
             .data
             .get(self.pos..self.pos + n)
@@ -68,7 +102,7 @@ impl<'a> Bytes<'a> {
         Ok(b)
     }
     /// The next `N` bytes, as `take` reads them.
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], ConfigError> {
         let b = self
             .data
             .get(self.pos..)
@@ -77,15 +111,15 @@ impl<'a> Bytes<'a> {
         self.pos += N;
         Ok(*b)
     }
-    fn byte(&mut self) -> Result<u8, String> {
+    fn byte(&mut self) -> Result<u8, ConfigError> {
         Ok(self.take(1)?[0])
     }
 }
 
-fn png(data: &[u8]) -> Result<(i64, i64), String> {
-    let format = |s: &str| format!("png: invalid format: {s}");
-    let unsupported = |s: &str| format!("png: unsupported feature: {s}");
-    const ORDER: &str = "png: invalid format: chunk out of order";
+fn png(data: &[u8]) -> Result<(i64, i64), ConfigError> {
+    let format = ConfigError::Png;
+    let unsupported = ConfigError::PngUnsupported;
+    const ORDER: ConfigError = ConfigError::Png("chunk out of order");
     #[derive(PartialEq, PartialOrd)]
     enum Stage {
         Start,
@@ -97,7 +131,7 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
     let mut r = Bytes { data, pos: 8 };
     let mut stage = Stage::Start;
     let (mut width, mut height, mut depth, mut color) = (0, 0, 0u8, 0u8);
-    let checksum = |r: &mut Bytes<'_>, start: usize| -> Result<(), String> {
+    let checksum = |r: &mut Bytes<'_>, start: usize| -> Result<(), ConfigError> {
         let covered = crc32::checksum(&r.data[start..r.pos]);
         let want = u32::from_be_bytes(r.array()?);
         if want != covered {
@@ -113,7 +147,7 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
         match &head[4..] {
             b"IHDR" => {
                 if stage != Stage::Start {
-                    return Err(ORDER.into());
+                    return Err(ORDER);
                 }
                 stage = Stage::SeenIhdr;
                 if length != 13 {
@@ -141,16 +175,14 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
                     (1 | 2 | 4, 0 | 3) | (8, 0 | 2 | 3 | 4 | 6) | (16, 0 | 2 | 4 | 6)
                 );
                 if !valid {
-                    return Err(unsupported(&format!(
-                        "bit depth {depth}, color type {color}"
-                    )));
+                    return Err(ConfigError::PngDepth { depth, color });
                 }
                 (width, height) = (i64::from(w), i64::from(hh));
                 checksum(&mut r, start)?;
             }
             b"PLTE" => {
                 if stage != Stage::SeenIhdr {
-                    return Err(ORDER.into());
+                    return Err(ORDER);
                 }
                 stage = Stage::SeenPlte;
                 let n = (length / 3) as usize;
@@ -172,7 +204,7 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
                     stage == Stage::SeenIhdr
                 };
                 if !order_ok {
-                    return Err(ORDER.into());
+                    return Err(ORDER);
                 }
                 stage = Stage::SeenTrns;
                 let want = match color {
@@ -191,14 +223,14 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
             }
             b"IDAT" => {
                 if stage < Stage::SeenIhdr || (stage == Stage::SeenIhdr && paletted) {
-                    return Err(ORDER.into());
+                    return Err(ORDER);
                 }
                 stage = Stage::SeenIdat;
             }
-            b"IEND" => return Err(ORDER.into()),
+            b"IEND" => return Err(ORDER),
             _ => {
                 if length > 0x7fff_ffff {
-                    return Err(format(&format!("Bad chunk length: {length}")));
+                    return Err(ConfigError::PngChunkLength(length));
                 }
                 r.take(length as usize)?;
                 checksum(&mut r, start)?;
@@ -215,9 +247,9 @@ fn png(data: &[u8]) -> Result<(i64, i64), String> {
     }
 }
 
-fn jpeg(data: &[u8]) -> Result<(i64, i64), String> {
-    let format = |s: &str| format!("invalid JPEG format: {s}");
-    let unsupported = |s: &str| format!("unsupported JPEG feature: {s}");
+fn jpeg(data: &[u8]) -> Result<(i64, i64), ConfigError> {
+    let format = ConfigError::Jpeg;
+    let unsupported = ConfigError::JpegUnsupported;
     let ratio = || unsupported("luma/chroma subsampling ratio");
     let mut r = Bytes { data, pos: 0 };
     let soi = r.take(2)?;
@@ -337,39 +369,35 @@ fn jpeg(data: &[u8]) -> Result<(i64, i64), String> {
     Ok((width, height))
 }
 
-fn gif(data: &[u8]) -> Result<(i64, i64), String> {
+fn gif(data: &[u8]) -> Result<(i64, i64), ConfigError> {
     let mut r = Bytes { data, pos: 0 };
-    let h = r
-        .take(13)
-        .map_err(|e| format!("gif: reading header: {e}"))?;
+    let h = r.take(13)?;
     if &h[..6] != b"GIF87a" && &h[..6] != b"GIF89a" {
-        return Err(format!(
-            "gif: can't recognize format {}",
-            omnidoc_gostd::quote_bytes(&h[..6])
+        return Err(ConfigError::GifVersion(
+            String::from_utf8_lossy(&h[..6]).into_owned(),
         ));
     }
     let width = i64::from(h[6]) + (i64::from(h[7]) << 8);
     let height = i64::from(h[8]) + (i64::from(h[9]) << 8);
     if h[10] & 0x80 != 0 {
         let n = 1usize << (1 + (h[10] & 7));
-        r.take(3 * n)
-            .map_err(|e| format!("gif: reading color table: {e}"))?;
+        r.take(3 * n)?;
     }
     Ok((width, height))
 }
 
-fn webp(data: &[u8]) -> Result<(i64, i64), String> {
-    const INVALID: &str = "webp: invalid format";
+fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
+    const INVALID: ConfigError = ConfigError::Webp;
     // Go `riff.NewReader`.
     let Some(&[_, _, _, _, l0, l1, l2, l3]) = data.first_chunk::<8>() else {
-        return Err("riff: missing RIFF chunk header".into());
+        return Err(ConfigError::Riff("no RIFF chunk header"));
     };
     let riff_len = u32::from_le_bytes([l0, l1, l2, l3]);
     if riff_len < 4 || data.len() < 12 {
-        return Err("riff: short chunk data".into());
+        return Err(ConfigError::Riff("short chunk data"));
     }
     if &data[8..12] != b"WEBP" {
-        return Err(INVALID.into());
+        return Err(INVALID);
     }
     // The bytes after the header: Go reads them as a stream, so a chunk may
     // be cut by the end of the file.
@@ -377,42 +405,42 @@ fn webp(data: &[u8]) -> Result<(i64, i64), String> {
     let mut total = riff_len - 4;
     loop {
         if total == 0 {
-            return Err(INVALID.into());
+            return Err(INVALID);
         }
         if total < 8 {
-            return Err("riff: short chunk header".into());
+            return Err(ConfigError::Riff("short chunk header"));
         }
         total -= 8;
         let Some(&[i0, i1, i2, i3, l0, l1, l2, l3]) =
             data.get(pos..).and_then(|d| d.first_chunk::<8>())
         else {
-            return Err("riff: short chunk header".into());
+            return Err(ConfigError::Riff("short chunk header"));
         };
         pos += 8;
         let id = &[i0, i1, i2, i3];
         let len = u32::from_le_bytes([l0, l1, l2, l3]);
         if len > total {
-            return Err("riff: list subchunk too long".into());
+            return Err(ConfigError::Riff("list subchunk too long"));
         }
         // The chunk data that the file holds.
         let have = data.len().saturating_sub(pos).min(len as usize);
         let chunk = &data[pos..pos + have];
         match id {
-            b"ALPH" => return Err(INVALID.into()),
+            b"ALPH" => return Err(INVALID),
             b"VP8 " => {
                 if (len as i32) < 0 {
-                    return Err(INVALID.into());
+                    return Err(INVALID);
                 }
                 // Go `limitReader.ReadFull` over the chunk.
-                let read = |from: usize, n: usize| -> Result<&[u8], String> {
+                let read = |from: usize, n: usize| -> Result<&[u8], ConfigError> {
                     if from + n > len as usize {
-                        return Err(UNEXPECTED_EOF.into());
+                        return Err(UNEXPECTED_EOF);
                     }
                     match chunk.get(from..from + n) {
                         Some(b) => Ok(b),
                         // Go `io.ReadFull`: no byte is `EOF`.
-                        None if chunk.len() <= from => Err("EOF".into()),
-                        None => Err(UNEXPECTED_EOF.into()),
+                        None if chunk.len() <= from => Err(ConfigError::Truncated),
+                        None => Err(UNEXPECTED_EOF),
                     }
                 };
                 let b = read(0, 3)?;
@@ -422,7 +450,7 @@ fn webp(data: &[u8]) -> Result<(i64, i64), String> {
                 }
                 let b = read(3, 7)?;
                 if b[..3] != [0x9d, 0x01, 0x2a] {
-                    return Err("vp8: invalid format".into());
+                    return Err(ConfigError::WebpHeader("VP8 frame header"));
                 }
                 let width = (i64::from(b[4] & 0x3f) << 8) | i64::from(b[3]);
                 let height = (i64::from(b[6] & 0x3f) << 8) | i64::from(b[5]);
@@ -432,7 +460,7 @@ fn webp(data: &[u8]) -> Result<(i64, i64), String> {
                 let mut bits = 0u64;
                 let mut n_bits = 0;
                 let mut next = 0;
-                let mut read = |n: u32| -> Result<u64, String> {
+                let mut read = |n: u32| -> Result<u64, ConfigError> {
                     while n_bits < n {
                         let c = *chunk.get(next).ok_or(UNEXPECTED_EOF)?;
                         next += 1;
@@ -445,46 +473,46 @@ fn webp(data: &[u8]) -> Result<(i64, i64), String> {
                     Ok(u)
                 };
                 if read(8)? != 0x2f {
-                    return Err("vp8l: invalid header".into());
+                    return Err(ConfigError::WebpHeader("VP8L signature"));
                 }
                 let width = read(14)? as i64 + 1;
                 let height = read(14)? as i64 + 1;
                 read(1)?;
                 if read(3)? != 0 {
-                    return Err("vp8l: invalid version".into());
+                    return Err(ConfigError::WebpHeader("VP8L version"));
                 }
                 return Ok((width, height));
             }
             b"VP8X" => {
                 if len != 10 {
-                    return Err(INVALID.into());
+                    return Err(INVALID);
                 }
                 let b = match chunk.len() {
                     10 => chunk,
-                    0 => return Err("EOF".into()),
-                    _ => return Err(UNEXPECTED_EOF.into()),
+                    0 => return Err(ConfigError::Truncated),
+                    _ => return Err(UNEXPECTED_EOF),
                 };
                 let w = u64::from(b[4]) | u64::from(b[5]) << 8 | u64::from(b[6]) << 16;
                 let h = u64::from(b[7]) | u64::from(b[8]) << 8 | u64::from(b[9]) << 16;
                 if (w + 1) * (h + 1) > (1 << 31) - 1 {
-                    return Err(INVALID.into());
+                    return Err(INVALID);
                 }
                 return Ok((w as i64 + 1, h as i64 + 1));
             }
             _ => {
                 // Go drains the chunk, then reads the padding byte.
                 if have < len as usize {
-                    return Err("riff: short chunk data".into());
+                    return Err(ConfigError::Riff("short chunk data"));
                 }
                 pos += have;
                 total -= len;
                 if len & 1 == 1 {
                     if total == 0 {
-                        return Err("riff: list subchunk too long".into());
+                        return Err(ConfigError::Riff("list subchunk too long"));
                     }
                     total -= 1;
                     if pos >= data.len() {
-                        return Err("riff: missing padding byte".into());
+                        return Err(ConfigError::Riff("no padding byte"));
                     }
                     pos += 1;
                 }

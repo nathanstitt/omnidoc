@@ -40,6 +40,7 @@ sha2 = "0.11.3"
 finl_unicode = { version = "1.5", default-features = false, features = ["categories"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+thiserror = "2.0.21"
 
 [dev-dependencies]
 omnidoc-testlog = { path = "../testlog" }

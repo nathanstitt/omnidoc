@@ -18,7 +18,9 @@ use omnidoc_resource::ResourceLoader;
 use super::boxwalk::{collapse_spaces, collect_runs, is_list_container, is_paragraph, InlineState};
 use super::html;
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_gostd::ErrorChain;
 
 /// Go `EPUBOptions`.
 #[derive(Clone, Default)]
@@ -33,7 +35,8 @@ impl Document {
     /// chapter for each `h1`.
     pub fn write_epub(&self, out: &mut dyn Write, opts: &EpubOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "epub").entered();
-        let root = self.structure_root("WriteEPUB")?;
+        let format = Format::Epub;
+        let root = self.structure_root(format)?;
         let w = Writer {
             loader: self.source_loader(),
             media: RefCell::default(),
@@ -83,9 +86,11 @@ impl Document {
                     .collect()
             })
             .collect();
-        let err = |e: String| Error::other(format!("omnidoc: write epub: epubwrite: {e}"));
-        let data = w.assemble(&title, &chapters, &bodies).map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = w
+            .assemble(&title, &chapters, &bodies)
+            .map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
@@ -204,11 +209,11 @@ impl Writer<'_> {
         };
         let data = match loader.load(src) {
             Ok(r) => r.data,
-            Err(e) => return keep(format!("fetching image {}: {e}", q(src))),
+            Err(e) => return keep(format!("fetching image {}: {}", q(src), ErrorChain(&e))),
         };
         let cfg = match decode_config(&data) {
             Ok(cfg) => cfg,
-            Err(e) => return keep(format!("decoding image {}: {e}", q(src))),
+            Err(e) => return keep(format!("decoding image {}: {}", q(src), ErrorChain(&e))),
         };
         let (ext, mt, data) = match cfg.format {
             "png" => ("png", "image/png", data),
@@ -239,7 +244,7 @@ impl Writer<'_> {
         title: &str,
         chapters: &[Chapter],
         bodies: &[String],
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let media = self.media.borrow();
         let mut parts: Vec<(String, String)> = vec![(
             "META-INF/container.xml".into(),
@@ -296,17 +301,13 @@ impl Writer<'_> {
 
         let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
         let mut zw = omnidoc_zip::Writer::new();
-        let e = |e: omnidoc_zip::Error| e.to_string();
-        zw.add_stored(b"mimetype", b"application/epub+zip", time, date)
-            .map_err(e)?;
+        zw.add_stored(b"mimetype", b"application/epub+zip", time, date)?;
         for (name, data) in &parts {
-            zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
-                .map_err(e)?;
+            zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)?;
         }
         for (href, _, data) in &media.parts {
-            zw.add_deflated(format!("OEBPS/{href}").as_bytes(), data, time, date)
-                .map_err(e)?;
+            zw.add_deflated(format!("OEBPS/{href}").as_bytes(), data, time, date)?;
         }
-        zw.finish().map_err(e)
+        zw.finish()
     }
 }

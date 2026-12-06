@@ -53,19 +53,20 @@ fn serve() -> String {
 }
 
 #[test]
-fn errors_like_go() {
+fn url_errors() {
     let err = |u: &str| Document::open_url(u, OpenOptions::new()).err().unwrap();
-    assert_eq!(err("").to_string(), "omnidoc: open url: empty URL");
+    let e = err("");
+    assert_eq!(e.kind(), ErrorKind::Other);
+    assert_eq!(e.to_string(), "empty URL");
     let e = err("ftp://h/x");
     assert_eq!(e.kind(), ErrorKind::UnsupportedScheme);
     assert_eq!(
         e.to_string(),
-        "omnidoc: open url \"ftp://h/x\": unsupported URL scheme (\"ftp\")"
+        "unsupported URL scheme \"ftp\" in \"ftp://h/x\""
     );
-    assert_eq!(
-        err("http://[::1/x").to_string(),
-        "omnidoc: open url \"http://[::1/x\": invalid URL \"http://[::1/x\""
-    );
+    let e = err("http://[::1/x");
+    assert_eq!(e.kind(), ErrorKind::Other);
+    assert_eq!(e.to_string(), "invalid URL \"http://[::1/x\"");
 }
 
 #[test]
@@ -83,8 +84,6 @@ fn page_and_image_from_server() {
     assert_eq!(e.kind(), ErrorKind::NotFound);
     assert_eq!(
         e.to_string(),
-        format!(
-            "omnidoc: open url \"http://{addr}/none.html\": fetch http://{addr}/none.html: status 404"
-        )
+        format!("fetch http://{addr}/none.html: status 404")
     );
 }

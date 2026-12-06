@@ -86,36 +86,50 @@ fn trailer_at(data: &[u8], pos: usize) -> Option<(u32, u32)> {
     ))
 }
 
-/// An error of Go `gzip.NewReader` (`header` is true) or of a read.
-#[derive(Debug)]
-pub(crate) struct GzipError {
-    pub header: bool,
-    pub text: &'static str,
+/// A gzip stream that cannot be read: the fault in the header of the first
+/// member, or in the data after it.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum GzipError {
+    #[error("gzip header")]
+    Header(#[source] Fault),
+    #[error("gzip data")]
+    Data(#[source] Fault),
 }
 
-const UNEXPECTED_EOF: &str = "unexpected EOF";
-const INVALID_HEADER: &str = "gzip: invalid header";
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum Fault {
+    #[error("no data")]
+    Empty,
+    #[error("data is cut")]
+    Cut,
+    #[error("invalid gzip header")]
+    BadHeader,
+    #[error("corrupt deflate data")]
+    Corrupt,
+    #[error("checksum mismatch")]
+    Checksum,
+}
 
 /// Go `readHeader` with its errors. `Ok(None)` is the clean end of the
 /// stream (no byte left: Go `io.EOF`).
-fn read_header(data: &[u8]) -> Result<Option<usize>, &'static str> {
+fn read_header(data: &[u8]) -> Result<Option<usize>, Fault> {
     if data.is_empty() {
         return Ok(None);
     }
     if data.len() < 10 {
-        return Err(UNEXPECTED_EOF);
+        return Err(Fault::Cut);
     }
     if data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
-        return Err(INVALID_HEADER);
+        return Err(Fault::BadHeader);
     }
     let flags = data[3];
     let mut pos = 10;
-    let take = |pos: usize, n: usize| data.get(pos..pos + n).ok_or(UNEXPECTED_EOF);
+    let take = |pos: usize, n: usize| data.get(pos..pos + n).ok_or(Fault::Cut);
     let u16_at = |pos: usize| {
         data.get(pos..)
             .and_then(|d| d.first_chunk::<2>())
             .map(|b| u16::from_le_bytes(*b))
-            .ok_or(UNEXPECTED_EOF)
+            .ok_or(Fault::Cut)
     };
     if flags & FLAG_EXTRA != 0 {
         let n = usize::from(u16_at(pos)?);
@@ -128,15 +142,15 @@ fn read_header(data: &[u8]) -> Result<Option<usize>, &'static str> {
             let rest = &data[pos..];
             match rest.iter().take(512).position(|&b| b == 0) {
                 Some(nul) => pos += nul + 1,
-                None if rest.len() >= 512 => return Err(INVALID_HEADER),
-                None => return Err(UNEXPECTED_EOF),
+                None if rest.len() >= 512 => return Err(Fault::BadHeader),
+                None => return Err(Fault::Cut),
             }
         }
     }
     if flags & FLAG_HDR_CRC != 0 {
         let want = u16_at(pos)?;
         if want != crc32::checksum(&data[..pos]) as u16 {
-            return Err(INVALID_HEADER);
+            return Err(Fault::BadHeader);
         }
         pos += 2;
     }
@@ -147,12 +161,10 @@ fn read_header(data: &[u8]) -> Result<Option<usize>, &'static str> {
 /// every member, one after another. The text of a corrupt deflate stream
 /// has no offset (see `omnidoc_zip`).
 pub(crate) fn read_all(data: &[u8], limit: usize) -> Result<Vec<u8>, GzipError> {
-    let err = |header, text| GzipError { header, text };
     let mut pos = match read_header(data) {
         Ok(Some(n)) => n,
-        // Go `io.ReadFull` of an empty reader is `io.EOF`.
-        Ok(None) => return Err(err(true, "EOF")),
-        Err(text) => return Err(err(true, text)),
+        Ok(None) => return Err(GzipError::Header(Fault::Empty)),
+        Err(fault) => return Err(GzipError::Header(fault)),
     };
     let mut out = Vec::new();
     loop {
@@ -163,22 +175,22 @@ pub(crate) fn read_all(data: &[u8], limit: usize) -> Result<Vec<u8>, GzipError> 
         let consumed = match end {
             End::Stream { consumed } => consumed,
             End::Full => return Ok(out),
-            End::Truncated => return Err(err(false, UNEXPECTED_EOF)),
-            End::Corrupt => return Err(err(false, "flate: corrupt input")),
+            End::Truncated => return Err(GzipError::Data(Fault::Cut)),
+            End::Corrupt => return Err(GzipError::Data(Fault::Corrupt)),
         };
         pos += consumed;
         let Some((digest, size)) = trailer_at(data, pos) else {
-            return Err(err(false, UNEXPECTED_EOF));
+            return Err(GzipError::Data(Fault::Cut));
         };
         let member = &out[out.len() - fresh..];
         if digest != crc32::checksum(member) || size != member.len() as u32 {
-            return Err(err(false, "gzip: invalid checksum"));
+            return Err(GzipError::Data(Fault::Checksum));
         }
         pos += 8;
         match read_header(&data[pos..]) {
             Ok(Some(n)) => pos += n,
             Ok(None) => return Ok(out),
-            Err(text) => return Err(err(false, text)),
+            Err(fault) => return Err(GzipError::Data(fault)),
         }
         if out.len() >= limit {
             return Ok(out);

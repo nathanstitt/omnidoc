@@ -33,6 +33,11 @@ pub(crate) struct Io<'a> {
     pub err: &'a mut dyn Write,
 }
 
+/// The text of an error and of each of its causes, `a: b: c`.
+pub(crate) fn chain(e: &dyn std::error::Error) -> String {
+    omnidoc_gostd::ErrorChain(e).to_string()
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -51,7 +56,7 @@ fn main() -> ExitCode {
     match result.and(flushed.map_err(|e| format!("write stdout: {e}"))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            let _ = writeln!(err, "omnidoc: {e}");
+            let _ = writeln!(err, "error: {e}");
             ExitCode::FAILURE
         }
     }

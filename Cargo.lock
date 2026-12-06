@@ -831,6 +831,7 @@ dependencies = [
  "png",
  "regex",
  "sha2",
+ "thiserror",
  "tracing",
  "zune-jpeg",
 ]

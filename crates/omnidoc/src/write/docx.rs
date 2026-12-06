@@ -24,7 +24,9 @@ use super::boxwalk::{
     StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_gostd::ErrorChain;
 
 /// Go `DOCXOptions`.
 #[derive(Clone, Default)]
@@ -43,10 +45,15 @@ impl Document {
     /// a .docx package, not its layout.
     pub fn write_docx(&self, out: &mut dyn Write, opts: &DocxOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "docx").entered();
-        let root = self.structure_root("WriteDOCX")?;
+        let root = self.structure_root(Format::Docx)?;
         let data = self.docx_package(root, opts)?;
-        out.write_all(&data)
-            .map_err(|e| Error::other(format!("omnidoc: write docx: docxwrite: docx: write: {e}")))
+        out.write_all(&data).map_err(|source| {
+            Repr::Output {
+                format: Format::Docx,
+                source,
+            }
+            .into()
+        })
     }
 
     fn docx_package(&self, root: &BoxNode, opts: &DocxOptions) -> Result<Vec<u8>, Error> {
@@ -69,8 +76,7 @@ impl Document {
         doc.body = body;
         doc.numbering = Some(build_numbering(w.ordered_lists));
         doc.section = section_props(opts);
-        doc.to_bytes()
-            .map_err(|e| Error::other(format!("omnidoc: write docx: docxwrite: {e}")))
+        doc.to_bytes().map_err(|e| Repr::DocxWrite(e).into())
     }
 }
 
@@ -337,11 +343,15 @@ impl Writer<'_> {
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => return fail(format!("fetching image {}: {e}", q(src))),
+                    Err(e) => {
+                        return fail(format!("fetching image {}: {}", q(src), ErrorChain(&e)))
+                    }
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => return fail(format!("decoding image {}: {e}", q(src))),
+                    Err(e) => {
+                        return fail(format!("decoding image {}: {}", q(src), ErrorChain(&e)))
+                    }
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),

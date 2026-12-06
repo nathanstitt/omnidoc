@@ -52,13 +52,22 @@ img {
 }
 ";
 
-/// Go `ToHTML`: the HTML document, or the Go text of the refusal of a line
-/// that opens more than 1024 containers (Go `ErrTooDeeplyNested`).
-pub fn to_html(src: &[u8]) -> Result<Vec<u8>, String> {
+/// A line of Markdown opens more block containers than the limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "line {line} opens {depth} block markers, more than the limit of {}",
+    MAX_BLOCK_NESTING
+)]
+pub struct TooDeep {
+    pub line: usize,
+    pub depth: usize,
+}
+
+/// The HTML document, or the refusal of a line that opens more than 1024
+/// containers.
+pub fn to_html(src: &[u8]) -> Result<Vec<u8>, TooDeep> {
     if let Some((line, depth)) = too_deep(src) {
-        return Err(format!(
-            "markdown: block nesting too deep: line {line} opens {depth} markers, over the {MAX_BLOCK_NESTING} limit"
-        ));
+        return Err(TooDeep { line, depth });
     }
     let mut options = comrak::Options::default();
     options.extension.table = true;

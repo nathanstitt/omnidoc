@@ -15,7 +15,8 @@ use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
 /// Go `XLSXOptions`. It has no field now; what the format cannot hold is a
 /// `tracing` warning.
@@ -27,7 +28,8 @@ impl Document {
     /// for each table.
     pub fn write_xlsx(&self, out: &mut dyn Write, _opts: &XlsxOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "xlsx").entered();
-        let root = self.structure_root("WriteXLSX")?;
+        let format = Format::Xlsx;
+        let root = self.structure_root(format)?;
         let (tables, dropped) = collect_tables(root);
         if tables.is_empty() {
             tracing::warn!(
@@ -50,9 +52,9 @@ impl Document {
                 format!("{SHEET_OPEN}<sheetData/></worksheet>"),
             ));
         }
-        let err = |e: String| Error::other(format!("omnidoc: write xlsx: xlsxwrite: {e}"));
-        let data = package(&sheets).map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = package(&sheets).map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
@@ -219,7 +221,7 @@ const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes
 "#;
 
 /// Go `assemblePackage`: the parts in a fixed order with fixed times.
-fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
+fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, omnidoc_zip::Error> {
     let (mut wb_sheets, mut wb_rels, mut ct_sheets) = (String::new(), String::new(), String::new());
     for (i, (name, _)) in sheets.iter().enumerate() {
         let n = i + 1;
@@ -258,8 +260,7 @@ fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
     let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
     let mut zw = omnidoc_zip::Writer::new();
     for (name, data) in &parts {
-        zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
-            .map_err(|e| format!("create part {name}: {e}"))?;
+        zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)?;
     }
-    zw.finish().map_err(|e| format!("close package: {e}"))
+    zw.finish()
 }

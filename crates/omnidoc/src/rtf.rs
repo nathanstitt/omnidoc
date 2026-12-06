@@ -25,17 +25,10 @@ use std::rc::Rc;
 
 use crate::frontends::base64;
 
-/// Go `ErrNotRTF`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The data does not start with `{\rtf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not an RTF document")]
 pub struct NotRtf;
-
-impl std::fmt::Display for NotRtf {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("rtf: not an RTF document")
-    }
-}
-
-impl std::error::Error for NotRtf {}
 
 /// The cap on `\ilvl`: the HTML opens one list for each level, so an
 /// unbounded level is an unbounded output. Word has nine levels.

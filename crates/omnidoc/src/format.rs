@@ -1,9 +1,9 @@
 //! Document formats. Port of Go `format.go`.
 
 use omnidoc_gostd::path::ext;
-use omnidoc_gostd::{quote, to_lower};
+use omnidoc_gostd::to_lower;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 
 /// A document format. Go `Format` is a string type; `Unknown` is the
 /// empty string.
@@ -122,12 +122,7 @@ impl Format {
             "heic" | "heif" => Format::Heic,
             "webp" => Format::WebP,
             "svg" | "svgz" => Format::Svg,
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::UnknownFormat,
-                    format!("omnidoc: format {}: unknown document format", quote(s)),
-                ))
-            }
+            _ => return Err(Repr::FormatName(s.to_string()).into()),
         })
     }
 
@@ -239,42 +234,19 @@ fn is_white_space(c: char) -> bool {
 /// Go `CanConvert`: whether `from` can be converted to `to`.
 pub fn can_convert(from: Format, to: Format) -> Result<(), Error> {
     if from == Format::Unknown {
-        return Err(Error::new(
-            ErrorKind::UnknownFormat,
-            format!(
-                "omnidoc: input format {}: unknown document format",
-                quote(from.as_str())
-            ),
-        ));
+        return Err(Repr::UnknownInput.into());
     }
     if to == Format::Unknown {
-        return Err(Error::new(
-            ErrorKind::UnknownFormat,
-            format!(
-                "omnidoc: output format {}: unknown document format",
-                quote(to.as_str())
-            ),
-        ));
+        return Err(Repr::UnknownOutput.into());
     }
     if !from.valid_input() {
-        return Err(Error::new(
-            ErrorKind::UnsupportedFormat,
-            format!("omnidoc: {from} is not a supported input format: unsupported format"),
-        ));
+        return Err(Repr::UnsupportedInput(from).into());
     }
     if !to.valid_output() {
-        return Err(Error::new(
-            ErrorKind::UnsupportedFormat,
-            format!("omnidoc: {to} is not a supported output format: unsupported format"),
-        ));
+        return Err(Repr::UnsupportedOutput(to).into());
     }
     if from == to {
-        return Err(Error::new(
-            ErrorKind::SameFormat,
-            format!(
-                "omnidoc: cannot convert {from} to {to}: source and target are the same format"
-            ),
-        ));
+        return Err(Repr::SameFormat(from).into());
     }
     Ok(())
 }

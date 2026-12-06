@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use omnidoc_layout::{Item, Page, Pages, VectorItem};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 use crate::format::Format;
 use crate::gzip;
 use crate::image_config::decode_config;
@@ -225,35 +225,25 @@ pub(crate) fn base64(data: &[u8]) -> String {
 /// Go `OpenImageBytes` up to the HTML: the format, the size, and a document
 /// of one page of the image's pixel size.
 pub(crate) fn image_html(data: &[u8]) -> Result<(Format, u32, u32, Vec<u8>), Error> {
-    let cfg =
-        decode_config(data).map_err(|e| Error::other(format!("omnidoc: decode image: {e}")))?;
+    let cfg = decode_config(data).map_err(Repr::ImageConfig)?;
     let (format, mime) = match cfg.kind {
         "png" => (Format::Png, "image/png"),
         "jpeg" => (Format::Jpeg, "image/jpeg"),
         "heif" => (Format::Heic, "image/heic"),
         "webp" => {
             if is_animated_webp(data) {
-                return Err(Error::other(
-                    "omnidoc: open image: webp: animated images are not supported",
-                ));
+                return Err(Repr::AnimatedWebp.into());
             }
             (Format::WebP, "image/webp")
         }
-        kind => {
-            return Err(Error::new(
-                ErrorKind::UnsupportedFormat,
-                format!(
-                    "omnidoc: image format {}: unsupported format",
-                    omnidoc_gostd::quote(kind)
-                ),
-            ));
-        }
+        kind => return Err(Repr::ImageFormat(kind).into()),
     };
     if cfg.width <= 0 || cfg.height <= 0 {
-        return Err(Error::other(format!(
-            "omnidoc: degenerate image size {}x{}",
-            cfg.width, cfg.height
-        )));
+        return Err(Repr::ImageSize {
+            width: cfg.width,
+            height: cfg.height,
+        }
+        .into());
     }
     let (w, h) = (cfg.width, cfg.height);
     let mut sb = String::new();
@@ -286,25 +276,15 @@ const SVGZ_MAX_SIZE: usize = 64 << 20;
 pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     let unzipped;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
-        unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(|e| {
-            let what = if e.header { "open" } else { "decompress" };
-            Error::other(format!("omnidoc: {what} svgz: {}", e.text))
-        })?;
+        unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(Repr::Svgz)?;
         if unzipped.len() > SVGZ_MAX_SIZE {
-            return Err(Error::other(format!(
-                "omnidoc: svgz decompresses to more than {SVGZ_MAX_SIZE} bytes"
-            )));
+            return Err(Repr::SvgzTooLarge(SVGZ_MAX_SIZE).into());
         }
         &unzipped[..]
     } else {
         data
     };
-    let scene = omnidoc_svg::scene::Scene::parse(data).map_err(|e| {
-        Error::other(format!(
-            "omnidoc: parse svg: {}",
-            omnidoc_gostd::ErrorChain(&e)
-        ))
-    })?;
+    let scene = omnidoc_svg::scene::Scene::parse(data).map_err(Repr::Svg)?;
     let (w, h) = (scene.width_pt, scene.height_pt);
     let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene));
     Ok(Pages {

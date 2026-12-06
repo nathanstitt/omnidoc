@@ -17,7 +17,8 @@ use super::boxwalk::{
     raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
 /// Go `MarkdownOptions`.
 #[derive(Clone, Default)]
@@ -38,9 +39,13 @@ pub struct MarkdownOptions {
 impl Document {
     /// Go `WriteMarkdown`.
     pub fn write_markdown(&self, out: &mut dyn Write, opts: &MarkdownOptions) -> Result<(), Error> {
-        let to = if opts.plain { "text" } else { "markdown" };
-        let _span = tracing::info_span!("omnidoc.write", to).entered();
-        let root = self.structure_root("WriteMarkdown")?;
+        let format = if opts.plain {
+            Format::Text
+        } else {
+            Format::Markdown
+        };
+        let _span = tracing::info_span!("omnidoc.write", to = format.as_str()).entered();
+        let root = self.structure_root(format)?;
         let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
         let image_src = |src: &str| {
             exporter
@@ -60,7 +65,7 @@ impl Document {
             &text
         };
         out.write_all(text.as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write markdown: {e}")))
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 
     /// Go `WriteText`: `write_markdown` with `plain`.

@@ -6,7 +6,8 @@ use std::io::Write;
 use omnidoc_layout_css::BoxNode;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
 /// Go `CSVOptions`. It has no field now; the count of the blocks that are
 /// not tables, or the note that the document has no table, is a `tracing`
@@ -33,10 +34,14 @@ impl Document {
         comma: u8,
         _opts: &CsvOptions,
     ) -> Result<(), Error> {
-        let to = if comma == b',' { "csv" } else { "tsv" };
-        let _span = tracing::info_span!("omnidoc.write", to).entered();
-        let root = self.structure_root("WriteCSV")?;
-        write(root, out, comma).map_err(|e| Error::other(format!("omnidoc: write csv: {e}")))
+        let format = if comma == b',' {
+            Format::Csv
+        } else {
+            Format::Tsv
+        };
+        let _span = tracing::info_span!("omnidoc.write", to = format.as_str()).entered();
+        let root = self.structure_root(format)?;
+        write(root, out, comma).map_err(|source| Repr::Output { format, source }.into())
     }
 }
 

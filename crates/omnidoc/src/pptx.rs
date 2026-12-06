@@ -30,17 +30,40 @@ const REL_SLIDE_MASTER: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster";
 const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
-/// Go `ErrNotPPTX` with its detail.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PptxError(String);
-
-impl std::fmt::Display for PptxError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "not a pptx file: {}", self.0)
-    }
+/// A presentation that cannot be read.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PptxError {
+    /// The data is not a ZIP archive.
+    #[error("not a PPTX file")]
+    Zip(#[source] omnidoc_zip::Error),
+    #[error("not a PPTX file: no [Content_Types].xml")]
+    NoContentTypes,
+    /// A part has more than one relationship of a type that must be single.
+    #[error("{part} has {count} relationships of type {typ}")]
+    Relationships {
+        part: String,
+        count: usize,
+        typ: String,
+    },
+    #[error("not a PPTX file: no presentation part")]
+    NoPresentation,
+    #[error("presentation part")]
+    Presentation(#[source] omnidoc_xml::dom::XmlError),
+    #[error("slide size")]
+    SlideSize(#[source] omnidoc_xml::unmarshal::NumError),
+    /// A part is not well-formed XML. `element` is the element that the
+    /// reader was in, or "" at the top of the part.
+    #[error("malformed XML in {}", if element.is_empty() { "slide" } else { element.as_str() })]
+    Xml {
+        element: String,
+        #[source]
+        source: omnidoc_xml::dom::XmlError,
+    },
+    /// A part ends inside an element.
+    #[error("slide ends inside {0}")]
+    Cut(String),
 }
-
-impl std::error::Error for PptxError {}
 
 /// A parsed presentation: the slide size and the visible slides in order.
 #[derive(Debug, Clone, PartialEq)]
@@ -154,20 +177,16 @@ pub struct TableCell {
     pub merged: bool,
 }
 
-fn not_pptx(detail: impl Into<String>) -> PptxError {
-    PptxError(detail.into())
-}
-
 impl Presentation {
     /// Go `OpenBytes`.
     pub fn open_bytes(data: &[u8]) -> Result<Presentation, PptxError> {
-        let zr = omnidoc_zip::Archive::new(data).map_err(|e| not_pptx(e.to_string()))?;
+        let zr = omnidoc_zip::Archive::new(data).map_err(PptxError::Zip)?;
         let mut parts = HashMap::new();
         for (i, f) in zr.files.iter().enumerate() {
             parts.insert(clean_part(&f.name).to_vec(), i);
         }
         if !parts.contains_key(&b"[Content_Types].xml"[..]) {
-            return Err(not_pptx("missing [Content_Types].xml"));
+            return Err(PptxError::NoContentTypes);
         }
         Package { zr, parts }.presentation()
     }
@@ -203,10 +222,11 @@ impl Rels {
         let first = of_type.next();
         match of_type.count() {
             0 => Ok(first),
-            n => Err(not_pptx(format!(
-                "{part}: {} relationships of type {typ}",
-                n + 1
-            ))),
+            n => Err(PptxError::Relationships {
+                part: part.to_string(),
+                count: n + 1,
+                typ: typ.to_string(),
+            }),
         }
     }
 }
@@ -287,10 +307,8 @@ impl Package<'_> {
             .single_rel_of_type("/", REL_OFFICE_DOCUMENT)?
             .filter(|r| self.read(&r.target).is_some())
             .map_or_else(|| "ppt/presentation.xml".to_string(), |r| r.target);
-        let data = self
-            .read(&main)
-            .ok_or_else(|| not_pptx("missing presentation part"))?;
-        let doc = root(&data).map_err(|e| not_pptx(format!("presentation: {e}")))?;
+        let data = self.read(&main).ok_or(PptxError::NoPresentation)?;
+        let doc = root(&data).map_err(PptxError::Presentation)?;
         // `xml.Unmarshal` into int64 fields: a repeated `sldSz` is read into
         // the same struct, and the first value that does not parse fails.
         let (mut cx, mut cy) = (0i64, 0i64);
@@ -301,7 +319,7 @@ impl Package<'_> {
                     "cy" => &mut cy,
                     _ => continue,
                 };
-                *field = parse_int(&a.value).map_err(|e| not_pptx(format!("presentation: {e}")))?;
+                *field = parse_int(&a.value).map_err(PptxError::SlideSize)?;
             }
         }
         let mut pres = Presentation {
@@ -499,7 +517,10 @@ fn scan_shapes(data: &[u8]) -> Result<Vec<RawShape>, PptxError> {
     let mut dec = Decoder::new(data);
     let mut shapes = Vec::new();
     loop {
-        let token = dec.token().map_err(|e| not_pptx(e.to_string()))?;
+        let token = dec.token().map_err(|source| PptxError::Xml {
+            element: String::new(),
+            source,
+        })?;
         let Some(token) = token else {
             return Ok(shapes);
         };
@@ -527,8 +548,11 @@ fn consume(
     while depth > 0 {
         let token = dec
             .token()
-            .map_err(|e| not_pptx(format!("{end}: {e}")))?
-            .ok_or_else(|| not_pptx(format!("{end}: unexpected EOF")))?;
+            .map_err(|source| PptxError::Xml {
+                element: end.to_string(),
+                source,
+            })?
+            .ok_or_else(|| PptxError::Cut(end.to_string()))?;
         match token {
             Token::Start { local, attrs, .. } => {
                 handle(dec, &local, &attrs)?;
@@ -650,8 +674,11 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
     while depth > 0 {
         let token = dec
             .token()
-            .map_err(|e| not_pptx(format!("a:p: {e}")))?
-            .ok_or_else(|| not_pptx("a:p: unexpected EOF"))?;
+            .map_err(|source| PptxError::Xml {
+                element: "a:p".into(),
+                source,
+            })?
+            .ok_or_else(|| PptxError::Cut("a:p".into()))?;
         match token {
             Token::Start { local, attrs, .. } => match local.as_str() {
                 "p" => depth += 1,
@@ -1094,7 +1121,10 @@ mod tests {
             &[("ppt/slides/_rels/slide1.xml.rels", two_layouts)],
         ))
         .unwrap_err();
-        assert!(err.0.contains("2 relationships of type"), "{}", err.0);
+        assert!(
+            matches!(err, PptxError::Relationships { count: 2, .. }),
+            "{err}"
+        );
         let two_mains = rels(&[
             ("rId1", REL_OFFICE_DOCUMENT, "ppt/presentation.xml"),
             ("rId2", REL_OFFICE_DOCUMENT, "ppt/presentation.xml"),

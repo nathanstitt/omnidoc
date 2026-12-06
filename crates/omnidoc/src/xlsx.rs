@@ -6,12 +6,12 @@ use std::fmt::Write;
 
 use omnidoc_xlsx::{Cell, Sheet, Visibility, Workbook};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 use crate::frontends::escape_into;
 
 /// The HTML of a workbook: Go `OpenXLSXBytes` before the HTML pipeline.
 pub fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
-    let wb = Workbook::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+    let wb = Workbook::open_bytes(data).map_err(Repr::Xlsx)?;
     let sheets = select_sheets(&wb, names)?;
     Ok(workbook_to_html(&sheets))
 }
@@ -20,7 +20,7 @@ pub fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
 /// pipeline. The .xls reader gives the model of the .xlsx reader, so the
 /// rest is the XLSX frontend.
 pub fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
-    let wb = omnidoc_xls::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+    let wb = omnidoc_xls::open_bytes(data).map_err(Repr::Xls)?;
     let sheets = select_sheets(&wb, names)?;
     Ok(workbook_to_html(&sheets))
 }
@@ -40,15 +40,10 @@ fn select_sheets<'a>(wb: &'a Workbook, names: &[String]) -> Result<Vec<&'a Sheet
     names
         .iter()
         .map(|name| {
-            by_name.get(name.as_str()).copied().ok_or_else(|| {
-                Error::new(
-                    ErrorKind::SheetNotFound,
-                    format!(
-                        "omnidoc: xlsx: sheet {}: xlsx: sheet not found",
-                        omnidoc_gostd::quote(name)
-                    ),
-                )
-            })
+            by_name
+                .get(name.as_str())
+                .copied()
+                .ok_or_else(|| Repr::SheetNotFound(name.clone()).into())
         })
         .collect()
 }

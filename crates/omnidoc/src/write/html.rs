@@ -11,7 +11,8 @@ use super::boxwalk::{
     is_paragraph, leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
 /// Go `HTMLWriteOptions`.
 #[derive(Clone, Default)]
@@ -31,7 +32,7 @@ impl Document {
     /// Go `WriteHTML`.
     pub fn write_html(&self, out: &mut dyn Write, opts: &HtmlWriteOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "html").entered();
-        let root = self.structure_root("WriteHTML")?;
+        let root = self.structure_root(Format::Html)?;
         let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
         let image_src = |src: &str| {
             exporter
@@ -46,8 +47,13 @@ impl Document {
                 image_src: &image_src,
             },
         );
-        out.write_all(html.as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write html: {e}")))
+        out.write_all(html.as_bytes()).map_err(|source| {
+            Repr::Output {
+                format: Format::Html,
+                source,
+            }
+            .into()
+        })
     }
 }
 

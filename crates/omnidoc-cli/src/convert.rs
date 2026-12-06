@@ -9,6 +9,7 @@ use omnidoc::{
 };
 use omnidoc_gostd::quote;
 
+use crate::chain;
 use crate::crop::crop_options;
 use crate::flag::{reorder_args, FlagSet, ParseError};
 use crate::rasterize::{
@@ -217,7 +218,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
     let to = resolve_target_format(fs.get_str("to"), &output)?;
     let from = match fs.get_str("from") {
         "" => Format::Unknown,
-        f => Format::parse(f).map_err(|e| format!("--from: {e}"))?,
+        f => Format::parse(f).map_err(|e| format!("--from: {}", chain(&e)))?,
     };
     let bundled_fonts = fs.get_bool("bundled-fonts");
     let _log = crate::log::install(fs.get_bool("v"), fs.get_str("log-format"))?;
@@ -237,7 +238,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         if output == "-" {
             return Err("svg output requires a file path (use %d for multi-page output)".into());
         }
-        can_convert(doc.format(), to).map_err(|e| e.to_string())?;
+        can_convert(doc.format(), to).map_err(|e| chain(&e))?;
         let indices = resolve_pages(fs.get_str("pages"), fs.get_int("page"), doc.page_count())?;
         let opts = SvgOptions {
             bundled_fonts,
@@ -251,7 +252,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         if output == "-" {
             return Err("image output requires a file path (use %d for multi-page output)".into());
         }
-        can_convert(doc.format(), to).map_err(|e| e.to_string())?;
+        can_convert(doc.format(), to).map_err(|e| chain(&e))?;
         let (max_width, max_height) = (fs.get_int("max-width"), fs.get_int("max-height"));
         if max_width < 0 || max_height < 0 {
             return Err(format!(
@@ -291,7 +292,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
 
     // Check the pair before the output is made, so that a conversion that
     // cannot be done leaves no empty file.
-    can_convert(doc.format(), to).map_err(|e| e.to_string())?;
+    can_convert(doc.format(), to).map_err(|e| chain(&e))?;
 
     // -1 is "not set", so that 0 can be "no margin"; the options take 0 as
     // the default and a negative margin as none.
@@ -329,13 +330,9 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         ..Default::default()
     };
     if output == "-" {
-        return doc.write(io.out, to, &opts).map_err(|e| e.to_string());
+        return doc.write(io.out, to, &opts).map_err(|e| chain(&e));
     }
-    let file = omnidoc_gostd::os::create(&output).map_err(|e| format!("create {output}: {e}"))?;
-    let mut w = std::io::BufWriter::new(file);
-    doc.write(&mut w, to, &opts).map_err(|e| e.to_string())?;
-    w.flush()
-        .map_err(|e| omnidoc_gostd::os::path_error("write", &output, &e))
+    write_file(&output, |w| doc.write(w, to, &opts))
 }
 
 /// Go `imageLinkPrefix`: the link prefix of the images in `dir`, relative
@@ -407,7 +404,7 @@ fn rel(base: &str, target: &str) -> Option<String> {
 /// Go `resolveTargetFormat`: `--to`, else the extension of the output.
 fn resolve_target_format(to_flag: &str, output: &str) -> Result<Format, String> {
     if !to_flag.is_empty() {
-        return Format::parse(to_flag).map_err(|e| format!("--to: {e}"));
+        return Format::parse(to_flag).map_err(|e| format!("--to: {}", chain(&e)));
     }
     if output == "-" {
         return Err("--to is required when writing to stdout".into());
@@ -486,7 +483,7 @@ pub(crate) fn open_input(
     } else {
         Document::open_as(from, input, opts)
     }
-    .map_err(|e| e.to_string())
+    .map_err(|e| chain(&e))
 }
 
 /// Go `renderPages`: rasterizes the pages and writes one image file for
@@ -521,8 +518,9 @@ pub(crate) fn render_pages(
             let image = match r.image {
                 Ok(image) => image,
                 Err(e) => {
+                    let e = chain(&e);
                     let _ = writeln!(io.err, "omnidoc: page {}: {e}", r.index + 1);
-                    first_err.get_or_insert(e.to_string());
+                    first_err.get_or_insert(e);
                     continue;
                 }
             };
@@ -583,10 +581,10 @@ fn write_file(
     path: &str,
     write: impl FnOnce(&mut dyn Write) -> Result<(), Error>,
 ) -> Result<(), String> {
-    let mut w = std::io::BufWriter::new(omnidoc_gostd::os::create(path)?);
-    write(&mut w).map_err(|e| e.to_string())?;
-    w.flush()
-        .map_err(|e| omnidoc_gostd::os::path_error("write", path, &e))
+    let file = std::fs::File::create(path).map_err(|e| format!("create {path}: {e}"))?;
+    let mut w = std::io::BufWriter::new(file);
+    write(&mut w).map_err(|e| chain(&e))?;
+    w.flush().map_err(|e| format!("write {path}: {e}"))
 }
 
 #[cfg(test)]

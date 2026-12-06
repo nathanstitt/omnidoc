@@ -22,7 +22,9 @@ use super::boxwalk::{
     strip_marker_runs, Grid, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_gostd::ErrorChain;
 
 /// Go `PPTXOptions`.
 #[derive(Clone, Default)]
@@ -37,7 +39,8 @@ impl Document {
     /// each `h1` and `h2`.
     pub fn write_pptx(&self, out: &mut dyn Write, opts: &PptxOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "pptx").entered();
-        let root = self.structure_root("WritePPTX")?;
+        let format = Format::Pptx;
+        let root = self.structure_root(format)?;
         let (mut w, mut h) = (opts.slide_width_pt, opts.slide_height_pt);
         if w <= 0.0 || h <= 0.0 {
             (w, h) = (960.0, 540.0);
@@ -55,9 +58,9 @@ impl Document {
         if wr.slides.is_empty() {
             wr.slides.push(Slide::default());
         }
-        let err = |e: String| Error::other(format!("omnidoc: write pptx: pptxwrite: {e}"));
-        let data = wr.assemble().map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = wr.assemble().map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
@@ -361,11 +364,15 @@ impl<'a> Writer<'a> {
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => return fail(format!("fetching image {}: {e}", q(src))),
+                    Err(e) => {
+                        return fail(format!("fetching image {}: {}", q(src), ErrorChain(&e)))
+                    }
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => return fail(format!("decoding image {}: {e}", q(src))),
+                    Err(e) => {
+                        return fail(format!("decoding image {}: {}", q(src), ErrorChain(&e)))
+                    }
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),
@@ -411,7 +418,7 @@ impl<'a> Writer<'a> {
     }
 
     /// Go `assemble`: the parts in a fixed order with fixed times.
-    fn assemble(&self) -> Result<Vec<u8>, String> {
+    fn assemble(&self) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
         let n = self.slides.len();
         let mut ct = format!("{XML_DECL}{CT_HEAD}");
@@ -470,10 +477,9 @@ impl<'a> Writer<'a> {
         let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
         let mut zw = omnidoc_zip::Writer::new();
         for (name, data) in &parts {
-            zw.add_deflated(name.as_bytes(), data, time, date)
-                .map_err(|e| e.to_string())?;
+            zw.add_deflated(name.as_bytes(), data, time, date)?;
         }
-        zw.finish().map_err(|e| e.to_string())
+        zw.finish()
     }
 
     /// Go `slideXML`: the title, then the shapes from top to bottom. The

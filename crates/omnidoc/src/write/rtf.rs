@@ -18,7 +18,9 @@ use super::boxwalk::{
     paragraph_runs_in, raw_text, strip_marker_runs, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_gostd::ErrorChain;
 
 /// Go `RTFOptions`.
 #[derive(Clone, Default)]
@@ -36,7 +38,7 @@ impl Document {
     /// layout.
     pub fn write_rtf(&self, out: &mut dyn Write, opts: &RtfOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "rtf").entered();
-        let root = self.structure_root("WriteRTF")?;
+        let root = self.structure_root(Format::Rtf)?;
         let mut w = Writer {
             opts,
             loader: self.source_loader(),
@@ -44,8 +46,13 @@ impl Document {
             ordered_lists: 0,
         };
         w.block(root);
-        out.write_all(w.document().as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write rtf: rtfwrite: {e}")))
+        out.write_all(w.document().as_bytes()).map_err(|source| {
+            Repr::Output {
+                format: Format::Rtf,
+                source,
+            }
+            .into()
+        })
     }
 }
 
@@ -289,11 +296,11 @@ impl Writer<'_> {
         };
         let data = match loaded {
             Ok(r) => r.data,
-            Err(e) => return fail(format!("fetching image {src:?}: {e}")),
+            Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
         };
         let cfg = match decode_config(&data) {
             Ok(cfg) => cfg,
-            Err(e) => return fail(format!("decoding image {src:?}: {e}")),
+            Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
         };
         let (blip, data, cfg) = match cfg.format {
             "png" => ("\\pngblip", data, cfg),

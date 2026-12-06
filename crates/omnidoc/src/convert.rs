@@ -4,9 +4,10 @@
 use std::io::{Read, Write};
 
 use crate::document::{dir_of, is_http_url, open_detected, read_file};
+use crate::error::Repr;
 use crate::{
-    can_convert, detect_format, CsvOptions, Document, DocxOptions, EpubOptions, Error, ErrorKind,
-    Format, HtmlWriteOptions, ImageOptions, MarkdownOptions, OpenOptions, PdfOptions, PptxOptions,
+    can_convert, detect_format, CsvOptions, Document, DocxOptions, EpubOptions, Error, Format,
+    HtmlWriteOptions, ImageOptions, MarkdownOptions, OpenOptions, PdfOptions, PptxOptions,
     RtfOptions, SvgOptions, XlsxOptions,
 };
 
@@ -69,18 +70,13 @@ pub fn convert(
 ) -> Result<(), Error> {
     let span = convert_span("", opts).entered();
     let mut data = Vec::new();
-    input
-        .read_to_end(&mut data)
-        .map_err(|e| Error::other(format!("omnidoc: read input: {e}")))?;
+    input.read_to_end(&mut data).map_err(Repr::ReadInput)?;
     let mut from = opts.from;
     if from == Format::Unknown {
         from = detect_format(&data, "");
         span.record("from", tracing::field::display(from));
         if from == Format::Unknown {
-            return Err(Error::new(
-                ErrorKind::UnknownFormat,
-                "omnidoc: convert: cannot detect the input format (set ConvertOptions.From): unknown document format",
-            ));
+            return Err(Repr::Undetected.into());
         }
     }
     can_convert(from, opts.to)?;
@@ -97,26 +93,18 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
     if opts.to == Format::Unknown {
         opts.to = Format::from_path(out_path);
         if opts.to == Format::Unknown {
-            return Err(Error::new(
-                ErrorKind::UnknownFormat,
-                format!(
-                    "omnidoc: convert to {}: cannot infer the output format from the extension (set ConvertOptions.To): unknown document format",
-                    omnidoc_gostd::quote(out_path)
-                ),
-            ));
+            return Err(Repr::NoOutputFormat(out_path.to_string()).into());
         }
     }
     let span = convert_span(in_path, &opts).entered();
     let mut from = opts.from;
     if is_http_url(in_path) {
         if from != Format::Unknown && from != Format::Html {
-            return Err(Error::new(
-                ErrorKind::UnsupportedFormat,
-                format!(
-                    "omnidoc: convert {}: an http(s) URL is fetched as a web page (HTML), not {from}: unsupported format",
-                    omnidoc_gostd::quote(in_path)
-                ),
-            ));
+            return Err(Repr::UrlNotHtml {
+                url: in_path.to_string(),
+                format: from,
+            }
+            .into());
         }
         can_convert(Format::Html, opts.to)?;
         let doc = Document::open_url(in_path, opts.input_options())?;
@@ -127,13 +115,7 @@ pub fn convert_file(in_path: &str, out_path: &str, opts: &ConvertOptions) -> Res
         from = detect_format(&data, in_path);
         span.record("from", tracing::field::display(from));
         if from == Format::Unknown {
-            return Err(Error::new(
-                ErrorKind::UnknownFormat,
-                format!(
-                    "omnidoc: convert {}: cannot detect the input format (set ConvertOptions.From): unknown document format",
-                    omnidoc_gostd::quote(in_path)
-                ),
-            ));
+            return Err(Repr::UndetectedPath(in_path.to_string()).into());
         }
     }
     can_convert(from, opts.to)?;
@@ -158,17 +140,20 @@ fn convert_span(path: &str, opts: &ConvertOptions) -> tracing::Span {
 
 /// Go `Convert` after the open: the document written to a new file.
 fn write_converted(doc: Document, out_path: &str, opts: &ConvertOptions) -> Result<(), Error> {
-    let mut f = omnidoc_gostd::os::create(out_path).map_err(|e| {
-        Error::other(format!(
-            "omnidoc: create {}: {e}",
-            omnidoc_gostd::quote(out_path)
-        ))
+    let mut f = std::fs::File::create(out_path).map_err(|source| Repr::Create {
+        path: out_path.to_string(),
+        source,
     })?;
     let mut w = std::io::BufWriter::new(&mut f);
     doc.write(&mut w, opts.to, opts)?;
     // A flush error counts only when the conversion succeeded (a full disk).
-    w.flush()
-        .map_err(|e| Error::other(omnidoc_gostd::os::path_error("write", out_path, &e)))
+    w.flush().map_err(|source| {
+        Repr::WriteFile {
+            path: out_path.to_string(),
+            source,
+        }
+        .into()
+    })
 }
 
 /// The SVG options of a conversion.
@@ -219,10 +204,7 @@ impl Document {
                 let o = image_options(opts, to);
                 self.write_image(out, o.page, &o)
             }
-            _ => Err(Error::new(
-                ErrorKind::UnsupportedFormat,
-                format!("omnidoc: write: no writer wired for {to} output: unsupported format"),
-            )),
+            _ => Err(Repr::NoWriter(to).into()),
         }
     }
 }

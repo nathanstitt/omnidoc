@@ -337,7 +337,12 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
     let content = match pg.content_bytes(doc) {
         Ok(c) => c,
         Err(e) => {
-            log(|| format!("extract: page {index} content unavailable: {e}"));
+            log(|| {
+                format!(
+                    "extract: page {index} content unavailable: {}",
+                    omnidoc_gostd::ErrorChain(&e)
+                )
+            });
             return pc;
         }
     };

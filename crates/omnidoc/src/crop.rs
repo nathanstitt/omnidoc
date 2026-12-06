@@ -7,7 +7,8 @@
 
 use omnidoc_render::{AlphaKind, Pixmap};
 
-use crate::{Error, ErrorKind};
+use crate::error::Repr;
+use crate::Error;
 
 /// How the crop rectangle is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -135,42 +136,40 @@ pub const MAX_OUTPUT_PIXELS: u64 = 1 << 24;
 /// no limit). The score takes 24 bytes for each pixel.
 pub const MAX_SALIENCY_PIXELS: u64 = 1 << 24;
 
-fn invalid(message: String) -> Error {
-    Error::new(ErrorKind::InvalidSize, message)
-}
-
 /// Go `crop.Rect`: the crop rectangle of `img`. The result is always in the
 /// image.
 pub fn rect(img: &Pixmap, opts: &Options) -> Result<Rect, Error> {
     if opts.width == 0 || opts.height == 0 {
-        return Err(invalid(format!(
-            "crop: {}x{}: crop: width and height must be positive",
-            opts.width, opts.height
-        )));
+        return Err(Repr::CropSize {
+            width: opts.width,
+            height: opts.height,
+        }
+        .into());
     }
     let b = bounds(img);
     if b.is_empty() {
-        return Err(invalid(
-            "crop: source image is empty: crop: width and height must be positive".into(),
-        ));
+        return Err(Repr::CropEmpty.into());
     }
     if opts.strategy == Strategy::Rect {
         let r = opts.rect.intersect(&b);
         if r.is_empty() {
-            return Err(invalid(format!(
-                "crop: rect {} does not intersect bounds {b}: crop: width and height must be positive",
-                opts.rect
-            )));
+            return Err(Repr::CropRect {
+                rect: opts.rect,
+                bounds: b,
+            }
+            .into());
         }
         return Ok(r);
     }
     let win = fit_window(b, opts.width, opts.height);
     if opts.strategy == Strategy::Saliency {
         if u64::from(img.width) * u64::from(img.height) > MAX_SALIENCY_PIXELS {
-            return Err(invalid(format!(
-                "crop: {}x{} image is over the saliency limit of {MAX_SALIENCY_PIXELS} pixels",
-                img.width, img.height
-            )));
+            return Err(Repr::CropSaliency {
+                width: img.width,
+                height: img.height,
+                limit: MAX_SALIENCY_PIXELS,
+            }
+            .into());
         }
         return Ok(saliency_rect(img, win, &opts.weights));
     }
@@ -374,10 +373,12 @@ pub fn scale(img: &Pixmap, opts: &Options) -> Result<Pixmap, Error> {
 pub fn scale_rect(img: &Pixmap, opts: &Options) -> Result<(Pixmap, Rect), Error> {
     let r = rect(img, opts)?;
     if u64::from(opts.width) * u64::from(opts.height) > MAX_OUTPUT_PIXELS {
-        return Err(invalid(format!(
-            "crop: {}x{} is over the limit of {MAX_OUTPUT_PIXELS} pixels",
-            opts.width, opts.height
-        )));
+        return Err(Repr::CropTooLarge {
+            width: opts.width,
+            height: opts.height,
+            limit: MAX_OUTPUT_PIXELS,
+        }
+        .into());
     }
     Ok((catmull_rom(img, r, opts.width, opts.height), r))
 }
@@ -571,6 +572,7 @@ fn write_row(out: &mut Pixmap, y: usize, acc: &[[f64; 4]], inv: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorKind;
 
     fn img(w: u32, h: u32) -> Pixmap {
         let mut p = Pixmap::new(w, h, AlphaKind::Premultiplied);
@@ -703,9 +705,10 @@ mod tests {
             },
         )
         .unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::InvalidSize);
         assert_eq!(
             e.to_string(),
-            "crop: rect (20,20)-(30,30) does not intersect bounds (0,0)-(10,10): crop: width and height must be positive"
+            "crop rectangle (20,20)-(30,30) is outside the image (0,0)-(10,10)"
         );
         assert_eq!(
             rect(
