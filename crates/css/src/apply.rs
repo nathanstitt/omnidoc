@@ -28,7 +28,7 @@ use crate::grid::{
 use crate::number::{parse_integer, parse_number};
 use crate::radius::{parse_border_radius, parse_corner_radius};
 use crate::stringset::parse_string_set;
-use crate::style::ComputedStyle;
+use crate::style::{ComputedStyle, MEDIUM_BORDER};
 use crate::text::{keyword, shared, Text};
 use crate::token::{TokenKind, Tokenizer};
 use crate::transform::{parse_transform, Transform};
@@ -36,7 +36,7 @@ use crate::util::{
     expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level,
     split_top_level_commas, unquote,
 };
-use crate::value::{first_length, parse_number_or_length, Length, LengthUnit};
+use crate::value::{first_length, parse_length, parse_number_or_length, Length, LengthUnit};
 
 const BORDER_STYLES: [&str; 10] = [
     "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset",
@@ -107,6 +107,53 @@ fn spacing_length(value: &str) -> Option<Length> {
 /// A length that is not `auto`.
 fn length_not_auto(value: &str) -> Option<Length> {
     first_length(value).filter(|l| l.unit != LengthUnit::Auto)
+}
+
+/// A `<line-width>` (CSS Backgrounds 3 §3.3): `thin`, `medium` or `thick`
+/// (1px, 3px and 5px), or a length of 0 or more; not a percentage. `None`
+/// if it is not valid.
+fn line_width(value: &str) -> Option<Length> {
+    let v = value.trim();
+    let px = |n| Some(Length::new(n, LengthUnit::Px));
+    if v.eq_ignore_ascii_case("thin") {
+        return px(1.0);
+    }
+    if v.eq_ignore_ascii_case("medium") {
+        return Some(MEDIUM_BORDER);
+    }
+    if v.eq_ignore_ascii_case("thick") {
+        return px(5.0);
+    }
+    let mut tz = Tokenizer::new(v);
+    let l = parse_length(&tz.next())?;
+    let valid = tz.next().kind == TokenKind::Eof
+        && l.value >= 0.0
+        && !matches!(l.unit, LengthUnit::Auto | LengthUnit::Percent);
+    valid.then_some(l)
+}
+
+/// A border colour; `Some(None)` for `currentcolor`, `None` if it is not
+/// valid.
+fn border_color(value: &str) -> Option<Option<Rgba8>> {
+    if value.trim().eq_ignore_ascii_case("currentcolor") {
+        return Some(None);
+    }
+    parse_color(value).map(Some)
+}
+
+/// Sets the colour of a border side (0 top, 1 right, 2 bottom, 3 left);
+/// `None` is `currentcolor`.
+fn set_border_color(cs: &mut ComputedStyle, side: usize, color: Option<Rgba8>) {
+    cs.border_current_color[side] = color.is_none();
+    let slot = match side {
+        0 => &mut cs.border_top_color,
+        1 => &mut cs.border_right_color,
+        2 => &mut cs.border_bottom_color,
+        _ => &mut cs.border_left_color,
+    };
+    if let Some(c) = color {
+        *slot = c;
+    }
 }
 
 /// A number that is 0 or more.
@@ -444,14 +491,14 @@ fn apply_known(
                 (cs.z_index, cs.z_index_auto) = (parse_integer(value.trim())?, false);
             }
         }
-        "border-top-width" => cs.border_top_width = first_length(value)?,
-        "border-right-width" => cs.border_right_width = first_length(value)?,
-        "border-bottom-width" => cs.border_bottom_width = first_length(value)?,
-        "border-left-width" => cs.border_left_width = first_length(value)?,
-        "border-top-color" => cs.border_top_color = parse_color(value)?,
-        "border-right-color" => cs.border_right_color = parse_color(value)?,
-        "border-bottom-color" => cs.border_bottom_color = parse_color(value)?,
-        "border-left-color" => cs.border_left_color = parse_color(value)?,
+        "border-top-width" => cs.border_top_width = line_width(value)?,
+        "border-right-width" => cs.border_right_width = line_width(value)?,
+        "border-bottom-width" => cs.border_bottom_width = line_width(value)?,
+        "border-left-width" => cs.border_left_width = line_width(value)?,
+        "border-top-color" => set_border_color(cs, 0, border_color(value)?),
+        "border-right-color" => set_border_color(cs, 1, border_color(value)?),
+        "border-bottom-color" => set_border_color(cs, 2, border_color(value)?),
+        "border-left-color" => set_border_color(cs, 3, border_color(value)?),
         "border-top-style" => cs.border_top_style = raw(value),
         "border-right-style" => cs.border_right_style = raw(value),
         "border-bottom-style" => cs.border_bottom_style = raw(value),
@@ -480,70 +527,27 @@ fn apply_known(
             ) = sides.map(|s| raw(&s)).into();
         }
         "border-color" => {
-            let [t, r, b, l] = expand_box(&split_components(value))?;
-            (
-                cs.border_top_color,
-                cs.border_right_color,
-                cs.border_bottom_color,
-                cs.border_left_color,
-            ) = (
-                parse_color(&t)?,
-                parse_color(&r)?,
-                parse_color(&b)?,
-                parse_color(&l)?,
-            );
+            let sides = expand_box(&split_components(value))?;
+            let colors = [
+                border_color(&sides[0])?,
+                border_color(&sides[1])?,
+                border_color(&sides[2])?,
+                border_color(&sides[3])?,
+            ];
+            for (side, color) in colors.into_iter().enumerate() {
+                set_border_color(cs, side, color);
+            }
         }
         "border" => {
-            let (width, style, color) = border_side(cs, value)?;
-            (
-                cs.border_top_width,
-                cs.border_top_style,
-                cs.border_top_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_right_width,
-                cs.border_right_style,
-                cs.border_right_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_bottom_width,
-                cs.border_bottom_style,
-                cs.border_bottom_color,
-            ) = (width, style.clone(), color);
-            (
-                cs.border_left_width,
-                cs.border_left_style,
-                cs.border_left_color,
-            ) = (width, style, color);
+            let side = border_side(value)?;
+            for i in 0..4 {
+                set_border_side(cs, i, side.clone());
+            }
         }
-        "border-top" => {
-            (
-                cs.border_top_width,
-                cs.border_top_style,
-                cs.border_top_color,
-            ) = border_side(cs, value)?;
-        }
-        "border-right" => {
-            (
-                cs.border_right_width,
-                cs.border_right_style,
-                cs.border_right_color,
-            ) = border_side(cs, value)?;
-        }
-        "border-bottom" => {
-            (
-                cs.border_bottom_width,
-                cs.border_bottom_style,
-                cs.border_bottom_color,
-            ) = border_side(cs, value)?;
-        }
-        "border-left" => {
-            (
-                cs.border_left_width,
-                cs.border_left_style,
-                cs.border_left_color,
-            ) = border_side(cs, value)?;
-        }
+        "border-top" => set_border_side(cs, 0, border_side(value)?),
+        "border-right" => set_border_side(cs, 1, border_side(value)?),
+        "border-bottom" => set_border_side(cs, 2, border_side(value)?),
+        "border-left" => set_border_side(cs, 3, border_side(value)?),
         "border-radius" => {
             let [tl, tr, br, bl] = parse_border_radius(value)?;
             (cs.border_top_left_radius, cs.border_top_right_radius) = (tl, tr);
@@ -648,30 +652,46 @@ fn apply_border_spacing(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     Some(())
 }
 
+/// The width, style and colour of one side of a border; a colour of `None`
+/// is `currentcolor`.
+type BorderSide = (Length, Text, Option<Rgba8>);
+
 /// The width, style and colour of a `border` or `border-<side>` shorthand,
 /// in any order, each one time. A part that the value does not give is its
-/// initial value: `medium` (3 px), `none`, and the text colour. `None` if
-/// a component is none of the three.
-fn border_side(cs: &ComputedStyle, value: &str) -> Option<(Length, Text, Rgba8)> {
+/// initial value: `medium`, `none` and `currentcolor`. `None` if a
+/// component is none of the three.
+fn border_side(value: &str) -> Option<BorderSide> {
     let (mut width, mut style, mut color) = (None, None, None);
     let comps = split_components(value);
     if comps.is_empty() {
         return None;
     }
     for comp in comps {
-        if let Some(l) = length_not_auto(&comp) {
+        if let Some(l) = line_width(&comp) {
             set_once(&mut width, l)?;
         } else if BORDER_STYLES.contains(&comp.to_ascii_lowercase().as_str()) {
             set_once(&mut style, raw(&comp))?;
         } else {
-            set_once(&mut color, parse_color(&comp)?)?;
+            set_once(&mut color, border_color(&comp)?)?;
         }
     }
     Some((
-        width.unwrap_or(Length::new(3.0, LengthUnit::Px)),
+        width.unwrap_or(MEDIUM_BORDER),
         style.unwrap_or(Text::Static("none")),
-        color.unwrap_or(cs.color),
+        color.flatten(),
     ))
+}
+
+/// Sets one side of a border (0 top, 1 right, 2 bottom, 3 left).
+fn set_border_side(cs: &mut ComputedStyle, side: usize, (width, style, color): BorderSide) {
+    let (w, s) = match side {
+        0 => (&mut cs.border_top_width, &mut cs.border_top_style),
+        1 => (&mut cs.border_right_width, &mut cs.border_right_style),
+        2 => (&mut cs.border_bottom_width, &mut cs.border_bottom_style),
+        _ => (&mut cs.border_left_width, &mut cs.border_left_style),
+    };
+    (*w, *s) = (width, style);
+    set_border_color(cs, side, color);
 }
 
 /// Sets a component of a shorthand; `None` if it was set before.
@@ -1441,7 +1461,7 @@ mod tests {
         for (p, v) in decls {
             apply_declaration(&mut cs, p, v, PARENT);
         }
-        cs.resolve_font_relative();
+        cs.resolve_computed();
         cs
     }
 
@@ -1536,8 +1556,48 @@ mod tests {
                 cs.border_left_style.as_str(),
                 cs.border_left_color.b
             ),
-            (px(3.0), "none", 255)
+            // The width of a side with the style `none` is 0.
+            (Length::ZERO, "none", 255)
         );
+        // CSS Backgrounds 3 §3.2, §3.3: the initial width is `medium` and
+        // the initial colour `currentcolor`, which is the `color` of the
+        // element also when `color` comes later; `thin`, `medium` and
+        // `thick` are widths; a percentage is not.
+        let cs = style(&[
+            ("border-style", "solid"),
+            ("border-left-width", "THICK"),
+            ("border-right", "thin solid"),
+            ("border-bottom-color", "currentColor"),
+            ("border-top-color", "red"),
+            ("color", "rgb(0, 0, 255)"),
+            ("border-bottom-width", "10%"),
+        ]);
+        assert_eq!(
+            [
+                cs.border_top_width,
+                cs.border_right_width,
+                cs.border_bottom_width,
+                cs.border_left_width
+            ],
+            [px(3.0), px(1.0), px(3.0), px(5.0)]
+        );
+        assert_eq!(
+            [
+                cs.border_top_color,
+                cs.border_right_color,
+                cs.border_bottom_color,
+                cs.border_left_color
+            ],
+            [
+                Rgba8::new(255, 0, 0, 255),
+                Rgba8::new(0, 0, 255, 255),
+                Rgba8::new(0, 0, 255, 255),
+                Rgba8::new(0, 0, 255, 255)
+            ]
+        );
+        // The order of the width and the style does not matter.
+        let cs = style(&[("border-width", "4px"), ("border-style", "solid")]);
+        assert_eq!(cs.border_top_width, px(4.0));
         let cs = style(&[
             ("border-style", "solid bogus"),
             ("border-color", "red #00f"),
@@ -1820,7 +1880,7 @@ mod tests {
         );
         assert_eq!(
             style(&[("background", "url(a) round space repeat")]),
-            ComputedStyle::initial()
+            style(&[])
         );
         assert_eq!(
             (
@@ -1843,7 +1903,7 @@ mod tests {
             ("background-size", "cover, bogus"),
             ("background-origin", "border-box, bogus"),
         ] {
-            assert_eq!(style(&[(property, bad)]), ComputedStyle::initial(), "{bad}");
+            assert_eq!(style(&[(property, bad)]), style(&[]), "{bad}");
         }
         // CSS Backgrounds 3 §3.10: `<bg-position> [ / <bg-size> ]?`, and the
         // other components in any order, each one time.

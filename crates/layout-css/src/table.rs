@@ -644,8 +644,15 @@ fn cell_edge(b: &BoxNode, side: EdgeSide, owner: Owner) -> CollapsedBorder<'_> {
     } else {
         style.as_str()
     };
+    // A side with no style has no width (CSS Backgrounds 3 §3.3); a style
+    // that is not from the cascade (DOCX) can keep the initial width.
+    let width = if matches!(style, "none" | "hidden") {
+        0.0
+    } else {
+        len_or_zero(w, s.font_size_pt, 0.0)
+    };
     CollapsedBorder {
-        width: len_or_zero(w, s.font_size_pt, 0.0),
+        width,
         style,
         color,
         owner,

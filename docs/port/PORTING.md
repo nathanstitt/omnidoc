@@ -2934,6 +2934,26 @@ Go defects that the port copied, then fixed. The tests are in
   `css_wide_keywords` in `crates/css/src/cascade.rs`. WPT: 2 now pass
   (`css-tables/row-group-margin-border-padding`, `CSS2/text/text-transform-005`). No snapshot
   changes.
+- `border-line-width-currentcolor` (found with the WPT set): the initial border width was 0
+  and the initial border colour transparent, a `border` shorthand with no colour took the
+  `color` at the time of the declaration, `thin`, `medium` and `thick` were not widths, and
+  `currentcolor` was not a border colour. So `border-style: solid` alone painted nothing, and
+  `border: medium solid` was not valid. CSS Backgrounds 3 §3.2 and §3.3: the initial width is
+  `medium` (3px), the initial colour `currentcolor`, a `<line-width>` is `thin | medium |
+  thick` or a length of 0 or more (not a percentage); the computed width of a side with the
+  style `none` or `hidden` is 0. A `currentcolor` side (`border_current_color`) gets the final
+  `color` of the element at the end of the cascade, whatever the order of the declarations;
+  `inherit` takes that computed colour (CSS 2.2 §6.2.1, as `CSS2/cascade/inherit-computed-001`
+  expects). A collapsed table border with the style `none` has no width (a DOCX style keeps
+  the initial width). Tests: `boxes` and `backgrounds` in `crates/css/src/apply.rs`,
+  `invalid_var_unsets_longhands` in `crates/css/src/cascade.rs`. No snapshot changes. WPT: no
+  test now passes. Two tests that passed by error now fail: `CSS2/borders/border-005.xht` (its
+  reference has its style in a CDATA section, which the HTML parser reads as CSS junk, and
+  the test uses `in`, which is not supported; before, both pages had no border) and
+  `css-tables/col-definite-size-001` (the reference has empty cells with `border-style:
+  solid`; they are now painted, and the test shows that columns from `col` boxes with no
+  cells are not laid out as the reference expects; before, both pages had the same wrong
+  widths).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

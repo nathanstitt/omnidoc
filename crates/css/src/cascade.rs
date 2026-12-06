@@ -267,7 +267,7 @@ impl Resolver {
                 }
             }
         }
-        cs.resolve_font_relative();
+        cs.resolve_computed();
         cs
     }
 }
@@ -340,7 +340,7 @@ pub fn compute_margin_box(decls: &[Declaration], base: &ComputedStyle) -> Comput
     for d in decls {
         apply_with_base(&mut cs, &d.property, &d.value, font_base);
     }
-    cs.resolve_font_relative();
+    cs.resolve_computed();
     cs
 }
 
@@ -587,10 +587,11 @@ mod tests {
             (cs.padding_top, cs.padding_right, cs.padding_left),
             (px(0.0), px(10.0), px(10.0))
         );
+        // The initial style `none` gives the width 0.
         let initial = ComputedStyle::initial();
         assert_eq!(
             (cs.border_top_width, &cs.border_top_style),
-            (initial.border_top_width, &initial.border_top_style)
+            (Length::ZERO, &initial.border_top_style)
         );
         assert_eq!(
             (cs.border_left_width, cs.border_left_style.as_str()),

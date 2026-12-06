@@ -312,10 +312,24 @@ pub(crate) fn copy_longhand(to: &mut ComputedStyle, from: &ComputedStyle, name: 
         "border-right-width" => copy!(border_right_width),
         "border-bottom-width" => copy!(border_bottom_width),
         "border-left-width" => copy!(border_left_width),
-        "border-top-color" => copy!(border_top_color),
-        "border-right-color" => copy!(border_right_color),
-        "border-bottom-color" => copy!(border_bottom_color),
-        "border-left-color" => copy!(border_left_color),
+        // The flag is set in the initial style only: a computed style has
+        // the colour, which `inherit` copies (CSS 2.2 §6.2.1).
+        "border-top-color" => {
+            copy!(border_top_color);
+            to.border_current_color[0] = from.border_current_color[0];
+        }
+        "border-right-color" => {
+            copy!(border_right_color);
+            to.border_current_color[1] = from.border_current_color[1];
+        }
+        "border-bottom-color" => {
+            copy!(border_bottom_color);
+            to.border_current_color[2] = from.border_current_color[2];
+        }
+        "border-left-color" => {
+            copy!(border_left_color);
+            to.border_current_color[3] = from.border_current_color[3];
+        }
         "border-top-style" => copy!(border_top_style),
         "border-right-style" => copy!(border_right_style),
         "border-bottom-style" => copy!(border_bottom_style),

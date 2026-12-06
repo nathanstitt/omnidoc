@@ -89,6 +89,10 @@ pub struct ComputedStyle {
     pub border_right_color: Rgba8,
     pub border_bottom_color: Rgba8,
     pub border_left_color: Rgba8,
+    /// The sides (top, right, bottom, left) whose colour is `currentcolor`
+    /// while the declarations are applied: at the end the cascade sets
+    /// their colour to the `color` of the element and clears the flags.
+    pub border_current_color: [bool; 4],
     pub border_top_style: Text,
     pub border_right_style: Text,
     pub border_bottom_style: Text,
@@ -161,6 +165,12 @@ pub struct ComputedStyle {
     pub text_orientation: Text,
 }
 
+/// The border width `medium` (CSS Backgrounds 3 §3.3).
+pub(crate) const MEDIUM_BORDER: Length = Length {
+    value: 3.0,
+    unit: LengthUnit::Px,
+};
+
 impl ComputedStyle {
     /// The weight selects the bold face ([`crate::is_bold_weight`]).
     pub fn bold(&self) -> bool {
@@ -172,12 +182,62 @@ impl ComputedStyle {
         self.font_weight = if bold { 700.0 } else { 400.0 };
     }
 
+    /// The values that depend on other properties of the element, after its
+    /// declarations are applied, so that their order does not change the
+    /// result: [`Self::resolve_font_relative`] and the borders.
+    pub(crate) fn resolve_computed(&mut self) {
+        self.resolve_font_relative();
+        self.resolve_borders();
+    }
+
+    /// A `currentcolor` border colour is the `color` of the element (CSS
+    /// Color 4 §6.4), and the width of a side with the style `none` or
+    /// `hidden` is 0 (CSS Backgrounds 3 §3.3). The computed colour is the
+    /// colour, so a child that inherits it gets this colour, not its own
+    /// (CSS 2.2 §6.2.1).
+    fn resolve_borders(&mut self) {
+        let color = self.color;
+        let sides = [
+            (
+                &mut self.border_top_color,
+                &mut self.border_top_width,
+                &self.border_top_style,
+            ),
+            (
+                &mut self.border_right_color,
+                &mut self.border_right_width,
+                &self.border_right_style,
+            ),
+            (
+                &mut self.border_bottom_color,
+                &mut self.border_bottom_width,
+                &self.border_bottom_style,
+            ),
+            (
+                &mut self.border_left_color,
+                &mut self.border_left_width,
+                &self.border_left_style,
+            ),
+        ];
+        for ((c, w, style), current) in sides.into_iter().zip(&mut self.border_current_color) {
+            if std::mem::take(current) {
+                *c = color;
+            }
+            if style.is_empty()
+                || style.eq_ignore_ascii_case("none")
+                || style.eq_ignore_ascii_case("hidden")
+            {
+                *w = Length::ZERO;
+            }
+        }
+    }
+
     /// Resolves the `em` and percentages of `line-height` and the `em` of
     /// `transform` with the computed font size of the element, after its
     /// declarations are applied (CSS Values 4 §6.1.1; CSS Inline 3
     /// §4.2: a length or percentage line height computes to an absolute
     /// length). The order of the declarations does not change the result.
-    pub(crate) fn resolve_font_relative(&mut self) {
+    fn resolve_font_relative(&mut self) {
         let size = self.font_size_pt;
         let lh = self.line_height;
         match lh.unit {
@@ -209,6 +269,16 @@ impl ComputedStyle {
             word_break: "normal".into(),
             list_style_type: "disc".into(),
             list_style_position: "outside".into(),
+            // `medium` and `currentcolor` (CSS Backgrounds 3 §3.2, §3.3).
+            border_top_width: MEDIUM_BORDER,
+            border_right_width: MEDIUM_BORDER,
+            border_bottom_width: MEDIUM_BORDER,
+            border_left_width: MEDIUM_BORDER,
+            border_top_color: Rgba8::new(0, 0, 0, 255),
+            border_right_color: Rgba8::new(0, 0, 0, 255),
+            border_bottom_color: Rgba8::new(0, 0, 0, 255),
+            border_left_color: Rgba8::new(0, 0, 0, 255),
+            border_current_color: [true; 4],
             background_repeat: BgList::from([BackgroundRepeat::default()]),
             background_position: BgList::from([INITIAL_POSITION]),
             background_size: BgList::from([BackgroundSize::default()]),

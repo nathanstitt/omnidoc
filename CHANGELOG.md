@@ -298,6 +298,10 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   no two-value form; `ComputedStyle::background_repeat` is a list of `BackgroundRepeat`, and
   `BackgroundImageItem::repeat_x`/`repeat_y` are a `TileRepeat`).
 - CSS: `css-wide-keywords` (`inherit`, `initial` and `unset` were not valid values).
+- CSS: `border-line-width-currentcolor` (the initial border width was 0 and the colour
+  transparent; `thin`, `medium`, `thick` and `currentcolor` were not valid; a `currentcolor`
+  border now has the final `color` of the element; `ComputedStyle::border_current_color` is
+  new).
 
 ## [1.1.2] — 2026-10-29
 

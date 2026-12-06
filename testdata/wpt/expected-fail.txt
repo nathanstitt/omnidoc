@@ -11,19 +11,20 @@ css/CSS2/backgrounds/background-color-applies-to-013.xht 39808 pixels differ
 css/CSS2/backgrounds/background-position-008.xht 9312 pixels differ
 css/CSS2/backgrounds/background-position-121.xht 9312 pixels differ
 css/CSS2/backgrounds/background-repeat-005.xht 160590 pixels differ
-css/CSS2/bidi-005.xht 7867 pixels differ
-css/CSS2/bidi-006.xht 7867 pixels differ
+css/CSS2/bidi-005.xht 5953 pixels differ
+css/CSS2/bidi-006.xht 5953 pixels differ
 css/CSS2/bidi-008.xht 72864 pixels differ
-css/CSS2/bidi-009.xht 3666 pixels differ
+css/CSS2/bidi-009.xht 6672 pixels differ
 css/CSS2/bidi-010.xht 736 pixels differ
-css/CSS2/bidi-text/bidi-001.xht 11496 pixels differ
-css/CSS2/bidi-text/bidi-006a.xht 123686 pixels differ
+css/CSS2/bidi-text/bidi-001.xht 12533 pixels differ
+css/CSS2/bidi-text/bidi-006a.xht 123702 pixels differ
 css/CSS2/bidi-text/bidi-008b.xht 76581 pixels differ
 css/CSS2/bidi-text/bidi-011.xht 29180 pixels differ
 css/CSS2/bidi-text/bidi-box-model-005.xht 1310 pixels differ
 css/CSS2/bidi-text/bidi-breaking-001.xht 1404 pixels differ
 css/CSS2/bidi-text/bidi-inline-001.xht 246 pixels differ
 css/CSS2/bidi-text/direction-applies-to-008.xht 989 pixels differ
+css/CSS2/borders/border-005.xht 42 pixels differ
 css/CSS2/borders/border-bottom-width-applies-to-003.xht 9312 pixels differ
 css/CSS2/borders/border-top-applies-to-009.xht 3200 pixels differ
 css/CSS2/box-display/anonymous-box-generation-001.xht 14400 pixels differ
@@ -81,7 +82,7 @@ css/CSS2/floats/float-table-align-left-quirk.html 322 pixels differ
 css/CSS2/floats/floats-placement-vertical-003.xht 10000 pixels differ
 css/CSS2/floats/floats-rule3-outside-right-002.xht blank
 css/CSS2/floats/floats-wrap-bfc-002-left-overflow.xht 50000 pixels differ
-css/CSS2/floats/floats-wrap-top-below-inline-002l.xht 35000 pixels differ
+css/CSS2/floats/floats-wrap-top-below-inline-002l.xht 38000 pixels differ
 css/CSS2/fonts/font-applies-to-002.xht 1413 pixels differ
 css/CSS2/fonts/font-applies-to-008.xht 1413 pixels differ
 css/CSS2/fonts/font-applies-to-014.xht 1413 pixels differ
@@ -170,7 +171,7 @@ css/CSS2/tables/fixed-table-layout-003f05.xht 593 pixels differ
 css/CSS2/tables/table-anonymous-objects-067.xht 12268 pixels differ
 css/CSS2/tables/table-anonymous-objects-090.xht 10758 pixels differ
 css/CSS2/text/bidi-flag-emoji-02.html 392 pixels differ
-css/CSS2/text/letter-spacing-102.xht 1009 pixels differ
+css/CSS2/text/letter-spacing-102.xht 11029 pixels differ
 css/CSS2/text/text-indent-115-ref-inline-margin.xht 1056 pixels differ
 css/CSS2/text/text-indent-intrinsic-004.xht blank
 css/CSS2/text/text-indent-wrap-001.xht 44625 pixels differ
@@ -435,7 +436,7 @@ css/css-flexbox/flexbox-align-self-baseline-horiz-001b.xhtml 118991 pixels diffe
 css/css-flexbox/flexbox-align-self-baseline-horiz-004.xhtml 574 pixels differ
 css/css-flexbox/flexbox-align-self-baseline-horiz-007.xhtml 5753 pixels differ
 css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml 68136 pixels differ
-css/css-flexbox/flexbox-align-self-horiz-004.xhtml 16281 pixels differ
+css/css-flexbox/flexbox-align-self-horiz-004.xhtml 16325 pixels differ
 css/css-flexbox/flexbox-align-self-vert-003.xhtml 4104 pixels differ
 css/css-flexbox/flexbox-baseline-multi-item-horiz-001a.html 34044 pixels differ
 css/css-flexbox/flexbox-baseline-multi-line-horiz-002.html 969 pixels differ
@@ -655,8 +656,8 @@ css/css-page/margin-boxes/dimensions-010-print.html 60000 pixels differ
 css/css-page/margin-boxes/dimensions-015-print.tentative.html 837014 pixels differ
 css/css-page/margin-boxes/inapplicable-properties-print.html 13368 pixels differ
 css/css-page/margin-boxes/overconstrained-001-print.html 23531 pixels differ
-css/css-page/margin-boxes/paint-order-001-print.html 18877 pixels differ
-css/css-page/margin-boxes/paint-order-002-print.html 18877 pixels differ
+css/css-page/margin-boxes/paint-order-001-print.html 22523 pixels differ
+css/css-page/margin-boxes/paint-order-002-print.html 22523 pixels differ
 css/css-page/margin-boxes/paint-order-003-print.html 130876 pixels differ
 css/css-page/media-queries-002-print.html 10100 pixels differ
 css/css-page/media-queries-003-print.html 4459 pixels differ
@@ -802,8 +803,9 @@ css/css-tables/baseline-empty-cell-001.html 136 pixels differ
 css/css-tables/border-conflict-resolution.html 8677 pixels differ
 css/css-tables/calc-percent-plus-0px-auto.html 98 pixels differ
 css/css-tables/calc-percent-plus-0px-fixed.html 172 pixels differ
-css/css-tables/col-definite-max-size-001.html 290 pixels differ
-css/css-tables/col-definite-min-size-001.html 92 pixels differ
+css/css-tables/col-definite-max-size-001.html 7673 pixels differ
+css/css-tables/col-definite-min-size-001.html 2495 pixels differ
+css/css-tables/col-definite-size-001.html 1258 pixels differ
 css/css-tables/collapsed-border-fragmentation-001-print.html 2 pages, reference 1
 css/css-tables/collapsed-border-fragmentation-002-print.html 2 pages, reference 1
 css/css-tables/collapsed-border-large-rowgroup-002.html 1535 pixels differ
