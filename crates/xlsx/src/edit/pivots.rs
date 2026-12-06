@@ -1,5 +1,4 @@
-//! Go `pivots.go`: pivot tables (read, add, remove) and the defined names of
-//! the workbook.
+//! Pivot tables (read, add, remove) and the defined names of the workbook.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -14,10 +13,9 @@ use crate::parse::{on_off, on_off_default, RawCell};
 use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2};
 use crate::{parse_range, DefinedName, Error, Value};
 
-/// One pivot table: its source data, place and field layout (Go
-/// `PivotTable`). The cache has `refreshOnLoad`, so a consumer computes the
-/// values again on open: the definition, not the computed results, is what
-/// a save keeps.
+/// One pivot table: its source data, place and field layout. The cache has
+/// `refreshOnLoad`, so a consumer computes the values again on open: the
+/// definition, not the computed results, is what a save keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PivotTable {
     pub name: String,
@@ -72,8 +70,8 @@ pub struct PivotTable {
     pub show_error: bool,
 }
 
-/// The band layout of the `<location>` of a pivot table (Go
-/// `PivotLocation`): offsets from the top-left cell of the location range.
+/// The band layout of the `<location>` of a pivot table: offsets from the
+/// top-left cell of the location range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PivotLocation {
     pub first_header_row: i64,
@@ -83,7 +81,7 @@ pub struct PivotLocation {
     pub col_page_count: i64,
 }
 
-/// One aggregated field (Go `PivotValueField`).
+/// One aggregated field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PivotValueField {
     /// The source-column name.
@@ -121,8 +119,8 @@ const RELS_OPEN: &str =
 /// The `x` of the "Values" placeholder in `rowFields` and `colFields`.
 const VALUES_FIELD_INDEX: i64 = -2;
 
-/// The date forms a producer names a date header by (Go
-/// `cacheNameLayouts`).
+/// The date forms a producer names a date header by, as layouts of
+/// `parse_date` (`crate::time`).
 const CACHE_NAME_LAYOUTS: &[&str] = &[
     "1/2/06",
     "01/02/06",
@@ -148,13 +146,13 @@ fn rels_name_of(part: &str) -> String {
     ])
 }
 
-/// The root of a part as Go `xml.Unmarshal` reads it.
+/// The parsed part; `None` when it does not parse or has no root element.
 fn unmarshal(data: &[u8]) -> Option<Part> {
     Part::parse(data).ok().filter(|p| p.root().is_some())
 }
 
 impl File {
-    /// Go `sheetRelTargets`: the target parts of every relationship of a
+    /// The target parts of every relationship of a
     /// type on a part, from the current state.
     fn rel_targets(&self, part: &str, rel_type: &str) -> Vec<String> {
         let doc = self
@@ -179,7 +177,8 @@ impl File {
             .collect()
     }
 
-    /// Go `PivotTables`: the pivot tables of every sheet.
+    /// The pivot tables of every sheet. A table that does not read is
+    /// skipped.
     pub fn pivot_tables(&mut self) -> Vec<PivotTable> {
         let mut out = Vec::new();
         for (name, part) in self.sheet_parts() {
@@ -192,7 +191,7 @@ impl File {
         out
     }
 
-    /// Go `readPivotTable`: one pivot table part with its cache definition.
+    /// Reads one pivot table part with its cache definition.
     fn read_pivot_table(&mut self, part_name: &str, target_sheet: &str) -> Option<PivotTable> {
         let doc = unmarshal(&self.raw_part_current(part_name)?)?;
         let def = PivotDef::read(doc.root()?).ok()?;
@@ -310,7 +309,7 @@ impl File {
         Some(pt)
     }
 
-    /// Go `cacheDefFor`: the cache definition of a pivot table, through the
+    /// The cache definition part of a pivot table, through the
     /// rels of the pivot part, else the `pivotCaches` of the workbook by
     /// `cacheId`.
     fn cache_def_for(&mut self, pt_part: &str, cache_id: i64) -> Option<String> {
@@ -340,8 +339,8 @@ impl File {
         None
     }
 
-    /// Go `dropPart` of `RemovePivotTables`: the part is left out of the
-    /// save, with its content-type override.
+    /// Leaves a part out of the save, and removes its content-type
+    /// override.
     fn drop_part(&mut self, name: &str) -> Result<(), Error> {
         self.deleted.insert(name.to_string());
         self.added.remove(name);
@@ -355,8 +354,8 @@ impl File {
         Ok(())
     }
 
-    /// Go `RemovePivotTables`: every pivot table and cache, with their
-    /// relationships and workbook entries.
+    /// Removes every pivot table and cache, with their relationships and
+    /// workbook entries.
     pub fn remove_pivot_tables(&mut self) -> Result<(), Error> {
         self.root_mut(CONTENT_TYPES)?;
         for (_, part) in self.sheet_parts() {
@@ -410,7 +409,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `AddPivotTable`: the cache definition (field names from the
+    /// Adds a pivot table: the cache definition (field names from the
     /// header row of the source, `refreshOnLoad` so a consumer computes the
     /// values), empty cache records, the table definition, and their
     /// relationships and content types.
@@ -594,8 +593,8 @@ impl File {
         Ok(())
     }
 
-    /// Go `registerPivotCache`: a `pivotCaches` entry of the workbook (the
-    /// next `cacheId` and a new relationship) for a cache definition.
+    /// Adds a `pivotCaches` entry of the workbook (the next `cacheId` and a
+    /// new relationship) for a cache definition, and gives the `cacheId`.
     fn register_pivot_cache(&mut self, cache_part: &str) -> Result<i64, Error> {
         self.root_mut(WORKBOOK)?;
         let rels = self.root_mut(WORKBOOK_RELS)?;
@@ -624,8 +623,7 @@ impl File {
         Ok(cache_id)
     }
 
-    /// Go `SetDefinedNames`: these names in place of the defined names of
-    /// the workbook.
+    /// Puts these names in place of the defined names of the workbook.
     pub fn set_defined_names(&mut self, names: &[DefinedName]) -> Result<(), Error> {
         let wb = self.root_mut(WORKBOOK)?;
         wb.remove_child_named("definedNames");
@@ -647,7 +645,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `DefinedNames`: the defined names of the workbook, with the
+    /// The defined names of the workbook, with the
     /// changes of this session.
     pub fn defined_names(&mut self) -> Vec<DefinedName> {
         let Some(dn) = self
@@ -675,14 +673,15 @@ impl File {
 struct DataField {
     idx: usize,
     agg: String,
-    /// `None` when Go makes the name of bytes that are not UTF-8.
+    /// `None` when the default name is not UTF-8 (see `display_name`).
     display: Option<String>,
     fmt_id: i64,
 }
 
-/// Go: `strings.ToUpper(agg[:1]) + agg[1:] + " of " + field` when no name
-/// is given. The first byte alone is not UTF-8 when it starts a longer
-/// character, and then Go writes bytes that are not UTF-8: `None`.
+/// The name of a data field: the given name, else the aggregation with its
+/// first byte in upper case, " of " and the field. The default name changes
+/// only the first byte, so it is not UTF-8 when the aggregation starts with
+/// a character of more than one byte: `None`.
 fn display_name(given: &str, agg: &str, field: &str) -> Option<String> {
     if !given.is_empty() {
         return Some(given.to_string());
@@ -800,7 +799,7 @@ fn pivot_table_xml(pt: &PivotTable, cache_id: i64, layout: &PivotLayout<'_>) -> 
     }
     tb.push_str("/>");
 
-    // The last axis that names a field wins, as in Go.
+    // The last axis that names a field wins.
     let mut axis: HashMap<usize, &str> = HashMap::new();
     for (idxs, name) in [
         (row_idx, "axisRow"),
@@ -881,8 +880,8 @@ fn pivot_table_xml(pt: &PivotTable, cache_id: i64, layout: &PivotLayout<'_>) -> 
     Some(tb)
 }
 
-/// The attributes and lists of a `pivotTableDefinition`, as Go
-/// `xml.Unmarshal` reads them into the struct of `readPivotTable`.
+/// The attributes and lists of a `pivotTableDefinition` that
+/// `read_pivot_table` uses.
 #[derive(Default)]
 struct PivotDef {
     name: String,
@@ -996,7 +995,7 @@ impl PivotDef {
 }
 
 impl SheetEdit<'_> {
-    /// Go `headerText`: the display text of a header cell of a pivot
+    /// The display text of a header cell of a pivot
     /// source (the rule of `Cell::text` of the reader).
     fn header_text(&mut self, row: i64, col: i64) -> String {
         let cd = self.cell(row, col);
@@ -1018,8 +1017,9 @@ impl SheetEdit<'_> {
         crate::value::display_value(&raw, &[], self.file.resolved_styles(), date1904)
     }
 
-    /// Go `cacheNameMatches`: a producer's cache field name still names the
-    /// header cell with the display text `text`.
+    /// True when a producer's cache field name still names the header cell
+    /// with the display text `text`: the same text, the text with a repeat
+    /// count from 2, or the same number or date in another format.
     fn cache_name_matches(&mut self, name: &str, text: &str, row: i64, col: i64) -> bool {
         if name == text || text.is_empty() {
             return true;
@@ -1070,10 +1070,9 @@ mod tests {
         assert_eq!(f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(), 8);
     }
 
-    // `cacheId` is an `xsd:unsignedInt` (ECMA-376 Part 1, `pivotCache`). Go took
-    // the largest id plus one with `int` arithmetic, so it wrote ids past
-    // the type and wrapped past `i64::MAX`. The id after the largest valid
-    // id is the first free one.
+    // `cacheId` is an `xsd:unsignedInt` (ECMA-376 Part 1, `pivotCache`). An
+    // id out of that range takes no place, and the id after the largest
+    // valid id is the first free one when that is past the range.
     #[test]
     fn cache_id_stays_an_unsigned_int() {
         let mut f = with_caches(&["1", "4294967295", "9223372036854775807", "-4"]);

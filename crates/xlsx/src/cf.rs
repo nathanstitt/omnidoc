@@ -1,5 +1,4 @@
-//! Conditional formatting (the reader). Port of the reading part of Go
-//! `cf.go`.
+//! Conditional formatting (the reader).
 
 use std::sync::Arc;
 

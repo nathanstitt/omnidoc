@@ -1,4 +1,4 @@
-//! The editor of one worksheet (Go `edit_sheet.go`).
+//! The editor of one worksheet.
 
 use std::collections::HashMap;
 
@@ -59,7 +59,7 @@ pub(crate) const WORKSHEET_ORDER: &[&str] = &[
 const MAX_ROW_HEIGHT_PT: f64 = 409.0;
 const MAX_COL_WIDTH_CHARS: f64 = 255.0;
 
-/// A typed read of one cell through the editor (Go `CellData`).
+/// A typed read of one cell through the editor.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CellData {
     pub value: Value,
@@ -67,7 +67,7 @@ pub struct CellData {
     pub style_id: i64,
 }
 
-/// The editor of one worksheet (Go `SheetEdit`), from [`File::sheet`].
+/// The editor of one worksheet, from [`File::sheet`].
 /// Rows and columns are one-based.
 pub struct SheetEdit<'a> {
     pub(super) file: &'a mut File,
@@ -111,7 +111,8 @@ impl<'a> SheetEdit<'a> {
         self.file.root_mut(&self.part)
     }
 
-    /// Go `SetName`. A name that another sheet has is refused.
+    /// Renames the sheet, and the sheet references in its built-in names.
+    /// A name that another sheet has is refused.
     pub fn set_name(&mut self, name: &str) -> Result<(), Error> {
         if name == self.name {
             return Ok(());
@@ -127,7 +128,8 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `Visibility`.
+    /// The visibility of the sheet from its `state`; visible when the
+    /// sheet element is not found.
     pub fn visibility(&mut self) -> Visibility {
         let Ok(el) = self.file.sheet_element(&self.name) else {
             return Visibility::Visible;
@@ -139,7 +141,8 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `SetVisibility`. Hiding the last visible sheet is refused.
+    /// Sets the visibility of the sheet. Hiding the last visible sheet is
+    /// refused.
     pub fn set_visibility(&mut self, v: Visibility) -> Result<(), Error> {
         let el = self.file.sheet_element(&self.name)?;
         let visible = super::is_visible(&el);
@@ -155,7 +158,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `TabColorRGB`: "RRGGBB", or "".
+    /// The tab colour: "RRGGBB", or "".
     pub fn tab_color_rgb(&mut self) -> String {
         self.doc()
             .ok()
@@ -165,7 +168,7 @@ impl<'a> SheetEdit<'a> {
             .unwrap_or_default()
     }
 
-    /// Go `SetTabColor`: "RRGGBB"; "" removes the colour.
+    /// Sets the tab colour: "RRGGBB"; "" removes the colour.
     pub fn set_tab_color(&mut self, rgb: &str) {
         let Ok(root) = self.doc_mut() else {
             return;
@@ -189,7 +192,7 @@ impl<'a> SheetEdit<'a> {
         tc.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
     }
 
-    /// Go `Frozen`: the frozen rows and columns.
+    /// The frozen rows and columns; (0, 0) when no pane is frozen.
     pub fn frozen(&mut self) -> (i64, i64) {
         let pane = self
             .doc()
@@ -206,7 +209,7 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `SetFrozen`: the top rows and left columns frozen; (0, 0) removes
+    /// Freezes the top rows and left columns; (0, 0) removes
     /// the pane. The cell after the pane must be in the sheet: rows 0 to
     /// 1048575 and columns 0 to 16383, else an error.
     pub fn set_frozen(&mut self, rows: i64, cols: i64) -> Result<(), Error> {
@@ -242,7 +245,8 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `ShowGridLines`.
+    /// True when the first sheet view shows grid lines, or when there is
+    /// no view.
     pub fn show_grid_lines(&mut self) -> bool {
         self.doc()
             .ok()
@@ -251,7 +255,7 @@ impl<'a> SheetEdit<'a> {
             .is_none_or(|v| on_off_default(v.attr_or("showGridLines", ""), true))
     }
 
-    /// Go `SetShowGridLines`: on each sheet view.
+    /// Shows or hides the grid lines on each sheet view.
     pub fn set_show_grid_lines(&mut self, show: bool) {
         if self.grid_lines_uniform(show) {
             return;
@@ -289,7 +293,7 @@ impl<'a> SheetEdit<'a> {
             .all(|v| on_off_default(v.attr_or("showGridLines", ""), true) == show)
     }
 
-    /// Go `DefaultRowHeight`: the `defaultRowHeight` of `sheetFormatPr` in
+    /// The `defaultRowHeight` of `sheetFormatPr` in
     /// points, or 0.
     pub fn default_row_height(&mut self) -> f64 {
         self.doc()
@@ -299,7 +303,7 @@ impl<'a> SheetEdit<'a> {
             .unwrap_or(0.0)
     }
 
-    /// Go `DefaultColWidth`: the declared width, else the width from
+    /// The default column width: the declared width, else the width from
     /// `baseColWidth` and the default font.
     pub fn default_col_width(&mut self) -> f64 {
         let mut base = crate::colwidth::DEFAULT_BASE_COL_WIDTH;
@@ -321,7 +325,8 @@ impl<'a> SheetEdit<'a> {
         crate::colwidth::derived_default_col_width(base, &font)
     }
 
-    /// Go `SetDefaultRowHeight`: 0 < pt <= 409, with `customHeight="1"`.
+    /// Sets the default row height, with `customHeight="1"`. A height out
+    /// of 0 < pt <= 409 is an error.
     pub fn set_default_row_height(&mut self, pt: f64) -> Result<(), Error> {
         if !(pt > 0.0 && pt <= MAX_ROW_HEIGHT_PT) {
             return Err(Error::DefaultRowHeight(pt));
@@ -342,7 +347,8 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `SetDefaultColWidth`: 0 < chars <= 255.
+    /// Sets the default column width. A width out of 0 < chars <= 255 is
+    /// an error.
     pub fn set_default_col_width(&mut self, chars: f64) -> Result<(), Error> {
         if !(chars > 0.0 && chars <= MAX_COL_WIDTH_CHARS) {
             return Err(Error::DefaultColWidth(chars));
@@ -361,7 +367,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `sheetFormatPr`: the element, for a change; a new one has the
+    /// The `sheetFormatPr` element, for a change; a new one has the
     /// default row height of Excel for the default font.
     fn sheet_format_pr(&mut self) -> Result<&mut Element, Error> {
         let font = self.file.default_font();
@@ -377,7 +383,7 @@ impl<'a> SheetEdit<'a> {
         Ok(pr)
     }
 
-    /// Go `Merges`: the merged ranges.
+    /// The merged ranges. A range that does not parse is skipped.
     pub fn merges(&mut self) -> Vec<Range> {
         self.doc()
             .ok()
@@ -390,7 +396,7 @@ impl<'a> SheetEdit<'a> {
             .unwrap_or_default()
     }
 
-    /// Go `SetMerges`: these ranges in place of all the merges; none
+    /// Puts these ranges in place of all the merges; none
     /// removes the element.
     pub fn set_merges(&mut self, ranges: &[Range]) {
         let Ok(root) = self.doc_mut() else {
@@ -408,7 +414,7 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `Dimension`: the declared used range.
+    /// The declared used range.
     pub fn dimension(&mut self) -> Option<Range> {
         self.doc()
             .ok()
@@ -416,7 +422,7 @@ impl<'a> SheetEdit<'a> {
             .and_then(|d| parse_range(d.attr_or("ref", "")).ok())
     }
 
-    /// Go `SetDimension`.
+    /// Sets the declared used range.
     pub fn set_dimension(&mut self, r: Range) {
         if let Ok(root) = self.doc_mut() {
             root.ensure_child_in_order("dimension", WORKSHEET_ORDER)
@@ -424,7 +430,7 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `RowHeight`: the explicit height of a row in points.
+    /// The explicit height of a row in points.
     pub fn row_height(&mut self, row: i64) -> Option<f64> {
         let el = self.find_row(row)?;
         let ht = el.attr_or("ht", "");
@@ -434,7 +440,7 @@ impl<'a> SheetEdit<'a> {
         parse_float(ht)
     }
 
-    /// Go `SetRowHeight`.
+    /// Sets the explicit height of a row in points.
     pub fn set_row_height(&mut self, row: i64, pts: f64) {
         if let Some(el) = self.ensure_row(row) {
             el.create_attr("ht", &numfmt::general(pts));
@@ -442,7 +448,7 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `ClearRowHeight`.
+    /// Removes the explicit height of a row.
     pub fn clear_row_height(&mut self, row: i64) {
         if self.find_row(row).is_some() {
             if let Some(el) = self.row_mut(row) {
@@ -452,13 +458,13 @@ impl<'a> SheetEdit<'a> {
         }
     }
 
-    /// Go `RowHidden`.
+    /// True when the row is hidden.
     pub fn row_hidden(&mut self, row: i64) -> bool {
         self.find_row(row)
             .is_some_and(|el| on_off(el.attr_or("hidden", "")))
     }
 
-    /// Go `SetRowHidden` (1 <= row <= 1048576). Showing a row drops a row
+    /// Hides or shows a row (1 <= row <= 1048576). Showing a row drops a row
     /// element that has nothing else.
     pub fn set_row_hidden(&mut self, row: i64, hidden: bool) -> Result<(), Error> {
         if !(1..=MAX_SHEET_ROWS).contains(&row) {
@@ -487,7 +493,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `ColWidth`: the explicit width of a column in characters.
+    /// The explicit width of a column in characters.
     pub fn col_width(&mut self, col: i64) -> Option<f64> {
         let cols = self.doc().ok()?.child("cols")?;
         for c in cols.children_named("col") {
@@ -502,7 +508,8 @@ impl<'a> SheetEdit<'a> {
         None
     }
 
-    /// Go `SetColWidth`: a `col` range that covers the column is split.
+    /// Sets the explicit width of a column in characters. A `col` range
+    /// that covers the column is split.
     /// A column out of the sheet is an error.
     pub fn set_col_width(&mut self, col: i64, chars: f64) -> Result<(), Error> {
         check_col(col)?;
@@ -522,7 +529,8 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `ClearColWidth`. A column out of the sheet is an error.
+    /// Removes the explicit width of a column. A column out of the sheet is
+    /// an error.
     pub fn clear_col_width(&mut self, col: i64) -> Result<(), Error> {
         check_col(col)?;
         let root = self.doc_mut()?;
@@ -544,7 +552,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `ColHidden`.
+    /// True when the column is hidden.
     pub fn col_hidden(&mut self, col: i64) -> bool {
         self.doc()
             .ok()
@@ -553,7 +561,7 @@ impl<'a> SheetEdit<'a> {
             .is_some_and(|c| on_off(c.attr_or("hidden", "")))
     }
 
-    /// Go `SetColHidden` (1 <= col <= 16384).
+    /// Hides or shows a column (1 <= col <= 16384).
     pub fn set_col_hidden(&mut self, col: i64, hidden: bool) -> Result<(), Error> {
         check_col(col)?;
         if self.col_hidden(col) == hidden {
@@ -598,7 +606,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `sheetData(true)`: the element, for a change (created when a
+    /// The `sheetData` element, for a change (created when a
     /// part has none).
     pub(super) fn sheet_data_mut(&mut self) -> Option<&mut Element> {
         Some(
@@ -608,7 +616,7 @@ impl<'a> SheetEdit<'a> {
         )
     }
 
-    /// Go `findRow`: the row element of a one-based row.
+    /// The row element of a one-based row.
     pub(super) fn find_row(&mut self, row: i64) -> Option<&Element> {
         let sd = self.doc().ok()?.child("sheetData")?;
         row_index(sd, row).and_then(|i| sd.element_at(i))
@@ -621,7 +629,7 @@ impl<'a> SheetEdit<'a> {
         sd.element_at_mut(i)
     }
 
-    /// Go `ensureRow`: the row element, inserted in row order when absent.
+    /// The row element, inserted in row order when absent.
     pub(super) fn ensure_row(&mut self, row: i64) -> Option<&mut Element> {
         let sd = self.sheet_data_mut()?;
         let mut before = None;
@@ -642,7 +650,7 @@ impl<'a> SheetEdit<'a> {
         })
     }
 
-    /// Go `cellFor`: the cell element, created and cleared of its value.
+    /// The cell element, created and cleared of its value.
     fn cell_for(&mut self, row: i64, col: i64) -> Result<&mut Element, Error> {
         check_cell(row, col)?;
         if self.ensure_row(row).is_none() {
@@ -655,7 +663,7 @@ impl<'a> SheetEdit<'a> {
         Ok(c)
     }
 
-    /// Go `SetString`: an inline string (the shared strings stay as they
+    /// Sets the cell to an inline string (the shared strings stay as they
     /// are).
     pub fn set_string(&mut self, row: i64, col: i64, v: &str) -> Result<(), Error> {
         let c = self.cell_for(row, col)?;
@@ -668,14 +676,14 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `SetNumber`.
+    /// Sets the cell to a number.
     pub fn set_number(&mut self, row: i64, col: i64, v: f64) -> Result<(), Error> {
         let c = self.cell_for(row, col)?;
         c.create_element("v").set_text(&format_cell_number(v));
         Ok(())
     }
 
-    /// Go `SetBool`.
+    /// Sets the cell to a boolean.
     pub fn set_bool(&mut self, row: i64, col: i64, v: bool) -> Result<(), Error> {
         let c = self.cell_for(row, col)?;
         c.create_attr("t", "b");
@@ -683,7 +691,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `SetDate`: the serial of `t` (UTC) in the date system of the
+    /// Sets the cell to the serial of `t` (UTC) in the date system of the
     /// workbook, and a date format (builtin 14, or 22 with a time) unless
     /// the cell format already shows a date. A time out of the date range
     /// of the workbook (-9999-01-01 to 9999-12-31) is an error.
@@ -698,8 +706,8 @@ impl<'a> SheetEdit<'a> {
         self.ensure_date_num_fmt(row, col, &t)
     }
 
-    /// Go `SetFormula`: the formula with its cached value (no cache for
-    /// [`Value::Empty`]).
+    /// Sets the formula with its cached value (no cache for
+    /// [`Value::Empty`]). A leading `=` is dropped.
     pub fn set_formula(
         &mut self,
         row: i64,
@@ -730,7 +738,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `ClearCell`: the value and formula go; the style stays.
+    /// Clears a cell: the value and formula go; the style stays.
     pub fn clear_cell(&mut self, row: i64, col: i64) {
         let exists = self
             .find_row(row)
@@ -746,7 +754,7 @@ impl<'a> SheetEdit<'a> {
         self.file.invalidate_calc();
     }
 
-    /// Go `Cell`: the typed value, formula and style index of a cell.
+    /// The typed value, formula and style index of a cell.
     pub fn cell(&mut self, row: i64, col: i64) -> CellData {
         let Some(r) = self.find_row(row) else {
             return CellData::default();
@@ -760,7 +768,7 @@ impl<'a> SheetEdit<'a> {
         self.cell_data(&c)
     }
 
-    /// Go `Cells`: the cells with a valid reference in document order,
+    /// The cells with a valid reference in document order,
     /// one-based.
     pub fn cells(&mut self) -> Vec<(i64, i64, CellData)> {
         let Some(sd) = self.doc().ok().and_then(|r| r.child("sheetData")) else {
@@ -783,7 +791,8 @@ impl<'a> SheetEdit<'a> {
         out
     }
 
-    /// Go `cellData`.
+    /// The typed value, formula and style index of a cell element. A number
+    /// with a date format is a date.
     fn cell_data(&mut self, c: &Element) -> CellData {
         let mut out = CellData {
             style_id: int_or_limit(c.attr_or("s", "0")),
@@ -826,7 +835,7 @@ impl<'a> SheetEdit<'a> {
         out
     }
 
-    /// Go `numFmtCodeFor`: the format code of an xf, from the styles tree
+    /// The format code of an xf, from the styles tree
     /// (with the edits of this session).
     pub(super) fn num_fmt_code_for(&mut self, xf: i64) -> String {
         let Ok(root) = self.file.root("xl/styles.xml") else {
@@ -852,8 +861,8 @@ impl<'a> SheetEdit<'a> {
         crate::value::resolve_num_fmt(id, &custom)
     }
 
-    /// Go `ensureDateNumFmt`: a copy of the xf of the cell with the date
-    /// format, unless the xf already shows a date.
+    /// Gives the cell a copy of its xf with the date format, unless the xf
+    /// already shows a date. An equal xf is used again.
     fn ensure_date_num_fmt(&mut self, row: i64, col: i64, t: &DateTime) -> Result<(), Error> {
         let xf = self.cell(row, col).style_id;
         if numfmt::is_date(&self.num_fmt_code_for(xf)) {
@@ -897,7 +906,7 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Go `selectTab`: `tabSelected="1"` on the first sheet view; a sheet
+    /// Sets `tabSelected="1"` on the first sheet view; a sheet
     /// with no view is left as it is.
     pub(super) fn select_tab(&mut self) {
         let selected = self
@@ -921,8 +930,8 @@ impl<'a> SheetEdit<'a> {
 }
 
 impl File {
-    /// Go `renameLocalBuiltinNames`: the sheet references in the built-in
-    /// names of the renamed sheet (`_xlnm.…`) follow the new name.
+    /// Changes the sheet references in the built-in names of the renamed
+    /// sheet (`_xlnm.…`) to the new name.
     pub(super) fn rename_local_builtin_names(&mut self, old: &str, new: &str) {
         let Ok(idx) = self.sheet_index(new) else {
             return;
@@ -951,8 +960,8 @@ impl File {
     }
 }
 
-/// Go `renameSheetRefs`: each reference to sheet `old` in a formula
-/// ("old!A1", "'old name'!A1") to `new`, quoted as needed. A match starts
+/// The formula with each reference to sheet `old` ("old!A1",
+/// "'old name'!A1") changed to `new`, quoted as needed. A match starts
 /// a reference (at the start, or after an operator, comma, parenthesis or
 /// space), and text in string literals stays.
 pub(crate) fn rename_sheet_refs(formula: &str, old: &str, new: &str) -> String {
@@ -992,7 +1001,7 @@ pub(crate) fn rename_sheet_refs(formula: &str, old: &str, new: &str) -> String {
     String::from_utf8(out).expect("bytes of a string with whole replacements")
 }
 
-/// Go `quoteSheetName`: bare for a plain name that cannot be read as a
+/// A sheet name for a reference: bare for a plain name that cannot be read as a
 /// reference, else single-quoted with each quote doubled.
 pub(crate) fn quote_sheet_name(name: &str) -> String {
     let mut plain = !name.is_empty();
@@ -1014,7 +1023,8 @@ pub(crate) fn quote_sheet_name(name: &str) -> String {
     }
 }
 
-/// Go `looksLikeR1C1`: "R", "C", "R1", "C2", "R1C2".
+/// True for a name that reads as an R1C1 reference, in any case: "R",
+/// "C", "R1", "C2", "R1C2".
 fn looks_like_r1c1(name: &str) -> bool {
     let s = name.to_uppercase();
     let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());
@@ -1027,7 +1037,7 @@ fn looks_like_r1c1(name: &str) -> bool {
     s.strip_prefix('C').is_some_and(digits)
 }
 
-/// Go `activePane`.
+/// The active pane of a frozen pane with these rows and columns.
 fn active_pane(rows: i64, cols: i64) -> &'static str {
     if rows > 0 && cols > 0 {
         "bottomRight"
@@ -1045,13 +1055,13 @@ fn row_index(sd: &Element, row: i64) -> Option<usize> {
         .find(|&i| int_or_limit(found(sd, i).attr_or("r", "0")) == row)
 }
 
-/// Go `isBareRow`: a row element with no cells and no attribute but `r`
+/// True for a row element with no cells and no attribute but `r`
 /// and `spans`.
 fn is_bare_row(el: &Element) -> bool {
     el.elements().next().is_none() && el.attrs.iter().all(|a| a.key == "r" || a.key == "spans")
 }
 
-/// Go `colSpan`.
+/// The `min` and `max` of a `col` element (see `int_or_limit`).
 fn col_span(c: &Element) -> (i64, i64) {
     (
         int_or_limit(c.attr_or("min", "0")),
@@ -1059,7 +1069,7 @@ fn col_span(c: &Element) -> (i64, i64) {
     )
 }
 
-/// Go `findCol`: the token index of the first `col` that covers `col`.
+/// The token index of the first `col` that covers `col`.
 fn find_col(cols: &Element, col: i64) -> Option<usize> {
     cols.indices_named("col").into_iter().find(|&i| {
         let (lo, hi) = col_span(found(cols, i));
@@ -1067,8 +1077,8 @@ fn find_col(cols: &Element, col: i64) -> Option<usize> {
     })
 }
 
-/// Go `isolateCol`: the range that covers `col` split so that `col` has
-/// its own `col` element; its token index. `col` is a column of the sheet
+/// Splits the range that covers `col` so that `col` has its own `col`
+/// element, and gives its token index. `col` is a column of the sheet
 /// (`check_col`).
 fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
     let at = find_col(cols, col)?;
@@ -1096,7 +1106,7 @@ fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
     own
 }
 
-/// Go `insertColSorted`: before the first range that starts after it.
+/// Inserts a `col` element before the first range that starts after it.
 fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
     let (lo, _) = col_span(&el);
     match cols
@@ -1109,7 +1119,7 @@ fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
     }
 }
 
-/// Go `isDefaultCol`: a `col` with nothing but its range and, if it has
+/// True for a `col` with nothing but its range and, if it has
 /// one, the default width.
 fn is_default_col(el: &Element, default_width: &str) -> bool {
     el.attrs.iter().all(|a| match a.key.as_str() {
@@ -1119,7 +1129,7 @@ fn is_default_col(el: &Element, default_width: &str) -> bool {
     })
 }
 
-/// Go `findCell`: the token index of the cell with the reference.
+/// The token index of the cell with the reference.
 pub(super) fn find_cell(row_el: &Element, row: i64, col: i64) -> Option<usize> {
     let want = cell_ref(row, col);
     row_el
@@ -1128,7 +1138,7 @@ pub(super) fn find_cell(row_el: &Element, row: i64, col: i64) -> Option<usize> {
         .find(|&i| found(row_el, i).attr_or("r", "") == want)
 }
 
-/// Go `ensureCell`: the cell element, inserted in column order.
+/// The cell element, inserted in column order.
 pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Element {
     if let Some(i) = find_cell(row_el, row, col) {
         return found_mut(row_el, i);
@@ -1146,13 +1156,13 @@ pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Elem
     }
 }
 
-/// Go `resetCell`: the `v`, `f` and `is` children and the type go.
+/// Removes the `v`, `f` and `is` children and the type of a cell.
 fn reset_cell(c: &mut Element) {
     remove_children(c, |e| matches!(e.tag.as_str(), "v" | "f" | "is"));
     c.remove_attr("t");
 }
 
-/// Go `collectText`: the `t` descendants of an inline string.
+/// Appends the text of the `t` descendants of an inline string.
 fn collect_text(el: &Element, out: &mut String) {
     for ch in el.elements() {
         if ch.tag == "t" {
@@ -1163,8 +1173,8 @@ fn collect_text(el: &Element, out: &mut String) {
     }
 }
 
-/// Go `sameXfAttrs`: each attribute of `a` is in `b` with the same value
-/// (by the etree key rules), and they have as many.
+/// True when each attribute of `a` is in `b` with the same value (by the
+/// key rules of `Element::attr`), and they have as many.
 fn same_xf_attrs(a: &Element, b: &Element) -> bool {
     a.attrs.len() == b.attrs.len()
         && a.attrs
@@ -1183,10 +1193,8 @@ pub(crate) fn format_cell_number(v: f64) -> String {
     }
 }
 
-/// Go `timeToSerial`: days since the epoch of the date system, or `None`
-/// when the time is out of the date range (ECMA-376 Part 1 18.17.4.1).
-/// (Go `Sub` stopped at about 292 years, so a later date got a wrong
-/// serial.)
+/// Days since the epoch of the date system, or `None` when the time is
+/// out of the date range (ECMA-376 Part 1 18.17.4.1).
 pub(crate) fn time_to_serial(t: &DateTime, date1904: bool) -> Option<f64> {
     let d = t.sub(&numfmt::epoch(date1904));
     const HOUR: i128 = 3_600_000_000_000;
@@ -1239,10 +1247,10 @@ mod tests {
         assert_eq!(sh.cell(1, 1).value, Value::Empty);
     }
 
-    // A sheet has rows 1 to 1048576 and columns 1 to 16384. Go checked
-    // only the lower limit, and added and multiplied with wrapping `int`
-    // arithmetic (the column split, the cell under a frozen pane, the
-    // place of a note).
+    // A sheet has rows 1 to 1048576 and columns 1 to 16384. A cell,
+    // column or frozen pane out of the sheet is an error, so the column
+    // split, the cell under a frozen pane and the place of a note do not
+    // wrap.
     #[test]
     fn cells_out_of_the_sheet_are_errors() {
         let mut f = File::new();

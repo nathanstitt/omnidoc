@@ -1,4 +1,4 @@
-//! SpreadsheetML (`.xlsx`) workbooks. Port of Go `pkg/xlsx`.
+//! SpreadsheetML (`.xlsx`) workbooks.
 //!
 //! The reader ([`Workbook::open_bytes`]) gives each sheet's cached cell
 //! values, the last values that Excel computed and stored in the file, as
@@ -7,8 +7,8 @@
 //! ranges, conditional formats, comments, hyperlinks and the auto filter.
 //! Formulas are not evaluated.
 //!
-//! A text field that Go keeps as `""` when it is absent is a `String` here
-//! too (empty means absent); a Go pointer that can be nil is an `Option`.
+//! A text field is a `String`, and an empty text means that the field is
+//! absent. A field that can be absent and has no empty value is an `Option`.
 
 pub mod coords;
 pub use omnidoc_xml::dom;

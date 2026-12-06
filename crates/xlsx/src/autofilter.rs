@@ -1,5 +1,4 @@
-//! The auto filter of a sheet (the reader). Port of the reading part of Go
-//! `autofilter.go`.
+//! The auto filter of a sheet (the reader).
 
 use std::sync::Arc;
 
@@ -121,7 +120,8 @@ fn attr_float_opt(el: &Element, key: &str) -> Option<f64> {
     omnidoc_xml::number::parse_float(v)
 }
 
-/// Go `attrInt`: `strconv.Atoi` with the error ignored.
+/// An integer attribute, 0 when it is absent (see
+/// [`int_or_limit`](crate::parse::int_or_limit) for other text).
 fn attr_int(el: &Element, key: &str) -> i64 {
     atoi_attr(el, key, "")
 }

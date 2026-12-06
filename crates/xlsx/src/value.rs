@@ -1,4 +1,4 @@
-//! The display text and the typed value of a cell. Port of Go `value.go`.
+//! The display text and the typed value of a cell.
 
 use crate::numfmt;
 use crate::parse::{RawCell, StyleTable};

@@ -1,6 +1,6 @@
 //! The number-format logic that the `.xlsx` and `.xls` readers share: the
 //! builtin formats, the date test, the conversion of a serial to a time,
-//! and the display text of a number. Port of Go `pkg/internal/numfmt`.
+//! and the display text of a number.
 
 use crate::DateTime;
 
@@ -228,8 +228,8 @@ mod tests {
     }
 
     // ECMA-376 Part 1 18.17.4.1: a serial is a date from -9999-01-01 to
-    // 9999-12-31 23:59:59. Go converted any serial with wrapping
-    // arithmetic, so a far serial gave a meaningless date.
+    // 9999-12-31 23:59:59. A serial out of that range is a number with
+    // General text.
     #[test]
     fn serial_out_of_the_date_range_is_a_number() {
         assert_eq!(format(2_958_465.5, "yyyy-mm-dd", false), "9999-12-31");

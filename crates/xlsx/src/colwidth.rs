@@ -1,5 +1,4 @@
-//! The default column width that Excel derives from the default font. Port
-//! of Go `colwidth.go`.
+//! The default column width that Excel derives from the default font.
 
 use crate::Font;
 
@@ -38,7 +37,7 @@ fn max_digit_width_px(f: &Font) -> f64 {
     let name = omnidoc_xml::case::to_lower(f.name.trim());
     let ratio = digit_width_em(&name).unwrap_or(1038.0 / 2048.0);
     let px = (size * 96.0 / 72.0 * ratio).round();
-    // Not `max`: a NaN size stays NaN, as in Go.
+    // Not `max`: a NaN size gives a NaN width.
     if px < 1.0 {
         1.0
     } else {
@@ -60,8 +59,8 @@ pub(crate) fn derived_default_col_width(base_col_width: i64, default_font: &Font
     (px / mdw * 256.0).floor() / 256.0
 }
 
-/// Go `excelDefaultRowHeight`: 12.75 pt for Arial 10, else 15 pt (the
-/// height of Calibri 11, the default of Excel).
+/// The default row height of Excel for the default font: 12.75 pt for
+/// Arial 10, else 15 pt (the height of Calibri 11, the default of Excel).
 pub(crate) fn excel_default_row_height(f: &Font) -> f64 {
     if omnidoc_xml::case::equal_fold(f.name.trim(), "arial") && f.size == 10.0 {
         12.75

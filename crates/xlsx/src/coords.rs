@@ -1,4 +1,4 @@
-//! A1 references. Port of Go `coords.go`. Rows and columns are one-based.
+//! A1 references. Rows and columns are one-based.
 
 /// The letters of a one-based column (1 is `A`, 27 is `AA`); "" below 1.
 pub fn column_name(col: i64) -> String {
@@ -32,7 +32,7 @@ pub struct BadRef(pub String);
 
 /// The one-based (row, column) of an A1 reference. `$` anchors and the
 /// case of the letters are ignored. A cell out of the sheet (past column
-/// XFD or row 1048576) is bad. (Go wrapped the column number.)
+/// XFD or row 1048576) is bad.
 pub fn parse_cell_ref(r: &str) -> Result<(i64, i64), BadRef> {
     use crate::parse::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
     let s = r.trim().replace('$', "");
@@ -97,9 +97,8 @@ impl std::fmt::Display for Range {
 mod tests {
     use super::*;
 
-    // A cell of a sheet is in columns A to XFD and rows 1 to 1048576. Go
-    // read the column with wrapping `int` arithmetic, so a long run of
-    // letters wrapped to some column.
+    // A cell of a sheet is in columns A to XFD and rows 1 to 1048576. A
+    // long run of letters is bad; it does not wrap to some column.
     #[test]
     fn references_out_of_the_sheet_are_bad() {
         assert_eq!(parse_cell_ref("$xfd$1048576"), Ok((1_048_576, 16_384)));

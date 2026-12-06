@@ -1,5 +1,4 @@
-//! Classic cell notes (the reader). Port of the reading part of Go
-//! `comments.go`.
+//! Classic cell notes (the reader).
 
 use crate::unmarshal::{attr_int, attr_str, chardata, kids, kids2};
 

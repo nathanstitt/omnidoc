@@ -1,12 +1,11 @@
 //! The relative references of a shared formula, moved to a member cell.
-//! Port of Go `formula.go`.
 
 use crate::parse::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
 
 /// Moves each relative A1 reference of `src` by (`d_row`, `d_col`). The
 /// text of string literals and quoted sheet names is kept. A reference
 /// moved out of the sheet is `#REF!`.
-pub fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
+pub(crate) fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
     if d_row == 0 && d_col == 0 {
         return src.to_string();
     }
@@ -134,8 +133,7 @@ mod tests {
 
     // A reference moved past row 1048576 or column XFD is `#REF!`, as one
     // moved before row 1 is; a cell text past the sheet is not a cell
-    // reference. Go added with wrapping `int` arithmetic and had no upper
-    // limit.
+    // reference. The addition does not wrap.
     #[test]
     fn references_moved_out_of_the_sheet_are_ref_errors() {
         assert_eq!(shift_formula("A1048576+1", 1, 0), "#REF!+1");

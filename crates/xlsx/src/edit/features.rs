@@ -1,7 +1,6 @@
 //! The writers of the sheet features that the reader also gives: notes,
-//! hyperlinks, conditional formats and the auto filter (the write half of
-//! Go `comments.go`, `hyperlinks.go`, `cf.go`, `autofilter.go` and
-//! `rels.go`).
+//! hyperlinks, conditional formats and the auto filter, and the sheet
+//! relationships that they use.
 
 use std::collections::HashMap;
 
@@ -59,7 +58,8 @@ pub(crate) const WORKBOOK_ORDER: &[&str] = &[
     "extLst",
 ];
 
-/// Go `path.Base`.
+/// The last element of a slash path, with trailing slashes removed: "."
+/// for "", "/" for a path of slashes only.
 pub(crate) fn path_base(p: &str) -> &str {
     if p.is_empty() {
         return ".";
@@ -76,7 +76,7 @@ pub(crate) fn path_base(p: &str) -> &str {
 
 pub(crate) use omnidoc_zip::path::{clean as path_clean, dir as path_dir, join as path_join};
 
-/// Go `sheetRelsName`: the rels part of a part.
+/// The rels part of a part.
 pub(crate) fn sheet_rels_name(sheet_part: &str) -> String {
     path_join(&[
         &path_dir(sheet_part),
@@ -85,7 +85,7 @@ pub(crate) fn sheet_rels_name(sheet_part: &str) -> String {
     ])
 }
 
-/// Go `relPath`: `target` relative to `dir` (both part paths).
+/// `target` relative to `dir` (both part paths).
 pub(crate) fn rel_path(dir: &str, target: &str) -> String {
     let dir = path_clean(dir);
     let target = path_clean(target);
@@ -103,14 +103,14 @@ pub(crate) fn rel_path(dir: &str, target: &str) -> String {
     path_join(&out)
 }
 
-/// Go `strictRels`: `root` binds the strict relationships namespace.
+/// True when `root` binds the strict relationships namespace.
 fn strict_rels(root: &Element) -> bool {
     root.attrs
         .iter()
         .any(|a| a.space == "xmlns" && a.value == NS_RELATIONSHIPS_STRICT)
 }
 
-/// Go `escapeURL`: the bytes a URI may not hold (space, controls,
+/// A URL with the bytes a URI may not hold (space, controls,
 /// `" < > \ ^ ` { | }`) percent-escaped; `%` escapes and other text stay.
 pub(crate) fn escape_url(u: &str) -> String {
     let mut out = Vec::with_capacity(u.len());
@@ -124,13 +124,13 @@ pub(crate) fn escape_url(u: &str) -> String {
     String::from_utf8(out).expect("escapes of ASCII bytes")
 }
 
-/// Go `xmlEscape`: `&`, `<`, `>` and `"`; a character that XML does not
+/// Text with `&`, `<`, `>` and `"` escaped; a character that XML does not
 /// allow is kept.
 pub(super) fn xml_escape(s: &str) -> String {
     Escape::MARKUP_ATTR.escape(s)
 }
 
-/// Go `absoluteRange`: `$A$1:$C$5`.
+/// A range with absolute corners: `$A$1:$C$5`.
 fn absolute_range(r: &Range) -> String {
     let abs = |row: i64, col: i64| format!("${}${row}", column_name(col));
     format!(
@@ -140,9 +140,8 @@ fn absolute_range(r: &Range) -> String {
     )
 }
 
-/// The root element of an `xmlpart.Parse` of a fragment (a raw rule or
-/// filter column), as Go copies it. A fragment with no root element is an
-/// error (Go panics on it).
+/// A copy of the root element of a fragment (a raw rule or filter
+/// column). A fragment with no root element is an error.
 fn fragment_root(raw: &[u8]) -> Result<Element, Error> {
     let part = Part::parse(raw).map_err(Error::Fragment)?;
     part.root().cloned().ok_or(Error::FragmentNoRoot)
@@ -160,7 +159,8 @@ fn insert_in_order(root: &mut Element, name: &str, els: Vec<Element>) {
     root.remove_at(at + n);
 }
 
-/// Go `DateGroupItem.grouping`.
+/// The `dateTimeGrouping` of a date group item: the declared one, else the
+/// finest unit that is not 0, else "year".
 fn grouping(g: &DateGroupItem) -> &str {
     if !g.grouping.is_empty() {
         return &g.grouping;
@@ -179,8 +179,8 @@ fn grouping(g: &DateGroupItem) -> &str {
     "year"
 }
 
-/// Go `sameFilterCriteria`: equal with the column and the raw form left
-/// out.
+/// True when two filter columns are equal with the column and the raw
+/// form left out.
 fn same_filter_criteria(a: &FilterColumn, b: &FilterColumn) -> bool {
     let strip = |c: &FilterColumn| FilterColumn {
         col_id: 0,
@@ -191,7 +191,7 @@ fn same_filter_criteria(a: &FilterColumn, b: &FilterColumn) -> bool {
 }
 
 impl File {
-    /// Go `rawPartCurrent`: the bytes of a part as Save would write it now.
+    /// The bytes of a part as [`File::save`] would write it now.
     pub(crate) fn raw_part_current(&self, name: &str) -> Option<Vec<u8>> {
         if self.dirty.contains(name) {
             if let Some(p) = self.parsed.get(name) {
@@ -201,7 +201,7 @@ impl File {
         self.raw_part(name)
     }
 
-    /// Go `sheetRelTarget`: the target part of the first relationship of a
+    /// The target part of the first relationship of a
     /// type on a sheet, from the current state.
     pub(crate) fn sheet_rel_target(&self, sheet_part: &str, rel_type: &str) -> Option<String> {
         let data = self.raw_part_current(&sheet_rels_name(sheet_part))?;
@@ -215,7 +215,7 @@ impl File {
 }
 
 impl SheetEdit<'_> {
-    /// Go `sheetRels`: the rels tree of the sheet, for a change (created
+    /// The rels tree of the sheet, for a change (created
     /// when absent).
     fn sheet_rels(&mut self) -> Result<&mut Element, Error> {
         let name = sheet_rels_name(&self.part);
@@ -227,7 +227,7 @@ impl SheetEdit<'_> {
         self.file.root_mut(&name)
     }
 
-    /// Go `sheetRelsByID`: the relationships of the sheet by id, from the
+    /// The relationships of the sheet by id, from the
     /// current state; targets are not resolved.
     fn sheet_rels_by_id(&self) -> HashMap<String, Relationship> {
         let mut out = HashMap::new();
@@ -252,7 +252,7 @@ impl SheetEdit<'_> {
         out
     }
 
-    /// Go `addSheetRel`: a relationship to a part on the rels of the sheet;
+    /// Adds a relationship to a part on the rels of the sheet, and gives
     /// its id.
     pub(super) fn add_sheet_rel(&mut self, rel_type: &str, target: &str) -> Result<String, Error> {
         let rel_target = rel_path(&path_dir(&self.part), target);
@@ -266,7 +266,7 @@ impl SheetEdit<'_> {
         Ok(id)
     }
 
-    /// Go `Comments`: the notes of the sheet.
+    /// The notes of the sheet.
     pub fn comments(&mut self) -> Vec<Comment> {
         match self.file.sheet_rel_target(&self.part, REL_COMMENTS) {
             Some(target) => parse_comments_part(self.file.raw_part_current(&target).as_deref()),
@@ -274,7 +274,7 @@ impl SheetEdit<'_> {
         }
     }
 
-    /// Go `SetComment`: the note of a cell (in place of the one it has),
+    /// Sets the note of a cell (in place of the one it has),
     /// with the comments and VML parts created on first use.
     pub fn set_comment(&mut self, c: Comment) -> Result<(), Error> {
         super::sheet::check_cell(c.row, c.col)?;
@@ -289,7 +289,7 @@ impl SheetEdit<'_> {
         self.write_comments(&comments)
     }
 
-    /// Go `RemoveComment`: no change when the cell has no note.
+    /// Removes the note of a cell; no change when the cell has no note.
     pub fn remove_comment(&mut self, row: i64, col: i64) -> Result<(), Error> {
         let comments = self.comments();
         let kept: Vec<Comment> = comments
@@ -310,8 +310,9 @@ impl SheetEdit<'_> {
         self.file.set_part(&vml_part, vml_xml(comments).as_bytes())
     }
 
-    /// Go `ensureCommentParts`: the comments and VML parts of the sheet,
-    /// with their relationships, content types and `legacyDrawing`.
+    /// The comments and VML parts of the sheet. When the sheet has no
+    /// comments part, adds the two parts with their relationships, content
+    /// types and `legacyDrawing`.
     fn ensure_comment_parts(&mut self) -> Result<(String, String), Error> {
         if let Some(target) = self.file.sheet_rel_target(&self.part, REL_COMMENTS) {
             let vml = self
@@ -356,7 +357,7 @@ impl SheetEdit<'_> {
         Ok((comments_part, vml_part))
     }
 
-    /// Go `Hyperlinks`.
+    /// The hyperlinks of the sheet.
     pub fn hyperlinks(&mut self) -> Vec<Hyperlink> {
         let rels = self.sheet_rels_by_id();
         match self.doc() {
@@ -365,7 +366,7 @@ impl SheetEdit<'_> {
         }
     }
 
-    /// Go `SetHyperlinks`: these links in place of all the links of the
+    /// Puts these links in place of all the links of the
     /// sheet, each URL with a new external relationship. A URL is stored
     /// with the characters a URI may not hold escaped; one longer than
     /// 2079 characters is refused.
@@ -466,7 +467,7 @@ impl SheetEdit<'_> {
         Ok(())
     }
 
-    /// Go `ConditionalFormats`.
+    /// The conditional formats of the sheet.
     pub fn conditional_formats(&mut self) -> Vec<ConditionalFormatting> {
         let dxfs = self.file.resolved_styles().dxfs.clone();
         match self.doc() {
@@ -475,7 +476,7 @@ impl SheetEdit<'_> {
         }
     }
 
-    /// Go `SetConditionalFormats`: these blocks in place of all the blocks
+    /// Puts these blocks in place of all the blocks
     /// of the sheet, with the priorities 1..N in order. A rule with `raw`
     /// is written as it is (a new `dxfId` when it has a style); a typed
     /// rule is built from its fields.
@@ -511,8 +512,8 @@ impl SheetEdit<'_> {
         if cfs.is_empty() {
             return Ok(());
         }
-        // Go has inserted the placeholder and the blocks before the failing
-        // rule when it returns the error.
+        // After an error, the placeholder and the blocks before the failing
+        // rule stay in the sheet.
         insert_in_order_keep(root, "conditionalFormatting", blocks, first_error.is_some());
         match first_error {
             Some(e) => Err(e),
@@ -520,13 +521,13 @@ impl SheetEdit<'_> {
         }
     }
 
-    /// Go `AutoFilter`.
+    /// The auto filter of the sheet.
     pub fn auto_filter(&mut self) -> Option<AutoFilter> {
         let dxfs = self.file.resolved_styles().dxfs.clone();
         parse_auto_filter(self.doc().ok()?, &dxfs)
     }
 
-    /// Go `SetAutoFilter`: this filter in place of the filter of the sheet,
+    /// Puts this filter in place of the filter of the sheet,
     /// and the hidden `_xlnm._FilterDatabase` name of the sheet set to its
     /// range. `None` removes the filter and the name.
     pub fn set_auto_filter(&mut self, af: Option<&AutoFilter>) -> Result<(), Error> {
@@ -560,8 +561,8 @@ impl SheetEdit<'_> {
         self.set_filter_database(Some(&rng))
     }
 
-    /// Go `setFilterDatabase`: the `_xlnm._FilterDatabase` name of the
-    /// sheet set to the absolute range, or removed.
+    /// Sets the `_xlnm._FilterDatabase` name of the sheet to the absolute
+    /// range, or removes it for `None`.
     fn set_filter_database(&mut self, rng: Option<&Range>) -> Result<(), Error> {
         let name = self.name().to_string();
         let idx = self.file.sheet_index(&name)?.to_string();
@@ -621,7 +622,7 @@ impl SheetEdit<'_> {
 }
 
 /// `insert_in_order`, or, when `keep` is set, the blocks with the
-/// placeholder left in place (the state of Go after an error).
+/// placeholder left in place (the state after an error).
 fn insert_in_order_keep(root: &mut Element, name: &str, els: Vec<Element>, keep: bool) {
     if !keep {
         insert_in_order(root, name, els);
@@ -635,7 +636,9 @@ fn insert_in_order_keep(root: &mut Element, name: &str, els: Vec<Element>, keep:
 }
 
 impl File {
-    /// Go `cfRuleElement`.
+    /// The `cfRule` element of a rule with this priority: the raw form when
+    /// the rule has one, else the element from the typed fields. A rule
+    /// with a style gets the `dxfId` of that style.
     fn cf_rule_element(&mut self, rule: &CfRule, priority: i64) -> Result<Element, Error> {
         if !rule.raw.is_empty() {
             let mut el = fragment_root(&rule.raw)?;
@@ -670,7 +673,8 @@ impl File {
         Ok(el)
     }
 
-    /// Go `autoFilterElement`.
+    /// The `autoFilter` element of a filter on `rng`. A column out of the
+    /// range, or a repeated column, is an error.
     fn auto_filter_element(&mut self, af: &AutoFilter, rng: &Range) -> Result<Element, Error> {
         let mut el = Element::new("autoFilter");
         el.create_attr("ref", &rng.to_string());
@@ -700,7 +704,7 @@ impl File {
         Ok(el)
     }
 
-    /// Go `filterColumnElement`: the raw form while the typed fields still
+    /// The `filterColumn` element: the raw form while the typed fields still
     /// say what it says, else the element from the typed fields.
     fn filter_column_element(&mut self, col: &FilterColumn) -> Result<Element, Error> {
         if !col.raw.is_empty() {
@@ -816,7 +820,7 @@ impl File {
     }
 }
 
-/// Go `commentsXML`.
+/// The comments part of these notes, with each author one time.
 fn comments_xml(comments: &[Comment]) -> String {
     let mut authors: Vec<&str> = Vec::new();
     let mut author_id: HashMap<&str, usize> = HashMap::new();
@@ -847,7 +851,8 @@ fn comments_xml(comments: &[Comment]) -> String {
     sb
 }
 
-/// Go `vmlXML`: one hidden note shape for each note.
+/// The VML drawing part of these notes: one hidden note shape for each
+/// note.
 fn vml_xml(comments: &[Comment]) -> String {
     let mut sb = String::from("<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\n");
     sb.push_str(

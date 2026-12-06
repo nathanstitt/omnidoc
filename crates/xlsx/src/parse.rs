@@ -1,4 +1,4 @@
-//! The workbook, styles, shared strings and sheets. Port of Go `parse.go`.
+//! The workbook, styles, shared strings and sheets.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -195,7 +195,7 @@ pub(crate) struct StyleTable {
 impl StyleTable {
     /// The resolved style of an `xf`; the zero style when it is out of
     /// range.
-    pub fn style_for(&self, xf: i64) -> Arc<Style> {
+    pub(crate) fn style_for(&self, xf: i64) -> Arc<Style> {
         usize::try_from(xf)
             .ok()
             .and_then(|i| self.resolved.get(i))
@@ -204,7 +204,7 @@ impl StyleTable {
     }
 
     /// The number-format id of an `xf` (0: General).
-    pub fn num_fmt_id(&self, xf: i64) -> i64 {
+    pub(crate) fn num_fmt_id(&self, xf: i64) -> i64 {
         usize::try_from(xf)
             .ok()
             .and_then(|i| self.num_fmt_by_xf.get(i))
@@ -213,7 +213,7 @@ impl StyleTable {
     }
 
     /// The code that the display text uses for a format id.
-    pub fn format_code(&self, id: i64) -> String {
+    pub(crate) fn format_code(&self, id: i64) -> String {
         if let Some(code) = self.custom_fmt.get(&id) {
             return code.clone();
         }
@@ -223,7 +223,7 @@ impl StyleTable {
     }
 }
 
-/// A `color` element (Go `xmlColor`).
+/// A `color` element.
 #[derive(Clone, Default)]
 struct ColorDef {
     rgb: String,
@@ -260,7 +260,7 @@ fn merge_colors(def: &mut Option<ColorDef>, parent: &Element, local: &str) -> Re
     Ok(())
 }
 
-/// Go `toColor`.
+/// The colour of a `color` element; the default colour when it is absent.
 fn to_color(def: &Option<ColorDef>) -> Color {
     let Some(d) = def else {
         return Color::default();
@@ -274,7 +274,7 @@ fn to_color(def: &Option<ColorDef>) -> Color {
     }
 }
 
-/// A `font` record (Go `xmlFontDef`).
+/// A `font` record.
 #[derive(Clone, Default)]
 struct FontDef {
     b: bool,
@@ -311,7 +311,7 @@ fn merge_font(d: &mut FontDef, el: &Element) -> Result<(), NumError> {
     merge_colors(&mut d.color, el, "color")
 }
 
-/// Go `fontFromXML`.
+/// The font of a `font` record. A `u` with no value is a single underline.
 fn font_from(d: &FontDef) -> Font {
     Font {
         bold: d.b,
@@ -328,7 +328,7 @@ fn font_from(d: &FontDef) -> Font {
     }
 }
 
-/// A `fill` record (Go `xmlFillDef`).
+/// A `fill` record.
 #[derive(Clone, Default)]
 struct FillDef {
     pattern: String,
@@ -355,14 +355,14 @@ fn fill_from(d: &FillDef) -> Fill {
     }
 }
 
-/// A border edge (Go `xmlEdge`).
+/// A border edge.
 #[derive(Clone, Default)]
 struct EdgeDef {
     style: String,
     color: Option<ColorDef>,
 }
 
-/// A `border` record (Go `xmlBorderDef`).
+/// A `border` record.
 #[derive(Clone, Default)]
 struct BorderDef {
     diagonal_up: String,
@@ -467,7 +467,8 @@ fn xf_def(el: &Element) -> Result<XfDef, NumError> {
     Ok(d)
 }
 
-/// The styles part as Go reads it; `None` when it does not unmarshal.
+/// The records of the styles part that the reader uses. [`styles_doc`]
+/// gives an error when a number in the part does not parse.
 struct StylesDoc {
     num_fmts: Vec<(i64, String)>,
     fonts: Vec<FontDef>,
@@ -551,8 +552,8 @@ fn index<T>(table: &[T], i: i64) -> Option<&T> {
     usize::try_from(i).ok().and_then(|i| table.get(i))
 }
 
-/// Go `parseStyles`. An absent part, or one that does not unmarshal,
-/// gives an empty table.
+/// The style table of the styles part. An absent part, or one that does
+/// not parse, gives an empty table.
 pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     let mut st = StyleTable::default();
     let Some(data) = data else {
@@ -668,7 +669,7 @@ pub(crate) struct RawCell {
     pub shared_si: Option<i64>,
 }
 
-/// Go `parseSheet`: one worksheet into a dense grid, with the sheet facts.
+/// One worksheet into a dense grid, with the sheet facts.
 /// A part that is not well-formed gives what was read before the error.
 pub(crate) fn parse_sheet(
     data: &[u8],
@@ -852,8 +853,8 @@ pub(crate) fn parse_sheet(
     sheet
 }
 
-/// A one-based number of the file, 1 to `max`, as a zero-based index.
-/// (Go took `n - 1` of any number, which wraps.)
+/// A one-based number of the file, 1 to `max`, as a zero-based index;
+/// `None` for other text.
 fn zero_based(v: &str, max: i64) -> Option<usize> {
     v.parse::<i64>()
         .ok()
@@ -985,9 +986,9 @@ fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
     }
 }
 
-/// Go `parseRef`: an A1 reference (upper-case letters) as a zero-based
+/// An A1 reference (upper-case letters) as a zero-based
 /// (row, col); `None` when it is not valid or is outside the sheet.
-pub fn parse_ref(r: &str) -> Option<(usize, usize)> {
+pub(crate) fn parse_ref(r: &str) -> Option<(usize, usize)> {
     let b = r.as_bytes();
     let mut col = 0usize;
     let mut i = 0;
@@ -1007,7 +1008,8 @@ pub fn parse_ref(r: &str) -> Option<(usize, usize)> {
         .then(|| (row - 1, col - 1))
 }
 
-/// Go `parseMergeRef`: `A1:B2` as a merge.
+/// `A1:B2` as a merge; `None` when a corner is bad or the range is
+/// reversed.
 fn parse_merge_ref(r: &str) -> Option<Merge> {
     let (a, b) = r.split_once(':')?;
     let (r1, c1) = parse_ref(a)?;
@@ -1067,8 +1069,8 @@ mod tests {
     }
 
     // A row number is 1 to 1048576 and a column number 1 to 16384
-    // (ECMA-376 Part 1 18.3.1.73, 18.3.1.13). Go took `n - 1` with `int`
-    // arithmetic, so `r="-9223372036854775808"` wrapped to the largest row.
+    // (ECMA-376 Part 1 18.3.1.73, 18.3.1.13). A number out of that range,
+    // also `r="-9223372036854775808"`, is ignored and does not wrap.
     #[test]
     fn row_and_column_numbers_out_of_the_sheet_are_ignored() {
         let mut sheet = Sheet::default();

@@ -1,4 +1,4 @@
-//! The editor (Go `edit.go`): a workbook opened for changes. Save writes
+//! The editor: a workbook opened for changes. Save writes
 //! each part that no edit touched with its stored bytes, and the changed
 //! parts through the XML tree, so the parts and the XML that the editor
 //! does not know stay as they were.
@@ -30,7 +30,7 @@ const CONTENT_TYPES: &str = "[Content_Types].xml";
 /// empty border, and xf 0.
 pub(crate) const MINIMAL_STYLES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>\n";
 
-/// A workbook opened for changes (Go `File`). Rows and columns are
+/// A workbook opened for changes. Rows and columns are
 /// one-based in the editor.
 pub struct File {
     zip: OwnedArchive,
@@ -58,7 +58,8 @@ impl Default for File {
 }
 
 impl File {
-    /// Go `Edit`: the workbook in `data`, for changes.
+    /// Opens the workbook in `data` for changes. A package with no
+    /// `xl/workbook.xml` is an error.
     pub fn edit(data: Vec<u8>) -> Result<File, Error> {
         let zip = OwnedArchive::new(data).map_err(NotXlsx::Zip)?;
         let f = File {
@@ -78,7 +79,7 @@ impl File {
         Ok(f)
     }
 
-    /// Go `New`: a blank workbook with one visible sheet, "Sheet1".
+    /// A blank workbook with one visible sheet, "Sheet1".
     pub fn new() -> File {
         File::edit(blank_workbook()).expect("the blank workbook opens")
     }
@@ -98,7 +99,7 @@ impl File {
         self.zip.files.iter().any(|f| f.name == name.as_bytes())
     }
 
-    /// Go `partExists`: an input part not deleted, or a new part.
+    /// True for an input part that is not deleted, or a new part.
     pub(crate) fn part_exists(&self, name: &str) -> bool {
         !self.deleted.contains(name) && (self.added.contains_key(name) || self.original_part(name))
     }
@@ -138,7 +139,8 @@ impl File {
             .ok_or_else(|| Error::NoRoot(name.to_string()))
     }
 
-    /// Go `setPart`: the whole content of a part.
+    /// Sets the whole content of a part. Data that does not parse is an
+    /// error.
     pub(crate) fn set_part(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
         let p = Part::parse(data).map_err(|e| part_error(name, e))?;
         self.parsed.insert(name.to_string(), p);
@@ -150,7 +152,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `Save`: the package. The parts that no edit touched keep their
+    /// The bytes of the package. The parts that no edit touched keep their
     /// stored bytes; the new parts follow in name order.
     pub fn save(&self) -> Result<Vec<u8>, Error> {
         let mut w = Writer::new();
@@ -193,7 +195,7 @@ impl File {
         w.finish().map_err(|e| zip_err("close", "package", e))
     }
 
-    /// Go `invalidateCalc`: the first change of a value or formula drops
+    /// The first change of a value or formula drops
     /// `xl/calcChain.xml` and the references to it.
     pub(crate) fn invalidate_calc(&mut self) {
         if self.calc_invalidated {
@@ -218,14 +220,14 @@ impl File {
         }
     }
 
-    /// Go `workbookSheets`: the `sheet` elements of the workbook.
+    /// The `sheet` elements of the workbook.
     fn sheet_elements(&mut self) -> Result<Vec<Element>, Error> {
         let root = self.root(WORKBOOK)?;
         let sheets = root.child("sheets").ok_or(NotXlsx::NoSheets)?;
         Ok(sheets.elements().cloned().collect())
     }
 
-    /// Go `SheetNames`: the names in workbook order.
+    /// The sheet names in workbook order.
     pub fn sheet_names(&mut self) -> Vec<String> {
         self.sheet_elements()
             .map(|s| {
@@ -236,7 +238,7 @@ impl File {
             .unwrap_or_default()
     }
 
-    /// Go `Date1904`.
+    /// True when the workbook uses the 1904 date system.
     pub fn date1904(&mut self) -> bool {
         self.root(WORKBOOK)
             .ok()
@@ -244,7 +246,7 @@ impl File {
             .is_some_and(|pr| on_off(pr.attr_or("date1904", "")))
     }
 
-    /// Go `sheetElement`: the workbook element of a sheet.
+    /// The first workbook `sheet` element with the name.
     fn sheet_element(&mut self, name: &str) -> Result<Element, Error> {
         self.sheet_elements()?
             .into_iter()
@@ -266,7 +268,7 @@ impl File {
             .expect("checked by sheet_element"))
     }
 
-    /// Go `sheetPartName`: the worksheet part of a sheet element.
+    /// The worksheet part of a sheet element.
     fn sheet_part_name(&mut self, sheet: &Element) -> Result<String, Error> {
         // r:id, by the local name.
         let rid = sheet
@@ -291,21 +293,22 @@ impl File {
         Err(NotXlsx::SheetRel(rid).into())
     }
 
-    /// Go `Sheet`: the editor of a sheet.
+    /// The editor of a sheet.
     pub fn sheet(&mut self, name: &str) -> Result<SheetEdit<'_>, Error> {
         let el = self.sheet_element(name)?;
         let part = self.sheet_part_name(&el)?;
         Ok(SheetEdit::new(self, part, name.to_string()))
     }
 
-    /// Go `visibleCount`.
+    /// The number of visible sheets.
     fn visible_count(&mut self) -> usize {
         self.sheet_elements()
             .map(|s| s.iter().filter(|e| is_visible(e)).count())
             .unwrap_or(0)
     }
 
-    /// Go `AddSheet`: a new empty sheet at the end.
+    /// Adds a new empty sheet at the end. A name that a sheet has is
+    /// refused.
     pub fn add_sheet(&mut self, name: &str) -> Result<SheetEdit<'_>, Error> {
         if self.sheet_element(name).is_ok() {
             return Err(Error::SheetExists(name.to_string()));
@@ -360,8 +363,8 @@ impl File {
         self.sheet(name)
     }
 
-    /// Go `DeleteSheet`: the sheet, its relationship, its content type and
-    /// its part. The last visible sheet cannot be deleted.
+    /// Deletes the sheet, its relationship, its content type and its part.
+    /// The last visible sheet cannot be deleted.
     pub fn delete_sheet(&mut self, name: &str) -> Result<(), Error> {
         let el = self.sheet_element(name)?;
         if is_visible(&el) && self.visible_count() <= 1 {
@@ -438,7 +441,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `MoveSheet`: the sheet to a zero-based position.
+    /// Moves the sheet to a zero-based position.
     pub fn move_sheet(&mut self, name: &str, index: i64) -> Result<(), Error> {
         self.sheet_element(name)?;
         let before = self.sheet_elements()?;
@@ -453,7 +456,7 @@ impl File {
             .child_mut("sheets")
             .expect("checked by sheet_element");
         let positions = sheets.element_indices();
-        // The first element with the name (Go `sheetElement`).
+        // The first element with the name, as `sheet_element` finds it.
         let from = positions
             .iter()
             .position(|&i| {
@@ -475,7 +478,7 @@ impl File {
             }
         }
         // The old position (among all the child elements) of each element
-        // in the new order; Go maps by element identity.
+        // in the new order.
         let mut order: Vec<i64> = (0..positions.len() as i64).collect();
         let m = order.remove(from);
         order.insert((index as usize).min(order.len()), m);
@@ -496,7 +499,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `activeTab`: the `activeTab` of the first workbook view.
+    /// The `activeTab` of the first workbook view; 0 when there is none.
     fn active_tab(&mut self) -> i64 {
         self.root(WORKBOOK)
             .ok()
@@ -507,7 +510,7 @@ impl File {
             })
     }
 
-    /// Go `selectTab`: `tabSelected="1"` on the first view of the sheet.
+    /// Sets `tabSelected="1"` on the first view of the sheet.
     fn select_tab(&mut self, name: &str) {
         let Ok(mut sh) = self.sheet(name) else {
             return;
@@ -515,8 +518,8 @@ impl File {
         sh.select_tab();
     }
 
-    /// Go `remapBookViews`: `activeTab` and `firstSheet` of each workbook
-    /// view through `remap`; an absent attribute is 0.
+    /// Sends `activeTab` and `firstSheet` of each workbook view through
+    /// `remap`; an absent attribute is 0.
     fn remap_book_views(&mut self, remap: impl Fn(i64) -> i64) {
         let Ok(root) = self.root(WORKBOOK) else {
             return;
@@ -555,8 +558,8 @@ impl File {
         }
     }
 
-    /// Go `remapLocalSheetIDs`: `localSheetId` of each defined name through
-    /// `remap`; `None` (or a negative id) drops the name.
+    /// Sends the `localSheetId` of each defined name through `remap`;
+    /// `None` (or a negative id) drops the name.
     fn remap_local_sheet_ids(&mut self, remap: impl Fn(i64) -> Option<i64>) {
         let Ok(root) = self.root(WORKBOOK) else {
             return;
@@ -578,7 +581,8 @@ impl File {
         if changes.is_empty() && !empty {
             return;
         }
-        // Go removes an empty definedNames without marking the part dirty.
+        // An empty definedNames goes, and the dirty state of the part does
+        // not change.
         let dirty = !changes.is_empty() || self.dirty.contains(WORKBOOK);
         let root = match self.root_mut(WORKBOOK) {
             Ok(r) => r,
@@ -604,7 +608,7 @@ impl File {
         }
     }
 
-    /// Go `sheetIndex`: the zero-based position of a sheet.
+    /// The zero-based position of a sheet.
     pub(crate) fn sheet_index(&mut self, name: &str) -> Result<i64, Error> {
         self.sheet_elements()?
             .iter()
@@ -613,7 +617,7 @@ impl File {
             .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
-    /// Go `sharedString`.
+    /// The shared string at `idx`; "" for an index out of the table.
     pub(crate) fn shared_string(&mut self, idx: i64) -> String {
         if self.shared.is_none() {
             let data = self.raw_part("xl/sharedStrings.xml");
@@ -656,7 +660,7 @@ pub(crate) fn remove_children(parent: &mut Element, drop: impl Fn(&Element) -> b
         .retain(|n| !matches!(n, crate::dom::Node::Element(e) if drop(e)));
 }
 
-/// Go `nextRelID`: the first "rIdN" after each id of a rels tree.
+/// A new "rIdN" for a rels tree (see [`next_free_id`]).
 pub(crate) fn next_rel_id(rels: &Element) -> String {
     let used = rels.children_named("Relationship").filter_map(|ch| {
         ch.attr_or("Id", "")
@@ -688,7 +692,7 @@ pub(crate) fn next_free_id(used: impl IntoIterator<Item = i64>, first: i64, limi
     }
 }
 
-/// Go `relIDAttr`: the name of a relationship-id attribute under `root`
+/// The name of a relationship-id attribute under `root`
 /// ("r:id"), with the prefix that `root` binds to the relationships
 /// namespace; else a new binding of "r" (or the first free "rN").
 pub(crate) fn rel_id_attr(root: &mut Element) -> String {
@@ -711,7 +715,7 @@ pub(crate) fn rel_id_attr(root: &mut Element) -> String {
     format!("{prefix}:id")
 }
 
-/// Go `blankWorkbook`: the package that `New` edits.
+/// The package that [`File::new`] opens.
 fn blank_workbook() -> Vec<u8> {
     let parts: [(&str, &str); 6] = [
         ("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\n<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\n<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\n</Types>\n"),
@@ -758,8 +762,7 @@ mod tests {
         );
     }
 
-    // Go `nextRelID` wrapped past the largest `int` to a negative id. The
-    // id after `i64::MAX` is the first free one.
+    // The id after `i64::MAX` is the first free one, not a negative id.
     #[test]
     fn next_rel_id_does_not_wrap() {
         let p = rels(&["rId1", "rId9223372036854775807", "rId3"]);
@@ -774,8 +777,8 @@ mod tests {
             .collect()
     }
 
-    // `sheetId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19). Go
-    // took the largest id plus one with wrapping `int` arithmetic.
+    // `sheetId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19). A new
+    // id stays in that range.
     #[test]
     fn sheet_id_stays_an_unsigned_int() {
         let mut f = File::new();
