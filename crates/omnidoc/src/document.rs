@@ -949,11 +949,11 @@ pub(crate) fn open_detected(
         }
         Format::Docx => {
             let doc = omnidoc_docx::Document::open_bytes(&data).map_err(|e| {
-                let kind = match e.kind {
-                    omnidoc_docx::ErrorKind::TooDeeplyNested => ErrorKind::TooDeeplyNested,
+                let kind = match e {
+                    omnidoc_docx::Error::TooDeeplyNested => ErrorKind::TooDeeplyNested,
                     _ => ErrorKind::Other,
                 };
-                Error::new(kind, e.to_string())
+                Error::new(kind, format!("docx: {}", omnidoc_gostd::ErrorChain(&e)))
             })?;
             Ok(docx_document(&doc))
         }

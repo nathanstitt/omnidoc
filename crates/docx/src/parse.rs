@@ -10,7 +10,7 @@ use omnidoc_xml::ns::{NsDecoder, NsToken, StartElement};
 
 use crate::model::*;
 use crate::package::Package;
-use crate::{Error, ErrorKind, MAX_NESTING};
+use crate::{Error, MAX_NESTING};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -18,15 +18,18 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn malformed(context: &str, e: XmlError) -> Error {
-    Error::new(ErrorKind::MalformedXml, format!("{context}: {e}"))
+fn malformed(context: &str, source: XmlError) -> Error {
+    Error::MalformedXml {
+        context: context.to_string(),
+        source,
+    }
 }
 
 pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
     let main = pkg.main_document_part()?;
     let data = pkg
         .part(&main)
-        .ok_or_else(|| Error::new(ErrorKind::MissingPart, &main))?;
+        .ok_or_else(|| Error::MissingPart(main.clone()))?;
     let mut doc = Document::default();
     parse_document(&data, &mut doc)?;
 
@@ -281,12 +284,7 @@ impl<'a> Reader<'a> {
     fn enter(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > MAX_NESTING {
-            return Err(Error::new(
-                ErrorKind::TooDeeplyNested,
-                format!(
-                    "tables, content controls and revisions nest deeper than {MAX_NESTING} levels"
-                ),
-            ));
+            return Err(Error::TooDeeplyNested);
         }
         Ok(())
     }

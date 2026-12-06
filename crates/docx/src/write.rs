@@ -13,7 +13,7 @@ use omnidoc_gostd::path;
 
 use crate::model::*;
 use crate::parse::highlight_color;
-use crate::{Error, ErrorKind};
+use crate::Error;
 
 pub(crate) const REL_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
@@ -39,10 +39,6 @@ pub(crate) const REL_CUSTOM_XML: &str =
 const ROOT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>\n</Relationships>\n";
 
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
-
-fn invalid(detail: impl std::fmt::Display) -> Error {
-    Error::new(ErrorKind::InvalidDocument, detail)
-}
 
 /// A character that XML 1.0 allows (the production `Char`). Go writes
 /// the others, and a consumer then cannot read the part (rule `xml-chars`,
@@ -231,10 +227,7 @@ impl<'d> DocWriter<'d> {
     fn hyperlink_rel_id(&mut self, h: &Hyperlink) -> Result<String, Error> {
         if !h.rel_id.is_empty() {
             if !self.rels.contains_key(&h.rel_id) {
-                return Err(invalid(format_args!(
-                    "hyperlink references unknown relationship {}",
-                    omnidoc_gostd::quote(&h.rel_id)
-                )));
+                return Err(Error::HyperlinkRelationship(h.rel_id.clone()));
             }
             return Ok(h.rel_id.clone());
         }
@@ -530,21 +523,16 @@ impl<'d> DocWriter<'d> {
     /// (`wp:anchor`), with the frame that Word needs.
     fn drawing_run(&mut self, sb: &mut String, dr: &Drawing) -> Result<(), Error> {
         if dr.rel_id.is_empty() {
-            return Err(invalid("drawing with no relationship id"));
+            return Err(Error::DrawingNoRelationship);
         }
-        let q = omnidoc_gostd::quote;
         let Some(rel) = self.rels.get(&dr.rel_id) else {
-            return Err(invalid(format_args!(
-                "drawing references unknown relationship {}",
-                q(&dr.rel_id)
-            )));
+            return Err(Error::DrawingRelationship(dr.rel_id.clone()));
         };
         if !self.doc.media.contains_key(&rel.target) {
-            return Err(invalid(format_args!(
-                "drawing relationship {} targets missing media part {}",
-                q(&dr.rel_id),
-                q(&rel.target)
-            )));
+            return Err(Error::DrawingMedia {
+                rel_id: dr.rel_id.clone(),
+                target: rel.target.clone(),
+            });
         }
         self.drawings += 1;
         let id = self.drawings;
@@ -1224,12 +1212,11 @@ pub(crate) fn package(doc: &Document) -> Result<Vec<u8>, Error> {
     let parts = parts(doc)?;
     let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
     let mut zw = omnidoc_zip::Writer::new();
-    let too_large = |e: omnidoc_zip::Error| Error::new(ErrorKind::TooLarge, e);
     for (name, data) in &parts {
         zw.add_deflated(name.as_bytes(), data, time, date)
-            .map_err(too_large)?;
+            .map_err(Error::TooLarge)?;
     }
-    zw.finish().map_err(too_large)
+    zw.finish().map_err(Error::TooLarge)
 }
 
 /// The curated style table of a new document (Go `DefaultStyles`): the

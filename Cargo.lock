@@ -881,6 +881,7 @@ dependencies = [
  "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
+ "thiserror",
 ]
 
 [[package]]

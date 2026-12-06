@@ -10,6 +10,7 @@ description = "WordprocessingML (.docx) documents: the model, the reader and the
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-zip = { path = "../zip" }
 omnidoc-xml = { path = "../xml" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

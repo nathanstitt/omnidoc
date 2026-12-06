@@ -7,7 +7,7 @@ use omnidoc_gostd::path;
 use omnidoc_xml::unmarshal::{attr_str, kids, root};
 use omnidoc_zip::Archive;
 
-use crate::{Error, ErrorKind, Relationship};
+use crate::{Error, Relationship};
 
 /// The cap on one part, against a zip bomb; a part over it is absent.
 const MAX_PART_SIZE: usize = 256 << 20;
@@ -54,13 +54,13 @@ fn resolve_target(dir: &str, target: &str) -> String {
 
 impl<'a> Package<'a> {
     pub(crate) fn open(data: &'a [u8]) -> Result<Package<'a>, Error> {
-        let zip = Archive::new(data).map_err(|e| Error::new(ErrorKind::NotDocx, e))?;
+        let zip = Archive::new(data).map_err(Error::NotZip)?;
         let mut files = HashMap::with_capacity(zip.files.len());
         for (i, f) in zip.files.iter().enumerate() {
             files.insert(clean_part(&f.name).to_vec(), i);
         }
         if !files.contains_key(b"[Content_Types].xml".as_slice()) {
-            return Err(Error::new(ErrorKind::NotDocx, "no [Content_Types].xml"));
+            return Err(Error::NoContentTypes);
         }
         Ok(Package { zip, files })
     }
@@ -146,7 +146,7 @@ impl<'a> Package<'a> {
         if self.has("word/document.xml") {
             return Ok("word/document.xml".into());
         }
-        Err(Error::new(ErrorKind::MissingPart, "word/document.xml"))
+        Err(Error::MissingPart("word/document.xml".into()))
     }
 
     /// Go `relsForByType`: the target of the first relationship of a type,
