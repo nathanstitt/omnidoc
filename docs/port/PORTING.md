@@ -3027,6 +3027,15 @@ Go defects that the port copied, then fixed. The tests are in
   `crates/resource/src/lib.rs`. No snapshot changes. WPT: 31 now pass
   (`css-backgrounds/background-size/vector`); the rest of that folder differs in the default
   size of an SVG image with no or percentage dimensions (CSS Images 3 §5.3).
+- `paged-positioned-body` (Layout, found 2026-12-05): in pages, the copy of a relatively
+  positioned body had no positioned list, and the body itself stayed in the positioned list of
+  the root. So the whole body (all its blocks) was painted again on the first page, and its
+  absolutely positioned children only there, at the offset of their own page. Now the
+  positioned children of the body go to the page of their position, in the list of the body
+  copy of that page (CSS 2.1 §10.1: the body is their containing block), and the body copy
+  takes the place of the body in the positioned list of the page root. Test:
+  `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes. WPT: no change.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -3075,10 +3084,9 @@ Wrong output (fix):
     against the specification).
 
 - Layout (found 2026-12-05):
-  - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
-    relatively positioned body can lose its positioned descendants in paged mode); a split block
-    that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`
-    makes a wrapper higher but not its `clip_rect`.
+  - Seen in the code, not tested: a split block that is a formatting context gives its
+    `floats` list to both parts; `slice_wrapper_for_page` makes a wrapper higher but not its
+    `clip_rect`.
 
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an

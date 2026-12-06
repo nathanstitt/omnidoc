@@ -528,6 +528,30 @@ fn split_relative_box_is_painted_in_parts() {
     assert_eq!(blue, [(5.0, 42.0, 200.0, 40.0)]);
 }
 
+// CSS 2.1 §10.1: a relatively positioned body is the containing block of
+// its absolutely positioned children; in pages they are on the page of
+// their position, as the children of the initial containing block are,
+// and the body is painted one time on each page (its copy), not whole on
+// the first page.
+#[test]
+fn positioned_children_of_a_positioned_body_are_paged() {
+    let (red, blue) = (rgb(255, 0, 0), rgb(0, 0, 255));
+    let html = r#"<html><body style="margin:0; position:relative">
+        <div style="height:100px"></div><div style="height:100px"></div>
+        <div style="height:50px"></div>
+        <div style="position:absolute; top:10px; width:20px; height:20px;
+             background:rgb(255,0,0)"></div>
+        <div style="position:absolute; top:150px; width:20px; height:20px;
+             background:rgb(0,0,255)"></div>
+        </body></html>"#;
+    let pages = pages(html, 200.0, 100.0);
+    assert_eq!(pages.len(), 3);
+    let on = |page: &Page, c| -> Vec<_> { backgrounds(page, c).iter().map(rect).collect() };
+    assert_eq!(on(&pages[0], red), [(0.0, 10.0, 20.0, 20.0)]);
+    assert_eq!(on(&pages[1], blue), [(0.0, 50.0, 20.0, 20.0)]);
+    assert!(on(&pages[0], blue).is_empty() && on(&pages[1], red).is_empty());
+}
+
 // A child of the root other than the body (here the `head`, made visible)
 // is on the page of its position, and the page margin moves it one time.
 // (The root has a background, so that the canvas takes it and not the one

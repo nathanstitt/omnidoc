@@ -316,6 +316,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   disables rendering; `ViewBox::disables_rendering` is new).
 - Resources: `dir-loader-svg-type` (`DirLoader` gave a `.svg` file no content type, so an SVG
   image from a file was not drawn).
+- Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
+  again on the first page, with its absolutely positioned children).
 
 ## [1.1.2] — 2026-10-29
 

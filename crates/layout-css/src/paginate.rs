@@ -96,10 +96,25 @@ pub(crate) struct PageBucket {
     pub blocks: Vec<FragId>,
 }
 
+/// The positioned fragments of one page, of the root and of the body.
 #[derive(Debug, Clone, Default)]
 struct PagePositioned {
     frags: Vec<FragId>,
     infos: Vec<PositionedInfo>,
+    body_frags: Vec<FragId>,
+    body_infos: Vec<PositionedInfo>,
+}
+
+impl PagePositioned {
+    fn push(&mut self, frag: FragId, (info, on_body): (PositionedInfo, bool)) {
+        if on_body {
+            self.body_frags.push(frag);
+            self.body_infos.push(info);
+        } else {
+            self.frags.push(frag);
+            self.infos.push(info);
+        }
+    }
 }
 
 /// The fragments of the root box and of the body box of the laid-out
@@ -630,15 +645,26 @@ impl<'a> Engine<'a> {
             .is_some_and(|b| b.position == PositionKind::Fixed)
     }
 
-    /// The positioned fragments of the root, with the parts of each that a
-    /// page break split (rule fragment-relative-split; Go kept the whole
-    /// fragment, and painted it on the page of its top).
-    fn positioned_leaves(&self, root: FragId) -> Vec<(FragId, PositionedInfo)> {
-        let f = self.fr(root);
+    /// The positioned fragments of the root and of the body (a positioned
+    /// body owns those of its containing block), with the parts of each
+    /// that a page break split (rule fragment-relative-split; Go kept the
+    /// whole fragment, and painted it on the page of its top). The flag is
+    /// true for a fragment of the body.
+    fn positioned_leaves(&self, root: FragId) -> Vec<(FragId, (PositionedInfo, bool))> {
+        let body = self.fr(root).children.last().copied();
+        let owners = std::iter::once((root, false)).chain(body.map(|b| (b, true)));
         let mut out = Vec::new();
-        for (i, &p) in f.positioned.iter().enumerate() {
-            let info = f.positioned_info.get(i).cloned().unwrap_or_default();
-            out.extend(self.split_leaves(p).into_iter().map(|l| (l, info.clone())));
+        for (owner, on_body) in owners {
+            let f = self.fr(owner);
+            for (i, &p) in f.positioned.iter().enumerate() {
+                // A positioned body is on each page as its copy.
+                if Some(p) == body {
+                    continue;
+                }
+                let info = f.positioned_info.get(i).cloned().unwrap_or_default();
+                let leaves = self.split_leaves(p).into_iter();
+                out.extend(leaves.map(|l| (l, (info.clone(), on_body))));
+            }
         }
         out
     }
@@ -655,10 +681,7 @@ impl<'a> Engine<'a> {
         let mut out = vec![PagePositioned::default(); buckets.len()];
         let block_page = self.block_pages(buckets);
         for (frag, info) in self.positioned_leaves(root) {
-            let mut assign = |page: usize, frag: FragId| {
-                out[page].frags.push(frag);
-                out[page].infos.push(info.clone());
-            };
+            let mut assign = |page: usize, frag: FragId| out[page].push(frag, info.clone());
             if let Some(&page) = block_page.get(&frag) {
                 assign(page, frag);
             } else if self.is_fixed(frag) {
@@ -787,11 +810,30 @@ impl<'a> Engine<'a> {
         };
         self.frags.shift_all(&children, -bucket.top);
         self.frags.shift_all(&bucket.blocks, -bucket.top);
-        self.frags.0[page_body].children = bucket.blocks.clone();
+        let b = &mut self.frags.0[page_body];
+        b.children = bucket.blocks.clone();
+        (b.positioned, b.positioned_info) = (positioned.body_frags, positioned.body_infos);
         children.push(page_body);
+        // A positioned body is in the positioned list of the root: its copy
+        // takes its place there. (With named pages the body can be of
+        // another layout than the root; the place is that of the body of
+        // the root.)
+        let root_f = self.fr(root);
+        let root_body = root_f.children.last().copied();
+        let body_entry = self.fr(body).is_positioned.then(|| {
+            let i = root_f.positioned.iter().position(|&p| Some(p) == root_body);
+            let info = i.and_then(|i| root_f.positioned_info.get(i).cloned());
+            (i.unwrap_or(0), info.unwrap_or_default())
+        });
+        let (mut frags, mut infos) = (positioned.frags, positioned.infos);
+        if let Some((i, info)) = body_entry {
+            let i = i.min(frags.len());
+            frags.insert(i, page_body);
+            infos.insert(i, info);
+        }
         let r = &mut self.frags.0[page_root];
         r.children = children;
-        (r.positioned, r.positioned_info, r.floats) = (positioned.frags, positioned.infos, floats);
+        (r.positioned, r.positioned_info, r.floats) = (frags, infos, floats);
         self.frags
             .translate(page_root, g.margin_l + g.bleed, g.margin_t + g.bleed);
         self.frags.page(page_root, g.media_w(), g.media_h())
@@ -951,8 +993,7 @@ impl<'a> Engine<'a> {
             let block_page = self.block_pages(&buckets);
             for (p, info) in self.positioned_leaves(frag) {
                 let pages = if let Some(&page) = block_page.get(&p) {
-                    run_positioned[page].frags.push(p);
-                    run_positioned[page].infos.push(info);
+                    run_positioned[page].push(p, info);
                     continue;
                 } else if !owns(self, p) {
                     continue;
@@ -965,8 +1006,7 @@ impl<'a> Engine<'a> {
                 for page in pages {
                     let clone = self.clone_deep(p, &mut HashMap::new());
                     self.frags.translate(clone, 0.0, -buckets[page].top);
-                    run_positioned[page].frags.push(clone);
-                    run_positioned[page].infos.push(info.clone());
+                    run_positioned[page].push(clone, info.clone());
                 }
             }
             for ((bucket, floats), positioned) in
