@@ -1623,7 +1623,8 @@ mod tests {
             ),
             (1.0, 8.0)
         );
-        assert_eq!((cs.border_spacing_h, cs.border_spacing_v), (2.0, 3.0));
+        // 3pt is 4px (CSS Values 4 §6.2).
+        assert_eq!((cs.border_spacing_h, cs.border_spacing_v), (2.0, 4.0));
     }
 
     // Go TestApplyDeclaration* for text and fonts.
