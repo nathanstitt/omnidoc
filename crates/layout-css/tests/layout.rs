@@ -232,3 +232,65 @@ fn rounded_box_paints_its_inset_shadow() {
         );
     }
 }
+
+/// The X and Y of the first glyph and of each rule of a page.
+fn glyph_and_rules(page: &Page) -> ((f64, f64), Vec<(f64, f64)>) {
+    let glyph = page
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::Glyph(g) => Some((g.x_pt, g.y_pt)),
+            _ => None,
+        })
+        .expect("a glyph");
+    let rules = page
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rule(r) => Some((r.x_pt, r.y_pt)),
+            _ => None,
+        })
+        .collect();
+    (glyph, rules)
+}
+
+// CSS 2.1 §9.4.3: a relatively positioned box moves with all its content:
+// its text decorations, the borders of its inline boxes, and the origin of
+// its transform.
+#[test]
+fn relative_offset_moves_rules_and_transforms() {
+    let doc = |offset: &str| {
+        format!(
+            r#"<html><body style="margin:0"><p style="position:relative; {offset}">
+            <span style="text-decoration:underline">Hello</span>
+            <span style="border:2px solid rgb(0,0,0)">World</span></p></body></html>"#
+        )
+    };
+    let (g0, r0) = glyph_and_rules(&pages(&doc(""), 400.0, 0.0)[0]);
+    let (g1, r1) = glyph_and_rules(&pages(&doc("left:30px; top:10px"), 400.0, 0.0)[0]);
+    let moved = |a: (f64, f64), b: (f64, f64)| {
+        (b.0 - a.0 - 30.0).abs() < 1e-9 && (b.1 - a.1 - 10.0).abs() < 1e-9
+    };
+    assert!(moved(g0, g1), "{g0:?} {g1:?}");
+    assert!(!r0.is_empty() && r0.len() == r1.len(), "{r0:?} {r1:?}");
+    for (a, b) in r0.iter().zip(&r1) {
+        assert!(moved(*a, *b), "{r0:?} {r1:?}");
+    }
+    // The box is at (30, 10) to (50, 30): a turn about its centre keeps the
+    // centre in place.
+    let html = r#"<html><body style="margin:0"><div style="position:relative; left:30px;
+        top:10px; width:20px; height:20px; transform:rotate(90deg)"></div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let centre = page
+        .items
+        .iter()
+        .find_map(|it| match it {
+            Item::TransformPush(m) => Some(m.apply(40.0, 20.0)),
+            _ => None,
+        })
+        .expect("a transform");
+    assert!(
+        (centre.0 - 40.0).abs() < 1e-9 && (centre.1 - 20.0).abs() < 1e-9,
+        "{centre:?}"
+    );
+}

@@ -578,12 +578,19 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
     }
 }
 
-/// Moves the items from `start`. A rule (an underline, the border of an
-/// inline box) and a transform do not move: Go has the same result.
+/// Moves items by (dx, dy): each item, with its rules (underlines, the
+/// borders of inline boxes) and the origin of its transforms (rule
+/// relative-offset-rules; Go left them in place).
 pub(crate) fn translate_items(items: &mut [Item], dx: f64, dy: f64) {
     for item in items {
         let (x, y) = match item {
-            Item::Background(r) | Item::ClipPush(r) => (&mut r.x_pt, &mut r.y_pt),
+            Item::TransformPush(m) => {
+                *m = Matrix::translate(-dx, -dy)
+                    .then(*m)
+                    .then(Matrix::translate(dx, dy));
+                continue;
+            }
+            Item::Background(r) | Item::ClipPush(r) | Item::Rule(r) => (&mut r.x_pt, &mut r.y_pt),
             Item::Border(b) => (&mut b.x_pt, &mut b.y_pt),
             Item::Glyph(g) => (&mut g.x_pt, &mut g.y_pt),
             Item::Image(i) => (&mut i.x_pt, &mut i.y_pt),

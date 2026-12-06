@@ -642,8 +642,6 @@ Quirks kept:
 - The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
   the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
   a zero matrix.
-- A rule (underline, border of an inline box) does not move with the relative offset of its
-  box (`translate_items`).
 
 ## SVG filter primitives
 
@@ -2432,6 +2430,15 @@ Go defects that the port copied, then fixed. The tests are in
   `rounded_box_paints_its_inset_shadow` in `crates/layout-css/tests/layout.rs` (rasterizes a
   sharp and a blurred inset shadow in a round box). No snapshot changes: no rounded box of the
   corpus has an inset shadow.
+- `relative-offset-rules`: `translate_items`, which moves the items of a relatively positioned
+  box by its offset (and the margin boxes by the bleed), did not move a rule (an underline, a
+  line-through, the border of an inline box), and did not move the origin of a transform, so a
+  `position: relative; left: 30px` paragraph had its underline 30 px to the left of its text,
+  and a turned box turned about its old centre. CSS 2.1 §9.4.3: the box moves with its
+  content. A rule now moves, and a transform matrix `m` becomes `T(d) · m · T(−d)`. Test:
+  `relative_offset_moves_rules_and_transforms` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes: the corpus has no relatively positioned box with a rule or a transform in
+  its first pages.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2460,7 +2467,8 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; underline not moved by a relative offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
+  children move again on each page; positioned descendants of a table caption dropped; bidi is
+  not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
