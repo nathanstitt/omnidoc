@@ -1,0 +1,10 @@
+# Steps that `dist` puts before the build in each `build-local-artifacts`
+# job of release.yml (`github-build-setup` in dist-workspace.toml). They write
+# THIRD-PARTY-LICENSES.html, which `include` adds to each release archive.
+- name: Install cargo-about
+  uses: taiki-e/install-action@v2
+  with:
+    tool: cargo-about
+- name: Third-party licences
+  shell: bash
+  run: cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html

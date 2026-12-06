@@ -69,8 +69,10 @@ Unicode-DFS-2016 (`finl_unicode`). On 2026-12-06 the owner accepted ISC (`ring`,
 200 crates from crates.io in `Cargo.lock` on 2026-12-06 (all platforms): each licence expression is
 satisfied by the accepted list. CI checks this with `cargo deny check` (`deny.toml`) and
 writes `THIRD-PARTY-LICENSES.html` with `cargo about` (`about.toml`, `about.hbs`), an artifact
-of the `licenses` job in `.github/workflows/ci.yml`. The release archives of `dist` do not
-hold it yet: that needs a build step in the generated `release.yml` (`dist generate`).
+of the `licenses` job in `.github/workflows/ci.yml`. Each release archive of `dist`
+holds it too: `.github/build-setup.yml` writes it before each build (`github-build-setup` in
+`dist-workspace.toml`), and `include` adds it to the archive. After a change to these files,
+run `dist generate` (dist 0.34.0) to write `release.yml` again.
 
 ## Data files in the repository
 
