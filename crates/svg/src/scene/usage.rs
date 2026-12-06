@@ -46,21 +46,21 @@ pub(super) fn cyclic_uses(doc: &Document, idx: &DocIndex) -> Vec<bool> {
         }
     };
 
-    const UNSEEN: usize = usize::MAX;
-    let mut order = vec![UNSEEN; n];
+    // The visit order of each element; `None` before its visit.
+    let mut order: Vec<Option<usize>> = vec![None; n];
     let mut low = vec![0; n];
     let mut on_stack = vec![false; n];
     let mut stack = Vec::new();
     let mut next = 0;
     let mut cyclic = vec![false; n];
     for root in 0..n {
-        if order[root] != UNSEEN {
+        if order[root].is_some() {
             continue;
         }
         // An explicit call stack of (element, index of its next edge): a
         // recursion could overflow on a deep document.
         let mut calls = vec![(root, 0)];
-        order[root] = next;
+        order[root] = Some(next);
         low[root] = next;
         next += 1;
         stack.push(root);
@@ -70,15 +70,17 @@ pub(super) fn cyclic_uses(doc: &Document, idx: &DocIndex) -> Vec<bool> {
                 if let Some(top) = calls.last_mut() {
                     top.1 += 1;
                 }
-                if order[w] == UNSEEN {
-                    order[w] = next;
-                    low[w] = next;
-                    next += 1;
-                    stack.push(w);
-                    on_stack[w] = true;
-                    calls.push((w, 0));
-                } else if on_stack[w] {
-                    low[v] = low[v].min(order[w]);
+                match order[w] {
+                    None => {
+                        order[w] = Some(next);
+                        low[w] = next;
+                        next += 1;
+                        stack.push(w);
+                        on_stack[w] = true;
+                        calls.push((w, 0));
+                    }
+                    Some(seen) if on_stack[w] => low[v] = low[v].min(seen),
+                    Some(_) => {}
                 }
                 continue;
             }
@@ -86,7 +88,7 @@ pub(super) fn cyclic_uses(doc: &Document, idx: &DocIndex) -> Vec<bool> {
             if let Some(&(parent, _)) = calls.last() {
                 low[parent] = low[parent].min(low[v]);
             }
-            if low[v] != order[v] {
+            if order[v] != Some(low[v]) {
                 continue;
             }
             // `v` is the root of a component: the component is `v` and the
