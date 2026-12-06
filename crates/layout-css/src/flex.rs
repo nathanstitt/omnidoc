@@ -181,7 +181,7 @@ pub(crate) fn justify_offsets(value: &str, free: f64, n: usize) -> (f64, f64) {
         return (0.0, 0.0);
     }
     match value {
-        "flex-end" => (free, 0.0),
+        "flex-end" | "end" => (free, 0.0),
         "center" => (free / 2.0, 0.0),
         "space-between" if n > 1 && free >= 0.0 => (0.0, free / (n - 1) as f64),
         "space-around" if free >= 0.0 => (free / n as f64 / 2.0, free / n as f64),
@@ -207,7 +207,8 @@ fn resolved_align<'b>(container: &'b BoxNode, item: &'b BoxNode) -> &'b str {
     } else {
         own
     };
-    if a.is_empty() {
+    // `normal` is `stretch` for a flex item (CSS Box Alignment 3 §6.1).
+    if matches!(a, "" | "normal") {
         "stretch"
     } else {
         a
@@ -595,7 +596,7 @@ impl<'a> Engine<'a> {
             let leftover = cross_size.map_or(0.0, |def| def - total);
             if leftover > 0.0 {
                 match s.align_content.as_str() {
-                    "" | "start" | "normal" | "stretch" => {
+                    "" | "normal" | "stretch" => {
                         let share = leftover / lines.len() as f64;
                         lines.iter_mut().for_each(|l| l.cross += share);
                     }

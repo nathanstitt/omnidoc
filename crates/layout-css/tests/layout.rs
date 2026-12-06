@@ -1063,3 +1063,56 @@ fn grid_item_margins_are_in_the_grid_area() {
     assert_eq!(at(3), (75.0, 30.0, 50.0, 10.0));
     assert_eq!(at(4), (3.0, 40.0, 18.0, 20.0));
 }
+
+// Rule `css-content-distribution-normal`: CSS Box Alignment 3 §5.1: the
+// initial `justify-content` and `align-content` is `normal`, which is
+// `stretch` for a grid (its `auto` tracks share the free space) and for the
+// lines of a flex container; an explicit `start` packs the lines. Only an
+// `auto` track stretches (CSS Grid 2 §12.8), and the initial `normal`
+// self-alignment of a replaced item is `start` (CSS Grid 2 §6.2).
+#[test]
+fn normal_content_distribution_stretches() {
+    let grid = |style: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:grid; width:100px; height:100px; \
+             align-items:center; justify-items:end; {style}'><div style='width:10px; \
+             height:10px; background:rgb(255,0,0)'></div></div></body></html>"
+        );
+        let r = backgrounds(&pages(&html, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
+        (r.x_pt, r.y_pt)
+    };
+    assert_eq!(grid(""), (90.0, 45.0));
+    assert_eq!(
+        grid("align-content:start; justify-content:start"),
+        (0.0, 0.0)
+    );
+    assert_eq!(grid("grid-template:max-content / max-content"), (0.0, 0.0));
+    // An item with an `auto` width fills its stretched track.
+    let fill = "<html><body style='margin:0'><div style='display:grid; width:100px'><div \
+                style='height:10px; background:rgb(255,0,0)'></div></div></body></html>";
+    let r = backgrounds(&pages(fill, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
+    assert_eq!(r.w_pt, 100.0);
+    let input = "<html><body style='margin:0'><div style='display:grid; width:300px; \
+                 height:100px'><input style='background:rgb(255,0,0)'></div></body></html>";
+    let r = backgrounds(&pages(input, 400.0, 0.0)[0], rgb(255, 0, 0))[0];
+    assert!(r.w_pt < 300.0 && r.h_pt < 100.0, "{:?}", rect(&r));
+    let flex = |style: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:flex; flex-wrap:wrap; \
+             width:100px; height:100px; {style}'><div style='width:60px; \
+             background:rgb(1,0,0)'></div><div style='width:60px; height:10px; \
+             background:rgb(2,0,0)'></div></div></body></html>"
+        );
+        let page = &pages(&html, 300.0, 0.0)[0];
+        let r = backgrounds(page, rgb(1, 0, 0))[0];
+        (r.h_pt, backgrounds(page, rgb(2, 0, 0))[0].y_pt)
+    };
+    assert_eq!(flex(""), (45.0, 45.0));
+    assert_eq!(flex("align-content:start"), (0.0, 0.0));
+    // In a flex container, `end` is the main end as `flex-end`.
+    let html = "<html><body style='margin:0'><div style='display:flex; width:100px; \
+                justify-content:end'><div style='width:10px; height:10px; \
+                background:rgb(255,0,0)'></div></div></body></html>";
+    let r = backgrounds(&pages(html, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
+    assert_eq!(r.x_pt, 90.0);
+}

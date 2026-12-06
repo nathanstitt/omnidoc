@@ -7,7 +7,7 @@ use omnidoc_css::{
     TrackSize,
 };
 
-use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
+use crate::boxtree::{BoxKind, BoxNode, DisplayKind, PositionKind};
 use crate::engine::{
     self_align_offset, DeferredAbs, Engine, FlowCtx, GridAreaCb, GridSelfAlign, Interior,
     PosCbOwner,
@@ -34,6 +34,8 @@ struct TrackSpec {
     /// The min, or the max, is `auto`, `min-content` or `max-content`.
     min_is_content: bool,
     max_is_content: bool,
+    /// The max is `auto`: only such a track stretches (CSS Grid 2 §12.8).
+    max_is_auto: bool,
 }
 
 /// What an item gives to the tracks that it spans.
@@ -70,6 +72,7 @@ fn track_specs(tracks: &[TrackSize], available: f64, fs: f64) -> Vec<TrackSpec> 
         fr: t.max.fr,
         min_is_content: is_content_sizing(t.min),
         max_is_content: is_content_sizing(t.max),
+        max_is_auto: t.max.kind == TrackKind::Auto,
     };
     tracks.iter().map(spec).collect()
 }
@@ -702,7 +705,7 @@ fn track_positions(sizes: &[f64], gap: f64, lead: f64, between: f64) -> Vec<f64>
 /// `align-content` or `justify-content: stretch`: the leftover goes to
 /// the tracks with a content max, in equal parts.
 fn stretch_tracks(sizes: &mut [f64], specs: &[TrackSpec], leftover: f64) {
-    let grows = |s: &TrackSpec| s.max_is_content && !s.is_flex;
+    let grows = |s: &TrackSpec| s.max_is_auto;
     let n = specs.iter().take(sizes.len()).filter(|s| grows(s)).count();
     if leftover <= 0.0 || n == 0 {
         return;
@@ -712,10 +715,15 @@ fn stretch_tracks(sizes: &mut [f64], specs: &[TrackSpec], leftover: f64) {
     }
 }
 
-fn resolve_grid_align<'s>(container: &'s str, own: &'s str) -> &'s str {
+/// The self-alignment of a grid item: its own value, or with `auto` the
+/// `*-items` of the container. `normal` is `stretch`, and `start` for a
+/// replaced box (an image or a form control: CSS Grid 2 §6.2, CSS Box
+/// Alignment 3 §6.1).
+fn resolve_grid_align<'s>(container: &'s str, own: &'s str, item: &BoxNode) -> &'s str {
     let unset = |a: &str| matches!(a, "" | "auto" | "normal");
     let a = if unset(own) { container } else { own };
     match a {
+        _ if unset(a) && item.kind == BoxKind::Replaced => "start",
         _ if unset(a) => "stretch",
         "flex-start" => "start",
         "flex-end" => "end",
@@ -827,6 +835,24 @@ impl<'a> Engine<'a> {
             })
             .collect();
         let mut col_sizes = resolve_track_sizes(&col_specs, &col_items, content_w, col_total_gap);
+        // An inline grid with an `auto` width shrinks to its columns (CSS
+        // Grid 2 §5.2), so there is no free space for them to stretch into.
+        let content_w = if b.display == DisplayKind::InlineGrid && is_auto(s.width) {
+            content_w.min(sum(&col_sizes) + col_total_gap)
+        } else {
+            content_w
+        };
+        // The space that the tracks do not use, for the content alignment.
+        let col_left = |sizes: &[f64]| (content_w - sum(sizes) - col_total_gap).max(0.0);
+        // `normal` is `stretch` in a grid (CSS Box Alignment 3 §5.1). The
+        // `auto` columns stretch at the end of the column sizing, before
+        // the rows are sized from the items at their widths (CSS Grid 2
+        // §12.1, §12.8).
+        let stretches = |v: &str| matches!(v, "normal" | "stretch");
+        if stretches(&s.justify_content) {
+            let leftover = col_left(&col_sizes);
+            stretch_tracks(&mut col_sizes, &col_specs, leftover);
+        }
         let item_w: Vec<f64> = areas
             .iter()
             .map(|a| span_size(&col_sizes, a.col_start, a.col_span(), col_gap))
@@ -884,8 +910,6 @@ impl<'a> Engine<'a> {
         let mut row_sizes =
             resolve_track_sizes(&row_specs, &row_items, row_avail_for_size, row_total_gap);
 
-        // The space that the tracks do not use, for the content alignment.
-        let col_left = |sizes: &[f64]| (content_w - sum(sizes) - col_total_gap).max(0.0);
         let row_left = |sizes: &[f64]| {
             if row_avail > 0.0 {
                 (row_avail - sum(sizes) - row_total_gap).max(0.0)
@@ -893,11 +917,7 @@ impl<'a> Engine<'a> {
                 0.0
             }
         };
-        if s.justify_content == "stretch" {
-            let leftover = col_left(&col_sizes);
-            stretch_tracks(&mut col_sizes, &col_specs, leftover);
-        }
-        if s.align_content == "stretch" && row_avail > 0.0 {
+        if stretches(&s.align_content) && row_avail > 0.0 {
             let leftover = row_left(&row_sizes);
             stretch_tracks(&mut row_sizes, &row_specs, leftover);
         }
@@ -964,8 +984,8 @@ impl<'a> Engine<'a> {
             } else {
                 col_pos[cs] + content_x
             };
-            let ji = resolve_grid_align(&s.justify_items, &it.style.justify_self);
-            let ai = resolve_grid_align(&s.align_items, &it.style.align_self);
+            let ji = resolve_grid_align(&s.justify_items, &it.style.justify_self, it);
+            let ai = resolve_grid_align(&s.align_items, &it.style.align_self, it);
             let auto_width = auto_or_percent(it.style.width);
             // The grid area is the containing block of the item: a
             // percentage height is of its height.
@@ -1060,7 +1080,7 @@ impl<'a> Engine<'a> {
                 .map(|i| {
                     (
                         frags[i],
-                        resolve_grid_align(&s.align_items, &items[i].style.align_self)
+                        resolve_grid_align(&s.align_items, &items[i].style.align_self, items[i])
                             == "baseline",
                     )
                 })
