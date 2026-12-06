@@ -238,6 +238,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - PDF structure extraction: `extract-emphasis` (bold and italic text was never found; the style
   of each font now comes from its name and descriptor, and a paragraph or list item keeps its
   bold and italic runs).
+- PPTX: `pptx-xfrm-frame` (an extension list entry after the transform of a shape set its size
+  to 0; the frame now comes from the `xfrm` only).
 
 ## [1.1.2] — 2026-10-29
 

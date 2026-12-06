@@ -1307,8 +1307,7 @@ the caller.
 
 - The model is Rust: `Bullet` and `Option<Align>` are enums (Go strings), a picture is
   `Option<ImageRef>`, and the level is `i64` (Go `int`).
-- Quirks kept: an `a:ext` anywhere in a shape (an `extLst` entry too) sets the frame size, so
-  the size can be 0; a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the
+- Quirks kept: a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the
   text of an `a:fld` is not read; a run with the text "\n" is a line break; the first `off`
   attribute that parses is used.
 - Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
@@ -2730,6 +2729,12 @@ Go defects that the port copied, then fixed. The tests are in
   built in the test), `runs_of_one_style` in `crates/omnidoc/src/extract/blocks.rs`. No snapshot
   changes (all snapshots written again are equal in bytes; the bold text of the corpus PDFs is in
   headings and table cells).
+- `pptx-xfrm-frame`: the PPTX reader took each element named `off` or `ext` in a shape as its
+  frame, as Go did, so an extension list entry (`a:extLst/a:ext`, which has no `cx` or `cy`)
+  after the transform set the size to 0. The frame is now the `a:off` and `a:ext` of the
+  `xfrm` of the shape only (ECMA-376 Part 1 20.1.7.6; `RawShape::xfrm` in
+  `crates/omnidoc/src/pptx.rs`). Test: `extension_list_is_not_the_frame` in `pptx.rs` (packages
+  built in the test). No snapshot changes (the corpus has no PPTX).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2803,8 +2808,8 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
-  the text "\n" is a line break; `firstRelOfType` order.
+- PPTX: `a:fld` text is dropped; a run with the text "\n" is a line break; `firstRelOfType`
+  order.
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
 error or follows the specification:

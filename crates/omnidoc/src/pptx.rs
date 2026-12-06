@@ -458,20 +458,24 @@ impl RawShape {
         }
     }
 
-    /// `a:off` and `a:ext` (of a transform, or of any other element with
-    /// the name, as in Go).
-    fn frame_attr(&mut self, local: &str, attrs: &[Attr]) {
-        match local {
-            "off" => {
-                (self.frame.x, self.frame.y) = (emu_attr(attrs, "x"), emu_attr(attrs, "y"));
-                self.frame.has = true;
+    /// An `xfrm` (its start is read): the `a:off` and `a:ext` of the
+    /// transform are the frame (ECMA-376 Part 1 20.1.7.6). An element of
+    /// another name `ext` (an `a:extLst` entry) is not.
+    fn xfrm(&mut self, dec: &mut Decoder) -> Result<(), PptxError> {
+        consume(dec, "xfrm", |_, local, attrs| {
+            match local {
+                "off" => {
+                    (self.frame.x, self.frame.y) = (emu_attr(attrs, "x"), emu_attr(attrs, "y"));
+                    self.frame.has = true;
+                }
+                "ext" => {
+                    (self.frame.w, self.frame.h) = (emu_attr(attrs, "cx"), emu_attr(attrs, "cy"));
+                    self.frame.has = true;
+                }
+                _ => {}
             }
-            "ext" => {
-                (self.frame.w, self.frame.h) = (emu_attr(attrs, "cx"), emu_attr(attrs, "cy"));
-                self.frame.has = true;
-            }
-            _ => {}
-        }
+            Ok(())
+        })
     }
 }
 
@@ -541,7 +545,8 @@ fn parse_sp(dec: &mut Decoder) -> Result<RawShape, PptxError> {
                 sh.ph = Some(key);
             }
             "p" => sh.paras.push(parse_paragraph(dec)?),
-            _ => sh.frame_attr(local, attrs),
+            "xfrm" => sh.xfrm(dec)?,
+            _ => {}
         }
         Ok(())
     })?;
@@ -550,13 +555,15 @@ fn parse_sp(dec: &mut Decoder) -> Result<RawShape, PptxError> {
 
 fn parse_pic(dec: &mut Decoder) -> Result<RawShape, PptxError> {
     let mut sh = RawShape::new(ShapeKind::Picture);
-    consume(dec, "pic", |_, local, attrs| {
-        if local == "blip" {
-            for a in attrs.iter().filter(|a| a.key == "embed") {
-                sh.blip_rel.clone_from(&a.value);
+    consume(dec, "pic", |dec, local, attrs| {
+        match local {
+            "blip" => {
+                for a in attrs.iter().filter(|a| a.key == "embed") {
+                    sh.blip_rel.clone_from(&a.value);
+                }
             }
-        } else {
-            sh.frame_attr(local, attrs);
+            "xfrm" => sh.xfrm(dec)?,
+            _ => {}
         }
         Ok(())
     })?;
@@ -565,11 +572,11 @@ fn parse_pic(dec: &mut Decoder) -> Result<RawShape, PptxError> {
 
 fn parse_graphic_frame(dec: &mut Decoder) -> Result<RawShape, PptxError> {
     let mut sh = RawShape::new(ShapeKind::Table);
-    consume(dec, "graphicFrame", |dec, local, attrs| {
-        if local == "tr" {
-            sh.table.push(parse_table_row(dec)?);
-        } else {
-            sh.frame_attr(local, attrs);
+    consume(dec, "graphicFrame", |dec, local, _| {
+        match local {
+            "tr" => sh.table.push(parse_table_row(dec)?),
+            "xfrm" => sh.xfrm(dec)?,
+            _ => {}
         }
         Ok(())
     })?;
@@ -954,6 +961,83 @@ fn align_attr(align: Option<Align>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NS: &str = "xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
+
+    fn rels(list: &[(&str, &str, &str)]) -> String {
+        let body: String = list
+            .iter()
+            .map(|(id, typ, target)| {
+                format!("<Relationship Id=\"{id}\" Type=\"{typ}\" Target=\"{target}\"/>")
+            })
+            .collect();
+        format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{body}</Relationships>")
+    }
+
+    /// A package with one slide whose shape tree is `shapes`, and `extra`
+    /// parts (name, content), which replace the parts of the same name.
+    fn package(shapes: &str, extra: &[(&str, String)]) -> Vec<u8> {
+        let mut parts: Vec<(&str, String)> = vec![
+            ("[Content_Types].xml", "<Types/>".into()),
+            (
+                "_rels/.rels",
+                rels(&[("rId1", REL_OFFICE_DOCUMENT, "ppt/presentation.xml")]),
+            ),
+            (
+                "ppt/presentation.xml",
+                format!("<p:presentation {NS}><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst><p:sldSz cx=\"9144000\" cy=\"6858000\"/></p:presentation>"),
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                rels(&[("rId1", REL_SLIDE, "slides/slide1.xml")]),
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                format!("<p:sld {NS}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"),
+            ),
+        ];
+        for (name, data) in extra {
+            parts.retain(|(n, _)| n != name);
+            parts.push((name, data.clone()));
+        }
+        let mut w = omnidoc_zip::Writer::new();
+        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+        for (name, data) in parts {
+            w.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
+                .unwrap();
+        }
+        w.finish().unwrap()
+    }
+
+    fn open(shapes: &str) -> Presentation {
+        Presentation::open_bytes(&package(shapes, &[])).unwrap()
+    }
+
+    /// A text shape at (1pt, 2pt), 100pt × 50pt, with `body` as its text
+    /// body, and an extension list after the transform.
+    fn text_shape(body: &str) -> String {
+        format!("<p:sp><p:spPr><a:xfrm><a:off x=\"12700\" y=\"25400\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:prstGeom prst=\"rect\"/><a:extLst><a:ext uri=\"{{X}}\"/></a:extLst></p:spPr><p:txBody>{body}</p:txBody></p:sp>")
+    }
+
+    // ECMA-376 Part 1 20.1.7.6: the frame is the `a:off` and `a:ext` of the
+    // `xfrm` of the shape. Go read each element named `ext`, so an
+    // extension list entry (`a:extLst/a:ext`) after the transform set the
+    // size to 0.
+    #[test]
+    fn extension_list_is_not_the_frame() {
+        let p = open(&text_shape("<a:p><a:r><a:t>Hi</a:t></a:r></a:p>"));
+        let sh = &p.slides[0].shapes[0];
+        assert_eq!(
+            (sh.x_pt, sh.y_pt, sh.w_pt, sh.h_pt),
+            (1.0, 2.0, 100.0, 50.0)
+        );
+        // An `off` or `ext` out of the transform is not the frame either.
+        let p = open(
+            "<p:sp><p:nvSpPr><p:nvPr><p:extLst><p:ext uri=\"{Y}\"/></p:extLst></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Hi</a:t></a:r></a:p></p:txBody><a:off x=\"12700\" y=\"12700\"/></p:sp>",
+        );
+        let sh = &p.slides[0].shapes[0];
+        assert_eq!((sh.x_pt, sh.y_pt, sh.w_pt, sh.h_pt), (0.0, 0.0, 0.0, 0.0));
+    }
 
     #[test]
     fn negative_level_does_not_panic() {
