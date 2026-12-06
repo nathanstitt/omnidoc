@@ -212,13 +212,9 @@ enum DateField {
 }
 
 /// The literal text before the next field of a date layout, the field, and
-/// the rest of the layout.
-///
-/// # Panics
-///
-/// On a layout field that is not a date field (a clock, a zone, a week
-/// day): the layouts are constants of the caller.
-fn next_date_chunk(layout: &str) -> (&str, Option<DateField>, &str) {
+/// the rest of the layout; `None` at a layout field that is not a date
+/// field (a clock, a zone, a week day).
+fn next_date_chunk(layout: &str) -> Option<(&str, Option<DateField>, &str)> {
     let b = layout.as_bytes();
     for i in 0..b.len() {
         let rest = &layout[i..];
@@ -232,10 +228,8 @@ fn next_date_chunk(layout: &str) -> (&str, Option<DateField>, &str) {
             b'0' if rest.starts_with("01") => (DateField::ZeroMonth, 2),
             b'0' if rest.starts_with("02") => (DateField::ZeroDay, 2),
             b'0' if rest.starts_with("06") => (DateField::Year, 2),
-            b'0' if matches!(b.get(i + 1), Some(b'3'..=b'5')) => {
-                panic!("time layout {layout:?}: not a date field")
-            }
-            b'1' if rest.starts_with("15") => panic!("time layout {layout:?}: not a date field"),
+            b'0' if matches!(b.get(i + 1), Some(b'3'..=b'5')) => return None,
+            b'1' if rest.starts_with("15") => return None,
             b'1' => (DateField::NumMonth, 1),
             b'2' if rest.starts_with("2006") => (DateField::LongYear, 4),
             b'2' => (DateField::Day, 1),
@@ -259,15 +253,15 @@ fn next_date_chunk(layout: &str) -> (&str, Option<DateField>, &str) {
                     _ => true,
                 };
                 if special {
-                    panic!("time layout {layout:?}: not a date field");
+                    return None;
                 }
                 continue;
             }
             _ => continue,
         };
-        return (&layout[..i], Some(field), &layout[i + len..]);
+        return Some((&layout[..i], Some(field), &layout[i + len..]));
     }
-    (layout, None, "")
+    Some((layout, None, ""))
 }
 
 /// One or two leading digits (two when `fixed`), and the rest.
@@ -353,17 +347,14 @@ fn days_in(month: i64, year: i64) -> i64 {
 /// or is not a date. A two-digit year below 69 is in the 2000s, else in
 /// the 1900s; `01` and `02` need two digits, `1` and `2` take one or two;
 /// month names are in any ASCII case; a space matches one or more spaces.
-///
-/// # Panics
-///
-/// On a layout with a clock, zone or week-day field.
+/// A layout with a clock, zone or week-day field matches no value.
 pub(crate) fn parse_date(layout: &str, value: &str) -> Option<(i64, u32, u32)> {
     let mut layout = layout;
     let mut value = value.as_bytes();
     let (mut year, mut month, mut day) = (0i64, -1i64, -1i64);
     let mut month_range = false;
     loop {
-        let (prefix, field, rest) = next_date_chunk(layout);
+        let (prefix, field, rest) = next_date_chunk(layout)?;
         value = skip(value, prefix.as_bytes())?;
         let Some(field) = field else {
             break;
@@ -446,6 +437,27 @@ mod tests {
         assert_eq!(parse_date("Jan 2, 2006", "Dec 06,2024"), None);
         assert_eq!(parse_date("2-Jan-06", "6-Dec-24"), Some((2024, 12, 6)));
         assert_eq!(parse_date("2.1.2006", "6.12.2024"), Some((2024, 12, 6)));
+    }
+
+    // A layout with a field that is not a date field (a clock, a zone, a
+    // week day) matches no value; it does not panic.
+    #[test]
+    fn non_date_layouts_match_nothing() {
+        for layout in [
+            "15:04",
+            "03",
+            "1/2/06 3",
+            "Mon Jan 2",
+            "MST",
+            "PM",
+            "Z07",
+            "_2",
+            "-07",
+            "2.000",
+        ] {
+            assert_eq!(parse_date(layout, layout), None, "{layout}");
+            assert_eq!(parse_date(layout, "1/2/06"), None, "{layout}");
+        }
     }
 
     #[test]

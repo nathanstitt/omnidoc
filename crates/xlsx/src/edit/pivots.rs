@@ -1051,6 +1051,19 @@ impl SheetEdit<'_> {
 mod tests {
     use super::*;
 
+    // Each layout is a date layout: written in its own form, the reference
+    // date reads back.
+    #[test]
+    fn cache_name_layouts_are_date_layouts() {
+        for layout in CACHE_NAME_LAYOUTS {
+            assert_eq!(
+                crate::time::parse_date(layout, layout),
+                Some((2006, 1, 2)),
+                "{layout}"
+            );
+        }
+    }
+
     fn with_caches(ids: &[&str]) -> File {
         let mut f = File::new();
         let caches: String = ids
