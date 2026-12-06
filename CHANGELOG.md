@@ -218,6 +218,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - PDF and fonts: `no-go-int-wrap-pdf` (object numbers, xref `/W` widths, object stream offsets,
   LZW `EarlyChange`, font widths, ToUnicode ranges, CBDT, COLR and WOFF2 offsets no longer wrap
   as Go integers; an out-of-range value is an error or is not used).
+- System fonts: `osfont-exact-family` (on macOS Go found "Arial Unicode MS" for `Arial`,
+  rejected it and used a bundled face; the installed family is now found by its exact name).
 
 ## [1.1.2] — 2026-10-29
 

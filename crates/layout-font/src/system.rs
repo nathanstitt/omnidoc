@@ -331,6 +331,36 @@ mod tests {
         assert_eq!(extension("A.TTF"), ".ttf");
     }
 
+    // Go `sysfont` gave "Arial Unicode MS" for `Arial` on macOS, the family
+    // check rejected it, and Go fell back although Arial was installed.
+    // The lookup is by the exact family name, so each installed style of
+    // Arial is found. Which families are installed depends on the system.
+    #[test]
+    fn arial_is_not_arial_unicode() {
+        let os = OsFontProvider::new();
+        let db = crate::scan::system_fonts();
+        let installed = |family: &str| {
+            db.faces()
+                .flat_map(|f| &f.families)
+                .any(|(n, _)| n == family)
+        };
+        if !installed("Arial") {
+            eprintln!("Arial is not installed; skipped");
+            return;
+        }
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let data = os
+                .load_styled("Arial", bold, italic)
+                .unwrap_or_else(|| panic!("Arial bold={bold} italic={italic}"));
+            let declared = Face::load_sfnt(&data).ok().and_then(|f| f.family_name());
+            assert_eq!(
+                declared.as_deref(),
+                Some("Arial"),
+                "bold={bold} italic={italic}"
+            );
+        }
+    }
+
     // Go TestOSFontProviderMissReturnsFalse.
     #[test]
     fn os_provider_miss() {

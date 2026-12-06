@@ -2677,6 +2677,13 @@ Go defects that the port copied, then fixed. The tests are in
   `offset_overflow_is_out_of_the_data`, `lzw_early_change_out_of_range_is_an_error`,
   `cid_widths_do_not_wrap`, `bfrange_does_not_wrap`, `first_contour_with_no_point`,
   `directory_header`. No snapshot changes (all snapshots written again are equal in bytes).
+- `osfont-exact-family`: Go `sysfont` gave "Arial Unicode MS" for `Arial` on macOS, the family
+  check rejected it, and Go fell back to a bundled face although Arial was installed. The Rust
+  provider (`OsFontProvider` in `crates/layout-font/src/system.rs`) finds the family by its
+  exact name in `fontdb` and never had the defect; the family check stays as a guard. Test:
+  `arial_is_not_arial_unicode` in `system.rs` (each style of Arial gives a file that declares
+  `Arial`; skipped where Arial is not installed). No snapshot changes (no corpus document asks
+  the system fonts).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2750,8 +2757,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
-  rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
   `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
   and use `encoding_rs` as it is.
