@@ -166,6 +166,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   splits was displaced; each part now paints its slice of the background).
 - Layout: `fragment-relative-split` (a relatively positioned block that a page break split was
   painted whole on the page of its top; each part is now painted on its page).
+- Layout: `paginate-root-children-once` (a visible child of the root other than the body was
+  painted on each page, one page margin lower on each; it is now on the first page only).
 
 ## [1.1.2] — 2026-10-29
 

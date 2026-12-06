@@ -379,6 +379,7 @@ impl<'a> Engine<'a> {
         let floats = self.fr(root).floats.clone();
         self.apply_split_growth(&grown, &floats, &[root, body]);
         self.start_at_wrapper_top(&mut buckets, &[root, body]);
+        self.start_at_root_extras(&mut buckets, root);
         buckets
     }
 
@@ -730,9 +731,44 @@ impl<'a> Engine<'a> {
         out
     }
 
+    /// The other children of the root than the body: they are before the
+    /// body, so on the first page.
+    fn root_extras(&self, root: FragId) -> Vec<FragId> {
+        let children = &self.fr(root).children;
+        children[..children.len().saturating_sub(1)].to_vec()
+    }
+
+    /// The first page starts at the top of the other children of the root.
+    fn start_at_root_extras(&self, buckets: &mut [PageBucket], root: FragId) {
+        if let Some(first) = buckets.first_mut() {
+            for c in self.root_extras(root) {
+                first.top = first.top.min(self.fr(c).y);
+            }
+        }
+    }
+
+    /// A copy of a wrapper (the root or the body) for one page, with no
+    /// lists, moved by `dy` with its own content.
+    fn wrapper_copy(&mut self, id: FragId, dy: f64, last_page: bool, content_h: f64) -> FragId {
+        let mut copy = self.fr(id).clone();
+        (
+            copy.children,
+            copy.positioned,
+            copy.positioned_info,
+            copy.floats,
+        ) = Default::default();
+        let copy = self.frags.push(copy);
+        self.frags.translate(copy, 0.0, dy);
+        slice_wrapper_for_page(&mut self.frags.0[copy], last_page, content_h);
+        copy
+    }
+
     /// The items of one page: a copy of the root with a copy of the body
     /// that has the blocks of the page; then the margin boxes and the
-    /// marks.
+    /// marks. Each fragment of the page is moved one time: the other
+    /// children of the root are on the first page only (rule
+    /// paginate-root-children-once; in Go each page had them, and moved
+    /// them again).
     fn page_items(
         &mut self,
         RootAndBody { root, body }: RootAndBody,
@@ -740,32 +776,22 @@ impl<'a> Engine<'a> {
         positioned: PagePositioned,
         floats: Vec<FragId>,
         g: &PageGeom,
-        last_page: bool,
+        (first_page, last_page): (bool, bool),
     ) -> Page {
-        let mut page_body = self.fr(body).clone();
-        let mut page_root = self.fr(root).clone();
-        page_body.children = bucket.blocks.clone();
-        (
-            page_body.positioned,
-            page_body.positioned_info,
-            page_body.floats,
-        ) = Default::default();
-        (
-            page_root.positioned,
-            page_root.positioned_info,
-            page_root.floats,
-        ) = (positioned.frags, positioned.infos, floats);
-        page_body.y -= bucket.top;
-        page_root.y -= bucket.top;
-        slice_wrapper_for_page(&mut page_body, last_page, g.content_h);
-        slice_wrapper_for_page(&mut page_root, last_page, g.content_h);
-        let page_body = self.frags.push(page_body);
-        *page_root
-            .children
-            .last_mut()
-            .expect("the root has the body") = page_body;
-        let page_root = self.frags.push(page_root);
+        let page_body = self.wrapper_copy(body, -bucket.top, last_page, g.content_h);
+        let page_root = self.wrapper_copy(root, -bucket.top, last_page, g.content_h);
+        let mut children = if first_page {
+            self.root_extras(root)
+        } else {
+            Vec::new()
+        };
+        self.frags.shift_all(&children, -bucket.top);
         self.frags.shift_all(&bucket.blocks, -bucket.top);
+        self.frags.0[page_body].children = bucket.blocks.clone();
+        children.push(page_body);
+        let r = &mut self.frags.0[page_root];
+        r.children = children;
+        (r.positioned, r.positioned_info, r.floats) = (positioned.frags, positioned.infos, floats);
         self.frags
             .translate(page_root, g.margin_l + g.bleed, g.margin_t + g.bleed);
         self.frags.page(page_root, g.media_w(), g.media_h())
@@ -802,8 +828,8 @@ impl<'a> Engine<'a> {
         let mut pages = Vec::with_capacity(count);
         for (i, (positioned, floats)) in positioned.into_iter().zip(floats).enumerate() {
             let g = geom_of(i);
-            let mut page =
-                self.page_items(tree, &buckets[i], positioned, floats, &g, i == count - 1);
+            let ends = (i == 0, i == count - 1);
+            let mut page = self.page_items(tree, &buckets[i], positioned, floats, &g, ends);
             self.finish_page(&mut page, &g, i, count, &snapshots[i], running);
             pages.push(page);
         }
@@ -896,6 +922,7 @@ impl<'a> Engine<'a> {
             self.apply_split_growth(&grown, &[], &[body]);
             if all.is_empty() {
                 self.start_at_wrapper_top(&mut buckets, &[frag, body]);
+                self.start_at_root_extras(&mut buckets, base);
             }
             // The floats and positioned fragments of the boxes of the run.
             let owned = self.owned_boxes(run_blocks);
@@ -990,7 +1017,7 @@ impl<'a> Engine<'a> {
                 run.positioned,
                 run.floats,
                 &run.geom,
-                i == count - 1,
+                (i == 0, i == count - 1),
             );
             self.finish_page(&mut page, &run.geom, i, count, &snapshots[i], cfg.running);
             pages.push(page);

@@ -401,3 +401,26 @@ fn split_relative_box_is_painted_in_parts() {
     let blue: Vec<_> = backgrounds(&pages[1], blue).iter().map(rect).collect();
     assert_eq!(blue, [(5.0, 42.0, 200.0, 40.0)]);
 }
+
+// A child of the root other than the body (here the `head`, made visible)
+// is on the page of its position, and the page margin moves it one time.
+// (The root has a background, so that the canvas takes it and not the one
+// of the head.)
+#[test]
+fn root_child_is_on_its_page_once() {
+    let red = rgb(255, 0, 0);
+    let html = split_box(
+        "@page { size: 200px 120px; margin: 10px }
+        html { background: rgb(0,255,0) }
+        head { display: block; height: 10px; background: rgb(255,0,0) }",
+        "",
+    );
+    let pages = doc_pages(&html, 200.0, 120.0);
+    let red: Vec<Vec<_>> = pages
+        .iter()
+        .map(|p| backgrounds(p, red).iter().map(rect).collect())
+        .collect();
+    assert!(red.len() > 1, "{red:?}");
+    assert_eq!(red[0], [(10.0, 10.0, 180.0, 10.0)]);
+    assert!(red[1..].iter().all(Vec::is_empty), "{red:?}");
+}

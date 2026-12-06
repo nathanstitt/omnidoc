@@ -526,8 +526,6 @@ Design differences from Go:
 
 Quirks kept:
 
-- The other children of the root than the body are shared by the pages; each page moves them by
-  its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
   position in the header band; a strip of height 0 at the band edge repeats too.
 - After a paragraph separator in a line (a carriage return that a face has a glyph for), the
@@ -2477,6 +2475,15 @@ Go defects that the port copied, then fixed. The tests are in
   fragment in the subtree of a part goes to that part, another one to the part at its Y). Test:
   `split_relative_box_is_painted_in_parts` in `crates/layout-css/tests/layout.rs`. No snapshot
   changes: the corpus has no relatively positioned block that a page break splits.
+- `paginate-root-children-once`: the copy of the root for each page shared the other children
+  of the root than the body (a `head` made visible), so each page painted them and moved them
+  again by its margin (page 2 had them one margin lower, and so on). Also the copies of the root
+  and the body were moved to their page by their Y only, not with their own content (background
+  layers, lines, clip). Now the other children of the root are on the first page only (they are
+  before the body; the first page starts at their top), and each wrapper copy is moved with
+  `Frags::translate`, so each fragment of a page moves one time. Test:
+  `root_child_is_on_its_page_once` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
+  no corpus document has a visible child of the root other than the body.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2504,7 +2511,6 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- Layout: root children move again on each page.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
@@ -2562,8 +2568,6 @@ SVG scene (Go quirks kept):
   `mask` element.
 - A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
 - A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
-
-- Pagination: do not move the shared children of the root for each page.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
