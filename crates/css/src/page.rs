@@ -224,9 +224,10 @@ impl Stylesheet {
             .filter(|pr| match pr.pseudo {
                 PagePseudo::None => true,
                 PagePseudo::First => i == 0,
-                // The page number is i + 1; an even number is a left page.
-                PagePseudo::Left => i.wrapping_add(1) % 2 == 0,
-                PagePseudo::Right => i.wrapping_add(1) % 2 == 1,
+                // The page number is i + 1; an even number (an odd index)
+                // is a left page.
+                PagePseudo::Left => i.rem_euclid(2) == 1,
+                PagePseudo::Right => i.rem_euclid(2) == 0,
                 PagePseudo::Blank => blank,
             })
             .collect();
@@ -414,6 +415,10 @@ mod tests {
         let second = sheet.resolve_page(1, "Chapter", false);
         assert_eq!((second.margin_top, second.marks.as_str()), (96.0, "crop"));
         assert_eq!(sheet.resolve_page(2, "Chapter", false).marks, "");
+        // The page number i + 1 is not computed, so the last index does
+        // not wrap: page 2^63 is even, a left page.
+        assert_eq!(sheet.resolve_page(i64::MAX, "Chapter", false).marks, "crop");
+        assert_eq!(sheet.resolve_page(i64::MAX - 1, "Chapter", false).marks, "");
         // A page name is a custom ident: case-sensitive (CSS Values 4 §4.2).
         assert_eq!(sheet.resolve_page(1, "CHAPTER", false).marks, "");
         assert!(!Stylesheet::parse("p{}").resolve_page(0, "", false).has_rule);

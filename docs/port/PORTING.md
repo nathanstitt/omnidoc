@@ -2779,6 +2779,11 @@ Go defects that the port copied, then fixed. The tests are in
   `formula.rs`, `cells_out_of_the_sheet_are_errors` in `edit/sheet.rs`,
   `sheet_id_stays_an_unsigned_int` in `edit/mod.rs`, `custom_format_id_after_the_largest` and
   `custom_format_id_stays_an_unsigned_int` in `edit/styles.rs`. No snapshot changes.
+- `no-go-int-wrap-css`: the last wrapping arithmetic of `crates/css`: `:left` and `:right`
+  computed the page number `i + 1` with wrapping addition. They now test the parity of the index
+  (`rem_euclid`), so no number is computed. No output changes (at `i64::MAX` the wrapped sum had
+  the right parity). The CSS counters were done before (rule `css-integer-clamp`: they saturate).
+  Test: `page_rules` in `crates/css/src/page.rs`. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2858,9 +2863,6 @@ error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters):
-  checked arithmetic, or the clamp of the specification. (WOFF and the PDF pipeline: done, rule
-  `no-go-int-wrap-pdf`.)
 
 Kept, because real files need it (owner decision, 2026-12-05):
 

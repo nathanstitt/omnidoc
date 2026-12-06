@@ -254,6 +254,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `#REF!`, the editor rejects cells, columns, notes and frozen panes out of the sheet, and new
   sheet and format ids stay in `xsd:unsignedInt`; `set_col_width`, `clear_col_width` and
   `set_frozen` now return `Result`).
+- CSS: `no-go-int-wrap-css` (`:left` and `:right` no longer compute the page number with
+  wrapping addition; no output changes).
 
 ## [1.1.2] — 2026-10-29
 
