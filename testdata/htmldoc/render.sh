@@ -72,9 +72,8 @@ if [[ "$page_size" == "letter" ]]; then
 fi
 
 echo "building omnidoc CLI..." >&2
-cli="$(mktemp "${TMPDIR:-/tmp}/omnidoc.XXXXXX")"
-trap 'rm -f "$cli"' EXIT
-( cd "$repo_root" && go build -o "$cli" ./cmd/omnidoc )
+( cd "$repo_root" && cargo build --release -q -p omnidoc-cli )
+cli="$repo_root/target/release/omnidoc"
 
 echo "rendering $input ..." >&2
 "$cli" rasterize "$input" \
