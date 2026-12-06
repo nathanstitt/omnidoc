@@ -1,5 +1,5 @@
 //! Font providers: a directory of font files, and the fonts of the
-//! operating system. Port of Go `system.go` and `osfont.go`.
+//! operating system.
 
 use std::path::PathBuf;
 
@@ -289,7 +289,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Go TestFamilyMatches, TestNormalizeFamilyName.
     #[test]
     fn family_names() {
         assert_eq!(
@@ -307,7 +306,6 @@ mod tests {
         assert!(!family_matches("", "Arial") && !family_matches("Arial", ""));
     }
 
-    // Go TestDiskFontProvider*.
     #[test]
     fn disk_provider() {
         assert_eq!(
@@ -331,10 +329,9 @@ mod tests {
         assert_eq!(extension("A.TTF"), ".ttf");
     }
 
-    // Go `sysfont` gave "Arial Unicode MS" for `Arial` on macOS, the family
-    // check rejected it, and Go fell back although Arial was installed.
-    // The lookup is by the exact family name, so each installed style of
-    // Arial is found. Which families are installed depends on the system.
+    // A request for `Arial` does not give "Arial Unicode MS". The lookup is
+    // by the exact family name, so each installed style of Arial is found.
+    // Which families are installed depends on the system.
     #[test]
     fn arial_is_not_arial_unicode() {
         let os = OsFontProvider::new();
@@ -361,7 +358,6 @@ mod tests {
         }
     }
 
-    // Go TestOSFontProviderMissReturnsFalse.
     #[test]
     fn os_provider_miss() {
         let os = OsFontProvider::new();
@@ -369,8 +365,7 @@ mod tests {
             .load_styled("No Such Family 4f1c9", false, false)
             .is_none());
         assert!(os.load_local("Arial").is_none());
-        // Go TestOSFontProviderResolvesInstalledFont: a family that is
-        // installed gives a file that declares that family. Which families
+        // A family that is installed gives a file that declares that family. Which families
         // are installed depends on the system.
         for family in ["Helvetica", "DejaVu Sans", "Arial", "Liberation Sans"] {
             if let Some(data) = os.load_styled(&family.to_uppercase(), false, false) {

@@ -1,4 +1,4 @@
-//! The face cache. Port of Go `cache.go`.
+//! The face cache.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -280,7 +280,8 @@ impl FaceCache {
                     return Vec::new();
                 }
             };
-            // In name order, as Go reads a directory.
+            // In name order, so that the order does not depend on the file
+            // system.
             let mut names: Vec<String> = entries
                 .filter_map(|e| e.ok())
                 .filter(|e| !e.path().is_dir())
@@ -469,8 +470,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveDownloadedFace, TestResolveFamilyCaseVariantsShareCache,
-    // TestResolveMissingVariantResolves.
     #[test]
     fn downloaded_face_is_cached() {
         let l = loader(&["my.ttf"]);
@@ -488,9 +487,6 @@ mod tests {
         assert!(c.resolve("My Face", BOLD).is_some());
     }
 
-    // Go TestResolveUnknownFamilyFallsBackToBundled, TestNewFaceCacheUnchanged,
-    // TestResolveFallbackListSkipsUnresolvable, TestResolveAllUnresolvable*,
-    // TestResolveTerminalFallback*.
     #[test]
     fn bundled_and_terminal_fallback() {
         let c = FaceCache::with_fonts(&[], None, None);
@@ -518,8 +514,6 @@ mod tests {
         assert_ne!(bold.program_bytes().0, face.program_bytes().0);
     }
 
-    // Go TestResolveFetchFailureCachesFallback, TestResolveLocal*,
-    // TestResolveBestFirstPicksMatchingStyle.
     #[test]
     fn font_face_sources() {
         let l = loader(&[]);
@@ -582,7 +576,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveProviderBeatsBundled, TestResolveProviderNonSFNTFallsThrough.
     #[test]
     fn provider() {
         let stub = Arc::new(Stub {
@@ -603,7 +596,6 @@ mod tests {
         assert!(!c.resolve("Arial", REGULAR).unwrap().is_open_type());
     }
 
-    // Go TestResolveFallback_*.
     #[test]
     fn fallback_for_a_character() {
         let c = FaceCache::new();
@@ -639,7 +631,6 @@ mod tests {
         );
     }
 
-    // Go TestResolveFallback_UsesTheSuppliedFontDirectory and the directory tests.
     #[test]
     fn fallback_directory() {
         let dir =
