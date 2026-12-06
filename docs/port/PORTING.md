@@ -227,8 +227,7 @@ that `crates/pdf/src/differential.rs` compares.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
 - Raster (Go defect kept, a follow-up): a font is made again at each `Tf`.
-- Content: a pattern fill does not go to the graphics sink; `Tf` reads the size from the last
-  operand; the operand stack
+- Content: `Tf` reads the size from the last operand; the operand stack
   keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
   function with one sub-function (an accepted Go defect).
@@ -2649,6 +2648,12 @@ Go defects that the port copied, then fixed. The tests are in
   glyph (glyphs of one string that overlap with partial alpha composite in the group first).
   Test: `text_under_soft_mask` in `crates/content/tests/resources.rs`. No snapshot changes (all
   snapshots written again are equal in bytes).
+- `content-pattern-sink`: a fill with a pattern colour painted the shading and returned before
+  the graphics sink, so the PDF structure extraction did not see the filled path (a shaded
+  table cell or rule). A pattern fill is a fill of the path; it now goes to the sink as a
+  `VectorKind::Fill`, as a colour fill does. Test: `pattern_fill_goes_to_the_graphics_sink` in
+  `crates/content/tests/resources.rs`. No snapshot changes (all snapshots written again are
+  equal in bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2708,7 +2713,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PDF content: a pattern fill skips the graphics sink.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the

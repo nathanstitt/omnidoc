@@ -213,6 +213,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   line gap; it now uses `hhea`).
 - PDF content: `content-text-softmask` (text under a soft mask was painted with no mask; it is now
   masked as each other paint is).
+- PDF content: `content-pattern-sink` (a pattern fill did not go to the graphics sink, so the
+  structure extraction did not see the path).
 
 ## [1.1.2] — 2026-10-29
 

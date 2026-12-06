@@ -224,6 +224,22 @@ fn text_under_soft_mask() {
     assert_eq!(kinds(&run("BT /Sq 1 Tf (a) Tj ET")), "other");
 }
 
+// Rule `content-pattern-sink`: a pattern fill goes to the graphics sink as
+// each other fill does.
+#[test]
+fn pattern_fill_goes_to_the_graphics_sink() {
+    let mut seen: Vec<VectorOp> = Vec::new();
+    let mut sink = |op: VectorOp| seen.push(op);
+    let opts = Options {
+        graphics_sink: Some(&mut sink),
+        ..Default::default()
+    };
+    run_with("/Pattern cs /P1 scn 0 0 9 9 re f", opts);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].kind, VectorKind::Fill);
+    assert_eq!(seen[0].path.segments.len(), 5);
+}
+
 // Go TestMaxOpsCap.
 #[test]
 fn max_ops_cap() {

@@ -467,24 +467,25 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         if self.path.is_empty() {
             return;
         }
-        // A pattern fill: clip to the path and paint the shading.
         if let Some((shader, ctm)) = self.gs.fill_shading.clone() {
+            // A pattern fill: clip to the path and paint the shading.
             self.with_soft_mask(|it| {
                 it.dev.save();
                 it.dev.push_clip(&it.path, rule);
                 it.dev.fill_shading(&*shader, ctm, it.gs.blend.mode);
                 it.dev.restore();
             });
-            return;
+        } else {
+            self.with_soft_mask(|it| {
+                let paint = FillPaint {
+                    color: with_alpha(it.gs.fill, it.gs.fill_alpha),
+                    rule,
+                    blend: it.gs.blend.mode,
+                };
+                it.dev.fill(&it.path, &paint);
+            });
         }
-        self.with_soft_mask(|it| {
-            let paint = FillPaint {
-                color: with_alpha(it.gs.fill, it.gs.fill_alpha),
-                rule,
-                blend: it.gs.blend.mode,
-            };
-            it.dev.fill(&it.path, &paint);
-        });
+        // A pattern fill is a fill of the path also.
         if let Some(sink) = self.graphics_sink.as_mut() {
             sink(VectorOp {
                 kind: VectorKind::Fill,
