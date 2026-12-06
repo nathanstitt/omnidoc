@@ -206,6 +206,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `/DecodeParms` hid it; `/DP` is now read for inline images only, where a null value is absent).
 - Rasterizer: `raster-decode-smask-indexed` (the `/Decode` of a soft mask, of an Indexed image
   and of a gray JPEG was ignored; it now maps the samples as ISO 32000-1 8.9.5.2 says).
+- Fonts: `type1-cmap-standard-names` (the Type 1 character map took the last glyph of each
+  character, so `$` was `dollar.oldstyle`, and mapped U+0000 to a glyph; the standard glyph name
+  now wins, and a name with no character is not mapped).
 
 ## [1.1.2] — 2026-10-29
 

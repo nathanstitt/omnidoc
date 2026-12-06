@@ -119,16 +119,24 @@ impl Program {
         };
         let mut type1_cmap = HashMap::new();
         if kind == ProgramKind::Type1 {
-            // Go: `cmap[GlyphToRune(name)] = gid` for each glyph in order.
-            // The last glyph with a character wins, and each name with no
-            // character goes to U+0000.
+            // A name with a suffix (`dollar.oldstyle`) is a variant of the
+            // glyph of its base name (Adobe Glyph List specification), so a
+            // name with no suffix wins; else the first glyph wins. A name
+            // with no character is not mapped.
+            let mut variant = HashMap::new();
             for gid in 0..num_glyphs {
                 let name = font.glyph_name(GlyphId::new(gid));
-                let name = name
-                    .as_ref()
-                    .filter(|n| !n.is_synthesized())
-                    .map_or("", |n| n.as_str());
-                type1_cmap.insert(glyph_to_rune(name).unwrap_or(0), gid);
+                let Some(name) = name.as_ref().filter(|n| !n.is_synthesized()) else {
+                    continue;
+                };
+                let Some(r) = glyph_to_rune(name.as_str()).filter(|&r| r != 0) else {
+                    continue;
+                };
+                let is_variant = name.as_str().contains('.');
+                if !type1_cmap.contains_key(&r) || (variant[&r] && !is_variant) {
+                    type1_cmap.insert(r, gid);
+                    variant.insert(r, is_variant);
+                }
             }
         }
         Ok(Program {
@@ -414,5 +422,27 @@ impl Program {
             ProgramKind::Type1 => self.type1_cmap.get(&r).copied(),
             ProgramKind::TrueType => self.font.charmap().map_unicode(r).map(|g| g.to_u32()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rule `type1-cmap-standard-names`.
+    #[test]
+    fn type1_cmap_takes_the_standard_glyph_name() {
+        let data = include_bytes!("../assets/standard/TeXGyreTermes-Regular.pfb");
+        let p = Program::parse(data, ProgramKind::Type1).unwrap();
+        let names = p.name_to_gid();
+        assert!(
+            names.contains_key("dollar.oldstyle"),
+            "the font has the variant"
+        );
+        for (ch, name) in [('$', "dollar"), ('1', "one"), ('-', "hyphen")] {
+            assert_eq!(p.gid_for_rune(u32::from(ch)), Some(names[name]), "{ch}");
+        }
+        // A glyph name with no character is not in the map.
+        assert_eq!(p.gid_for_rune(0), None);
     }
 }

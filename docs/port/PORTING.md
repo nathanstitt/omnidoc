@@ -332,8 +332,6 @@ Where `skrifa` and the Go library differ, `Program` reproduces Go:
   start if it is not there already. A Type 1 `closepath` adds that line and leaves the current
   point of the Go library where it was, so the next `moveto` adds it again.
 - A standalone CFF font has no character map, advance 0 and no metrics.
-- The Type 1 character map is `cmap[GlyphToRune(name)] = gid` for each glyph in order: the last
-  glyph wins (`$` is `dollar.oldstyle`) and each name with no character goes to U+0000.
 - SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`. A
   font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
   nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
@@ -345,10 +343,11 @@ fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs
 Accepted Go defect (2026-12-01): the Go Type 1 charstring parser has no `div` operator, so it cannot
 load a glyph that uses it: 22 glyphs of the 8 bundled Type 1 fonts (`hyphen.alt`,
 `hyphendbl.alt`, `tie`, `undertie`, `undertieinverted`) have no outline and advance 0 in Go.
-`Program` draws them. One visible effect: in a bundled font with no `/Encoding`, code 0 goes
-through the Type 1 character map entry for U+0000, which is the last glyph with no character
-(`hyphendbl.alt`). Go shows nothing for code 0 there; Rust shows that glyph. The tests count the
-class (22 glyphs in `programs`, code 0 of 17 fonts in `pdf_fonts`).
+`Program` draws them. One visible effect was that in a bundled font with no `/Encoding`, code 0
+went through the Type 1 character map entry for U+0000, which was the last glyph with no
+character (`hyphendbl.alt`); since rule `type1-cmap-standard-names` U+0000 is not mapped, and
+code 0 shows nothing, as in Go. The tests counted the class (22 glyphs in `programs`, code 0 of
+17 fonts in `pdf_fonts`).
 
 Accepted difference (2026-12-01): damaged font programs. `skrifa` and the Go library are different
 parsers and do not accept the same damaged fonts. `tests/damaged_programs.rs` measures 900
@@ -2626,6 +2625,15 @@ Go defects that the port copied, then fixed. The tests are in
   pair. Tests: `smask_decode_is_read`, `gray_jpeg_smask_decode_is_read` and
   `indexed_decode_is_read` in `crates/raster/src/image.rs`. No snapshot changes: no corpus
   soft mask or Indexed image has a `/Decode`.
+- `type1-cmap-standard-names`: the Type 1 character map was `cmap[GlyphToRune(name)] = gid` for
+  each glyph in order, as in Go: the last glyph won (`$` was `dollar.oldstyle` in the bundled
+  TeX Gyre fonts) and each name with no character went to U+0000. Adobe Glyph List
+  specification: a name with a suffix after a period is a variant of the glyph of its base
+  name. A name with no suffix now wins over a variant, else the first glyph wins, and a name
+  with no character is not mapped (code 0 of a bundled font with no `/Encoding` no longer
+  shows `hyphendbl.alt`). Test: `type1_cmap_takes_the_standard_glyph_name` in
+  `crates/font/src/program.rs`. No snapshot changes: the corpus text in the bundled Type 1 fonts
+  is mapped by glyph name, not through this map.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2686,8 +2694,7 @@ Wrong output (fix):
   - `object-position` takes no lengths.
 
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
-- Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
-  with no OS/2 table gets default metrics.
+- Fonts: an SFNT with no OS/2 table gets default metrics.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
