@@ -1,4 +1,4 @@
-use crate::{malformed, StageError};
+use crate::StageError;
 
 /// ASCIIHexDecode: hex digits, whitespace ignored, `>` ends the data. An odd
 /// last digit is read as if a `0` follows it.
@@ -13,7 +13,7 @@ pub(crate) fn ascii_hex_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
             continue;
         }
         let Some(v) = hex_val(c) else {
-            return malformed(format!("asciihex: bad digit {:?}", c as char));
+            return Err(StageError::HexDigit(c as char));
         };
         match hi.take() {
             None => hi = Some(v),
@@ -34,7 +34,7 @@ pub(crate) fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
         let v = group.iter().try_fold(0u32, |val, &g| {
             val.checked_mul(85)?.checked_add(u32::from(g))
         });
-        v.map_or_else(|| malformed("ascii85: group value above 2^32 - 1"), Ok)
+        v.ok_or(StageError::Ascii85Overflow)
     };
     let mut out = Vec::with_capacity(data.len() * 4 / 5);
     let mut group = [0u8; 5];
@@ -51,7 +51,7 @@ pub(crate) fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
             continue;
         }
         if !(b'!'..=b'u').contains(&c) {
-            return malformed(format!("ascii85: byte out of range {:?}", c as char));
+            return Err(StageError::Ascii85Byte(c as char));
         }
         group[n] = c - b'!';
         n += 1;
@@ -61,7 +61,7 @@ pub(crate) fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
         }
     }
     if n == 1 {
-        return malformed("ascii85: invalid final group of length 1");
+        return Err(StageError::Ascii85FinalGroup);
     }
     if n > 0 {
         // Pad the last group with the maximum digit and emit n-1 bytes.

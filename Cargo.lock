@@ -886,6 +886,7 @@ name = "omnidoc-filter"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
+ "thiserror",
 ]
 
 [[package]]
@@ -1165,6 +1166,7 @@ name = "omnidoc-zip"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
+ "thiserror",
 ]
 
 [[package]]

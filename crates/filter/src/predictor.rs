@@ -1,4 +1,4 @@
-use crate::{malformed, Params, StageError};
+use crate::{Params, StageError};
 
 /// The predictor geometry after the checks of ISO 32000-1 Table 8.
 struct Geometry {
@@ -24,7 +24,7 @@ pub(crate) fn apply(data: Vec<u8>, p: &Params) -> Result<Vec<u8>, StageError> {
         return Ok(data);
     }
     if predictor != 2 && !(10..=15).contains(&predictor) {
-        return malformed(format!("predictor: unknown Predictor {predictor}"));
+        return Err(StageError::Predictor(predictor));
     }
     let g = geometry(p)?;
     if predictor == 2 {
@@ -39,17 +39,15 @@ fn geometry(p: &Params) -> Result<Geometry, StageError> {
     let bpc = p.bits_per_component.unwrap_or(8);
     let columns = p.columns.unwrap_or(1);
     if colors < 1 {
-        return malformed(format!("predictor: Colors {colors} is below 1"));
+        return Err(StageError::PredictorColors(colors));
     }
     if ![1, 2, 4, 8, 16].contains(&bpc) {
-        return malformed(format!(
-            "predictor: BitsPerComponent {bpc} is not 1, 2, 4, 8 or 16"
-        ));
+        return Err(StageError::PredictorBits(bpc));
     }
     if columns < 1 {
-        return malformed(format!("predictor: Columns {columns} is below 1"));
+        return Err(StageError::PredictorColumns(columns));
     }
-    let too_large = || malformed("predictor: the row size overflows");
+    let too_large = || Err(StageError::PredictorRowSize);
     let Some(bits) = colors.checked_mul(bpc) else {
         return too_large();
     };
@@ -124,7 +122,7 @@ fn png(data: Vec<u8>, g: &Geometry) -> Result<Vec<u8>, StageError> {
                     cur[i] = cur[i].wrapping_add(paeth(l, prev[i], up_left));
                 }
             }
-            other => return malformed(format!("png predictor: unknown filter type {other}")),
+            other => return Err(StageError::PngFilter(other)),
         }
         out.extend_from_slice(&cur);
         prev.copy_from_slice(&cur);

@@ -11,47 +11,39 @@ pub use writer::{dos_time, Writer};
 
 use inflate::End;
 
-/// The errors that Go gives on this path, with the Go text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An error of the ZIP reader or writer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// `zip.ErrFormat`.
+    /// The data is not a ZIP archive, or its directory is malformed.
+    #[error("not a valid zip archive")]
     Format,
-    /// `zip.ErrAlgorithm`.
+    /// An entry uses a compression method other than stored or deflate.
+    #[error("unsupported compression method")]
     Algorithm,
-    /// `zip.ErrChecksum`.
+    /// The CRC-32 or the size of an entry does not match its data.
+    #[error("checksum mismatch")]
     Checksum,
-    /// `io.ErrUnexpectedEOF`.
+    /// The data ends inside a header or an entry.
+    #[error("unexpected end of data")]
     UnexpectedEof,
-    /// `io.EOF`.
+    /// A read starts at the end of the data.
+    #[error("end of data")]
     Eof,
-    /// "zip: invalid comment length".
+    /// The comment length of the end record overruns the data.
+    #[error("invalid comment length")]
     InvalidComment,
     /// A read at a negative offset.
+    #[error("negative offset")]
     NegativeOffset,
-    /// A corrupt deflate stream (Go `flate.CorruptInputError`).
+    /// A deflate stream is corrupt.
+    #[error("corrupt deflate stream")]
     Corrupt,
     /// An archive to write that needs ZIP64 (an offset or a size over 4
-    /// GiB, or more than 65535 entries).
+    /// GiB, or more than 65535 entries), which the writer does not write.
+    #[error("archive needs zip64")]
     TooLarge,
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Error::Format => "zip: not a valid zip file",
-            Error::Algorithm => "zip: unsupported compression algorithm",
-            Error::Checksum => "zip: checksum error",
-            Error::UnexpectedEof => "unexpected EOF",
-            Error::Eof => "EOF",
-            Error::InvalidComment => "zip: invalid comment length",
-            Error::NegativeOffset => "bytes.Reader.ReadAt: negative offset",
-            Error::Corrupt => "flate: corrupt input",
-            Error::TooLarge => "zip: the archive needs ZIP64, which the writer does not write",
-        })
-    }
-}
-
-impl std::error::Error for Error {}
 
 const FILE_HEADER_SIGNATURE: u32 = 0x0403_4b50;
 const DIRECTORY_HEADER_SIGNATURE: u32 = 0x0201_4b50;

@@ -4,7 +4,7 @@ use miniz_oxide::inflate::core::inflate_flags::{
 use miniz_oxide::inflate::core::{decompress, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
 
-use crate::{malformed, ErrorKind, StageError};
+use crate::StageError;
 
 /// How a raw deflate stream ended.
 enum End {
@@ -12,7 +12,7 @@ enum End {
     Stream,
     /// The input ended before the stream did.
     Truncated,
-    Corrupt(String),
+    Corrupt,
     TooLarge,
 }
 
@@ -29,23 +29,16 @@ pub(crate) fn flate_decode(data: &[u8], limit: u64) -> Result<Vec<u8>, StageErro
     if data.is_empty() {
         return Ok(Vec::new());
     }
-    let (body, kind) = if zlib_header_ok(data) {
-        (&data[2..], "flate")
+    let (body, raw) = if zlib_header_ok(data) {
+        (&data[2..], false)
     } else {
-        (data, "flate(raw)")
+        (data, true)
     };
     match inflate(body, limit) {
-        (_, End::TooLarge) => Err(too_large(limit)),
-        (_, End::Corrupt(e)) => malformed(format!("{kind}: {e}")),
+        (_, End::TooLarge) => Err(StageError::TooLarge { limit }),
+        (_, End::Corrupt) => Err(StageError::Deflate { raw }),
         (out, End::Stream | End::Truncated) => Ok(out),
     }
-}
-
-fn too_large(limit: u64) -> StageError {
-    (
-        ErrorKind::TooLarge,
-        format!("decoded stream too large: exceeds the {limit}-byte limit"),
-    )
 }
 
 /// The header test of Go `compress/zlib`: deflate method, window of 32 KiB at
@@ -105,12 +98,7 @@ fn inflate(data: &[u8], limit: u64) -> (Vec<u8>, End) {
                 out.truncate(out_pos);
                 return (out, End::Truncated);
             }
-            other => {
-                return (
-                    Vec::new(),
-                    End::Corrupt(format!("corrupt deflate stream ({other:?})")),
-                )
-            }
+            _ => return (Vec::new(), End::Corrupt),
         }
     }
 }

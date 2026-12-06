@@ -1,7 +1,9 @@
 //! Port of Go `pkg/internal/filter/filter_test.go`. Test names keep the Go
 //! names.
 
-use omnidoc_filter::{decode, decode_with_limit, is_image_filter, ErrorKind, Params, Stage};
+use omnidoc_filter::{
+    decode, decode_with_limit, is_image_filter, ErrorKind, Params, Stage, StageError,
+};
 
 fn stage(name: &str, params: Params) -> Stage {
     Stage {
@@ -275,7 +277,10 @@ fn lzw_early_change_out_of_range_is_an_error() {
 fn error_names_the_stage() {
     let err = decode(b"zz>", &[Stage::new("RL"), Stage::new("AHx")]).unwrap_err();
     assert_eq!((err.stage(), err.kind()), (1, ErrorKind::Malformed));
-    assert!(err.to_string().starts_with("filter 1 (AHx): "), "{err}");
+    assert_eq!(err.to_string(), "filter 1 (AHx)");
+    assert_eq!(err.cause(), &StageError::HexDigit('z'));
+    let source = std::error::Error::source(&err).map(ToString::to_string);
+    assert_eq!(source.as_deref(), Some("invalid hex digit 'z'"));
 }
 
 #[test]

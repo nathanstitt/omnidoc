@@ -1,4 +1,4 @@
-use crate::{malformed, StageError};
+use crate::StageError;
 
 const CLEAR: usize = 256;
 const EOD: usize = 257;
@@ -15,7 +15,7 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
     let early_change = match early_change {
         0 => 0,
         1 => 1,
-        other => return malformed(format!("lzw: EarlyChange {other} is not 0 or 1")),
+        other => return Err(StageError::LzwEarlyChange(other)),
     };
     let mut out = Vec::new();
     let mut bits = BitReader { data, bit_pos: 0 };
@@ -55,7 +55,7 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
                 e.push(p[0]);
                 e
             }
-            _ => return malformed(format!("lzw: bad code {code} (table size {table_len})")),
+            _ => return Err(StageError::LzwCode { code, table_len }),
         };
         out.extend_from_slice(&entry);
 

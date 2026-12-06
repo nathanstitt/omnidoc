@@ -11,10 +11,8 @@ mod lzw;
 mod predictor;
 
 use std::borrow::Cow;
-use std::fmt;
 
-/// The class of a filter error. Callers branch on this (Go: `errors.Is` with
-/// `ErrUnsupported`, `ErrTooLarge`, `ErrCCITT`).
+/// The class of a filter error, for a caller that branches on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorKind {
@@ -29,43 +27,131 @@ pub enum ErrorKind {
     Malformed,
 }
 
-/// A filter error: the stage that failed and why.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A filter error: the stage that failed, and the cause as the source.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("filter {stage} ({filter})")]
 pub struct Error {
     stage: usize,
     filter: String,
-    kind: ErrorKind,
-    message: String,
+    #[source]
+    cause: StageError,
 }
 
 impl Error {
     pub fn kind(&self) -> ErrorKind {
-        self.kind
+        self.cause.kind()
     }
 
     /// The index of the stage that failed.
     pub fn stage(&self) -> usize {
         self.stage
     }
-}
 
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "filter {} ({}): {}",
-            self.stage, self.filter, self.message
-        )
+    /// Why the stage failed.
+    pub fn cause(&self) -> &StageError {
+        &self.cause
     }
 }
 
-impl std::error::Error for Error {}
+/// Why one filter stage failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum StageError {
+    /// The filter is not one that this crate decodes.
+    #[error("unsupported filter")]
+    Unsupported,
+    /// The filter is an image codec, which is decoded when the image is
+    /// drawn (see [`is_image_filter`]).
+    #[error("image filter, decoded when the image is drawn")]
+    ImageFilter,
+    /// The output is larger than the limit.
+    #[error("decoded stream exceeds the limit of {limit} bytes")]
+    TooLarge { limit: u64 },
+    /// A CCITT fax stream is malformed.
+    #[error("malformed ccitt fax data")]
+    Ccitt(#[source] CcittError),
+    /// A deflate stream is corrupt. `raw` is true for a stream with no zlib
+    /// header.
+    #[error("corrupt deflate stream")]
+    Deflate { raw: bool },
+    /// An ASCIIHex stream has a byte that is not a hex digit.
+    #[error("invalid hex digit {0:?}")]
+    HexDigit(char),
+    /// An ASCII85 group has a value above 2^32 - 1.
+    #[error("ascii85 group value above 2^32 - 1")]
+    Ascii85Overflow,
+    /// An ASCII85 stream has a byte out of the range `!`..=`u`.
+    #[error("ascii85 byte {0:?} out of range")]
+    Ascii85Byte(char),
+    /// An ASCII85 stream ends with a group of one byte.
+    #[error("ascii85 final group of length 1")]
+    Ascii85FinalGroup,
+    /// The LZW `EarlyChange` parameter is not 0 or 1.
+    #[error("lzw early change {0} is not 0 or 1")]
+    LzwEarlyChange(i64),
+    /// An LZW code is not in the table.
+    #[error("lzw code {code} not in the table of size {table_len}")]
+    LzwCode { code: usize, table_len: usize },
+    /// The `Predictor` parameter is not 1, 2 or 10 to 15.
+    #[error("unknown predictor {0}")]
+    Predictor(i64),
+    /// The `Colors` parameter of a predictor is below 1.
+    #[error("predictor colors {0} below 1")]
+    PredictorColors(i64),
+    /// The `BitsPerComponent` parameter of a predictor is not 1, 2, 4, 8 or
+    /// 16.
+    #[error("predictor bits per component {0} is not 1, 2, 4, 8 or 16")]
+    PredictorBits(i64),
+    /// The `Columns` parameter of a predictor is below 1.
+    #[error("predictor columns {0} below 1")]
+    PredictorColumns(i64),
+    /// The row size of a predictor overflows.
+    #[error("predictor row size overflows")]
+    PredictorRowSize,
+    /// A PNG predictor row has an unknown filter type.
+    #[error("unknown png filter type {0}")]
+    PngFilter(u8),
+}
 
-/// An error of one stage, before the stage position is added.
-pub(crate) type StageError = (ErrorKind, String);
+impl StageError {
+    pub fn kind(&self) -> ErrorKind {
+        match self {
+            StageError::Unsupported | StageError::ImageFilter => ErrorKind::Unsupported,
+            StageError::TooLarge { .. } => ErrorKind::TooLarge,
+            StageError::Ccitt(_) => ErrorKind::Ccitt,
+            _ => ErrorKind::Malformed,
+        }
+    }
+}
 
-pub(crate) fn malformed<T>(message: impl Into<String>) -> Result<T, StageError> {
-    Err((ErrorKind::Malformed, message.into()))
+/// Why a CCITT fax stream did not decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CcittError {
+    /// The `Columns` parameter is above 2^20.
+    #[error("implausible column count {0}")]
+    Columns(i64),
+    /// The stream has no complete row.
+    #[error("no rows decoded")]
+    NoRows,
+    /// A 2D row has more changes than its width allows.
+    #[error("2d row overflow")]
+    RowOverflow,
+    /// The data ends inside a 2D mode code.
+    #[error("truncated 2d mode code")]
+    TruncatedMode,
+    /// A 2D mode code is not valid.
+    #[error("invalid 2d mode code")]
+    InvalidMode,
+    /// A run is longer than 2^24 pixels.
+    #[error("run length overflow")]
+    RunOverflow,
+    /// The data ends inside a run code.
+    #[error("truncated run code")]
+    TruncatedRunCode,
+    /// A run code is not valid.
+    #[error("invalid run code")]
+    InvalidRunCode,
 }
 
 /// The optional `DecodeParms` of one filter stage. `None` means "not
@@ -154,19 +240,15 @@ pub fn decode_with_limit<'a>(
 ) -> Result<Cow<'a, [u8]>, Error> {
     let mut data = Cow::Borrowed(raw);
     for (i, st) in stages.iter().enumerate() {
-        let fail = |(kind, message): StageError| Error {
+        let fail = |cause: StageError| Error {
             stage: i,
             filter: st.name.clone(),
-            kind,
-            message,
+            cause,
         };
         let out = decode_stage(&data, st, limit).map_err(fail)?;
         let len = out.as_ref().map_or(data.len(), Vec::len);
         if len as u64 > limit {
-            return Err(fail((
-                ErrorKind::TooLarge,
-                format!("decoded stream too large: {len} bytes exceeds the {limit}-byte limit"),
-            )));
+            return Err(fail(StageError::TooLarge { limit }));
         }
         if let Some(out) = out {
             data = Cow::Owned(out);
@@ -195,14 +277,8 @@ fn decode_stage(data: &[u8], st: &Stage, limit: u64) -> Result<Option<Vec<u8>>, 
         "CCITTFaxDecode" | "CCF" => {
             ccitt::ccitt_decode(data, st.params.ccitt.as_ref(), limit).map(Some)
         }
-        name if is_image_filter(name) => Err((
-            ErrorKind::Unsupported,
-            format!("unsupported filter: {name} is an image filter; decode at draw time"),
-        )),
-        name => Err((
-            ErrorKind::Unsupported,
-            format!("unsupported filter: {name}"),
-        )),
+        name if is_image_filter(name) => Err(StageError::ImageFilter),
+        _ => Err(StageError::Unsupported),
     }
 }
 
