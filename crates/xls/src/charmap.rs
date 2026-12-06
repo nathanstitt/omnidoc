@@ -1,7 +1,6 @@
 //! The DOS code pages that `encoding_rs` does not have: the character of
-//! each byte (U+FFFD where the code page has none). Generated from Go
-//! `golang.org/x/text/encoding/charmap` by `TestGenXLSCodePageTables` in
-//! `pkg/xls/portxls_test.go` (the Go code is gone); do not edit.
+//! each byte (U+FFFD where the code page has none). Generated tables; the
+//! generator is no longer in the repository. Do not edit.
 
 pub(crate) const CP437: [u16; 256] = [
     0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009, 0x000A, 0x000B,

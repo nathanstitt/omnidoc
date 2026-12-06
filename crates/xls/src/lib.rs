@@ -1,6 +1,6 @@
 //! Legacy Excel workbooks (.xls): the BIFF8 format of Excel 97–2003, and
 //! the BIFF5/BIFF7 format of Excel 5.0 and Excel 95, in a Compound File
-//! Binary (OLE2) container. Port of Go `pkg/xls`.
+//! Binary (OLE2) container.
 //!
 //! [`open_bytes`] returns the model of `omnidoc-xlsx`, so one code path
 //! reads .xls and .xlsx files: the sheet names and visibility, the dense
