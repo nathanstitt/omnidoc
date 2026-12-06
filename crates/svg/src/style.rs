@@ -612,10 +612,10 @@ fn apply_paint(
 }
 
 /// Divides `url(#id) fallback` at the first `)`: the text in the brackets
-/// with no quotes, and the text after. The text in the brackets starts at
-/// byte 4, also if the value has white space before `url(` (as in Go; the
-/// id is then not usable).
+/// with no quotes, and the text after. CSS white space before `url(` is
+/// not part of the value.
 pub(crate) fn parse_paint_server_ref(val: &str) -> Option<(&str, &str)> {
+    let val = val.trim_start_matches([' ', '\t', '\n', '\r', '\x0c']);
     let end = val.find(')')?;
     let id = val.get(4..end).unwrap_or_default();
     let id = id.trim().trim_matches(['"', '\'']);

@@ -2534,6 +2534,14 @@ Go defects that the port copied, then fixed. The tests are in
   `percentages_in_bounding_box_units` in `crates/svg/src/scene/mod.rs`. No snapshot changes:
   the corpus has no percentage on a shape (the resvg files with one were not vendored; see
   `testdata/svg/resvg/README.md`).
+- `svg-mask-url-space`: `parse_paint_server_ref` took the id from byte 4 of the value, so with
+  white space before `url(` the id was wrong. The style values are trimmed first, but the
+  cycle check of masks (`mask_ref_cycles`) reads the `mask` attribute of each `mask` as it is
+  written: with `mask=" url(#m1)"` on `m2`, the chain `m1` → `m2` → `m1` was not found and
+  `m1` was masked by `m2`. CSS Syntax 3: white space before a component value is not part of
+  it. The function now skips CSS white space first. Test: `mask_url_with_white_space` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus value has white space before
+  `url(`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2584,7 +2592,6 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: a `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
@@ -2627,10 +2634,6 @@ new texts are the 2.0 texts.
 
 Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
 function with size-1 dimensions.
-
-SVG scene (Go quirks kept):
-
-- A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,

@@ -585,6 +585,24 @@ mod tests {
         assert_eq!([b.max_x, b.max_y], [0.5, 0.25]);
     }
 
+    // Rule `svg-mask-url-space`: CSS white space before `url(` is not part
+    // of the reference, also in the `mask` attribute of a `mask` that the
+    // cycle check reads. A mask on a cycle of masks is not masked.
+    #[test]
+    fn mask_url_with_white_space() {
+        for space in ["", " ", "\n\t "] {
+            let src = format!(
+                r##"<svg {NS}><mask id="m1" mask="url(#m2)"><rect width="1" height="1" fill="white"/></mask><mask id="m2" mask="{space}url(#m1)"><rect width="1" height="1" fill="white"/></mask><rect width="1" height="1" mask="url(#m1)"/></svg>"##
+            );
+            let scene = Scene::parse(src.as_bytes()).unwrap();
+            let Some(Node::Shape(shape)) = scene.root.kids.first() else {
+                panic!("a shape");
+            };
+            let mask = shape.mask.as_ref().expect("masked");
+            assert!(mask.mask.is_none(), "{space:?}");
+        }
+    }
+
     // Rule `svg-mask-inherit`: the content of a mask inherits from the
     // `mask` element and its ancestors, not from the element that uses the
     // mask (CSS Masking 1 §7.1, SVG 2 §8.3: a `mask` is a container). The

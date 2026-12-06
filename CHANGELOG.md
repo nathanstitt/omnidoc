@@ -181,6 +181,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - SVG: `svg-percent-lengths` (a percentage on a shape attribute, such as `width="50%"`, was 0;
   it is now of the viewport width, height or normalized diagonal, and of the bounding box in
   `objectBoundingBox` content).
+- SVG: `svg-mask-url-space` (a `mask="  url(#id)"` with white space before `url(` on a `mask`
+  element gave a wrong id, so a cycle of masks was not found; the white space is now skipped).
 
 ## [1.1.2] — 2026-10-29
 
