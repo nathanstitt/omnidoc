@@ -122,7 +122,8 @@ pub struct Paragraph {
     pub runs: Vec<Run>,
 }
 
-/// An `a:r`. A line break (`a:br`) is a run with the text "\n".
+/// An `a:r`, or an `a:fld` with its text. A line break (`a:br`) is a run
+/// with the text "\n".
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Run {
     pub text: String,
@@ -655,7 +656,9 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                 "buNone" => para.bullet = Bullet::None,
                 "buChar" => para.bullet = Bullet::Char,
                 "buAutoNum" => para.bullet = Bullet::Auto,
-                "r" => {
+                // A text field holds a run: its value when the file was
+                // saved.
+                "r" | "fld" => {
                     para.runs.push(Run::default());
                     cur = Some(para.runs.len() - 1);
                 }
@@ -704,7 +707,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
             }
             Token::End { local, .. } => match local.as_str() {
                 "t" => in_text = false,
-                "r" => cur = None,
+                "r" | "fld" => cur = None,
                 "p" => depth -= 1,
                 _ => {}
             },
@@ -1017,6 +1020,27 @@ mod tests {
     /// body, and an extension list after the transform.
     fn text_shape(body: &str) -> String {
         format!("<p:sp><p:spPr><a:xfrm><a:off x=\"12700\" y=\"25400\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:prstGeom prst=\"rect\"/><a:extLst><a:ext uri=\"{{X}}\"/></a:extLst></p:spPr><p:txBody>{body}</p:txBody></p:sp>")
+    }
+
+    fn runs(p: &Presentation) -> Vec<(String, bool)> {
+        p.slides[0].shapes[0].paragraphs[0]
+            .runs
+            .iter()
+            .map(|r| (r.text.clone(), r.bold))
+            .collect()
+    }
+
+    // ECMA-376 Part 1 21.1.2.2.4: a text field (`a:fld`) holds a run of
+    // text, the value of the field when the file was saved. Go dropped it.
+    #[test]
+    fn field_text_is_a_run() {
+        let p = open(&text_shape(
+            "<a:p><a:r><a:t>Slide </a:t></a:r><a:fld id=\"{1}\" type=\"slidenum\"><a:rPr b=\"1\"/><a:t>3</a:t></a:fld></a:p>",
+        ));
+        assert_eq!(
+            runs(&p),
+            [("Slide ".to_string(), false), ("3".to_string(), true)]
+        );
     }
 
     // ECMA-376 Part 1 20.1.7.6: the frame is the `a:off` and `a:ext` of the

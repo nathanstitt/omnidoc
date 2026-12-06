@@ -240,6 +240,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   bold and italic runs).
 - PPTX: `pptx-xfrm-frame` (an extension list entry after the transform of a shape set its size
   to 0; the frame now comes from the `xfrm` only).
+- PPTX: `pptx-field-text` (the text of a field, such as a slide number or a date, was dropped;
+  it is now a run).
 
 ## [1.1.2] — 2026-10-29
 
