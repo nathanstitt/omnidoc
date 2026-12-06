@@ -3069,7 +3069,21 @@ Wrong output (fix):
     `crates/omnidoc/src/extract/collect.rs`, and two in `crates/heif/src/lib.rs`. To remove
     them, the code below them must be shown free of panics; a fuzz harness is the way to find
     the inputs that panic.
-  - Many "Go `X`" doc comments and Go-style message texts remain.
+  - "Go `X`" doc comments and Go-style message texts: done (2026-12-06). The comments of the
+    Rust code describe each item on its own terms; none names Go. What remains: the Go font
+    family (`assets/gofont/`, a font name), the rule ID `no-go-int-wrap-pdf`, and the MIT
+    attribution of the glyph name table (`crates/font/src/glyph_names_table.rs`).
+  - Visibility: done (2026-12-06). The items that only their own crate uses are `pub(crate)`
+    or private (the `unreachable_pub` lint, and a search of the other crates for each item
+    that the crate root exports), and the dead code that this showed is removed. The public
+    API of `omnidoc`, `omnidoc-xlsx`, `omnidoc-docx`, `omnidoc-xls` and `omnidoc-resource` (the
+    loader of `OpenOptions`) does not change. Public fields are not narrowed. Types that a
+    public field or signature uses stay `pub` in their private module. The list is in
+    `CHANGELOG.md`.
+  - Crate merges: done (2026-12-06). `omnidoc-function` is the module `function` of
+    `omnidoc-raster`, and `omnidoc-svgwrite` is the module `svgwrite` of `omnidoc`: each had
+    one user and no use alone. The other crates stay: each is a natural unit (a format, a
+    layer or a backend), or has more than one user.
   - Sentinel values: the public options, the layout boxes, the DOCX model and the RTF and
     XLSX readers use `Option`, enums and `usize` now. Sentinels that remain: the one-based
     `i64` row and column of the XLSX editor API (about 29 functions; `column_name` and
