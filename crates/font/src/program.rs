@@ -1,9 +1,9 @@
 //! A font program: glyph outlines, names, advances, metrics and the
 //! character map of a TrueType/OpenType, standalone CFF or Type 1 font.
 //!
-//! Port of Go `program.go`. `skrifa` replaces the Go font library
-//! (textlayout); where the two give different values for the same font, this
-//! module reproduces the Go value (see `docs/port/PORTING.md`).
+//! `skrifa` reads the font. Where `skrifa` gives a value that differs from
+//! the value of earlier versions, this module gives the earlier value, so
+//! that the output does not change (see `docs/port/PORTING.md`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -42,8 +42,7 @@ pub struct Program {
     /// Units per em; always above 0.
     upm: f64,
     num_glyphs: u32,
-    /// The character map of a Type 1 font, made from the glyph names as the
-    /// Go font library makes it.
+    /// The character map of a Type 1 font, made from the glyph names.
     type1_cmap: HashMap<u32, u32>,
 }
 
@@ -96,9 +95,8 @@ impl Program {
             return Err(UnsupportedFontProgram);
         }
         if kind == ProgramKind::TrueType {
-            // The Go font library rejects an SFNT with no `maxp`, `cmap` or
-            // `head` table. (It also rejects some malformed optional
-            // tables; that is not reproduced.)
+            // An SFNT with no `maxp`, `cmap` or `head` table is rejected.
+            // A malformed optional table is not.
             let sfnt = FontRef::from_index(&data, 0).map_err(|_| UnsupportedFontProgram)?;
             if sfnt.maxp().is_err() || sfnt.cmap().is_err() || sfnt.head().is_err() {
                 return Err(UnsupportedFontProgram);
@@ -171,10 +169,9 @@ impl Program {
             .flatten()
     }
 
-    /// The segments of a glyph in font units, as the Go font library gives
-    /// them.
+    /// The segments of a glyph in font units.
     fn segments(&self, gid: u32) -> Vec<Seg> {
-        // SFNT: the CFF table first, then glyf (the Go order).
+        // SFNT: the CFF table first, then glyf.
         if let Some(sfnt) = self.sfnt() {
             if sfnt.cff().is_err() {
                 let tables = sfnt
@@ -206,10 +203,10 @@ impl Program {
 
     /// Adds a closing line to each contour that does not end at its start.
     ///
-    /// The Go charstring reader ends a contour with a line back to its start
-    /// if the contour is not there already. A Type 1 `closepath` adds that
-    /// line and leaves the current point where it was, so the next `moveto`
-    /// adds the line a second time.
+    /// A contour ends with a line back to its start if the contour is not
+    /// there already. In a Type 1 font, `closepath` adds that line and leaves
+    /// the current point where it was, so the next `moveto` adds the line a
+    /// second time. This keeps the segments of earlier versions.
     fn close_contours(&self, segs: Vec<Seg>) -> Vec<Seg> {
         let mut out = Vec::with_capacity(segs.len() + 8);
         let (mut start, mut cur) = ([0.0f32; 2], [0.0f32; 2]);
@@ -383,25 +380,13 @@ impl Program {
     /// metrics gives 1 (one em).
     pub fn v_advance_em(&self, gid: u32) -> f64 {
         let Some(sfnt) = self.sfnt() else { return 1.0 };
-        // Go: with no vmtx table the advance is the em; with a table and no
+        // With no vmtx table the advance is the em; with a table and no
         // entry it is 0.
         let units = match sfnt.vmtx() {
             Ok(vmtx) => f64::from(vmtx.advance(GlyphId::new(gid)).unwrap_or(0) as i16),
             Err(_) => f64::from(self.font.units_per_em() as i16),
         };
         units / self.upm
-    }
-
-    /// The vertical ascent, descent (positive) and line gap in em units, if
-    /// the font has a `vhea` table.
-    pub fn v_metrics(&self) -> Option<(f64, f64, f64)> {
-        let vhea = self.sfnt()?.vhea().ok()?;
-        let (asc, desc, gap) = (
-            f64::from(vhea.ascender().to_i16()),
-            f64::from(vhea.descender().to_i16()),
-            f64::from(vhea.line_gap().to_i16()),
-        );
-        Some((asc.abs() / self.upm, desc.abs() / self.upm, gap / self.upm))
     }
 
     /// The glyph of a character in the character map of the font. A

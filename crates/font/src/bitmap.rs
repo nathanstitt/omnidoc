@@ -1,5 +1,5 @@
 //! Colour glyphs as PNG strikes: the `sbix` table and the `CBLC`/`CBDT`
-//! pair. Port of Go `bitmap.go`.
+//! pair.
 
 use omnidoc_render::{AlphaKind, Pixmap};
 
@@ -20,7 +20,7 @@ pub struct ColorBitmap {
     pub has_bearing: bool,
 }
 
-/// A read out of range gives 0, as in Go.
+/// A read out of range gives 0.
 fn be16(b: &[u8], o: usize) -> u16 {
     b.get(o..o + 2)
         .map_or(0, |w| u16::from_be_bytes([w[0], w[1]]))
@@ -73,8 +73,8 @@ fn pick_strike(ppems: impl Iterator<Item = f64>, size_pt: f64) -> Option<usize> 
         if score < 0.0 {
             score = -score * 1.5;
         }
-        // `!(score >= best)` and not `score < best`: Go replaces the first
-        // strike only with `score < bestScore`, and a NaN score never wins.
+        // Only a lower score replaces the best strike: of two equal strikes
+        // the first wins, and a NaN score never wins.
         if best.is_none_or(|(_, b)| score < b) {
             best = Some((i, score));
         }
@@ -232,7 +232,7 @@ impl CbdtTable {
             let image_data = be32(cblc, h + 4);
             let k = u32::from(gid - first);
             // The byte range of the image, from `image_data`. A sum above 32
-            // bits is out of the table (Go wraps it).
+            // bits is out of the table.
             let (start, end) = match index_format {
                 // Offsets of 4 bytes.
                 1 => {
@@ -297,7 +297,6 @@ impl CbdtTable {
 mod tests {
     use super::*;
 
-    // Go TestPickStrikePrefersNearestThenLarger.
     #[test]
     fn pick_strike_prefers_nearest_then_larger() {
         let pick = |ppems: &[f64], size: f64| pick_strike(ppems.iter().copied(), size);
@@ -309,7 +308,7 @@ mod tests {
         assert_eq!(strike_order(3, 1).collect::<Vec<_>>(), [1, 0, 2]);
     }
 
-    // Go TestMalformedBitmapTablesDegrade.
+    // Malformed bitmap tables give no table.
     #[test]
     fn malformed_tables() {
         assert!(SbixTable::parse(&[0; 7], 10).is_none());

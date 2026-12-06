@@ -1,5 +1,4 @@
-//! PDF fonts: a font dictionary to a glyph source. Port of Go `font.go`,
-//! `simple.go` and `type0.go`.
+//! PDF fonts: a font dictionary to a glyph source.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -473,8 +472,8 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
         if i + 1 >= w.len() {
             break;
         }
-        // An empty array is not an array here (a nil slice in Go), so it is
-        // read as the end of a range.
+        // An empty array is not an array here, so it is read as the end of
+        // a range.
         if let Some(arr) = doc.get_array(Some(&w[i + 1])).filter(|a| !a.is_empty()) {
             for (k, width) in arr.iter().enumerate() {
                 let (Some(cid), Some(width)) =

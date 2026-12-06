@@ -1,5 +1,4 @@
-//! WOFF 1.0 and WOFF 2.0 containers to SFNT bytes. Port of Go `woff1.go`,
-//! `woff2.go` and `woff2glyf.go`.
+//! WOFF 1.0 and WOFF 2.0 containers to SFNT bytes.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -479,8 +478,8 @@ impl<'a> GlyfStreams<'a> {
                 return bad("simple glyph point count overflow");
             }
             // The end point of the first contour is its point count - 1, so a
-            // first contour with no point has no end point (Go wraps it to
-            // 65535, which is not a valid glyph).
+            // first contour with no point has no end point, and the glyph is
+            // not valid.
             let Some(end) = total.checked_sub(1) else {
                 return bad("simple glyph: first contour has no point");
             };
@@ -628,7 +627,6 @@ fn pack_delta(d: i32, short: u8, same_or_pos: u8, out: &mut Vec<u8>) -> u8 {
 mod tests {
     use super::*;
 
-    // Go TestUIntBase128.
     #[test]
     fn uint_base128() {
         assert_eq!(read_uint_base128(&[0x3F]).ok(), Some((63, 1)));
@@ -656,7 +654,7 @@ mod tests {
         assert!(read_255_uint16(&[]).is_err() && read_255_uint16(&[253, 1]).is_err());
     }
 
-    // Go TestDecodeWOFF2RejectsBadSignature and TestDecodeWOFF1RejectsTruncated.
+    // A WOFF2 file with a bad signature and a truncated WOFF file are errors.
     #[test]
     fn rejects_bad_containers() {
         assert!(decode_woff2(&[0; 48]).is_err());
@@ -695,8 +693,7 @@ mod tests {
         }
     }
 
-    // Rule `no-go-int-wrap-pdf`: a first contour with no point is an error;
-    // Go wraps its end point to 65535.
+    // Rule `no-go-int-wrap-pdf`: a first contour with no point is an error.
     #[test]
     fn first_contour_with_no_point() {
         assert!(one_glyph(&[2]).simple_glyph(0, 1).is_ok());

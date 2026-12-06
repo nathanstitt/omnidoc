@@ -1,5 +1,4 @@
 //! `/ToUnicode` CMaps: `bfchar` and `bfrange` sections, for text extraction.
-//! Port of Go `tounicode.go`.
 
 use std::collections::HashMap;
 
@@ -74,8 +73,7 @@ fn add_bf_range(out: &mut HashMap<u32, u32>, ops: &[Object]) {
     }
     match &ops[2] {
         // The last UTF-16 unit counts up through the range. The codes past
-        // U+FFFF in that unit are not mapped (Go wraps them to U+0000 and
-        // up).
+        // U+FFFF in that unit are not mapped.
         Object::String(dst) => {
             let units = utf16_units(dst);
             let Some((&last, head)) = units.split_last() else {

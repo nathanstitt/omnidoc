@@ -1,6 +1,5 @@
 //! A font face for reflow text: a character gives a glyph outline and an
-//! advance, both independent of the point size. Port of Go `family.go`,
-//! `notdef.go` and the loader of `sfnt.go`.
+//! advance, both independent of the point size.
 
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -214,7 +213,7 @@ impl Face {
     /// units, y up) and an advance (em). It is glyph 0 of the font if that
     /// has an outline; if not, a hollow box. The bundled TeX Gyre faces
     /// have a blank glyph 0.
-    pub fn notdef_glyph(&self) -> (Path, f64) {
+    pub(crate) fn notdef_glyph(&self) -> (Path, f64) {
         match self.prog.outline(0).filter(|o| !o.is_empty()) {
             Some(outline) => {
                 let adv = self.prog.advance_em(0);
@@ -282,12 +281,6 @@ impl Face {
         self.prog.v_advance_em(gid)
     }
 
-    /// The vertical-writing metrics in em; `None` if the face has no `vhea`
-    /// table.
-    pub fn v_metrics(&self) -> Option<(f64, f64, f64)> {
-        self.prog.v_metrics()
-    }
-
     /// Reports whether the face has a COLR and CPAL pair that can be used.
     pub fn has_color_glyphs(&self) -> bool {
         self.color.is_some()
@@ -339,9 +332,8 @@ fn agl_rune_gids(names: &HashMap<String, u32>) -> HashMap<u32, u32> {
 }
 
 /// The entry of a `name` table for a name ID, as text. The selection is that
-/// of the Go font library (and of FreeType): a Windows entry in English, then
-/// a Macintosh entry (English, then Roman), then any Windows entry, then a
-/// Unicode-platform entry.
+/// of FreeType: a Windows entry in English, then a Macintosh entry (English,
+/// then Roman), then any Windows entry, then a Unicode-platform entry.
 fn select_name(table: &[u8], name_id: u16) -> Option<String> {
     let be = |at: usize| {
         table
@@ -441,7 +433,7 @@ mod tests {
         assert_eq!(mac_roman(0xFF), 'ˇ');
     }
 
-    // Go TestLoadStandardUnsupported and TestLoadSFNTRejectsGarbage.
+    // An unknown standard font and bytes that are not a font give no face.
     #[test]
     fn unsupported() {
         assert!(Face::load_standard("Wingdings", Style::default()).is_none());
@@ -455,7 +447,7 @@ mod tests {
         ));
     }
 
-    // Go TestLoadStandardSpaceHasAdvanceNoOutline and the bullet fallback.
+    // A space has an advance and no outline; a missing bullet is made.
     #[test]
     fn standard_face() {
         let face = Face::load_standard("Arial", Style::default()).unwrap();

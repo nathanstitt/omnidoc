@@ -131,6 +131,11 @@ A Rust workspace replaces the Go module. The record of the port is in
   - `omnidoc-svgwrite` is the private module `svgwrite` of `omnidoc`. `SvgDevice`,
     `Options` and `format_coord` are no longer public; `Document::write_svg` and `SvgOptions`
     are the API of the SVG output.
+- Items that no other crate uses are `pub(crate)` or private. Removed from the public API of
+  the engine crates (the API of the `omnidoc`, `omnidoc-xlsx`, `omnidoc-docx` and
+  `omnidoc-xls` crates does not change):
+  - `omnidoc_font`: `Program`, `ColorBitmap`, `ColorLayer`, `standard::script_fallback`,
+    `Face::notdef_glyph`; `Face::v_metrics` is removed (no user).
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

@@ -1,5 +1,5 @@
-//! SFNT container helpers. Port of the table code of Go `sfnt.go` and
-//! `sfntbuild.go`.
+//! SFNT container helpers: read the table directory and build an SFNT from
+//! tables.
 
 use std::collections::BTreeMap;
 
@@ -45,7 +45,7 @@ pub fn parse_sfnt_tables(data: &[u8]) -> Option<(SfntTables<'_>, u32)> {
 }
 
 /// The tables of the first face of an SFNT or a collection. A collection
-/// header that cannot be read is treated as a single-face SFNT, as in Go.
+/// header that cannot be read is treated as a single-face SFNT.
 pub(crate) fn first_face_tables(data: &[u8]) -> Option<SfntTables<'_>> {
     let mut dir = 0;
     if data.len() >= 16 && signature(data) == Some(SIG_TTCF) && be32(data, 8) != 0 {
@@ -85,7 +85,7 @@ pub fn build_sfnt(flavor: u32, tables: &SfntTables<'_>) -> Vec<u8> {
     let exp = if n == 0 { 0 } else { n.ilog2() };
     let search_range = if n == 0 { 0 } else { (1usize << exp) * 16 };
     // The header fields are 16 bits; with 4096 tables or more they do not
-    // fit, and they are the largest value (Go wraps them).
+    // fit, and they are the largest value.
     let field = |v: usize| u16::try_from(v).unwrap_or(u16::MAX).to_be_bytes();
     let mut offset = 12 + 16 * n;
     let mut offsets = Vec::with_capacity(n);
