@@ -639,18 +639,17 @@ pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     st
 }
 
-/// An `ARGB` or `RGB` hex as `RRGGBB` (upper case), or "".
+/// An `ARGB` or `RGB` hex as `RRGGBB` (upper case), or "" when the value is
+/// not 6 or 8 hex digits (ECMA-376 `ST_UnsignedIntHex`).
 pub(crate) fn normalize_rgb(v: &str) -> String {
-    let v = omnidoc_xml::case::to_upper(v.trim());
-    let v = if v.len() == 8 {
-        v.get(2..).unwrap_or_default().to_string()
-    } else {
-        v
-    };
-    if v.len() == 6 {
-        v
-    } else {
-        String::new()
+    let v = v.trim();
+    if !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return String::new();
+    }
+    match v.len() {
+        8 => v[2..].to_ascii_uppercase(),
+        6 => v.to_ascii_uppercase(),
+        _ => String::new(),
     }
 }
 
@@ -1028,6 +1027,17 @@ fn parse_merge_ref(r: &str) -> Option<Merge> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgb_is_hex_only() {
+        assert_eq!(normalize_rgb("FFff0000"), "FF0000");
+        assert_eq!(normalize_rgb(" 00ff00 "), "00FF00");
+        for bad in [
+            "", "FFF", "F0000", "\"><b>x", "FF\"><b>", "ГГ0000", "GG0000",
+        ] {
+            assert_eq!(normalize_rgb(bad), "", "{bad}");
+        }
+    }
 
     #[test]
     fn refs_out_of_the_sheet_are_none() {

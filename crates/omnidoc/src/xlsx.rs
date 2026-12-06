@@ -107,6 +107,9 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
             }
             let style = cell_style_attr(cell);
             if !style.is_empty() {
+                // A caller can build a cell by hand, so the style values
+                // are not known to be safe in an attribute.
+                let style = omnidoc_xml::escape::Escape::MARKUP_ATTR.escape(&style);
                 let _ = write!(open, " style=\"{style}\"");
             }
             open.push('>');
@@ -120,8 +123,7 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
 }
 
 /// The `style` attribute of a cell: bold, italic, a solid fill with an RGB
-/// colour, and a left, center or right alignment. The values are not
-/// escaped.
+/// colour, and a left, center or right alignment. The caller escapes it.
 fn cell_style_attr(c: &Cell) -> String {
     let st = &c.style;
     let mut parts: Vec<String> = Vec::new();
@@ -141,4 +143,33 @@ fn cell_style_attr(c: &Cell) -> String {
         parts.push(format!("text-align: {}", st.alignment.horizontal));
     }
     parts.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use omnidoc_xlsx::Style;
+
+    use super::*;
+
+    #[test]
+    fn style_attribute_is_escaped() {
+        let mut style = Style::default();
+        style.fill.pattern = "solid".into();
+        style.fill.fg.rgb = "000000\"><script>x</script>".into();
+        let sheet = Sheet {
+            cells: vec![vec![Cell {
+                text: "a".into(),
+                style: Arc::new(style),
+                ..Cell::default()
+            }]],
+            ..Sheet::default()
+        };
+        let mut html = Vec::new();
+        sheet_to_html(&mut html, &sheet);
+        let html = String::from_utf8(html).unwrap();
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(html.contains("&quot;&gt;&lt;script&gt;"), "{html}");
+    }
 }

@@ -3034,6 +3034,12 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- `xlsx-rgb-hex` (found 2026-12-06, security): `normalize_rgb` checked only the length of a
+  colour, and `cell_style_attr` wrote the fill colour into a `style` attribute with no escape,
+  so a crafted `rgb` value put markup into the HTML of a workbook. Now a colour must be 6 or 8
+  hex digits (ECMA-376 `ST_UnsignedIntHex`), and the HTML writer escapes the attribute (a
+  caller can build a `Cell` by hand). Tests: `rgb_is_hex_only` (`crates/xlsx/src/parse.rs`),
+  `style_attribute_is_escaped` (`crates/omnidoc/src/xlsx.rs`). No snapshot changes.
 - `cli-margin-zero` (found 2026-12-06): `omnidoc convert --margin 0` gave the default margin,
   not no margin, although the help says "0 for none". Now an absent flag is the default of the
   writer, 0 is no margin, and a negative or non-finite value is an error. Test: `margin` in
@@ -3060,6 +3066,22 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- Found while narrowing visibility (2026-12-06):
+  - `crates/omnidoc/src/pptx.rs` `write_bullet_run`: a large `lvl` opens that many `<ul>`
+    elements (no memory limit); a negative `lvl` writes an `<li>` outside a list. DOCX has
+    `MAX_LIST_LEVEL` for this.
+  - `document.rs` `docx_document`: a layout panic gives an empty page with no warning (the
+    HTML path logs it).
+  - `crates/hevc/src/lib.rs`: the PPS of the first slice is used for all slices.
+  - XLSX editor: the style setters check only `row < 1` / `col < 1`; `set_row_height` and
+    `ensure_row` accept 0, negative rows and rows past 1048576.
+  - `crates/docx/src/write.rs` `run()` drops a footnote or endnote reference of id 0, which the
+    reader makes (check whether this is on purpose).
+  - `crates/layout-css/src/inline_layout.rs` `measure_content_uncached`: glyphs of `rest` may
+    be skipped when `break_next` gives an empty line.
+  - A PDF page index out of range gives `ErrorKind::Other`, not `PageOutOfRange`.
+  - Generated tables (`xls/charmap.rs`, `font/encoding.rs`, `inline/tables.rs`) have no
+    generator in the repository.
 - Rust patterns (found 2026-12-06):
   - `omnidoc_xml::case::equal_fold` matches İ (U+0130) with `i`, and does not match ς with σ
     or Σ (Unicode simple case folding does).

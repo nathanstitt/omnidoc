@@ -440,6 +440,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   image from a file was not drawn).
 - Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
   again on the first page, with its absolutely positioned children).
+- XLSX: `xlsx-rgb-hex` (security: a fill colour was checked only by its length, and the HTML of
+  a workbook wrote it into the `style` attribute with no escape, so a crafted workbook could put
+  markup into the HTML output; now a colour must be hex, and the attribute is escaped).
 - CLI: `cli-margin-zero` (`convert --margin 0` gave the default margin, not no margin; a
   negative margin is now an error).
 - CSS: `css-absolute-units` (the `in`, `cm`, `mm`, `Q` and `pc` units were not read in
