@@ -57,11 +57,10 @@ fn line_text(glyphs: &[Glyph]) -> (Vec<char>, Vec<usize>) {
 /// The glyphs of a line in visual order, left to right. `None` if the
 /// logical order is the visual order already.
 ///
-/// The order is that of the Go engine: the line is cut into runs where the
-/// direction of the level changes; an RTL paragraph has its runs in
-/// reverse order; the glyphs of an RTL run are in reverse order. A glyph
-/// in an RTL run is mirrored (rule L4). For levels above 1 (a number in
-/// right-to-left text) this is not the full rule L2.
+/// The levels are those of rules L1 and the order is that of rule L2 of
+/// UAX #9 (rule bidi-l2; Go reversed only runs of one direction, which is
+/// wrong for levels above 1). A glyph at an odd level is mirrored (rule
+/// L4).
 pub fn reorder(glyphs: &[Glyph], dir: ParagraphDirection) -> Option<Vec<Glyph>> {
     if glyphs.len() < 2 {
         return None;
@@ -88,47 +87,30 @@ pub fn reorder(glyphs: &[Glyph], dir: ParagraphDirection) -> Option<Vec<Glyph>> 
     let [paragraph] = info.paragraphs.as_slice() else {
         return None;
     };
-    let levels = info.reordered_levels_per_char(paragraph, paragraph.range.clone());
+    // Rule L1 (the levels of the white space at the end of the line).
+    let mut levels = info.reordered_levels_per_char(paragraph, paragraph.range.clone());
     if levels.len() != prefix {
         return None;
     }
+    let last = levels[prefix - 1];
+    levels.resize(text.len(), last);
 
-    // Runs of one direction, in logical order: (start, end).
-    let mut runs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..levels.len() {
-        match runs.last_mut() {
-            Some(run) if levels[run.0].is_rtl() == levels[i].is_rtl() => run.1 = i + 1,
-            _ => runs.push((i, i + 1)),
-        }
-    }
-    if let Some(last) = runs.last_mut() {
-        last.1 = text.len();
-    }
-    if dir == ParagraphDirection::Rtl {
-        runs.reverse();
-    }
+    // Rule L2: from the highest level to the lowest odd level, reverse each
+    // run of characters at that level or higher.
     let mut out = Vec::with_capacity(glyphs.len());
     let mut emitted = vec![false; glyphs.len()];
-    for (start, end) in runs {
-        let rtl = levels[start].is_rtl();
-        let positions: Box<dyn Iterator<Item = usize>> = if rtl {
-            Box::new((start..end).rev())
-        } else {
-            Box::new(start..end)
-        };
-        for pos in positions {
-            // A glyph with more than one character is placed at its first
-            // position in the visual order.
-            let gi = glyph_of[pos];
-            if std::mem::replace(&mut emitted[gi], true) {
-                continue;
-            }
-            let mut g = glyphs[gi].clone();
-            if rtl {
-                mirror(&mut g);
-            }
-            out.push(g);
+    for pos in BidiInfo::reorder_visual(&levels) {
+        // A glyph with more than one character is placed at its first
+        // position in the visual order.
+        let gi = glyph_of[pos];
+        if std::mem::replace(&mut emitted[gi], true) {
+            continue;
         }
+        let mut g = glyphs[gi].clone();
+        if levels[pos].is_rtl() {
+            mirror(&mut g);
+        }
+        out.push(g);
     }
     Some(out)
 }
@@ -201,5 +183,28 @@ mod tests {
         );
         assert_eq!(visual("\r\u{5D0}\u{5D1}", Ltr), None);
         assert!(is_bidi_control(0x200F) && !is_bidi_control(0x200D));
+    }
+
+    // Rule L2: a number (level 2) in right-to-left text (level 1) of a
+    // left-to-right paragraph stays in its place in the reversed text.
+    #[test]
+    fn number_in_rtl_text() {
+        use ParagraphDirection::*;
+        assert_eq!(
+            visual("a \u{5D0} 12 \u{5D1}", Ltr),
+            Some("a \u{5D1} 12 \u{5D0}".into())
+        );
+        // Levels 1, 2 and 3: right-to-left text (level 3) in a left-to-right
+        // embedding (level 2) in an RTL paragraph.
+        assert_eq!(
+            visual("\u{5D0} \u{202A}ab \u{5D1}\u{5D2}\u{202C}", Rtl),
+            Some("\u{202C}ab \u{5D2}\u{5D1}\u{202A} \u{5D0}".into())
+        );
+        // Rule L1: the trailing white space of the line has the paragraph
+        // level, so it is at the left of an RTL line.
+        assert_eq!(
+            visual("\u{5D0}\u{5D1} ", Rtl),
+            Some(" \u{5D1}\u{5D0}".into())
+        );
     }
 }

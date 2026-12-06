@@ -536,11 +536,8 @@ Quirks kept:
   its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
   position in the header band; a strip of height 0 at the band edge repeats too.
-- The visual order is that of the Go library: runs where the level direction changes, in
-  logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
-  text) this is not the full rule L2 of UAX #9. A follow-up.
 - After a paragraph separator in a line (a carriage return that a face has a glyph for), the
-  rest of the line has the direction of the run before it.
+  rest of the line has the level of the character before it.
 - Text is shaped one character at a time, with no kerning and no ligatures, but for the scripts
   of `needs_complex_shaping`.
 - A line breaks at spaces only (and between clusters where `word-break` permits); there is no
@@ -2454,6 +2451,16 @@ Go defects that the port copied, then fixed. The tests are in
   Transforms 1 §3 says). Test: `anonymous_fragment_has_the_identity_transform` in
   `crates/layout-css/tests/layout.rs`. No snapshot changes: no anonymous cell of the corpus is
   painted by `append_items`.
+- `bidi-l2`: the visual order of a line (`omnidoc_inline::reorder`) was that of the Go library:
+  runs where the direction of the level changes, each RTL run reversed, and the runs reversed
+  for an RTL paragraph. For levels above 1 that is wrong: in "a א 12 ב" (LTR paragraph) the
+  number is at level 2, and Go gave "a  א12ב " where UAX #9 gives "a ב 12 א". `reorder` now
+  applies rule L2 (`BidiInfo::reorder_visual`: from the highest level to the lowest odd level,
+  reverse each run at that level or higher) to the levels of rule L1
+  (`reordered_levels_per_char`, which was correct already), and mirrors a glyph at an odd level
+  (L4). Test: `number_in_rtl_text` in `crates/inline/src/bidi.rs` (levels 1 to 3, and the L1
+  trailing white space of an RTL line). No snapshot changes: the corpus has no number or
+  embedding in right-to-left text.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2482,7 +2489,7 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; bidi is not the full rule L2.
+  children move again on each page.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.

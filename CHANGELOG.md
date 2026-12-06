@@ -160,6 +160,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   caption is now a block formatting context that paints its positioned descendants).
 - Layout: `anon-fragment-identity` (the content of an anonymous table cell was painted under a
   zero matrix and was not drawn; an anonymous box now has the identity transform).
+- Layout: `bidi-l2` (a number or an embedding in right-to-left text was in the wrong visual
+  order; the line order is now the full rule L2 of UAX #9).
 
 ## [1.1.2] — 2026-10-29
 
