@@ -1,5 +1,5 @@
 //! The context variables of an intra slice and their initial values
-//! (H.265 §9.3.2.2). Port of Go `ctxinit.go`.
+//! (H.265 §9.3.2.2).
 
 use crate::cabac::CtxModel;
 

@@ -1,5 +1,4 @@
-//! scaling_list_data (H.265 §7.3.4). Port of Go `scalinglist.go`.
-
+//! scaling_list_data (H.265 §7.3.4).
 use crate::bits::BitReader;
 use crate::Error;
 

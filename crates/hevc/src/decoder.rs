@@ -1,5 +1,5 @@
-//! The decoder of the slice segments of one picture. Port of Go
-//! `decoder.go` (the serial path of Go `parallel.go`).
+//! The decoder of the slice segments of one picture. It decodes the
+//! substreams in order, on one thread.
 
 use crate::bits::BitReader;
 use crate::cabac::{Cabac, CtxModel};
@@ -30,7 +30,7 @@ pub(crate) enum Plane {
 }
 
 impl Plane {
-    pub fn of(c_idx: usize) -> Plane {
+    pub(crate) fn of(c_idx: usize) -> Plane {
         match c_idx {
             0 => Plane::Y,
             1 => Plane::Cb,
@@ -104,7 +104,7 @@ pub(crate) struct SliceDecoder<'a> {
 }
 
 impl<'a> SliceDecoder<'a> {
-    pub fn new(s: &'a Sps, p: &'a Pps) -> SliceDecoder<'a> {
+    pub(crate) fn new(s: &'a Sps, p: &'a Pps) -> SliceDecoder<'a> {
         let width4 = (s.width as usize).div_ceil(4);
         let n4 = width4 * (s.height as usize).div_ceil(4);
         let ctbs = s.pic_size_ctbs as usize;
@@ -114,8 +114,7 @@ impl<'a> SliceDecoder<'a> {
             } else {
                 s.scaling_list.as_deref()
             };
-            // A reference chain that does not resolve: flat scaling, as in
-            // Go.
+            // A reference chain that does not resolve gives flat scaling.
             materialize_scaling_lists(sl).ok()
         } else {
             None
@@ -166,11 +165,11 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// A bin with the context `ctx_idx`.
-    pub fn bin(&mut self, ctx_idx: usize) -> u32 {
+    pub(crate) fn bin(&mut self, ctx_idx: usize) -> u32 {
         self.cabac.decode_bin(&mut self.ctx, ctx_idx)
     }
 
-    pub fn tile_id(&self, ctb_rs: usize) -> usize {
+    pub(crate) fn tile_id(&self, ctb_rs: usize) -> usize {
         self.tiles.tile_of[ctb_rs]
     }
 
@@ -180,7 +179,7 @@ impl<'a> SliceDecoder<'a> {
         Ok(())
     }
 
-    pub fn decode_slice_segment(
+    pub(crate) fn decode_slice_segment(
         &mut self,
         hdr: SliceHeader,
         rbsp: &'a [u8],
@@ -207,8 +206,8 @@ impl<'a> SliceDecoder<'a> {
             bounds.push(b);
         }
         bounds.push(rbsp.len());
-        // A bound before the one before it gives an empty substream (Go
-        // slices would panic; here the reader fails).
+        // A bound before the one before it gives an empty substream, and the
+        // reader of that substream fails.
         let substream = |k: usize| -> &'a [u8] {
             match (bounds.get(k), bounds.get(k + 1)) {
                 (Some(&a), Some(&b)) if a <= b => &rbsp[a..b],
@@ -310,11 +309,11 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// Each CTB of the picture is decoded.
-    pub fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         self.ctb_slice.iter().all(|&s| s >= 0)
     }
 
-    pub fn idx4(&self, x: i32, y: i32) -> usize {
+    pub(crate) fn idx4(&self, x: i32, y: i32) -> usize {
         (y >> 2) as usize * self.width4 + (x >> 2) as usize
     }
 
@@ -330,7 +329,7 @@ impl<'a> SliceDecoder<'a> {
 
     /// A sample of the current slice and tile that is reconstructed
     /// (§6.4.1).
-    pub fn available_at(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn available_at(&self, x: i32, y: i32) -> bool {
         self.in_current_region(x, y) && self.decoded[self.idx4(x, y)]
     }
 
@@ -362,39 +361,39 @@ impl<'a> SliceDecoder<'a> {
         }
     }
 
-    pub fn mark_no_filter(&mut self, x: i32, y: i32, size: i32) {
+    pub(crate) fn mark_no_filter(&mut self, x: i32, y: i32, size: i32) {
         self.mark(x, y, size, size, |d, i| d.no_filter[i] = true);
     }
 
-    pub fn mark_decoded(&mut self, x: i32, y: i32, w: i32, h: i32) {
+    pub(crate) fn mark_decoded(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.mark(x, y, w, h, |d, i| d.decoded[i] = true);
     }
 
-    pub fn mark_intra_mode(&mut self, x: i32, y: i32, size: i32, mode: u32) {
+    pub(crate) fn mark_intra_mode(&mut self, x: i32, y: i32, size: i32, mode: u32) {
         self.mark(x, y, size, size, |d, i| {
             d.intra_modes[i] = mode as u8;
             d.mode_set[i] = true;
         });
     }
 
-    pub fn mode_available_at(&self, x: i32, y: i32) -> bool {
+    pub(crate) fn mode_available_at(&self, x: i32, y: i32) -> bool {
         self.in_current_region(x, y) && self.mode_set[self.idx4(x, y)]
     }
 
-    pub fn intra_mode_4x4(&self, x: i32, y: i32) -> u32 {
+    pub(crate) fn intra_mode_4x4(&self, x: i32, y: i32) -> u32 {
         u32::from(self.intra_modes[self.idx4(x, y)])
     }
 
-    pub fn mark_ct_depth(&mut self, x: i32, y: i32, size: i32, depth: i32) {
+    pub(crate) fn mark_ct_depth(&mut self, x: i32, y: i32, size: i32, depth: i32) {
         self.mark(x, y, size, size, |d, i| d.ct_depths[i] = depth as u8);
     }
 
-    pub fn ct_depth_4x4(&self, x: i32, y: i32) -> i32 {
+    pub(crate) fn ct_depth_4x4(&self, x: i32, y: i32) -> i32 {
         i32::from(self.ct_depths[self.idx4(x, y)])
     }
 
     /// The luma mode of the prediction block at (x, y) of the current CU.
-    pub fn pu_mode_at(&self, x: i32, y: i32) -> u32 {
+    pub(crate) fn pu_mode_at(&self, x: i32, y: i32) -> u32 {
         if self.pu_modes.len() == 1 {
             return self.pu_modes[0];
         }
@@ -425,7 +424,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// QpY of the current coding unit.
-    pub fn derive_qp_y(&self) -> i32 {
+    pub(crate) fn derive_qp_y(&self) -> i32 {
         if !self.pps.cu_qp_delta_enabled {
             return self.slice_qp;
         }
@@ -439,12 +438,12 @@ impl<'a> SliceDecoder<'a> {
         v - qp_bd_offset
     }
 
-    pub fn set_cu_qp(&mut self, x: i32, y: i32, size: i32, qp: i32) {
+    pub(crate) fn set_cu_qp(&mut self, x: i32, y: i32, size: i32, qp: i32) {
         self.mark(x, y, size, size, |d, i| d.qp_map[i] = qp as i8);
         self.last_cu_qp_y = qp;
     }
 
-    pub fn plane(&self, p: Plane) -> (&[u16], usize) {
+    pub(crate) fn plane(&self, p: Plane) -> (&[u16], usize) {
         match p {
             Plane::Y => (&self.frame.y, self.frame.y_stride),
             Plane::Cb => (&self.frame.cb, self.frame.c_stride),
@@ -452,7 +451,7 @@ impl<'a> SliceDecoder<'a> {
         }
     }
 
-    pub fn plane_mut(&mut self, p: Plane) -> (&mut [u16], usize) {
+    pub(crate) fn plane_mut(&mut self, p: Plane) -> (&mut [u16], usize) {
         match p {
             Plane::Y => (&mut self.frame.y, self.frame.y_stride),
             Plane::Cb => (&mut self.frame.cb, self.frame.c_stride),
@@ -491,7 +490,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// Decodes the residual of a luma block and reconstructs it.
-    pub fn reconstruct_block(
+    pub(crate) fn reconstruct_block(
         &mut self,
         x: i32,
         y: i32,
@@ -563,7 +562,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// A block with no residual: the prediction only.
-    pub fn predict_only(&mut self, x: i32, y: i32, log2_size: i32, c_idx: usize, mode: u32) {
+    pub(crate) fn predict_only(&mut self, x: i32, y: i32, log2_size: i32, c_idx: usize, mode: u32) {
         let n = 1usize << log2_size;
         let mut pred = vec![0i32; n * n];
         self.predict_into(&mut pred, x, y, n, mode, c_idx);
@@ -577,7 +576,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// The two chroma blocks of a transform unit.
-    pub fn reconstruct_chroma(
+    pub(crate) fn reconstruct_chroma(
         &mut self,
         luma_x: i32,
         luma_y: i32,

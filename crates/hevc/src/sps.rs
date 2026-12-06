@@ -1,5 +1,4 @@
-//! The sequence parameter set (H.265 §7.3.2.2). Port of Go `sps.go`.
-
+//! The sequence parameter set (H.265 §7.3.2.2).
 use crate::bits::BitReader;
 use crate::ptl::{parse_ptl, ProfileTierLevel};
 use crate::scalinglist::{parse_scaling_list_data, ScalingListData};
@@ -55,16 +54,15 @@ pub(crate) struct Sps {
 }
 
 impl Sps {
-    pub fn cropped_width(&self) -> i32 {
+    pub(crate) fn cropped_width(&self) -> i32 {
         self.width - (self.conf_win[0] as i32 + self.conf_win[1] as i32) * 2
     }
-    pub fn cropped_height(&self) -> i32 {
+    pub(crate) fn cropped_height(&self) -> i32 {
         self.height - (self.conf_win[2] as i32 + self.conf_win[3] as i32) * 2
     }
 }
 
-/// `ue(v)` as `i64`: Go converts it to `int`, which is 64 bits wide on the
-/// targets of the recordings, so a sum of two values does not wrap.
+/// `ue(v)` as `i64`, so that a sum of two values does not wrap.
 fn ue_i(r: &mut BitReader<'_>) -> i64 {
     i64::from(r.ue())
 }
@@ -224,8 +222,8 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
             return Err(Error::Unsupported("SPS extensions"));
         }
         if range_ext {
-            // Each of the 9 flags is read (Go reads them with `||`, which
-            // stops at the first set flag; the result is an error then).
+            // The read stops at the first set flag; the result is an error
+            // then, so the position of the reader does not matter.
             let mut any = false;
             for _ in 0..9 {
                 any = any || r.flag();

@@ -1,5 +1,5 @@
 //! The coding quadtree, coding units, PCM and the transform tree
-//! (H.265 §7.3.8). Port of Go `ctu.go`.
+//! (H.265 §7.3.8).
 
 use crate::ctxinit::*;
 use crate::decoder::{invalid_stream, SliceDecoder};
@@ -24,7 +24,7 @@ struct TransformBlock {
 }
 
 impl<'a> SliceDecoder<'a> {
-    pub fn coding_quadtree(
+    pub(crate) fn coding_quadtree(
         &mut self,
         x0: i32,
         y0: i32,

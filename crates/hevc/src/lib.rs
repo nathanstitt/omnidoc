@@ -1,9 +1,9 @@
 //! An HEVC (H.265) decoder for one intra still picture: the image of a
 //! HEIF file. Main, Main 10 and Main Still Picture profiles, 4:2:0, 8 or 10
-//! bits. Port of Go `pkg/internal/hevc`.
+//! bits.
 //!
-//! Go decodes the substreams of a WPP or tile picture on more than one
-//! thread; this port decodes them in order. The result is the same.
+//! The decoder decodes the substreams of a WPP or tile picture in order, on
+//! one thread.
 
 mod bits;
 mod cabac;
@@ -29,7 +29,7 @@ mod tiles;
 use std::collections::BTreeMap;
 
 pub use frame::Frame;
-pub use nal::{split_annex_b, split_nals};
+pub use nal::split_nals;
 
 use decoder::SliceDecoder;
 use nal::{parse_nal, unescape_rbsp, unescape_with_map, NAL_PPS, NAL_SPS};
@@ -204,9 +204,9 @@ pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error
             });
         }
         let (rbsp, removed) = unescape_with_map(nal.payload);
-        // Go parses the header first with a PPS in the order of a map
-        // iteration (random), then again with the PPS that it names. This
-        // takes the PPS with the lowest id first.
+        // The header names its PPS, and the parse of the header needs a PPS.
+        // Parse it first with the PPS of the lowest id, then again with the
+        // PPS that it names.
         let first_id = *rp.pps.keys().next().expect("a PPS");
         let (mut s, mut p) = rp.lookup(first_id)?;
         let mut hdr = parse_slice_header(&rbsp, &nal, s, p)?;
@@ -226,7 +226,7 @@ pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error
     let Some((s, p)) = picture else {
         return Err(Error::Invalid("no slice data"));
     };
-    // Go keeps the PPS of the first slice for the whole picture.
+    // The PPS of the first slice applies to the whole picture.
     let mut d = SliceDecoder::new(s, p);
     for sl in &slices {
         d.decode_slice_segment(sl.hdr.clone(), &sl.rbsp, &sl.removed)?;

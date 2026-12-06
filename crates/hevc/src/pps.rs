@@ -1,5 +1,4 @@
-//! The picture parameter set (H.265 §7.3.2.3). Port of Go `pps.go`.
-
+//! The picture parameter set (H.265 §7.3.2.3).
 use crate::bits::BitReader;
 use crate::scalinglist::{parse_scaling_list_data, ScalingListData};
 use crate::Error;
@@ -18,7 +17,8 @@ pub(crate) struct Pps {
     pub constrained_intra_pred: bool,
     pub transform_skip_enabled: bool,
     pub cu_qp_delta_enabled: bool,
-    /// i64 as the Go `int`: the check against the SPS is in `lookup`.
+    /// An i64, so that no value wraps before the check against the SPS in
+    /// `lookup`.
     pub diff_cu_qp_delta_depth: i64,
     pub cb_qp_offset: i32,
     pub cr_qp_offset: i32,

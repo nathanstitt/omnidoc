@@ -1,5 +1,5 @@
 //! NAL units: the header, the length-prefixed and Annex-B framings, and the
-//! removal of emulation prevention bytes. Port of Go `nal.go`.
+//! removal of emulation prevention bytes.
 
 use crate::Error;
 
@@ -35,13 +35,13 @@ pub(crate) fn parse_nal(nal: &[u8]) -> Result<NalUnit<'_>, Error> {
 }
 
 impl NalUnit<'_> {
-    pub fn is_slice(&self) -> bool {
+    pub(crate) fn is_slice(&self) -> bool {
         self.typ < 32
     }
-    pub fn is_irap(&self) -> bool {
+    pub(crate) fn is_irap(&self) -> bool {
         (NAL_BLA_W_LP..=NAL_RSV_IRAP_23).contains(&self.typ)
     }
-    pub fn is_idr(&self) -> bool {
+    pub(crate) fn is_idr(&self) -> bool {
         self.typ == NAL_IDR_W_RADL || self.typ == NAL_IDR_N_LP
     }
 }
@@ -75,38 +75,6 @@ pub fn split_nals(data: &[u8], length_size: usize) -> Result<Vec<&[u8]>, Error> 
         off += n;
     }
     Ok(out)
-}
-
-/// Divides an Annex-B stream at its start codes. The zero bytes before a
-/// start code are not part of a unit.
-pub fn split_annex_b(data: &[u8]) -> Vec<&[u8]> {
-    let mut out = Vec::new();
-    let mut start: Option<usize> = None;
-    let trimmed = |start: usize, mut end: usize| {
-        while end > start && data[end - 1] == 0 {
-            end -= 1;
-        }
-        (end > start).then(|| &data[start..end])
-    };
-    let mut i = 0;
-    while i + 2 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            if let Some(unit) = start.and_then(|s| trimmed(s, i)) {
-                out.push(unit);
-            }
-            start = Some(i + 3);
-            i += 3;
-            continue;
-        }
-        i += 1;
-    }
-    if let Some(unit) = start
-        .filter(|&s| s < data.len())
-        .and_then(|s| trimmed(s, data.len()))
-    {
-        out.push(unit);
-    }
-    out
 }
 
 /// Removes the emulation prevention bytes, and gives the offsets (in `p`)

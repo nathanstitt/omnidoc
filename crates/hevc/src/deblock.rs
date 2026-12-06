@@ -1,5 +1,5 @@
 //! The deblocking filter of an intra picture (H.265 §8.7.2): each edge has
-//! the boundary strength 2. Port of Go `deblock.go` (the serial path).
+//! the boundary strength 2.
 
 use crate::ctxinit::clip3;
 use crate::decoder::SliceDecoder;
@@ -16,7 +16,7 @@ const TC_TABLE: [i32; 54] = [
 ];
 
 impl<'a> SliceDecoder<'a> {
-    pub fn deblock_picture(&mut self) {
+    pub(crate) fn deblock_picture(&mut self) {
         self.deblock_pass(true);
         self.deblock_pass(false);
     }

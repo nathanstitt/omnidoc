@@ -1,5 +1,4 @@
-//! residual_coding (H.265 §7.3.8.11). Port of Go `residual.go`.
-
+//! residual_coding (H.265 §7.3.8.11).
 use crate::ctxinit::*;
 use crate::decoder::{invalid_stream, SliceDecoder};
 use crate::scan::{scan_order, ScanPos};
@@ -30,7 +29,7 @@ struct SigBlock<'s> {
 impl<'a> SliceDecoder<'a> {
     /// The coefficient levels of a transform block, in `block` (row by
     /// row). The result is transform_skip_flag.
-    pub fn decode_residual(
+    pub(crate) fn decode_residual(
         &mut self,
         block: &mut [i32],
         log2_size: i32,

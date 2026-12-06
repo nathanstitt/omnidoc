@@ -1,5 +1,4 @@
-//! The slice segment header of an intra slice (H.265 §7.3.6). Port of Go
-//! `sliceheader.go`.
+//! The slice segment header of an intra slice (H.265 §7.3.6).
 
 use crate::bits::BitReader;
 use crate::nal::NalUnit;

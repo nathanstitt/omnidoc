@@ -1,4 +1,4 @@
-//! A reader of bits, most significant first. Port of Go `bits.go`.
+//! A reader of bits, most significant first.
 
 use crate::Error;
 
@@ -12,7 +12,7 @@ pub(crate) struct BitReader<'a> {
 }
 
 impl<'a> BitReader<'a> {
-    pub fn new(b: &'a [u8], context: &'static str) -> BitReader<'a> {
+    pub(crate) fn new(b: &'a [u8], context: &'static str) -> BitReader<'a> {
         BitReader {
             b,
             pos: 0,
@@ -21,7 +21,7 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    pub fn err(&self) -> Result<(), Error> {
+    pub(crate) fn err(&self) -> Result<(), Error> {
         if self.failed {
             return Err(Error::Truncated(self.context));
         }
@@ -29,7 +29,7 @@ impl<'a> BitReader<'a> {
     }
 
     /// `n` bits, 32 at most.
-    pub fn u(&mut self, n: usize) -> u32 {
+    pub(crate) fn u(&mut self, n: usize) -> u32 {
         if self.failed || n > 32 || self.pos + n > self.b.len() * 8 {
             self.failed = true;
             return 0;
@@ -43,12 +43,12 @@ impl<'a> BitReader<'a> {
         v
     }
 
-    pub fn flag(&mut self) -> bool {
+    pub(crate) fn flag(&mut self) -> bool {
         self.u(1) == 1
     }
 
     /// An unsigned Exp-Golomb value (ue(v)).
-    pub fn ue(&mut self) -> u32 {
+    pub(crate) fn ue(&mut self) -> u32 {
         let mut zeros = 0;
         loop {
             if self.failed {
@@ -77,7 +77,7 @@ impl<'a> BitReader<'a> {
     }
 
     /// A signed Exp-Golomb value (se(v)).
-    pub fn se(&mut self) -> i32 {
+    pub(crate) fn se(&mut self) -> i32 {
         let k = self.ue();
         if k.is_multiple_of(2) {
             -((k / 2) as i32)
@@ -86,11 +86,11 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    pub fn byte_aligned(&self) -> bool {
+    pub(crate) fn byte_aligned(&self) -> bool {
         self.pos & 7 == 0
     }
 
-    pub fn byte_offset(&self) -> usize {
+    pub(crate) fn byte_offset(&self) -> usize {
         self.pos >> 3
     }
 }

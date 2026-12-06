@@ -1,5 +1,4 @@
 //! Scaling matrices, dequantization and the chroma QP table (H.265 §8.6).
-//! Port of Go `quant.go`.
 
 use crate::scalinglist::ScalingListData;
 use crate::scan::scan_order;

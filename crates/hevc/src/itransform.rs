@@ -1,5 +1,4 @@
-//! The inverse transforms (H.265 §8.6.4). Port of Go `itransform.go`.
-
+//! The inverse transforms (H.265 §8.6.4).
 use std::sync::OnceLock;
 
 const fn odd_coef(n: usize) -> &'static [i32] {
