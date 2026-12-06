@@ -268,6 +268,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-em-computed-font-size` (`line-height: 2em; font-size: 20px` used the font size before
   the `font-size` declaration; `em` in `line-height`, `font` and `transform` is now of the
   computed font size of the element).
+- CSS: `css-object-position-lengths` (`object-position: 10px 2em` was invalid; it is now a
+  `<position>` with lengths; `ImageItem` has `pos_x_px` and `pos_y_px`).
 
 ## [1.1.2] — 2026-10-29
 

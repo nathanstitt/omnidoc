@@ -452,17 +452,19 @@ fn paint_border(dev: &mut dyn Device, b: &BorderItem, mat: Matrix) {
 }
 
 /// Where an image goes in its content box for an `object-fit` value:
-/// `(x, y, w, h)`.
+/// `(x, y, w, h)`. `pos` is the `object-position` of each axis, as a
+/// fraction of the free space and a length (CSS Images 3 §5.6); a length
+/// moves a filled image too.
 fn fit_dest(
     fit: ObjectFit,
     c: (f64, f64, f64, f64),
     iw: f64,
     ih: f64,
-    pos_x: f64,
-    pos_y: f64,
+    pos: [(f64, f64); 2],
 ) -> (f64, f64, f64, f64) {
     let (cx, cy, cw, ch) = c;
-    let positioned = |w: f64, h: f64| (cx + (cw - w) * pos_x, cy + (ch - h) * pos_y, w, h);
+    let [(fx, px), (fy, py)] = pos;
+    let positioned = |w: f64, h: f64| (cx + (cw - w) * fx + px, cy + (ch - h) * fy + py, w, h);
     // The scale that fits inside the box, and the scale that covers it.
     // (An `if`, as in Go: with a NaN ratio the second value wins.)
     let (rx, ry) = (cw / iw, ch / ih);
@@ -474,7 +476,7 @@ fn fit_dest(
         ObjectFit::None => positioned(iw, ih),
         ObjectFit::ScaleDown if inside >= 1.0 => positioned(iw, ih),
         ObjectFit::ScaleDown => positioned(iw * inside, ih * inside),
-        ObjectFit::Fill => (cx, cy, cw, ch),
+        ObjectFit::Fill => positioned(cw, ch),
     }
 }
 
@@ -488,8 +490,7 @@ fn paint_image(dev: &mut dyn Device, it: &ImageItem, mat: Matrix) {
         (it.x_pt, it.y_pt, it.w_pt, it.h_pt),
         iw,
         ih,
-        it.pos_x,
-        it.pos_y,
+        [(it.pos_x, it.pos_x_px), (it.pos_y, it.pos_y_px)],
     );
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -533,29 +534,45 @@ mod tests {
     #[test]
     fn object_fit() {
         let c = (10.0, 20.0, 100.0, 50.0);
+        let pos = |x: f64, y: f64| [(x, 0.0), (y, 0.0)];
         assert_eq!(
-            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, pos(0.5, 0.5)),
             (10.0, 20.0, 100.0, 50.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::Contain, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Contain, c, 40.0, 40.0, pos(0.5, 0.5)),
             (35.0, 20.0, 50.0, 50.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::Cover, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Cover, c, 40.0, 40.0, pos(0.5, 0.5)),
             (10.0, -5.0, 100.0, 100.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::None, c, 40.0, 40.0, 0.0, 1.0),
+            fit_dest(ObjectFit::None, c, 40.0, 40.0, pos(0.0, 1.0)),
             (10.0, 30.0, 40.0, 40.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::ScaleDown, c, 40.0, 40.0, 0.0, 0.0),
+            fit_dest(ObjectFit::ScaleDown, c, 40.0, 40.0, pos(0.0, 0.0)),
             (10.0, 20.0, 40.0, 40.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::ScaleDown, c, 200.0, 200.0, 0.0, 0.0),
+            fit_dest(ObjectFit::ScaleDown, c, 200.0, 200.0, pos(0.0, 0.0)),
             (10.0, 20.0, 50.0, 50.0)
+        );
+    }
+
+    // CSS Images 3 §5.6: `object-position` takes lengths; `right 5px` is
+    // the whole free space less 5px. A length moves a filled image too.
+    #[test]
+    fn object_position_lengths() {
+        let c = (10.0, 20.0, 100.0, 50.0);
+        assert_eq!(
+            fit_dest(ObjectFit::None, c, 40.0, 40.0, [(0.0, 7.0), (1.0, -5.0)]),
+            (17.0, 25.0, 40.0, 40.0)
+        );
+        assert_eq!(
+            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, [(0.5, 3.0), (0.5, 0.0)]),
+            (13.0, 20.0, 100.0, 50.0)
         );
     }
 

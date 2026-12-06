@@ -34,10 +34,10 @@ fn layer_text(list: &[Text], i: usize) -> &str {
     layer_value(list, i).map_or("", |t| t.as_str())
 }
 
-/// One axis of a background position as (fraction of the free space,
-/// pixels). A length from the end edge is the whole free space less the
-/// length.
-fn pos_axis(l: Length, from_end: bool, fs: f64) -> (f64, f64) {
+/// One axis of a background position or an `object-position` as (fraction
+/// of the free space, pixels). A length from the end edge is the whole free
+/// space less the length.
+pub(crate) fn pos_axis(l: Length, from_end: bool, fs: f64) -> (f64, f64) {
     match (l.unit, from_end) {
         (LengthUnit::Percent, _) => (l.value / 100.0, 0.0),
         (_, false) => (0.0, len_or_zero(l, fs, 0.0)),

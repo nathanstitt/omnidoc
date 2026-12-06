@@ -77,8 +77,11 @@ pub struct ImageContent {
     pub cw: f64,
     pub ch: f64,
     pub fit: ObjectFit,
+    /// `object-position`: a fraction of the free space and pixels.
     pub pos_x: f64,
     pub pos_y: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
 }
 
 /// The SVG scene of a replaced box, in its content box.
@@ -428,6 +431,8 @@ impl Fragment<'_> {
             fit,
             pos_x,
             pos_y,
+            pos_x_px,
+            pos_y_px,
         }) = &self.image
         {
             dst.push(Item::Image(ImageItem {
@@ -439,6 +444,8 @@ impl Fragment<'_> {
                 fit: *fit,
                 pos_x: *pos_x,
                 pos_y: *pos_y,
+                pos_x_px: *pos_x_px,
+                pos_y_px: *pos_y_px,
             }));
         }
         if let Some(VectorContent {

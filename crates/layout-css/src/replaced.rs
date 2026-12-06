@@ -9,6 +9,7 @@ use omnidoc_render::Pixmap;
 use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
 
+use crate::background::pos_axis;
 use crate::boxtree::{BoxNode, ControlKind, INLINE_SVG_ATTR};
 use crate::control::{control_intrinsic_size, ControlContent};
 use crate::engine::{border_edges, BlockResult, Engine};
@@ -277,6 +278,12 @@ impl<'a> Engine<'a> {
                 .as_ref()
                 .and_then(|c| c.attrs.get("src"))
                 .map_or("", String::as_str);
+            let p = s.object_position;
+            let fs = s.font_size_pt;
+            let ((pos_x, pos_x_px), (pos_y, pos_y_px)) = (
+                pos_axis(p.x, p.x_from_end, fs),
+                pos_axis(p.y, p.y_from_end, fs),
+            );
             frag.image = Some(ImageContent {
                 img: self.image(src),
                 cx,
@@ -290,8 +297,10 @@ impl<'a> Engine<'a> {
                     "scale-down" => ObjectFit::ScaleDown,
                     _ => ObjectFit::Fill,
                 },
-                pos_x: s.object_position_x,
-                pos_y: s.object_position_y,
+                pos_x,
+                pos_y,
+                pos_x_px,
+                pos_y_px,
             });
         }
         self.log_rounded_border_degradation(&frag);

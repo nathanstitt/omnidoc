@@ -2830,6 +2830,15 @@ Go defects that the port copied, then fixed. The tests are in
   (in the cascade and in a margin box), so a child inherits the computed length. Test:
   `em_is_of_the_final_font_size` in `crates/css/src/cascade.rs`. No snapshot changes; no WPT
   test changes.
+- `css-object-position-lengths`: `object-position` kept only percentages (as two fractions), so
+  a value with a length (`10px 2em`, `right 5px top`) was invalid. CSS Images 3 §5.6: it is a
+  `<position>`. The style keeps it as a `BackgroundPos` (`object_position`); the layout
+  resolves each axis as for a background position (a fraction of the free space and a length;
+  an offset from the right or bottom edge is the free space less the length), and `ImageItem`
+  has `pos_x_px` and `pos_y_px`. A length also moves an image with `object-fit: fill`. Tests:
+  `others` in `crates/css/src/apply.rs`, `object_position_lengths` in
+  `crates/layout-paint/src/lib.rs`. No snapshot changes; no WPT test changes (no test of the
+  set has `object-position`).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2907,7 +2916,6 @@ Wrong output (fix):
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
     an unset of one grid line also clears the area name.
-  - `object-position` takes no lengths.
 
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an

@@ -332,7 +332,7 @@ pub(crate) fn copy_longhand(to: &mut ComputedStyle, from: &ComputedStyle, name: 
         "max-height" => copy!(max_height),
         "box-sizing" => copy!(box_sizing),
         "object-fit" => copy!(object_fit),
-        "object-position" => copy!(object_position_x, object_position_y),
+        "object-position" => copy!(object_position),
         "overflow" => copy!(overflow),
         "text-overflow" => copy!(text_overflow),
         "-webkit-line-clamp" => copy!(line_clamp),

@@ -213,9 +213,13 @@ pub struct ImageItem {
     pub w_pt: f64,
     pub h_pt: f64,
     pub fit: ObjectFit,
-    /// `object-position` as fractions.
+    /// `object-position`: the image is at a fraction (`pos_x`, `pos_y`) of
+    /// the free space of the box, plus a length in points (`pos_x_px`,
+    /// `pos_y_px`).
     pub pos_x: f64,
     pub pos_y: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
 }
 
 /// CSS `background-size`.

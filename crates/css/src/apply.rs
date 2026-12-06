@@ -324,9 +324,7 @@ fn apply_known(
         "object-fit" => {
             cs.object_fit = keyword(value, &["fill", "contain", "cover", "none", "scale-down"])?
         }
-        "object-position" => {
-            (cs.object_position_x, cs.object_position_y) = parse_object_position(value)?;
-        }
+        "object-position" => cs.object_position = parse_position(value)?,
         "overflow" => cs.overflow = parse_overflow_shorthand(value)?,
         "text-overflow" => cs.text_overflow = keyword(value, &["clip", "ellipsis"])?,
         "-webkit-line-clamp" | "line-clamp" => {
@@ -1248,14 +1246,6 @@ fn parse_overflow_shorthand(value: &str) -> Option<Text> {
     }
 }
 
-/// `object-position` as fractions (x, y): a `<position>` of keywords and
-/// percentages. A length is not supported.
-fn parse_object_position(value: &str) -> Option<(f64, f64)> {
-    let p = parse_position(value)?;
-    let fraction = |l: Length| (l.unit == LengthUnit::Percent).then_some(l.value / 100.0);
-    Some((fraction(p.x)?, fraction(p.y)?))
-}
-
 /// The ratio of `larger` and `smaller` (CSS Fonts 4 §2.5 suggests 1.2).
 const RELATIVE_SIZE_RATIO: f64 = 1.2;
 
@@ -1900,17 +1890,19 @@ mod tests {
             ("position", "running( Header )"),
         ]);
         // CSS Values 4 §9.1: `right 25%` is x = right, y = 25 %.
+        let p = cs.object_position;
         assert_eq!(
-            (
-                cs.overflow.as_str(),
-                cs.object_position_x,
-                cs.object_position_y
-            ),
-            ("hidden", 1.0, 0.25)
+            (cs.overflow.as_str(), p.x.value, p.y.value),
+            ("hidden", 100.0, 25.0)
         );
+        // The position as fractions; each component is a percentage.
         let position = |v: &str| {
-            let cs = style(&[("object-position", v)]);
-            (cs.object_position_x, cs.object_position_y)
+            let p = style(&[("object-position", v)]).object_position;
+            assert_eq!(
+                (p.x.unit, p.y.unit),
+                (LengthUnit::Percent, LengthUnit::Percent)
+            );
+            (p.x.value / 100.0, p.y.value / 100.0)
         };
         assert_eq!(position("bottom LEFT"), (0.0, 1.0));
         assert_eq!(position("top"), (0.5, 0.0));
@@ -1921,6 +1913,27 @@ mod tests {
         assert_eq!(position("right 10% bottom 20%"), (0.9, 0.8));
         assert_eq!(position("top 25% left 50%"), (0.5, 0.25));
         assert_eq!(position("right 10% top"), (0.5, 0.5)); // invalid
+                                                           // CSS Images 3 §5.6: `object-position` is a `<position>`, with
+                                                           // lengths too; an offset from the right or bottom edge stays one.
+        let lengths = |v: &str| {
+            let p = style(&[("object-position", v)]).object_position;
+            (
+                p.x.value,
+                p.x.unit,
+                p.x_from_end,
+                p.y.value,
+                p.y.unit,
+                p.y_from_end,
+            )
+        };
+        assert_eq!(
+            lengths("10px 2em"),
+            (10.0, LengthUnit::Px, false, 2.0, LengthUnit::Em, false)
+        );
+        assert_eq!(
+            lengths("right 5px top 50%"),
+            (5.0, LengthUnit::Px, true, 50.0, LengthUnit::Percent, false)
+        );
         assert_eq!(
             (
                 cs.z_index,
