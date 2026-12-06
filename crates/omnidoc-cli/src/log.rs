@@ -27,8 +27,7 @@ pub(crate) fn install(verbose: bool, format: &str) -> Result<Option<DefaultGuard
         "json" => true,
         other => {
             return Err(format!(
-                "unsupported --log-format {} (want {FORMATS})",
-                omnidoc_gostd::quote(other)
+                "unsupported --log-format {other:?} (want {FORMATS})"
             ))
         }
     };

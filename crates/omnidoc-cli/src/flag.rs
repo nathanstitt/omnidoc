@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use omnidoc_gostd::{format_g, quote};
+use omnidoc_gostd::format_g;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
@@ -299,7 +299,7 @@ impl FlagSet {
             b.push_str(&usage.replace('\n', "\n    \t"));
             if f.default != f.value.zero_text() {
                 if matches!(f.value, Value::Str(_)) {
-                    b.push_str(&format!(" (default {})", quote(&f.default)));
+                    b.push_str(&format!(" (default {:?})", f.default));
                 } else {
                     b.push_str(&format!(" (default {})", f.default));
                 }
@@ -350,8 +350,10 @@ impl FlagSet {
             let flag_name = self.flags[at].name;
             if matches!(self.flags[at].value, Value::Bool(_)) {
                 if let Err(e) = self.flags[at].value.set(value.unwrap_or("true")) {
-                    let v = quote(value.unwrap_or_default());
-                    return Err(self.fail(w, format!("invalid boolean value {v} for -{name}: {e}")));
+                    let v = value.unwrap_or_default();
+                    return Err(
+                        self.fail(w, format!("invalid boolean value {v:?} for -{name}: {e}"))
+                    );
                 }
             } else {
                 let next;
@@ -368,7 +370,7 @@ impl FlagSet {
                     },
                 };
                 if let Err(e) = self.flags[at].value.set(value) {
-                    let msg = format!("invalid value {} for flag -{name}: {e}", quote(value));
+                    let msg = format!("invalid value {value:?} for flag -{name}: {e}");
                     return Err(self.fail(w, msg));
                 }
             }

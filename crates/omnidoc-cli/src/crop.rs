@@ -1,7 +1,6 @@
 //! The `--crop` and `--crop-size` flags (Go `cmd/omnidoc/crop.go`).
 
 use omnidoc::crop::{Options, Strategy};
-use omnidoc_gostd::quote;
 
 /// Go `parseCropSize`: a "WxH" pixel size; both must be positive.
 ///
@@ -9,7 +8,7 @@ use omnidoc_gostd::quote;
 /// "20xx30" are 20 × 30. Rust takes exactly one separator (rule
 /// `crop-size-strict`, `docs/port/PORTING.md`).
 fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
-    let q = quote(s);
+    let q = format!("{s:?}");
     let parts: Vec<&str> = s.split(['x', 'X']).collect();
     let [w, h] = parts[..] else {
         return Err(format!("--crop-size {q}: want WxH, e.g. 720x720"));
@@ -35,8 +34,7 @@ fn parse_crop_strategy(s: &str) -> Result<Strategy, String> {
         "west" | "left" => Ok(Strategy::West),
         "saliency" | "smart" => Ok(Strategy::Saliency),
         _ => Err(format!(
-            "--crop {}: want center, north, south, east, west or saliency",
-            quote(s)
+            "--crop {s:?}: want center, north, south, east, west or saliency"
         )),
     }
 }

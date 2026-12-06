@@ -2,7 +2,6 @@
 //! (Go `cmd/omnidoc/rasterize.go`).
 
 use omnidoc::{Format, ImageOptions, OpenOptions, RasterOptions};
-use omnidoc_gostd::quote;
 
 use crate::convert::{open_input, render_pages};
 use crate::crop::crop_options;
@@ -160,8 +159,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
         "webp" => Format::WebP,
         _ => {
             return Err(format!(
-                "unsupported --format {} (want png, jpg, or webp)",
-                quote(&format)
+                "unsupported --format {format:?} (want png, jpg, or webp)"
             ))
         }
     };
@@ -206,8 +204,7 @@ pub(crate) fn check_page_size(page_size: &str) -> Result<(), String> {
     match page_size {
         "letter" | "tall" | "" => Ok(()),
         _ => Err(format!(
-            "unsupported --page-size {} (want \"letter\" or \"tall\")",
-            quote(page_size)
+            "unsupported --page-size {page_size:?} (want \"letter\" or \"tall\")"
         )),
     }
 }
@@ -293,7 +290,7 @@ pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Ve
         }
     }
     if indices.is_empty() {
-        return Err(format!("--pages {} selected no pages", quote(range)));
+        return Err(format!("--pages {range:?} selected no pages"));
     }
     Ok(indices)
 }
@@ -307,7 +304,7 @@ fn atoi(s: &str) -> Result<i64, String> {
         } else {
             "invalid syntax"
         };
-        format!("strconv.Atoi: parsing {}: {why}", quote(s))
+        format!("strconv.Atoi: parsing {s:?}: {why}")
     })
 }
 
@@ -315,14 +312,14 @@ fn atoi(s: &str) -> Result<i64, String> {
 fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
     let (mut lo, mut hi) = match part.find('-') {
         Some(dash) => {
-            let bad = |e| format!("bad page range {}: {e}", quote(part));
+            let bad = |e| format!("bad page range {part:?}: {e}");
             (
                 atoi(part[..dash].trim()).map_err(bad)?,
                 atoi(part[dash + 1..].trim()).map_err(bad)?,
             )
         }
         None => {
-            let n = atoi(part).map_err(|e| format!("bad page number {}: {e}", quote(part)))?;
+            let n = atoi(part).map_err(|e| format!("bad page number {part:?}: {e}"))?;
             (n, n)
         }
     };
@@ -330,10 +327,7 @@ fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
         (lo, hi) = (hi, lo);
     }
     if lo < 1 || hi > count {
-        return Err(format!(
-            "page range {} out of bounds [1,{count}]",
-            quote(part)
-        ));
+        return Err(format!("page range {part:?} out of bounds [1,{count}]"));
     }
     Ok((lo, hi))
 }

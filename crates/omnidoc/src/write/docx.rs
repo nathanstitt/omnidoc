@@ -310,7 +310,6 @@ impl Writer<'_> {
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
-        let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
             crate::warn(&format!("docxwrite: {msg}; keeping alt text"));
             if alt.is_empty() {
@@ -331,7 +330,7 @@ impl Writer<'_> {
         // A data: URL needs no loader (Go needs one, rule docx-data-uri).
         let is_data = src.starts_with("data:");
         if self.loader.is_none() && !is_data {
-            return fail(format!("no resource loader to fetch image {}", q(src)));
+            return fail(format!("no resource loader to fetch image {src:?}"));
         }
         let known = self.state.borrow().media.get(src).cloned();
         let (rel_id, px_w, px_h) = match known {
@@ -343,15 +342,11 @@ impl Writer<'_> {
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => {
-                        return fail(format!("fetching image {}: {}", q(src), ErrorChain(&e)))
-                    }
+                    Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => {
-                        return fail(format!("decoding image {}: {}", q(src), ErrorChain(&e)))
-                    }
+                    Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),
@@ -360,11 +355,7 @@ impl Writer<'_> {
                     format => match transcode_to_png(&data) {
                         Ok((png, cfg)) => ("png", png, cfg),
                         Err(_) => {
-                            return fail(format!(
-                                "image {} has unsupported format {}",
-                                q(src),
-                                q(format)
-                            ))
+                            return fail(format!("image {src:?} has unsupported format {format:?}"))
                         }
                     },
                 };

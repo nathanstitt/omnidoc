@@ -7,7 +7,6 @@ use omnidoc::{
     can_convert, ConvertOptions, Document, DocxOptions, Error, Format, HtmlWriteOptions,
     ImageOptions, MarkdownOptions, PdfOptions, RasterOptions, SvgOptions,
 };
-use omnidoc_gostd::quote;
 use omnidoc_zip::path;
 
 use crate::chain;
@@ -412,8 +411,7 @@ fn resolve_target_format(to_flag: &str, output: &str) -> Result<Format, String> 
     }
     match Format::from_path(output) {
         Format::Unknown => Err(format!(
-            "cannot infer the output format from {}; use a recognizable extension or --to (pdf, md, txt, html, png, jpg)",
-            quote(output)
+            "cannot infer the output format from {output:?}; use a recognizable extension or --to (pdf, md, txt, html, png, jpg)"
         )),
         f => Ok(f),
     }
@@ -433,8 +431,7 @@ fn resolve_in_out(
         [p] if output.is_empty() => output = p.clone(),
         [p] => {
             return Err(format!(
-                "unexpected argument {}: input and output are already set via --in/--out",
-                quote(p)
+                "unexpected argument {p:?}: input and output are already set via --in/--out"
             ))
         }
         [i, o] => {

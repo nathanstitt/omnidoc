@@ -197,7 +197,6 @@ impl Writer<'_> {
         if let Some(href) = self.media.borrow().by_src.get(src) {
             return href.clone();
         }
-        let q = omnidoc_gostd::quote;
         let keep = |msg: String| {
             crate::warn(&format!(
                 "epubwrite: {msg}; keeping the reference (it will not resolve inside the container)"
@@ -205,15 +204,15 @@ impl Writer<'_> {
             src.to_string()
         };
         let Some(loader) = self.loader else {
-            return keep(format!("no resource loader to fetch image {}", q(src)));
+            return keep(format!("no resource loader to fetch image {src:?}"));
         };
         let data = match loader.load(src) {
             Ok(r) => r.data,
-            Err(e) => return keep(format!("fetching image {}: {}", q(src), ErrorChain(&e))),
+            Err(e) => return keep(format!("fetching image {src:?}: {}", ErrorChain(&e))),
         };
         let cfg = match decode_config(&data) {
             Ok(cfg) => cfg,
-            Err(e) => return keep(format!("decoding image {}: {}", q(src), ErrorChain(&e))),
+            Err(e) => return keep(format!("decoding image {src:?}: {}", ErrorChain(&e))),
         };
         let (ext, mt, data) = match cfg.format {
             "png" => ("png", "image/png", data),
@@ -221,13 +220,7 @@ impl Writer<'_> {
             "gif" => ("gif", "image/gif", data),
             format => match transcode_to_png(&data) {
                 Ok((png, _)) => ("png", "image/png", png),
-                Err(_) => {
-                    return keep(format!(
-                        "image {} has unsupported format {}",
-                        q(src),
-                        q(format)
-                    ))
-                }
+                Err(_) => return keep(format!("image {src:?} has unsupported format {format:?}")),
             },
         };
         let mut m = self.media.borrow_mut();

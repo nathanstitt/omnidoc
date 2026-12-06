@@ -317,8 +317,8 @@ impl<'a> Writer<'a> {
             }
             if !r.state.href.is_empty() {
                 crate::warn(&format!(
-                    "pptxwrite: hyperlink target {} dropped (text kept)",
-                    omnidoc_gostd::quote(&r.state.href)
+                    "pptxwrite: hyperlink target {:?} dropped (text kept)",
+                    r.state.href
                 ));
             }
             runs.push(r);
@@ -343,7 +343,6 @@ impl<'a> Writer<'a> {
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
-        let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
             crate::warn(&format!("pptxwrite: {msg}; keeping alt text"));
             alt.to_string()
@@ -360,30 +359,22 @@ impl<'a> Writer<'a> {
                 } else if let Some(loader) = self.loader {
                     loader.load(src)
                 } else {
-                    return fail(format!("no resource loader to fetch image {}", q(src)));
+                    return fail(format!("no resource loader to fetch image {src:?}"));
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => {
-                        return fail(format!("fetching image {}: {}", q(src), ErrorChain(&e)))
-                    }
+                    Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => {
-                        return fail(format!("decoding image {}: {}", q(src), ErrorChain(&e)))
-                    }
+                    Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),
                     format => match transcode_to_png(&data) {
                         Ok((png, cfg)) => ("png", png, cfg),
                         Err(_) => {
-                            return fail(format!(
-                                "image {} has unsupported format {}",
-                                q(src),
-                                q(format)
-                            ))
+                            return fail(format!("image {src:?} has unsupported format {format:?}"))
                         }
                     },
                 };

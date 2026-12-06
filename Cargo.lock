@@ -860,7 +860,6 @@ dependencies = [
 name = "omnidoc-content"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-pdf",
  "omnidoc-render",
  "tracing",
@@ -1068,7 +1067,6 @@ dependencies = [
  "omnidoc-content",
  "omnidoc-font",
  "omnidoc-function",
- "omnidoc-gostd",
  "omnidoc-pdf",
  "omnidoc-render",
  "thiserror",

@@ -88,8 +88,7 @@ fn run(args: &[String], io: &mut Io) -> Result<(), String> {
         other => {
             usage(io.err);
             Err(format!(
-                "unknown command {} (want convert, rasterize, version, or help)",
-                omnidoc_gostd::quote(other)
+                "unknown command {other:?} (want convert, rasterize, version, or help)"
             ))
         }
     }

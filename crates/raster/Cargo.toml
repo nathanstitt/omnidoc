@@ -7,7 +7,6 @@ publish = false
 description = "Bitmap backend: the render Device on vello_cpu."
 
 [dependencies]
-omnidoc-gostd = { path = "../gostd" }
 omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 omnidoc-content = { path = "../content" }
