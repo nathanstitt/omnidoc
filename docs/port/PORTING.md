@@ -234,9 +234,8 @@ that `crates/pdf/src/differential.rs` compares.
   function with one sub-function (an accepted Go defect).
 - Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
   between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
-- Function: a short stack is right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
-  not 0 or 1 is the bitwise complement.
-- Function: a float goes to an integer with saturation, NaN to 0 (in Go it depends on the CPU).
+- Function: a short stack is right-aligned in the outputs; `div`, `idiv` and `mod` by zero give
+  0.
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
 - PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
   out of the integer range saturates (in Go the result depends on the CPU).
@@ -2581,6 +2580,21 @@ Go defects that the port copied, then fixed. The tests are in
   and the first error of each function is logged (a warning). Test:
   `program_error_gives_zeros_clamped_to_the_range` in `crates/function/src/postscript.rs`. No
   snapshot changes: no corpus function has a program error.
+- `function-not`: the Type 4 stack held only `f64`, booleans were 1 and 0, and `not` was logical
+  for 0 and 1 and bitwise for other values, so `1 not` gave 0 (PostScript: -2). ISO 32000-1
+  7.10.5.1: the language has integers, reals and booleans with the PostScript types. The stack
+  now holds typed values: a number with no decimal point is an integer; `add`, `sub` and `mul`
+  of two integers give an integer, or a real when it overflows; comparisons, `true` and `false`
+  give booleans; `and`, `or`, `xor` and `not` are logical for booleans and bitwise for integers;
+  `idiv`, `mod`, `bitshift`, `copy`, `index` and `roll` take integers; `if` and `ifelse` take a
+  boolean; a boolean output is an error. An operand of the wrong type is a program error
+  (`typecheck`). `cvi` out of the `i64` range is an error (was a saturation, NaN to 0), and
+  `i64::MIN -1 idiv` gives the real 2^63 (was a Go wrap to `i64::MIN`). Tests:
+  `not_is_logical_for_booleans_and_bitwise_for_integers`,
+  `logic_operators_keep_the_operand_type`, `a_boolean_output_is_a_program_error` and the typed
+  forms of the earlier tests (`integer_edges_do_not_panic` changed for `idiv`) in
+  `crates/function/src/postscript.rs`. No snapshot changes: the one corpus Type 4 program
+  (`pdf-gen/shading-function.pdf`, `{ 0 exch }`) has no boolean.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2645,7 +2659,6 @@ Wrong output (fix):
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
-- PDF functions: `not` of a value other than 0 or 1 is the bitwise complement.
 - PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
