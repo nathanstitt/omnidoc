@@ -1,5 +1,4 @@
-//! The vertices of a path with their tangents, for SVG markers. Port of Go
-//! `render/vertex.go`.
+//! The vertices of a path with their tangents, for SVG markers.
 
 use crate::path::{Path, Point, Segment};
 

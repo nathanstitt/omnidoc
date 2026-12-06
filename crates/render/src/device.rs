@@ -20,15 +20,15 @@ use crate::{BlendMode, FillPaint, FillRule, Matrix, Path, Rgba8, StrokePaint};
 /// - A backend that cannot composite offscreen groups treats
 ///   `begin_group`/`end_group` as pass-through. It must not drop the content.
 ///
-/// # Differences from the Go interface
+/// # Types at the boundary
 ///
 /// - Blend modes are a [`BlendMode`], parsed one time at the boundary.
-/// - `ShadingDescriber` (an optional Go interface found by type assertion) is
-///   the provided method [`Shader::describe`].
-/// - A nil `GroupMask` is `None`. A mask is an `Arc` so that a backend can
+/// - A shader describes its shading through the provided method
+///   [`Shader::describe`].
+/// - No group mask is `None`. A mask is an `Arc` so that a backend can
 ///   recognize a mask that it built by identity (`Arc::ptr_eq`), as `pdfwrite`
 ///   does for its soft-mask fast path.
-/// - `image.Image` is a [`Pixmap`] (RGBA8). Other pixel layouts (gray, CMYK,
+/// - An image is a [`Pixmap`] (RGBA8). Other pixel layouts (gray, CMYK,
 ///   encoded passthrough) are not modelled yet.
 pub trait Device {
     /// The device dimensions in pixels.
@@ -155,8 +155,8 @@ impl IRect {
     }
 }
 
-/// A per-pixel alpha multiplier over a region of the device (Go
-/// `*image.Alpha`). 255 is full coverage. A pixel outside `rect` has zero
+/// A per-pixel alpha multiplier over a region of the device. 255 is full
+/// coverage. A pixel outside `rect` has zero
 /// coverage.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AlphaMask {

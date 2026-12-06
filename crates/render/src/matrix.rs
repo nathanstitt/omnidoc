@@ -18,8 +18,8 @@ pub struct Matrix {
 }
 
 impl Default for Matrix {
-    /// The identity. (Go's zero `Matrix` is all zeros; no caller uses it as a
-    /// transform, so the identity is the default here.)
+    /// The identity. No caller uses the all-zero matrix as a transform, so
+    /// the identity is the default.
     fn default() -> Self {
         Self::IDENTITY
     }

@@ -1,5 +1,5 @@
 /// An 8-bit RGBA color. Unless a field says otherwise, the alpha is STRAIGHT
-/// (not premultiplied): this is how every Go backend reads `FillPaint.Color`.
+/// (not premultiplied): every backend reads the color of a paint so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Rgba8 {
     pub r: u8,
@@ -15,8 +15,7 @@ impl Rgba8 {
 }
 
 /// Maps a component in `[0,1]` to 8 bits and clamps values out of range.
-/// NaN maps to 0. (In Go a NaN reaches `uint8(NaN)`, which is
-/// implementation-defined.)
+/// NaN maps to 0.
 pub fn clamp8(v: f64) -> u8 {
     if v <= 0.0 {
         0

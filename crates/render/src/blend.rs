@@ -9,16 +9,14 @@
 use crate::{nan_max, nan_min};
 
 /// A separable blend: one destination and one source channel to one result.
-pub type SeparableBlend = fn(cd: f64, cs: f64) -> f64;
+pub(crate) type SeparableBlend = fn(cd: f64, cs: f64) -> f64;
 
 /// A non-separable blend on RGB triples.
-pub type NonSeparableBlend = fn(dst: [f64; 3], src: [f64; 3]) -> [f64; 3];
+pub(crate) type NonSeparableBlend = fn(dst: [f64; 3], src: [f64; 3]) -> [f64; 3];
 
 /// A PDF `/BM` blend mode. `Normal` is source-over.
 ///
-/// Go passes the mode as a string and each backend treats an unknown name as
-/// source-over. Here the name is parsed one time at the boundary
-/// ([`BlendMode::from_pdf_name`]).
+/// The name is parsed one time at the boundary ([`BlendMode::from_pdf_name`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum BlendMode {
     #[default]
@@ -42,8 +40,8 @@ pub enum BlendMode {
 
 impl BlendMode {
     /// Parses a PDF `/BM` name. `""` and `"Normal"` give `Normal`. An unknown
-    /// name gives `None`; use `unwrap_or_default()` for the Go behaviour
-    /// (source-over).
+    /// name gives `None`; use `unwrap_or_default()` to treat it as
+    /// source-over.
     pub fn from_pdf_name(name: &str) -> Option<BlendMode> {
         Some(match name {
             "" | "Normal" => BlendMode::Normal,
