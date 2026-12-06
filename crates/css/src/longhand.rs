@@ -48,6 +48,7 @@ pub(crate) fn longhands(property: &str) -> &'static [&'static str] {
         ],
         "list-style" => &["list-style-position", "list-style-type"],
         "margin" => &["margin-top", "margin-right", "margin-bottom", "margin-left"],
+        "inset" => &["top", "right", "bottom", "left"],
         "padding" => &[
             "padding-top",
             "padding-right",
@@ -507,6 +508,7 @@ mod tests {
         ("right", "1px"),
         ("bottom", "1px"),
         ("left", "1px"),
+        ("inset", "1px 2px"),
         ("z-index", "2"),
         ("border-top-width", "1px"),
         ("border-right-width", "1px"),

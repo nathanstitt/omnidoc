@@ -559,7 +559,7 @@ css/css-grid/anonymous-grid-items-001.html 338 pixels differ
 css/css-grid/child-border-box-and-max-content-002.html 14286 pixels differ
 css/css-grid/grid-definition/fr-unit-with-percentage.html 17890 pixels differ
 css/css-grid/grid-definition/grid-auto-fit-collapsed-gutters-001.html 15000 pixels differ
-css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-002.html 8000 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-002.html 3000 pixels differ
 css/css-grid/grid-definition/grid-auto-fit-collapsed-rows-001.html 10000 pixels differ
 css/css-grid/grid-definition/grid-auto-fit-fewer-items-than-tracks-001.html 22750 pixels differ
 css/css-grid/grid-definition/grid-auto-fit-intrinsic-collapsed-001.html 33600 pixels differ

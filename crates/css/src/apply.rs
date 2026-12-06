@@ -502,6 +502,11 @@ fn apply_known(
         "right" => cs.right = length_value(value)?,
         "bottom" => cs.bottom = length_value(value)?,
         "left" => cs.left = length_value(value)?,
+        // CSS Logical 1 §4.3: one to four values, as `margin`, for the
+        // physical sides (the writing mode is horizontal here).
+        "inset" => {
+            (cs.top, cs.right, cs.bottom, cs.left) = box_lengths(value, length_value)?.into()
+        }
         "z-index" => {
             if is_keyword(value, "auto") {
                 cs.z_index_auto = true;
@@ -1778,6 +1783,29 @@ mod tests {
             (cs.border_top_width, cs.border_right_width),
             (px(1.0), px(5.0))
         );
+    }
+
+    // Rule `css-inset`: `inset` sets `top`, `right`, `bottom` and `left`
+    // with one to four values, as `margin` (CSS Logical 1 §4.3).
+    #[test]
+    fn inset_sets_the_four_offsets() {
+        let cs = style(&[("inset", "1px 2px 3px")]);
+        assert_eq!(
+            (cs.top, cs.right, cs.bottom, cs.left),
+            (px(1.0), px(2.0), px(3.0), px(2.0))
+        );
+        let cs = style(&[("inset", "auto 10%")]);
+        assert_eq!(
+            (cs.top, cs.right, cs.bottom, cs.left),
+            (
+                Length::AUTO,
+                Length::percent(10.0),
+                Length::AUTO,
+                Length::percent(10.0)
+            )
+        );
+        let cs = style(&[("left", "4px"), ("inset", "1px 2px 3px 4px 5px")]);
+        assert_eq!(cs.left, px(4.0));
     }
 
     // Rule `css-single-token`: a value with tokens after its grammar is not
