@@ -3,7 +3,7 @@
 
 use omnidoc_render::Rgba8;
 
-use crate::background::{BackgroundLayer, BackgroundPos, BackgroundSize, INITIAL_POSITION};
+use crate::background::{BackgroundLayer, BackgroundPos, BackgroundSize, BgList, INITIAL_POSITION};
 use crate::boxshadow::BoxShadow;
 use crate::counter::{ContentPart, CounterOp};
 use crate::customprop::CustomProps;
@@ -31,15 +31,20 @@ pub struct ComputedStyle {
     pub color: Rgba8,
     pub background_color: Rgba8,
     pub filter: Text,
+    /// The image and the gradient of the first layer.
     pub background_image: Text,
+    /// The `background-image` list: one layer for each image, the top
+    /// layer first.
     pub background_layers: Vec<BackgroundLayer>,
     pub background_gradient: Option<Box<Gradient>>,
-    pub background_repeat: Text,
-    pub background_position: BackgroundPos,
-    pub background_size: BackgroundSize,
-    pub background_origin: Text,
-    pub background_clip: Text,
-    pub background_attach: Text,
+    /// The lists of the other background longhands: the value of layer `i`
+    /// is [`crate::layer_value`] of the list.
+    pub background_repeat: BgList<Text>,
+    pub background_position: BgList<BackgroundPos>,
+    pub background_size: BgList<BackgroundSize>,
+    pub background_origin: BgList<Text>,
+    pub background_clip: BgList<Text>,
+    pub background_attach: BgList<Text>,
     pub box_shadow: Vec<BoxShadow>,
     pub font_family: Text,
     pub font_size_pt: f64,
@@ -173,11 +178,12 @@ impl ComputedStyle {
             word_break: "normal".into(),
             list_style_type: "disc".into(),
             list_style_position: "outside".into(),
-            background_repeat: "repeat".into(),
-            background_position: INITIAL_POSITION,
-            background_origin: "padding-box".into(),
-            background_clip: "border-box".into(),
-            background_attach: "scroll".into(),
+            background_repeat: BgList::from(["repeat".into()]),
+            background_position: BgList::from([INITIAL_POSITION]),
+            background_size: BgList::from([BackgroundSize::default()]),
+            background_origin: BgList::from(["padding-box".into()]),
+            background_clip: BgList::from(["border-box".into()]),
+            background_attach: BgList::from(["scroll".into()]),
             width: Length::AUTO,
             height: Length::AUTO,
             max_width: Length::AUTO,

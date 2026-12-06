@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use omnidoc_css::Media;
 use omnidoc_html::Document;
-use omnidoc_layout::{Item, Page, RuleItem};
+use omnidoc_layout::{BackgroundImageItem, Item, Page, RuleItem};
 use omnidoc_layout_css::{build, propagate_canvas_background, Engine};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
@@ -119,4 +119,70 @@ fn percentage_height_is_of_the_containing_block_height() {
     let root = r#"<html style="height:100%"><body style="margin:0; height:100%">
         <div style="height:50%; background:rgb(255,0,0)"></div></body></html>"#;
     assert_eq!(heights(&pages(root, 600.0, 300.0)[0], red), [150.0]);
+}
+
+/// The background image items of a page, in paint order (the bottom layer
+/// first).
+fn background_images(page: &Page) -> Vec<&BackgroundImageItem> {
+    page.items
+        .iter()
+        .filter_map(|it| match it {
+            Item::BackgroundImage(b) => Some(&**b),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The repeat, size, position (pixels) and origin and clip X of a layer.
+type Layer = ((bool, bool), (f64, f64), (f64, f64), (f64, f64));
+
+fn layer(b: &BackgroundImageItem) -> Layer {
+    (
+        (b.repeat_x, b.repeat_y),
+        (b.size_w, b.size_h),
+        (b.pos_x_px, b.pos_y_px),
+        (b.origin_x, b.clip_x),
+    )
+}
+
+// CSS Backgrounds 3 §2.2: each layer has its own repeat, position, size,
+// origin and clip, from the comma lists of the longhands; a list that is
+// shorter than the list of images repeats.
+#[test]
+fn background_layers_use_their_own_values() {
+    let shorthand = r#"<html><body style="margin:0">
+        <div style="width:100px; height:50px; padding:10px; background:
+            linear-gradient(red, red) no-repeat 1px 2px / 10px 20px content-box,
+            linear-gradient(blue, blue) repeat-x 3px 4px / 30px 40px border-box"></div>
+        </body></html>"#;
+    let page = &pages(shorthand, 400.0, 0.0)[0];
+    assert_eq!(
+        background_images(page)
+            .into_iter()
+            .map(layer)
+            .collect::<Vec<_>>(),
+        [
+            ((true, false), (30.0, 40.0), (3.0, 4.0), (0.0, 0.0)),
+            ((false, false), (10.0, 20.0), (1.0, 2.0), (10.0, 10.0)),
+        ]
+    );
+    let longhands = r#"<html><body style="margin:0">
+        <div style="width:100px; height:50px;
+            background-image: linear-gradient(red, red), linear-gradient(blue, blue), linear-gradient(lime, lime);
+            background-repeat: no-repeat, repeat-y;
+            background-size: 10px 20px, 30px 40px;
+            background-position: 1px 2px"></div>
+        </body></html>"#;
+    let page = &pages(longhands, 400.0, 0.0)[0];
+    assert_eq!(
+        background_images(page)
+            .into_iter()
+            .map(layer)
+            .collect::<Vec<_>>(),
+        [
+            ((false, false), (10.0, 20.0), (1.0, 2.0), (0.0, 0.0)),
+            ((false, true), (30.0, 40.0), (1.0, 2.0), (0.0, 0.0)),
+            ((false, false), (10.0, 20.0), (1.0, 2.0), (0.0, 0.0)),
+        ]
+    );
 }

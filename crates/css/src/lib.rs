@@ -36,7 +36,9 @@ mod util;
 mod value;
 mod varsubst;
 
-pub use background::{BackgroundLayer, BackgroundPos, BackgroundSize, BackgroundSizeKind};
+pub use background::{
+    layer_value, BackgroundLayer, BackgroundPos, BackgroundSize, BackgroundSizeKind, BgList,
+};
 pub use boxshadow::BoxShadow;
 pub use cascade::{compute_margin_box, Origin, OriginSheet, Resolver};
 pub use color::parse_color_value;

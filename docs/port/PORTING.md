@@ -644,8 +644,6 @@ Quirks kept:
   a zero matrix.
 - A rule (underline, border of an inline box) does not move with the relative offset of its
   box (`translate_items`).
-- Each background layer uses the repeat, position, size, origin and clip of the box, not of
-  the layer.
 - A rounded box paints no inset shadow.
 
 ## SVG filter primitives
@@ -2415,6 +2413,18 @@ Go defects that the port copied, then fixed. The tests are in
   height of a definite basis is definite. Test:
   `percentage_height_is_of_the_containing_block_height` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes: the corpus has no percentage height.
+- `background-layer-values`: each background layer used the repeat, position, size, origin and
+  clip of the box (the values of the first layer of the `background` shorthand, or of the
+  longhand, which took one value only), so in `background: url(a) no-repeat, url(b) repeat-x`
+  both layers were `no-repeat`. CSS Backgrounds 3 §2.2: each of these longhands is a comma
+  list with one value for each layer, and a list shorter than the list of images repeats.
+  `ComputedStyle::background_repeat`, `background_position`, `background_size`,
+  `background_origin`, `background_clip` and `background_attach` are lists (`BgList`, an
+  `Arc<[T]>`), the longhands parse comma lists, the shorthand sets the list of its layers, and
+  `BackgroundLayer` holds the image only. The layout reads the values of layer `i` with
+  `layer_value`. Tests: `backgrounds` in `crates/css/src/apply.rs`,
+  `background_layers_use_their_own_values` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes: the corpus has no background of two layers with different values.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2443,8 +2453,8 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; background layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
-  offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
+  children move again on each page; no inset shadow on a rounded box; underline not moved by a
+  relative offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.

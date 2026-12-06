@@ -12,8 +12,8 @@ use omnidoc_render::Rgba8;
 
 use crate::background::{
     is_position_component, normalize_box_value, parse_background_image,
-    parse_background_image_list, parse_background_position, parse_background_size, parse_position,
-    BackgroundLayer, BackgroundPos, BackgroundSize, INITIAL_POSITION,
+    parse_background_image_list, parse_background_position, parse_background_size, parse_bg_list,
+    parse_position, BackgroundLayer, BackgroundPos, BackgroundSize, BgList, INITIAL_POSITION,
 };
 use crate::boxshadow::parse_box_shadow;
 use crate::color::parse_color;
@@ -218,21 +218,26 @@ fn apply_known(
                 shared(v)
             };
         }
+        // The background longhands are comma lists: one value for each
+        // layer (CSS Backgrounds 3 §2.2).
         "background-repeat" => {
-            cs.background_repeat = keyword(
-                &value.trim().to_ascii_lowercase(),
-                &["repeat", "repeat-x", "repeat-y", "no-repeat"],
-            )?
+            cs.background_repeat = parse_bg_list(value, |v| {
+                keyword(
+                    &v.to_ascii_lowercase(),
+                    &["repeat", "repeat-x", "repeat-y", "no-repeat"],
+                )
+            })?
         }
-        "background-position" => cs.background_position = parse_background_position(value)?,
-        "background-size" => cs.background_size = parse_background_size(value)?,
-        "background-origin" => cs.background_origin = normalize_box_value(value)?,
-        "background-clip" => cs.background_clip = normalize_box_value(value)?,
+        "background-position" => {
+            cs.background_position = parse_bg_list(value, parse_background_position)?
+        }
+        "background-size" => cs.background_size = parse_bg_list(value, parse_background_size)?,
+        "background-origin" => cs.background_origin = parse_bg_list(value, normalize_box_value)?,
+        "background-clip" => cs.background_clip = parse_bg_list(value, normalize_box_value)?,
         "background-attachment" => {
-            cs.background_attach = keyword(
-                &value.trim().to_ascii_lowercase(),
-                &["scroll", "local", "fixed"],
-            )?
+            cs.background_attach = parse_bg_list(value, |v| {
+                keyword(&v.to_ascii_lowercase(), &["scroll", "local", "fixed"])
+            })?
         }
         // `none` and a value that is not valid give no shadow.
         "box-shadow" => cs.box_shadow = parse_box_shadow(value).unwrap_or_default(),
@@ -1082,42 +1087,39 @@ struct BackgroundShorthand {
 }
 
 /// `background`: layers with commas between them. Only the last layer can
-/// have a colour. The longhands of the first layer are set too.
+/// have a colour. Each longhand gets the list of the values of the layers.
 fn apply_background(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     let parts = split_top_level_commas(value);
-    let mut layers = Vec::with_capacity(parts.len());
-    let mut color = Rgba8::default();
-    for (i, part) in parts.iter().enumerate() {
-        let parsed = parse_background_shorthand(part)?;
-        let last = i == parts.len() - 1;
-        if parsed.has_color && !last {
-            return None;
-        }
-        if last {
-            color = parsed.color;
-        }
-        layers.push(BackgroundLayer {
-            image: parsed.image,
-            gradient: parsed.gradient,
-            repeat: parsed.repeat,
-            position: parsed.position,
-            size: parsed.size,
-            origin: parsed.origin,
-            clip: parsed.clip,
-            attach: parsed.attach,
-        });
+    let parsed = parts
+        .iter()
+        .map(|part| parse_background_shorthand(part))
+        .collect::<Option<Vec<_>>>()?;
+    let (last, others) = parsed.split_last()?;
+    if others.iter().any(|p| p.has_color) {
+        return None;
     }
-    let first = layers.first()?.clone();
-    cs.background_color = color;
-    cs.background_layers = layers;
-    cs.background_image = first.image;
-    cs.background_gradient = first.gradient;
-    cs.background_repeat = first.repeat;
-    cs.background_position = first.position;
-    cs.background_size = first.size;
-    cs.background_origin = first.origin;
-    cs.background_clip = first.clip;
-    cs.background_attach = first.attach;
+    fn list<T: Clone>(
+        parsed: &[BackgroundShorthand],
+        f: impl Fn(&BackgroundShorthand) -> &T,
+    ) -> BgList<T> {
+        parsed.iter().map(|p| f(p).clone()).collect()
+    }
+    cs.background_color = last.color;
+    cs.background_layers = parsed
+        .iter()
+        .map(|p| BackgroundLayer {
+            image: p.image.clone(),
+            gradient: p.gradient.clone(),
+        })
+        .collect();
+    cs.background_image = parsed[0].image.clone();
+    cs.background_gradient = parsed[0].gradient.clone();
+    cs.background_repeat = list(&parsed, |p| &p.repeat);
+    cs.background_position = list(&parsed, |p| &p.position);
+    cs.background_size = list(&parsed, |p| &p.size);
+    cs.background_origin = list(&parsed, |p| &p.origin);
+    cs.background_clip = list(&parsed, |p| &p.clip);
+    cs.background_attach = list(&parsed, |p| &p.attach);
     Some(())
 }
 
@@ -1752,36 +1754,65 @@ mod tests {
     fn backgrounds() {
         let cs = style(&[("background", "url(a.png) no-repeat content-box fixed right top / cover, linear-gradient(red, blue) #0f0")]);
         assert_eq!(cs.background_layers.len(), 2);
+        // CSS Backgrounds 3 §2.2: each longhand is the list of the values of
+        // the layers.
+        let texts = |l: &[Text]| l.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(cs.background_image.as_str(), "a.png");
+        assert_eq!(texts(&cs.background_repeat), ["no-repeat", "repeat"]);
+        assert_eq!(texts(&cs.background_attach), ["fixed", "scroll"]);
+        assert_eq!(texts(&cs.background_origin), ["content-box", "padding-box"]);
+        assert_eq!(texts(&cs.background_clip), ["content-box", "border-box"]);
+        assert_eq!(cs.background_color.g, 255);
         assert_eq!(
-            (
-                cs.background_image.as_str(),
-                cs.background_repeat.as_str(),
-                cs.background_attach.as_str()
-            ),
-            ("a.png", "no-repeat", "fixed")
-        );
-        assert_eq!(
-            (
-                cs.background_origin.as_str(),
-                cs.background_clip.as_str(),
-                cs.background_color.g
-            ),
-            ("content-box", "content-box", 255)
-        );
-        assert_eq!(
-            (cs.background_position.x, cs.background_size.kind),
+            (cs.background_position[0].x, cs.background_size[0].kind),
             (Length::percent(100.0), crate::BackgroundSizeKind::Cover)
         );
+        assert_eq!(
+            (cs.background_position[1], cs.background_size[1]),
+            (INITIAL_POSITION, BackgroundSize::default())
+        );
         assert!(cs.background_layers[1].gradient.is_some() && cs.background_gradient.is_none());
+        let cs = style(&[
+            ("background-repeat", "no-repeat, REPEAT-X"),
+            ("background-position", "1px 2px, right 3px top"),
+            ("background-size", "cover, 1px auto"),
+            ("background-origin", "border-box, content-box"),
+            ("background-clip", "content-box"),
+            ("background-attachment", "fixed, local"),
+        ]);
+        assert_eq!(texts(&cs.background_repeat), ["no-repeat", "repeat-x"]);
+        assert_eq!(
+            (
+                cs.background_position.len(),
+                cs.background_position[1].x_from_end
+            ),
+            (2, true)
+        );
+        assert_eq!(
+            (cs.background_size[0].kind, cs.background_size[1].w),
+            (crate::BackgroundSizeKind::Cover, px(1.0))
+        );
+        assert_eq!(texts(&cs.background_origin), ["border-box", "content-box"]);
+        assert_eq!(texts(&cs.background_clip), ["content-box"]);
+        assert_eq!(texts(&cs.background_attach), ["fixed", "local"]);
+        // A list with a bad value is ignored as a whole.
+        for (property, bad) in [
+            ("background-repeat", "no-repeat, bogus"),
+            ("background-position", "1px 2px,"),
+            ("background-size", "cover, bogus"),
+            ("background-origin", "border-box, bogus"),
+        ] {
+            assert_eq!(style(&[(property, bad)]), ComputedStyle::initial(), "{bad}");
+        }
         // CSS Backgrounds 3 §3.10: `<bg-position> [ / <bg-size> ]?`, and the
         // other components in any order, each one time.
         let cs = style(&[("background", "url(a.png) right top / cover fixed")]);
         assert_eq!(
             (
                 cs.background_image.as_str(),
-                cs.background_position.x,
-                cs.background_size.kind,
-                cs.background_attach.as_str()
+                cs.background_position[0].x,
+                cs.background_size[0].kind,
+                cs.background_attach[0].as_str()
             ),
             (
                 "a.png",
@@ -1793,9 +1824,9 @@ mod tests {
         let cs = style(&[("background", "url(a) right 10px top / cover")]);
         assert_eq!(
             (
-                cs.background_position.x,
-                cs.background_position.x_from_end,
-                cs.background_size.kind
+                cs.background_position[0].x,
+                cs.background_position[0].x_from_end,
+                cs.background_size[0].kind
             ),
             (px(10.0), true, crate::BackgroundSizeKind::Cover)
         );
@@ -1803,9 +1834,9 @@ mod tests {
         assert_eq!(
             (
                 cs.background_image.as_str(),
-                cs.background_size.w,
-                cs.background_size.h,
-                cs.background_repeat.as_str()
+                cs.background_size[0].w,
+                cs.background_size[0].h,
+                cs.background_repeat[0].as_str()
             ),
             ("b", Length::percent(50.0), Length::AUTO, "no-repeat")
         );
@@ -1834,9 +1865,9 @@ mod tests {
             (
                 cs.background_color.r,
                 cs.background_layers.len(),
-                cs.background_position
+                cs.background_position[..] == [INITIAL_POSITION]
             ),
-            (255, 1, INITIAL_POSITION)
+            (255, 1, true)
         );
     }
 

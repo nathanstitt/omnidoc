@@ -1,6 +1,8 @@
 //! Background images and gradients of a box. Port of Go `background.go`.
 
-use omnidoc_css::{BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit};
+use omnidoc_css::{
+    layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, Text,
+};
 use omnidoc_layout::{BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop};
 
 use crate::boxtree::BoxNode;
@@ -25,6 +27,11 @@ fn bg_box(keyword: &str, border: Rect, ed: &Edges) -> Rect {
             h: border.h - ed.bt - ed.bb,
         },
     }
+}
+
+/// The keyword of layer `i` in the list of a background longhand.
+fn layer_text(list: &[Text], i: usize) -> &str {
+    layer_value(list, i).map_or("", |t| t.as_str())
 }
 
 /// One axis of a background position as (fraction of the free space,
@@ -120,6 +127,7 @@ impl Engine<'_> {
             return self
                 .resolve_background_layer(
                     b,
+                    0,
                     &s.background_image,
                     s.background_gradient.as_deref(),
                     border,
@@ -128,19 +136,23 @@ impl Engine<'_> {
                 .into_iter()
                 .collect();
         }
-        let layers = s.background_layers.iter().rev().filter(|l| l.has_image());
+        // The first layer is the top one; the items go bottom first.
+        let layers = s.background_layers.iter().enumerate().rev();
         layers
-            .filter_map(|l| {
-                self.resolve_background_layer(b, &l.image, l.gradient.as_deref(), border, ed)
+            .filter(|(_, l)| l.has_image())
+            .filter_map(|(i, l)| {
+                self.resolve_background_layer(b, i, &l.image, l.gradient.as_deref(), border, ed)
             })
             .collect()
     }
 
-    /// One layer. The repeat, position, size, origin and clip are those of
-    /// the box for each layer, as in Go.
+    /// Layer `i`: its repeat, position, size, origin and clip are item `i`
+    /// of the lists of the longhands, which repeat (CSS Backgrounds 3 §2.2,
+    /// rule background-layer-values).
     fn resolve_background_layer(
         &mut self,
         b: &BoxNode,
+        i: usize,
         reference: &str,
         gradient: Option<&Gradient>,
         border: Rect,
@@ -150,7 +162,8 @@ impl Engine<'_> {
             return None;
         }
         let s = &*b.style;
-        let origin = bg_box(&s.background_origin, border, ed);
+        let text = |list| layer_text(list, i);
+        let origin = bg_box(text(&s.background_origin), border, ed);
         let mut bg = if gradient.is_some() {
             if origin.w <= 0.0 || origin.h <= 0.0 {
                 return None;
@@ -163,13 +176,15 @@ impl Engine<'_> {
         } else {
             self.background_source(reference)?
         };
-        let clip = bg_box(&s.background_clip, border, ed);
+        let clip = bg_box(text(&s.background_clip), border, ed);
         if origin.w <= 0.0 || origin.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 {
             return None;
         }
         (bg.origin, bg.clip) = (origin, clip);
         let fs = s.font_size_pt;
-        let size = s.background_size;
+        let size = layer_value(&s.background_size, i)
+            .copied()
+            .unwrap_or_default();
         bg.size_kind = match size.kind {
             BackgroundSizeKind::Cover => BgSizeKind::Cover,
             BackgroundSizeKind::Contain => BgSizeKind::Contain,
@@ -181,10 +196,12 @@ impl Engine<'_> {
             }
             BackgroundSizeKind::Auto => BgSizeKind::Auto,
         };
-        let p = s.background_position;
+        let p = layer_value(&s.background_position, i)
+            .copied()
+            .unwrap_or_default();
         (bg.pos_x_frac, bg.pos_x_px) = pos_axis(p.x, p.x_from_end, fs);
         (bg.pos_y_frac, bg.pos_y_px) = pos_axis(p.y, p.y_from_end, fs);
-        (bg.repeat_x, bg.repeat_y) = match s.background_repeat.as_str() {
+        (bg.repeat_x, bg.repeat_y) = match text(&s.background_repeat) {
             "repeat-x" => (true, false),
             "repeat-y" => (false, true),
             "no-repeat" => (false, false),

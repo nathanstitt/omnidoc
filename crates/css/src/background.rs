@@ -34,24 +34,41 @@ pub struct BackgroundSize {
     pub h: Length,
 }
 
-/// One layer of a background.
+/// The image of one layer of a background: an item of the
+/// `background-image` list. The other values of the layer are in the lists
+/// of the other longhands ([`layer_value`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BackgroundLayer {
     /// The `url()` reference; empty if the layer has none.
     pub image: Text,
     pub gradient: Option<Box<Gradient>>,
-    pub repeat: Text,
-    pub position: BackgroundPos,
-    pub size: BackgroundSize,
-    pub origin: Text,
-    pub clip: Text,
-    pub attach: Text,
 }
 
 impl BackgroundLayer {
     pub fn has_image(&self) -> bool {
         !self.image.is_empty() || self.gradient.is_some()
     }
+}
+
+/// The comma list of a background longhand (`background-repeat`,
+/// `background-position`, …): one value for each layer, shared by the
+/// styles that inherit or copy it.
+pub type BgList<T> = std::sync::Arc<[T]>;
+
+/// The value of a background longhand for layer `i`. The list of images
+/// gives the number of layers; a shorter list of another longhand repeats
+/// (CSS Backgrounds 3 §2.2). `None` for an empty list.
+pub fn layer_value<T>(list: &[T], i: usize) -> Option<&T> {
+    (!list.is_empty()).then(|| &list[i % list.len()])
+}
+
+/// A comma list of a background longhand, with `item` for each value; `None`
+/// if a value is not valid.
+pub(crate) fn parse_bg_list<T>(value: &str, item: impl Fn(&str) -> Option<T>) -> Option<BgList<T>> {
+    split_top_level_commas(value)
+        .into_iter()
+        .map(|part| item(part.trim()))
+        .collect()
 }
 
 /// The initial position: `0% 0%`.
@@ -306,11 +323,7 @@ pub(crate) fn parse_background_image_list(value: &str) -> Option<Vec<BackgroundL
         .into_iter()
         .map(|part| {
             let (image, gradient) = parse_background_image(part.trim())?;
-            Some(BackgroundLayer {
-                image,
-                gradient,
-                ..Default::default()
-            })
+            Some(BackgroundLayer { image, gradient })
         })
         .collect()
 }

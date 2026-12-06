@@ -149,6 +149,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Layout: `percent-height` (a percentage `height`, `min-height` or `max-height` was of the width
   of the containing block; it is now of its height, and `auto` when that height depends on the
   content; the root and the body take the page area).
+- Layout: `background-layer-values` (each background layer used the repeat, position, size,
+  origin and clip of the first layer; the background longhands are now comma lists with one
+  value for each layer, which repeat when shorter than the list of images).
 
 ## [1.1.2] — 2026-10-29
 
