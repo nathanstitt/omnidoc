@@ -1150,8 +1150,10 @@ fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
             if let Some(v) = w_twips(e, "firstLine") {
                 props.first_line = Some(v);
             }
-            if let Some(v) = w_int(e, "hanging") {
-                props.first_line = Some(Twips(v.wrapping_neg()));
+            // `hanging` is an ST_TwipsMeasure, a non-negative number; a
+            // negative one is not a valid value and is not read.
+            if let Some(v) = w_int(e, "hanging").filter(|v| *v >= 0) {
+                props.first_line = Some(Twips(-v));
             }
         }
         "framePr" => {
@@ -1480,5 +1482,36 @@ impl Reader<'_> {
             Ok(false)
         })?;
         Ok(lvl)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first_line(ind: &str) -> Option<i64> {
+        let xml = format!(
+            "<w:document xmlns:w=\"{W_NS}\"><w:body><w:p><w:pPr><w:ind {ind}/></w:pPr></w:p></w:body></w:document>"
+        );
+        let mut doc = Document::default();
+        parse_document(xml.as_bytes(), &mut doc).unwrap();
+        match doc.body.first() {
+            Some(Block::Paragraph(p)) => p.props.first_line.map(|t| t.0),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // `w:hanging` is an ST_TwipsMeasure (a non-negative number) that
+    // becomes a negative first-line indent. A negative value is not valid
+    // and is not read; the largest value does not wrap.
+    #[test]
+    fn hanging_is_a_non_negative_measure() {
+        assert_eq!(first_line("w:hanging=\"360\""), Some(-360));
+        assert_eq!(first_line("w:firstLine=\"5\" w:hanging=\"-360\""), Some(5));
+        assert_eq!(first_line(&format!("w:hanging=\"{}\"", i64::MIN)), None);
+        assert_eq!(
+            first_line(&format!("w:hanging=\"{}\"", i64::MAX)),
+            Some(-i64::MAX)
+        );
     }
 }

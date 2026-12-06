@@ -212,7 +212,7 @@ fn read_directory_header(r: &mut Seq) -> Result<File, Error> {
             if field.0.len() < 8 {
                 return Err(Error::Format);
             }
-            header_offset = field.u64() as i64;
+            header_offset = i64::try_from(field.u64()).map_err(|_| Error::Format)?;
         }
     }
     f.header_offset = header_offset;
@@ -234,20 +234,22 @@ fn find_signature_in_block(b: &[u8]) -> Option<usize> {
 }
 
 fn read_directory_end(data: &[u8]) -> Result<(DirectoryEnd, i64), Error> {
-    let size = data.len() as i64;
+    let size = i64::try_from(data.len()).map_err(|_| Error::Format)?;
     let mut found = None;
-    for (i, block) in [1024i64, 65 * 1024].into_iter().enumerate() {
-        let len = block.min(size);
-        let buf = &data[(size - len) as usize..];
+    for (i, block) in [1024usize, 65 * 1024].into_iter().enumerate() {
+        let len = block.min(data.len());
+        let start = data.len() - len;
+        let buf = &data[start..];
         if let Some(p) = find_signature_in_block(buf) {
-            found = Some((buf, p, size - len + p as i64));
+            found = Some((buf, p, start + p));
             break;
         }
-        if i == 1 || len == size {
+        if i == 1 || len == data.len() {
             return Err(Error::Format);
         }
     }
-    let (buf, p, mut end_offset) = found.ok_or(Error::Format)?;
+    let (buf, p, end) = found.ok_or(Error::Format)?;
+    let mut end_offset = i64::try_from(end).map_err(|_| Error::Format)?;
     let mut b = Buf(&buf[p + 4..]);
     b.take(4); // disk numbers
     b.u16(); // records on this disk
@@ -271,21 +273,25 @@ fn read_directory_end(data: &[u8]) -> Result<(DirectoryEnd, i64), Error> {
             read_directory64_end(data, p, &mut d)?;
         }
     }
-    let max = i64::MAX as u64;
-    if d.directory_size > max || d.directory_offset > max {
-        return Err(Error::Format);
-    }
+    let dir_size = i64::try_from(d.directory_size).map_err(|_| Error::Format)?;
+    let dir_offset = i64::try_from(d.directory_offset).map_err(|_| Error::Format)?;
+    // The directory ends where the end record starts, so the bytes before
+    // the archive are `base`. Offsets that do not fit an `i64` cannot
+    // describe the data.
     let mut base = end_offset
-        .wrapping_sub(d.directory_size as i64)
-        .wrapping_sub(d.directory_offset as i64);
-    let o = base.wrapping_add(d.directory_offset as i64);
+        .checked_sub(dir_size)
+        .and_then(|b| b.checked_sub(dir_offset))
+        .ok_or(Error::Format)?;
+    let o = end_offset - dir_size;
     if o < 0 || o >= size {
         return Err(Error::Format);
     }
     if base > 0 {
         // A prefix before the archive, or offsets that already count it.
-        let off = d.directory_offset as usize;
-        if off <= data.len() {
+        if let Some(off) = usize::try_from(dir_offset)
+            .ok()
+            .filter(|&o| o <= data.len())
+        {
             let mut seq = Seq { data, pos: off };
             if read_directory_header(&mut seq).is_ok() {
                 base = 0;
@@ -308,7 +314,7 @@ fn find_directory64_end(data: &[u8], end_offset: i64) -> Result<Option<i64>, Err
     if b.u32() != 1 {
         return Ok(None);
     }
-    Ok(Some(p as i64))
+    Ok(Some(i64::try_from(p).map_err(|_| Error::Format)?))
 }
 
 fn read_directory64_end(data: &[u8], offset: i64, d: &mut DirectoryEnd) -> Result<(), Error> {
@@ -327,13 +333,18 @@ impl<'a> Archive<'a> {
     /// Opens an archive: reads the end record and the central directory.
     pub fn new(data: &'a [u8]) -> Result<Archive<'a>, Error> {
         let (end, base) = read_directory_end(data)?;
-        let start = (base + end.directory_offset as i64) as usize;
+        // `read_directory_end` checked that the start is in the data.
+        let start = i64::try_from(end.directory_offset)
+            .ok()
+            .and_then(|o| o.checked_add(base))
+            .and_then(|s| usize::try_from(s).ok())
+            .ok_or(Error::Format)?;
         let mut seq = Seq { data, pos: start };
         let mut files = Vec::new();
         let err = loop {
             match read_directory_header(&mut seq) {
                 Ok(mut f) => {
-                    f.header_offset = f.header_offset.wrapping_add(base);
+                    f.header_offset = f.header_offset.checked_add(base).ok_or(Error::Format)?;
                     files.push(f);
                 }
                 Err(e @ (Error::Format | Error::UnexpectedEof)) => break e,
@@ -392,16 +403,11 @@ impl OwnedArchive {
 }
 
 fn raw<'d>(data: &'d [u8], f: &File) -> Result<&'d [u8], Error> {
-    let body = find_body_offset(data, f)?;
-    section(
-        data,
-        f.header_offset.wrapping_add(body),
-        f.compressed_size as i64,
-    )
+    section(data, find_body_offset(data, f)?, f.compressed_size)
 }
 
 fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, Error)> {
-    let body = find_body_offset(data, f).map_err(|e| (Vec::new(), e))?;
+    let start = find_body_offset(data, f).map_err(|e| (Vec::new(), e))?;
     if f.name.ends_with(b"/") {
         return if f.uncompressed_size != 0 {
             Err((Vec::new(), Error::Format))
@@ -412,9 +418,7 @@ fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, 
     if f.method != 0 && f.method != 8 {
         return Err((Vec::new(), Error::Algorithm));
     }
-    let start = f.header_offset.wrapping_add(body);
-    let size = f.compressed_size as i64;
-    let body_data = section(data, start, size).map_err(|e| (Vec::new(), e))?;
+    let body_data = section(data, start, f.compressed_size).map_err(|e| (Vec::new(), e))?;
     let u = f.uncompressed_size;
     // Stop at the limit, or one byte past the declared size, so that a body
     // longer than its declared size is found.
@@ -442,7 +446,11 @@ fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, 
     }
     let sum = crc32::checksum(&out);
     if f.flags & 0x8 != 0 {
-        let desc = section(data, start.wrapping_add(size), DATA_DESCRIPTOR_LEN as i64);
+        let desc = section(
+            data,
+            start.saturating_add_unsigned(f.compressed_size),
+            DATA_DESCRIPTOR_LEN as u64,
+        );
         match desc.and_then(|d| read_data_descriptor(d, f)) {
             Err(e) => return Err((out, e)),
             Ok(()) if sum != f.crc32 => return Err((out, Error::Checksum)),
@@ -454,6 +462,8 @@ fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, 
     Ok(out)
 }
 
+/// The offset of the data of an entry: after its local header, name and
+/// extra field.
 fn find_body_offset(data: &[u8], f: &File) -> Result<i64, Error> {
     let mut b = Buf(read_at(data, f.header_offset, FILE_HEADER_LEN)?);
     if b.u32() != FILE_HEADER_SIGNATURE {
@@ -462,17 +472,17 @@ fn find_body_offset(data: &[u8], f: &File) -> Result<i64, Error> {
     b.take(22);
     let name_len = i64::from(b.u16());
     let extra_len = i64::from(b.u16());
-    Ok(FILE_HEADER_LEN as i64 + name_len + extra_len)
+    // The header is in the data, so the sum is at most the data length
+    // plus 30 + 2 × 65535.
+    f.header_offset
+        .checked_add(FILE_HEADER_LEN as i64 + name_len + extra_len)
+        .ok_or(Error::Format)
 }
 
-/// The `n` bytes at `off`, cut at the end of the data. A size that
-/// overflows the end offset makes the section run to the end of the data.
-fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
-    let limit = if off <= i64::MAX.wrapping_sub(n) {
-        off.wrapping_add(n)
-    } else {
-        i64::MAX
-    };
+/// The `n` bytes at `off`, cut at the end of the data (also when the end
+/// offset is past `i64::MAX`).
+fn section(data: &[u8], off: i64, n: u64) -> Result<&[u8], Error> {
+    let limit = off.saturating_add_unsigned(n);
     if off >= limit {
         return Ok(&[]);
     }
@@ -512,6 +522,61 @@ fn eof_unexpected(e: Error) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An archive of one stored entry `a` ("hi"). With `zip64_offset`, the
+    /// header offset of the directory entry is 0xFFFFFFFF and the ZIP64
+    /// extra field holds the value.
+    fn one_entry(zip64_offset: Option<u64>) -> Vec<u8> {
+        let crc = crc32::checksum(b"hi");
+        let mut out = Vec::new();
+        out.extend_from_slice(&FILE_HEADER_SIGNATURE.to_le_bytes());
+        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&[1, 0, 0, 0]);
+        out.extend_from_slice(b"ahi");
+        let dir = out.len();
+        let extra: Vec<u8> = match zip64_offset {
+            Some(v) => [&[1, 0, 8, 0][..], &v.to_le_bytes()].concat(),
+            None => Vec::new(),
+        };
+        out.extend_from_slice(&DIRECTORY_HEADER_SIGNATURE.to_le_bytes());
+        out.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        let extra_len = u8::try_from(extra.len()).unwrap();
+        out.extend_from_slice(&[1, 0, extra_len, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let offset = if zip64_offset.is_some() { u32::MAX } else { 0 };
+        out.extend_from_slice(&offset.to_le_bytes());
+        out.push(b'a');
+        out.extend_from_slice(&extra);
+        let dir_len = u32::try_from(out.len() - dir).unwrap();
+        out.extend_from_slice(b"PK\x05\x06\0\0\0\0\x01\0\x01\0");
+        out.extend_from_slice(&dir_len.to_le_bytes());
+        out.extend_from_slice(&u32::try_from(dir).unwrap().to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+
+    // A ZIP64 offset is an unsigned 64-bit value (APPNOTE 4.5.3). One past
+    // the largest offset that the reader can hold (`i64::MAX`) is a
+    // malformed directory, not an offset that wraps to a negative number.
+    #[test]
+    fn zip64_offset_past_the_limit_is_a_format_error() {
+        for data in [one_entry(None), one_entry(Some(0))] {
+            let a = Archive::new(&data).unwrap();
+            assert_eq!(a.read(&a.files[0], 10).unwrap(), b"hi");
+        }
+        for v in [1u64 << 63, u64::MAX] {
+            assert_eq!(
+                Archive::new(&one_entry(Some(v))).err(),
+                Some(Error::Format),
+                "{v}"
+            );
+        }
+    }
 
     #[test]
     fn not_a_zip() {

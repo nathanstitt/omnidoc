@@ -147,32 +147,43 @@ struct DocWriter<'d> {
     rels: BTreeMap<String, Relationship>,
     /// The relationship of each hyperlink URL that the writer added.
     link_rel: BTreeMap<String, String>,
-    next_rel: i64,
+    next_rel: u64,
     drawings: i64,
+}
+
+/// The number after the largest "rIdN" id, at least 1 (N is at most
+/// `i64::MAX`, so the sum fits a `u64`).
+fn next_rel_num<'a>(ids: impl Iterator<Item = &'a String>) -> u64 {
+    ids.filter_map(|id| rel_num(id))
+        .filter_map(|n| u64::try_from(n).ok())
+        .map(|n| n + 1)
+        .fold(1, u64::max)
+}
+
+/// The first number from `from` (then from 1) whose "rIdN" id is not in
+/// `rels`. The relationships are finite, so one is free.
+fn free_rel_num(rels: &BTreeMap<String, Relationship>, from: u64) -> u64 {
+    (from..=u64::MAX)
+        .chain(1..from)
+        .find(|n| !rels.contains_key(&format!("rId{n}")))
+        .unwrap_or(from)
 }
 
 impl<'d> DocWriter<'d> {
     fn new(doc: &'d Document) -> DocWriter<'d> {
-        let mut next_rel = 1i64;
-        for id in doc.rels.keys() {
-            if let Some(n) = rel_num(id) {
-                if n >= next_rel {
-                    next_rel = n.wrapping_add(1);
-                }
-            }
-        }
         DocWriter {
             doc,
             rels: doc.rels.clone(),
             link_rel: BTreeMap::new(),
-            next_rel,
+            next_rel: next_rel_num(doc.rels.keys()),
             drawings: 0,
         }
     }
 
     fn alloc_rel(&mut self, kind: &str, target: &str, external: bool) -> String {
-        let id = format!("rId{}", self.next_rel);
-        self.next_rel = self.next_rel.wrapping_add(1);
+        let n = free_rel_num(&self.rels, self.next_rel);
+        let id = format!("rId{n}");
+        self.next_rel = n.checked_add(1).unwrap_or(1);
         self.rels.insert(
             id.clone(),
             Relationship {
@@ -893,7 +904,7 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
         }
         match p.first_line {
             Some(v) if v.0 < 0 => {
-                let _ = write!(b, " w:hanging=\"{}\"", v.0.wrapping_neg());
+                let _ = write!(b, " w:hanging=\"{}\"", v.0.unsigned_abs());
             }
             Some(v) => {
                 let _ = write!(b, " w:firstLine=\"{}\"", v.0);
@@ -1335,14 +1346,7 @@ impl Document {
             }
         }
         self.media.insert(part.clone(), data);
-        let next = self
-            .rels
-            .keys()
-            .filter_map(|id| rel_num(id))
-            .fold(
-                1i64,
-                |next, n| if n >= next { n.wrapping_add(1) } else { next },
-            );
+        let next = free_rel_num(&self.rels, next_rel_num(self.rels.keys()));
         let id = format!("rId{next}");
         self.rels.insert(
             id.clone(),
@@ -1407,5 +1411,52 @@ mod tests {
             })
             .collect();
         assert_eq!(got, refs.iter().collect::<Vec<_>>());
+    }
+
+    // A new relationship id is one that the part does not have; the number
+    // after the largest "rIdN" does not wrap to a negative number.
+    #[test]
+    fn new_relationship_ids_do_not_wrap() {
+        let mut doc = Document::default();
+        let max = format!("rId{}", i64::MAX);
+        doc.rels.insert(
+            max.clone(),
+            Relationship {
+                id: max,
+                target: "x".into(),
+                external: true,
+                kind: "k".into(),
+            },
+        );
+        let a = doc.add_image("a.png", vec![1]);
+        let b = doc.add_image("b.png", vec![2]);
+        assert_eq!(a, "rId9223372036854775808");
+        assert_eq!(b, "rId9223372036854775809");
+        let mut rels = BTreeMap::new();
+        for n in [1, 2, u64::MAX] {
+            let id = format!("rId{n}");
+            rels.insert(
+                id.clone(),
+                Relationship {
+                    id,
+                    ..Relationship::default()
+                },
+            );
+        }
+        assert_eq!(free_rel_num(&rels, u64::MAX), 3);
+        assert_eq!(free_rel_num(&rels, 2), 3);
+    }
+
+    // A hanging indent of the largest size is written as its magnitude; the
+    // negation does not wrap.
+    #[test]
+    fn hanging_indent_does_not_wrap() {
+        let mut s = String::new();
+        let p = ParagraphProps {
+            first_line: Some(Twips(i64::MIN)),
+            ..ParagraphProps::default()
+        };
+        ppr(&mut s, &p, true);
+        assert!(s.contains("w:hanging=\"9223372036854775808\""), "{s}");
     }
 }

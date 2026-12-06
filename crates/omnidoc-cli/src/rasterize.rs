@@ -233,12 +233,11 @@ pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Ve
     if range.trim().eq_ignore_ascii_case("all") {
         return Ok((0..count).collect());
     }
-    let count_i = count as i64;
     if range.is_empty() {
-        if single < 1 || single > count_i {
-            return Err(format!("--page {single} out of range [1,{count}]"));
-        }
-        return Ok(vec![(single - 1) as usize]);
+        return match page_index(single, count) {
+            Some(i) => Ok(vec![i]),
+            None => Err(format!("--page {single} out of range [1,{count}]")),
+        };
     }
     let mut indices = Vec::new();
     let mut seen = vec![false; count];
@@ -247,12 +246,11 @@ pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Ve
         if part.is_empty() {
             continue;
         }
-        let (lo, hi) = parse_range_part(part, count_i)?;
+        let (lo, hi) = parse_range_part(part, count)?;
         // The first range that names a page puts it in the order.
-        for p in lo..=hi {
-            let i = (p - 1) as usize;
-            if !seen[i] {
-                seen[i] = true;
+        for (i, seen) in seen.iter_mut().enumerate().take(hi + 1).skip(lo) {
+            if !*seen {
+                *seen = true;
                 indices.push(i);
             }
         }
@@ -269,8 +267,17 @@ fn atoi(s: &str) -> Result<i64, String> {
         .map_err(|e: std::num::ParseIntError| e.to_string())
 }
 
-/// One part of a page range: "N" or "N-M" (either order), in `[1, count]`.
-fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
+/// The 0-based index of a 1-based page number in `[1, count]`.
+fn page_index(page: i64, count: usize) -> Option<usize> {
+    usize::try_from(page)
+        .ok()
+        .filter(|p| (1..=count).contains(p))
+        .map(|p| p - 1)
+}
+
+/// One part of a page range: "N" or "N-M" (either order), in `[1, count]`,
+/// as 0-based indices.
+fn parse_range_part(part: &str, count: usize) -> Result<(usize, usize), String> {
     let (mut lo, mut hi) = match part.find('-') {
         Some(dash) => {
             let bad = |e| format!("bad page range {part:?}: {e}");
@@ -287,10 +294,10 @@ fn parse_range_part(part: &str, count: i64) -> Result<(i64, i64), String> {
     if lo > hi {
         (lo, hi) = (hi, lo);
     }
-    if lo < 1 || hi > count {
-        return Err(format!("page range {part:?} out of bounds [1,{count}]"));
+    match (page_index(lo, count), page_index(hi, count)) {
+        (Some(lo), Some(hi)) => Ok((lo, hi)),
+        _ => Err(format!("page range {part:?} out of bounds [1,{count}]")),
     }
-    Ok((lo, hi))
 }
 
 /// The output path of a page: each "%d" of the pattern is the 1-based page
@@ -313,6 +320,12 @@ mod tests {
         assert_eq!(resolve_pages("3", 1, 3), Ok(vec![2]));
         assert_eq!(resolve_pages("1-1", 1, 3), Ok(vec![0]));
         assert_eq!(resolve_pages("", 1, 0), Err("document has no pages".into()));
+        for p in [i64::MIN, -1, i64::MAX] {
+            assert_eq!(
+                resolve_pages("", p, 3),
+                Err(format!("--page {p} out of range [1,3]"))
+            );
+        }
         assert_eq!(
             resolve_pages("", 4, 3),
             Err("--page 4 out of range [1,3]".into())

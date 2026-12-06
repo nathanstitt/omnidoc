@@ -483,7 +483,9 @@ impl ListCounter {
         let m = self.0.entry(num_id).or_default();
         let v = match m.get(&ilvl) {
             None => start,
-            Some(v) => v.wrapping_add(1),
+            // The number stays at the largest value it can hold; it does
+            // not wrap to a negative number.
+            Some(v) => v.saturating_add(1),
         };
         m.insert(ilvl, v);
         // A deeper level starts again after this one.
@@ -796,7 +798,12 @@ fn row_spans(tb: &Table) -> HashMap<(usize, usize), i64> {
                     active.remove(&col);
                 }
             }
-            col = col.wrapping_add(cell.grid_span.max(1));
+            // A cell after a column past `i64::MAX` has no grid column, so it
+            // takes no part in a merge.
+            let Some(next) = col.checked_add(cell.grid_span.max(1)) else {
+                break;
+            };
+            col = next;
         }
     }
     spans
@@ -959,4 +966,48 @@ pub(crate) fn page_sheet(doc: &Docx, header: bool, footer: bool) -> Stylesheet {
         px(s.margin_bottom),
         px(s.margin_left),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnidoc_docx::{TableCell, TableRow};
+
+    // A list number at the largest value stays there; it does not wrap to
+    // a negative number.
+    #[test]
+    fn list_counter_does_not_wrap() {
+        let mut c = ListCounter::default();
+        assert_eq!(c.next(1, 0, i64::MAX - 1), i64::MAX - 1);
+        assert_eq!(c.next(1, 0, 0), i64::MAX);
+        assert_eq!(c.next(1, 0, 0), i64::MAX);
+    }
+
+    // A grid span that takes the column past `i64::MAX` ends the row for the
+    // merge: the cells after it do not wrap to column 0 and extend a merge
+    // there.
+    #[test]
+    fn grid_span_past_the_limit_does_not_wrap() {
+        let cell = |grid_span, v_merge| TableCell {
+            grid_span,
+            v_merge,
+            ..TableCell::default()
+        };
+        let row = |cells| TableRow {
+            cells,
+            ..TableRow::default()
+        };
+        let tb = Table {
+            rows: vec![
+                row(vec![cell(1, VMerge::Restart)]),
+                row(vec![
+                    cell(i64::MAX, VMerge::None),
+                    cell(1, VMerge::None),
+                    cell(1, VMerge::Continue),
+                ]),
+            ],
+            ..Table::default()
+        };
+        assert_eq!(row_spans(&tb).get(&(0, 0)), Some(&1));
+    }
 }
