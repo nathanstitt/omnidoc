@@ -9,9 +9,9 @@ alone. Cargo does not permit cyclic dependencies between crates.
 `omnidoc-pdf` parse · `omnidoc-filter` stream decode · `omnidoc-content` content-stream
 interpreter · `omnidoc-render` the device-independent paint operations (the `Device` trait)
 and the geometry types · `omnidoc-raster` bitmap backend (on `vello_cpu`), with the PDF
-function objects (`function` module) of its shadings and tint transforms · `omnidoc-pdfwrite` PDF-writer
-backend · `omnidoc-svgwrite` SVG-writer backend · `omnidoc` public API ·
-`omnidoc-cli` thin CLI (binary `omnidoc`).
+function objects (`function` module) of its shadings and tint transforms ·
+`omnidoc-pdfwrite` PDF-writer backend · `omnidoc` public API, with the SVG-writer backend
+(`svgwrite` module) · `omnidoc-cli` thin CLI (binary `omnidoc`).
 
 The structure of a PDF (reading order, headings, tables) is recovered by the `extract`
 module of the `omnidoc` crate. It lowers positioned glyphs and ruling lines to the same
@@ -69,7 +69,7 @@ engine (DOCX/HTML) and the SVG painter do not know the backend. Thus you can add
 backend and not change parsing, interpretation or layout. (`omnidoc-svg` and
 `omnidoc-layout-paint` use the `Shading` type of `omnidoc-raster` for gradients.)
 
-`omnidoc-svgwrite` shows what that seam gives. All three frontends paint through
+The SVG writer (`svgwrite` module of `omnidoc`) shows what that seam gives. All three frontends paint through
 `Device`, so one backend gives vector SVG output for **each** input format, PDF also,
 with no work for each format. `Document::write_svg` paints through `paint_vector`
 (`crates/omnidoc/src/document.rs`), not through the laid-out pages. An open PDF has no

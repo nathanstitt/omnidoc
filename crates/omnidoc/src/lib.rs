@@ -24,6 +24,7 @@ mod markdown;
 mod pptx;
 mod rtf;
 mod sniff;
+mod svgwrite;
 mod write;
 mod xlsx;
 

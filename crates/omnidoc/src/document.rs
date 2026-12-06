@@ -724,7 +724,7 @@ impl Document {
             }
             .into());
         }
-        let mut dev = omnidoc_svgwrite::SvgDevice::new(fw as u32, fh as u32);
+        let mut dev = crate::svgwrite::SvgDevice::new(fw as u32, fh as u32);
         // One bad page must not stop a batch, and an SVG that stops part way
         // looks like a correct sparse page: report the fault as an error.
         // The guard stays: `SvgDevice` rasterizes masks and offscreen groups
@@ -757,7 +757,7 @@ impl Document {
                 background = Some(pages.canvas_background);
             }
         }
-        let svg = dev.finish(&omnidoc_svgwrite::Options {
+        let svg = dev.finish(&crate::svgwrite::Options {
             background,
             title: opts.title.clone(),
         });

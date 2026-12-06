@@ -77,7 +77,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
-| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/svgwrite` (`SvgDevice`, a `Device`); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
+| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/omnidoc/src/svgwrite.rs` (`SvgDevice`, a `Device`; the crate `omnidoc-svgwrite` until phase 4, merged into `omnidoc`, its one user); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
 | `pkg/internal/pdfwrite`; `pkg/omnidoc` `pdfwrite_backend.go` (`WritePDF`) | `crates/pdfwrite` (`omnidoc-pdfwrite`: `write_document`, `Options`, `PageDevice`, a `Device`); `Document::write_pdf`, `PdfOptions` in `crates/omnidoc/src/document.rs` | Ported, with Go defects not copied (see "PDF writer"). `PDFOptions.Print` and `BundledFonts` are not ported (Go `WritePDF` does not read them). Cancellation by context is not ported |
 | `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
 | `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
@@ -1627,7 +1627,7 @@ generation puts it in an anonymous block).
 
 ## SVG writer
 
-`crates/svgwrite`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
+`crates/omnidoc/src/svgwrite.rs`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
 `<g clip-path>`, groups with opacity, blend mode and masks, native linear and radial gradients,
 glyphs as `<use>` of one outline definition with an `aria-label`. A mask, offscreen content and a
 shading with no SVG form (a mesh, a focal radius) are drawn by the raster backend and embedded as
@@ -1665,7 +1665,7 @@ shapes only (`EDGES`; each passes at scale 1.5). The "fused multiply-add" run: G
 determinant of `ScaleFactor` as `fma(-b, c, a*d)` = 9.000000000000002, so a filter region bound
 is 156.00000000000003 and the buffer has one more row (checked with `math.fma`).
 
-Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/svgwrite` for the branches that
+Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/omnidoc/src/svgwrite.rs` for the branches that
 the documents do not reach: an unbalanced group, a near-singular shading, a focal radius, an
 empty soft mask, a mask with an offset, label trimming); the other is equivalent (a shading in an
 empty clip paints nothing on the native and on the sampled path). `write_svg` 6, 5 detected; the
@@ -3090,7 +3090,7 @@ Wrong output (fix):
       so that no output changes: `XML_QUOTES` (SVG writer), `ETREE` (`dom`), `MARKUP_TEXT`
       and `MARKUP_ATTR` (HTML writer, the HTML that the readers build, the XLSX editor),
       `HTML` (RTF reader, Go `html.EscapeString`) and `HTML_SERIALIZE` (`omnidoc-html`).
-      `omnidoc-svgwrite` now depends on `omnidoc-xml`. Not unified, because the output would
+      The SVG writer now depends on `omnidoc-xml`. Not unified, because the output would
       change: the XLSX editor keeps a character that XML does not allow (see below).
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.

@@ -872,7 +872,6 @@ dependencies = [
  "omnidoc-resource",
  "omnidoc-svg",
  "omnidoc-svg-draw",
- "omnidoc-svgwrite",
  "omnidoc-testlog",
  "omnidoc-xls",
  "omnidoc-xlsx",
@@ -1161,19 +1160,6 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "omnidoc-render",
-]
-
-[[package]]
-name = "omnidoc-svgwrite"
-version = "0.0.0"
-dependencies = [
- "base64",
- "omnidoc-raster",
- "omnidoc-render",
- "omnidoc-testlog",
- "omnidoc-xml",
- "png",
- "tracing",
 ]
 
 [[package]]

@@ -810,7 +810,7 @@ bullet's design rationale is in its PR:
   resource. Fully-opaque, Normal-blend output is unchanged byte-for-byte — no resource and no `gs`
   operator are emitted.
 
-**Any → SVG writer** (`crates/svgwrite`, `SvgDevice`; `Document::write_svg`, `SvgOptions`, CLI `convert <in> <out>.svg`):
+**Any → SVG writer** (`crates/omnidoc/src/svgwrite.rs`, `SvgDevice`; `Document::write_svg`, `SvgOptions`, CLI `convert <in> <out>.svg`):
 
 - A third `Device` that serializes paint operations to SVG markup. It works for **every**
   input format, PDF included, because all three frontends already paint through `omnidoc_render::Device` —

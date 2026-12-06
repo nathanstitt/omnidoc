@@ -118,8 +118,7 @@ A Rust workspace replaces the Go module. The record of the port is in
     `image_ref` are `Option<String>`. `EpubOptions::title` is `Option<String>`.
   - `omnidoc_raster::Options::dpi` is `Option<f64>`; `omnidoc_content::Options::max_ops` is
     `Option<usize>`; `omnidoc_pdfwrite::Options`: `page_width_pt` and `page_height_pt` are
-    `Option<f64>`, `title` is `Option<String>`, `workers` is `Option<NonZeroUsize>`;
-    `omnidoc_svgwrite::Options::title` is `Option<String>`.
+    `Option<f64>`, `title` is `Option<String>`, `workers` is `Option<NonZeroUsize>`.
 - `omnidoc_layout_css::BoxNode::heading_lvl` is `Option<u8>` (`None` for a box that is not a
   heading, not 0). `BoxNode::heading_level()` gives the level when it is 1 to 6.
 - `omnidoc_docx`: `TableProps::width` is `Option<TableWidth>` (`TableWidth::Dxa` or
@@ -129,6 +128,9 @@ A Rust workspace replaces the Go module. The record of the port is in
 - Crates with one user and no use alone are modules of that user:
   - `omnidoc-function` is the private module `function` of `omnidoc-raster`. Its items
     (`Function`, `Error`) are no longer public.
+  - `omnidoc-svgwrite` is the private module `svgwrite` of `omnidoc`. `SvgDevice`,
+    `Options` and `format_coord` are no longer public; `Document::write_svg` and `SvgOptions`
+    are the API of the SVG output.
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

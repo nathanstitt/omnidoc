@@ -266,7 +266,7 @@ The Cargo workspace is at the repository root (`Cargo.toml`, `crates/*`).
 | Frontends | `omnidoc-html` + `omnidoc-css`, `omnidoc-docx`, `omnidoc-xlsx`, `omnidoc-xls` + `omnidoc-cfb`, `omnidoc-heif` + `omnidoc-hevc`, `omnidoc-svg`; EPUB, PPTX, RTF and Markdown in `omnidoc` | Parse each format, lower it to the shared box tree |
 | Layout | `omnidoc-layout-css`, `omnidoc-inline`, `omnidoc-layout`, `omnidoc-layout-paint` | The box model and the CSS engine, shaping and line breaking, the laid-out pages, the paint of a page |
 | Fonts | `omnidoc-font`, `omnidoc-layout-font` | SFNT, WOFF, WOFF2, Type 1 and CFF parsing, system and bundled fonts, fallback for each script |
-| Backends | `omnidoc-raster`, `omnidoc-pdfwrite`, `omnidoc-svgwrite`; the structure writers in `omnidoc` (`write` module) | Pixels, PDF, SVG and structure output |
+| Backends | `omnidoc-raster`, `omnidoc-pdfwrite`; the SVG writer (`svgwrite` module) and the structure writers (`write` module) in `omnidoc` | Pixels, PDF, SVG and structure output |
 | Support | `omnidoc-render`, `omnidoc-resource`, `omnidoc-xml`, `omnidoc-zip`, `omnidoc-filtereffects`, `omnidoc-svg-draw`, `omnidoc-svg-filter` | The `Device` trait, resource loading, XML and ZIP readers (with the number grammar and the case mapping of the formats), SVG paint and filters |
 | API / CLI | `omnidoc`, `omnidoc-cli` (binary `omnidoc`) | Public entry points, format detection, the conversion matrix |
 | Tools | `html-bench` | Times the HTML pipeline on one document |

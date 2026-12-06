@@ -24,7 +24,6 @@ omnidoc-resource = { path = "../resource" }
 omnidoc-heif = { path = "../heif" }
 omnidoc-svg = { path = "../svg" }
 omnidoc-svg-draw = { path = "../svg-draw" }
-omnidoc-svgwrite = { path = "../svgwrite" }
 omnidoc-pdfwrite = { path = "../pdfwrite" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-docx = { path = "../docx" }
@@ -40,12 +39,12 @@ finl_unicode = { version = "1.5", default-features = false, features = ["categor
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 thiserror = "2.0.21"
+base64 = "0.22"
 
 [dev-dependencies]
 omnidoc-testlog = { path = "../testlog" }
 png = "0.18"
 omnidoc-layout-font = { path = "../layout-font" }
-base64 = "0.22"
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-css = { path = "../css" }
 omnidoc-layout-css = { path = "../layout-css" }

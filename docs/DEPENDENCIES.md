@@ -23,7 +23,7 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 | `fontdb` 0.23 | MIT | `layout-font` | The list of system fonts and the font matching. Replaces `adrg/sysfont`. `fontconfig-parser` is also a direct dependency on Linux, for the font directories of the scan. It brings `ttf-parser`, `fontconfig-parser`, `roxmltree`, `slotmap` (MIT, Apache-2.0 or Zlib) |
 | `harfrust` 0.16 | MIT | `inline` | OpenType shaping (Arabic and its relatives). Replaces the Go HarfBuzz port. It uses the `read-fonts` version of `skrifa` |
 | `unicode-bidi` 0.3 | MIT OR Apache-2.0 | `inline` | Bidirectional levels (UAX #9) |
-| `png` 0.18 | MIT OR Apache-2.0 | `font`, `layout-css`, `svgwrite`, `omnidoc`, `omnidoc-cli`, `html-bench` | PNG strikes of colour fonts; PNG images; the PNG encoder of the image outputs |
+| `png` 0.18 | MIT OR Apache-2.0 | `font`, `layout-css`, `omnidoc`, `omnidoc-cli`, `html-bench` | PNG strikes of colour fonts; PNG images; the PNG encoder of the image outputs |
 | `quick-xml` 0.42 (feature `escape-html`) | MIT | `svg`, `xml` (for `xlsx`, `docx` and the other XML readers) | XML tokenizer with namespaces. Replaces `encoding/xml`. A stream reader with no recursion: `roxmltree` 0.20 overflows the stack on a deeply nested document. It brings `memchr` |
 | `gif` 0.14 | MIT OR Apache-2.0 | `layout-css` | GIF images (the first frame). Replaces `image/gif`. It brings `weezl` (MIT OR Apache-2.0) and `color_quant` (MIT) |
 | `image-webp` 0.2 | MIT OR Apache-2.0 | `layout-css`, `omnidoc` | WebP images. Replaces `x/image/webp`. A lossy image is converted from the planes of its VP8 decoder with the Go formula, so the result is the Go result. In `omnidoc`, the lossless encoder of the WebP output (replaces `nativewebp`). It brings `byteorder-lite` (Unlicense OR MIT) and `quick-error` (MIT OR Apache-2.0) |
@@ -39,7 +39,8 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 | `clap` 4.6.10 (no default features; features `derive`, `error-context`, `help`, `std`, `suggestions`, `usage`) | MIT OR Apache-2.0 | `omnidoc-cli` only | The flags of `convert` and `rasterize`, from derive structs. Replaces the port of Go `flag`. No `color` feature, so no terminal detection. It brings `clap_builder`, `clap_derive`, `clap_lex`, `anstyle`, `heck` (MIT OR Apache-2.0) and `strsim` (MIT) |
 | `tracing-subscriber` 0.3.23 (no default features; features `fmt`, `json`, `registry`, `std`) | MIT | `omnidoc-cli` only (and `omnidoc-testlog`, with `registry` and `std` only) | The `-v` report of the command line: text lines, or JSON lines with `--log-format json`. It brings `sharded-slab` (MIT), `thread_local`, `lazy_static`, `cfg-if` (MIT OR Apache-2.0); and for `json`: `tracing-serde` (MIT), `serde`, `serde_core`, `serde_json`, `itoa` (MIT OR Apache-2.0), `zmij` (MIT) and `memchr` |
 
-Dev dependency only: `base64` 0.22 (MIT OR Apache-2.0), in the tests of `omnidoc`. The crate
+`base64` 0.22 (MIT OR Apache-2.0), in `omnidoc`: the PNG data URLs of the SVG writer, and the
+tests. The crate
 `omnidoc-testlog` (not published) collects the messages of the `tracing` events in tests.
 
 Planned, not added yet: `zip`, `wuff`, `moxcms`, `rayon`.
