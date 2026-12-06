@@ -1,10 +1,9 @@
-//! Image formats for the writers whose containers hold only some formats.
-//! Port of Go `pkg/internal/imageconv` and of the `image.DecodeConfig`
-//! calls of the writers.
+//! Image formats for the writers whose containers hold only some formats:
+//! the format and size of an image, and its conversion to PNG.
 
 use omnidoc_layout_css::{decode_image_bytes, ImageError};
 
-/// Go `image.Config` with the name of the format.
+/// The format name and the size of an image.
 pub(crate) struct ImageConfig {
     pub(crate) format: &'static str,
     pub(crate) width: u32,
@@ -20,7 +19,7 @@ pub(crate) enum TranscodeError {
     Encode(#[source] png::EncodingError),
 }
 
-/// Go `image.DecodeConfig`: the format from the first bytes, and the size
+/// The format from the first bytes, and the size
 /// from the header.
 pub(crate) fn decode_config(data: &[u8]) -> Result<ImageConfig, ImageError> {
     let config = |format, (width, height)| ImageConfig {
@@ -58,7 +57,7 @@ pub(crate) fn decode_config(data: &[u8]) -> Result<ImageConfig, ImageError> {
     }
 }
 
-/// Go `imageconv.TranscodeToPNG`: the image decoded and written as a PNG,
+/// The image decoded and written as a PNG,
 /// with the size of its header.
 pub(crate) fn transcode_to_png(data: &[u8]) -> Result<(Vec<u8>, ImageConfig), TranscodeError> {
     let cfg = decode_config(data).map_err(TranscodeError::Decode)?;

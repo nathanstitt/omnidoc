@@ -1,4 +1,4 @@
-//! Go `imageExporter`: the `data:` images of a document written to files,
+//! The `data:` images of a document written to files,
 //! for the `image_dir` option of the Markdown and HTML writers. A file is
 //! named by the hash of its bytes, so the same picture has one file. When a
 //! file cannot be written, the image stays inline and the failure is
@@ -74,7 +74,7 @@ impl ImageExporter {
     }
 }
 
-/// Go `imageExt`: the extension of an image type; `.img` when unknown.
+/// The extension of an image type; `.img` when unknown.
 fn extension(content_type: &str) -> &'static str {
     let media = content_type
         .split(';')

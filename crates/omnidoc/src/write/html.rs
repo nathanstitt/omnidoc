@@ -1,5 +1,4 @@
-//! The box tree as HTML. Port of Go `pkg/internal/htmlwrite` and
-//! `htmlwrite_backend.go`.
+//! The box tree as HTML.
 
 use std::io::Write;
 
@@ -15,7 +14,7 @@ use super::images::ImageExporter;
 use crate::error::Repr;
 use crate::{Document, Error, Format};
 
-/// Go `HTMLWriteOptions`.
+/// The settings of the HTML writer.
 #[derive(Clone, Default)]
 pub struct HtmlWriteOptions {
     /// Only the markup of the body, with no `<!DOCTYPE>`, `<html>` or
@@ -30,7 +29,7 @@ pub struct HtmlWriteOptions {
 }
 
 impl Document {
-    /// Go `WriteHTML`.
+    /// Writes the structure of the document as HTML.
     pub fn write_html(&self, out: &mut dyn Write, opts: &HtmlWriteOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "html").entered();
         let root = self.structure_root(Format::Html)?;
@@ -58,7 +57,7 @@ impl Document {
     }
 }
 
-/// Go `htmlwrite.Options`.
+/// The settings of `write`, for the HTML and EPUB writers.
 pub(crate) struct Options<'a> {
     pub(crate) fragment: bool,
     /// XML markup: the void elements close themselves (`<hr/>`). The EPUB
@@ -68,7 +67,7 @@ pub(crate) struct Options<'a> {
     pub(crate) image_src: &'a dyn Fn(&str) -> String,
 }
 
-/// Go `htmlwrite.Write`: the document, or the body markup for a fragment.
+/// The HTML of the document, or the body markup for a fragment.
 pub(crate) fn write(root: &BoxNode, opts: &Options) -> String {
     let mut w = Writer {
         opts,
@@ -210,7 +209,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         collapse_spaces(&out)
     }
 
-    /// Go `imageMarkup`: `<img src alt>`, or nothing with no `src`.
+    /// `<img src alt>`, or nothing with no `src`.
     fn image_markup(&self, r: &ReplacedContent) -> String {
         let src = r.attrs.get("src").map_or("", String::as_str);
         if src.is_empty() {
@@ -228,11 +227,10 @@ impl<'a, 'b> Writer<'a, 'b> {
         s
     }
 
-    /// Go `list`: `<ol>` when the marker of the first item is ordered. A
-    /// child that is not an item is a block in its place, between two parts
-    /// of the list; a later part of an ordered list starts at the number
-    /// that its first item has in the whole list. Go drops the child (rule
-    /// writer-list-siblings).
+    /// `<ol>` when the marker of the first item is ordered. A child that is
+    /// not an item is a block in its place, between two parts of the list; a
+    /// later part of an ordered list starts at the number that its first
+    /// item has in the whole list (rule writer-list-siblings).
     fn list(&mut self, items: &[BoxNode], depth: usize) {
         let ordered = items
             .iter()
@@ -296,7 +294,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         self.line(depth, "</li>");
     }
 
-    /// Go `table`: the header rows from the top in `<thead>`, the others in
+    /// The header rows from the top in `<thead>`, the others in
     /// `<tbody>`; a span is an attribute of its cell.
     fn table(&mut self, b: &BoxNode, depth: usize) {
         let (rows, header) = collect_rows(b);
@@ -360,7 +358,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         self.line(depth, &format!("<{tag}{attrs}>{content}</{tag}>"));
     }
 
-    /// Go `cellContent`: the blocks of the cell joined by `<br>`.
+    /// The blocks of the cell joined by `<br>`.
     fn cell_content(&self, cell: &BoxNode, header: bool) -> String {
         let parts: Vec<String> = cell_blocks(cell)
             .into_iter()
@@ -375,7 +373,8 @@ impl<'a, 'b> Writer<'a, 'b> {
     }
 }
 
-/// Go `renderRun`: from the outside in, link, strike, em, strong, code.
+/// The run in its elements, from the outside in: link, strike, em, strong,
+/// code.
 fn render_run(r: &StyledRun) -> String {
     if !r.literal.is_empty() {
         return r.literal.clone();

@@ -1,4 +1,4 @@
-//! Reading order and blocks (Go `blocks.go`). Reading order comes from the
+//! Reading order and blocks. Reading order comes from the
 //! XY-cut algorithm (Nagy and Seth, 1984): a region is cut at its widest
 //! whitespace valley, by turns between columns (left before right) and
 //! stacked blocks, until no valley is wide enough. The lines of a region are
@@ -41,7 +41,7 @@ fn col_threshold(width: f64) -> f64 {
     MIN_COL_GAP_ABS.max(MIN_COL_GAP_FRAC * width)
 }
 
-/// Go `orderBlocks`: the blocks of the lines, in reading order. `body_size`
+/// The blocks of the lines, in reading order. `body_size`
 /// is the size of the body text, for the headings.
 pub(crate) fn order_blocks(lines: &[Line], width: f64, body_size: f64) -> Vec<Block> {
     if lines.is_empty() {
@@ -60,7 +60,7 @@ pub(crate) fn order_blocks(lines: &[Line], width: f64, body_size: f64) -> Vec<Bl
     out
 }
 
-/// Go `splitAtGutters`: one line for each run of words between gaps of
+/// One line for each run of words between gaps of
 /// gutter width. A line with no such gap is not changed.
 pub(crate) fn split_at_gutters(l: &Line, width: f64) -> Vec<Line> {
     if l.words.len() < 2 {
@@ -96,7 +96,7 @@ pub(crate) fn split_at_gutters(l: &Line, width: f64) -> Vec<Line> {
         .collect()
 }
 
-/// Go `xyCut`: the leaf regions in reading order. `vertical` selects the
+/// The XY-cut: the leaf regions in reading order. `vertical` selects the
 /// axis to try first.
 fn xy_cut(region: Vec<Line>, width: f64, vertical: bool, emit: &mut dyn FnMut(Vec<Line>)) {
     if region.len() <= 1 {
@@ -121,7 +121,7 @@ fn xy_cut(region: Vec<Line>, width: f64, vertical: bool, emit: &mut dyn FnMut(Ve
     }
 }
 
-/// Go `cutVertical`: the lines left and right of the widest vertical
+/// The lines left and right of the widest vertical
 /// valley, if it is as wide as a gutter.
 fn cut_vertical(region: &[Line], width: f64) -> Option<(Vec<Line>, Vec<Line>)> {
     let mut ivs: Vec<(f64, f64)> = region
@@ -153,7 +153,7 @@ fn cut_vertical(region: &[Line], width: f64) -> Option<(Vec<Line>, Vec<Line>)> {
     Some((left, right))
 }
 
-/// Go `cutHorizontal`: the lines above and below the largest gap between
+/// The lines above and below the largest gap between
 /// baselines, if the gap is a paragraph gap and clearly larger than the
 /// usual line spacing.
 fn cut_horizontal(region: &[Line]) -> Option<(Vec<Line>, Vec<Line>)> {
@@ -183,7 +183,7 @@ fn cut_horizontal(region: &[Line]) -> Option<(Vec<Line>, Vec<Line>)> {
     Some((ls, bot))
 }
 
-/// Go `groupRegion`: the blocks of a leaf region. A large gap, a line that
+/// The blocks of a leaf region. A large gap, a line that
 /// starts with a list marker, or a change between heading and body size
 /// starts a block.
 fn group_region(mut ls: Vec<Line>, body_size: f64) -> Vec<Block> {
@@ -209,7 +209,8 @@ fn group_region(mut ls: Vec<Line>, body_size: f64) -> Vec<Block> {
     blocks
 }
 
-/// Go `classify`.
+/// The kind of a block: a heading if its largest line is of heading size,
+/// else a list item if its first line has a list marker, else a paragraph.
 fn classify(lines: Vec<Line>, body_size: f64) -> Block {
     let max_size = lines.iter().map(|l| l.size).fold(0.0, f64::max);
     if is_heading_size(max_size, body_size) {
@@ -241,7 +242,7 @@ pub(crate) fn is_heading_size(size: f64, body_size: f64) -> bool {
     body_size > 0.0 && size > 0.0 && size >= body_size * 1.15
 }
 
-/// Go `headingLevel`: the larger the text, the lower the level.
+/// The level of a heading: the larger the text, the lower the level.
 pub(crate) fn heading_level(size: f64, body_size: f64) -> u8 {
     if body_size <= 0.0 {
         return 2;
@@ -256,7 +257,7 @@ pub(crate) fn heading_level(size: f64, body_size: f64) -> u8 {
     }
 }
 
-/// Go `listMarker`: the Markdown marker of a line that starts with a bullet
+/// The Markdown marker of a line that starts with a bullet
 /// or an ordered marker.
 pub(crate) fn list_marker(l: &Line) -> Option<String> {
     let first = &l.words.first()?.text;
@@ -271,7 +272,7 @@ fn is_bullet(r: char) -> bool {
     matches!(r, '•' | '‣' | '·' | '◦' | '▪' | '●' | '–' | '—' | '*' | '-')
 }
 
-/// Go `splitOrdered`: the number or letter and the separator of a marker
+/// The number or letter and the separator of a marker
 /// such as "1.", "12)", "a." or "iv)". A run of letters that is not one
 /// letter or a Roman numeral ("etc.", "Fig.") is not a marker.
 fn split_ordered(tok: &str) -> Option<(&str, char)> {
@@ -280,7 +281,7 @@ fn split_ordered(tok: &str) -> Option<(&str, char)> {
         return None;
     }
     let sep = if tok.ends_with('.') { '.' } else { ')' };
-    // Go `unicode.IsDigit`: a decimal digit of any script.
+    // A decimal digit of any script (Unicode category Nd).
     if body.chars().all(|r| r.is_number_decimal()) || is_alpha_marker(body) {
         return Some((body, sep));
     }
@@ -298,7 +299,7 @@ fn is_alpha_marker(body: &str) -> bool {
 }
 
 impl Block {
-    /// Go `blockText`: the lines joined by spaces. The marker of a list item
+    /// The lines joined by spaces. The marker of a list item
     /// is not in the text.
     pub(crate) fn text(&self) -> String {
         let mut parts = Vec::new();
@@ -362,7 +363,8 @@ impl Block {
     }
 }
 
-/// Go `stripLeadingMarker`.
+/// The text without its leading list marker: a lone bullet or an ordered
+/// marker as the first word, or a bullet joined to the first word.
 fn strip_leading_marker(s: &str) -> String {
     let (first, rest) = match s.split_once(' ') {
         Some((f, r)) => (f, Some(r)),

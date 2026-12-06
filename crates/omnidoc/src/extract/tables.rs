@@ -1,4 +1,4 @@
-//! Tables (Go `tables.go`), by the two strategies of pdfplumber and camelot:
+//! Tables, by the two strategies of pdfplumber and camelot:
 //!
 //! - lattice: a grid from the ruling lines. Close parallel rules snap
 //!   together; a word goes to the cell that holds its centre; a missing
@@ -47,11 +47,10 @@ const MIN_STREAM_ROWS: usize = 3;
 
 /// The most cells of a ruling grid. A larger grid is not a table: the
 /// buckets of its cells would take memory in proportion to the product of
-/// its row and column lines, which a small file can make very large. (Go
-/// has no limit.)
+/// its row and column lines, which a small file can make very large.
 pub(crate) const MAX_LATTICE_CELLS: usize = 100_000;
 
-/// Go `detect`: a lattice table if the rules make a grid, else a stream
+/// The table of a page: a lattice table if the rules make a grid, else a stream
 /// table, else none.
 pub(crate) fn detect(lines: &[Line], rules: &[Rule]) -> Option<Table> {
     if let Some(t) = detect_lattice(lines, rules) {
@@ -71,7 +70,8 @@ pub(crate) fn detect(lines: &[Line], rules: &[Rule]) -> Option<Table> {
     Some(t)
 }
 
-/// Go `detectLattice`.
+/// The lattice table of the ruling lines: a grid of 3 or more snapped lines
+/// each way, with at most `MAX_LATTICE_CELLS` cells.
 fn detect_lattice(lines: &[Line], rules: &[Rule]) -> Option<Table> {
     let hys: Vec<f64> = rules.iter().filter(|r| r.horizontal).map(|r| r.a).collect();
     let vxs: Vec<f64> = rules
@@ -160,7 +160,7 @@ fn join_text(text: &mut String, more: &str) {
     }
 }
 
-/// Go `applySpans`: column spans over absent vertical rules, then row spans
+/// Sets the column spans over absent vertical rules, then row spans
 /// over absent horizontal rules.
 fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
     let nrows = grid.len();
@@ -205,7 +205,9 @@ fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
     }
 }
 
-/// Go `detectStream`.
+/// The stream table of the lines: a row for each line, with columns at the
+/// whitespace boundaries. It needs `MIN_STREAM_ROWS` lines with words and
+/// `MIN_STREAM_COLS` columns with text.
 fn detect_stream(lines: &[Line]) -> Option<Table> {
     if lines.len() < MIN_STREAM_ROWS {
         return None;
@@ -223,7 +225,7 @@ fn detect_stream(lines: &[Line]) -> Option<Table> {
         let mut row = vec![Cell::new(String::new()); ncols];
         for w in &l.words {
             let cx = (w.x0 + w.x1) / 2.0;
-            // Go `sort.SearchFloat64s`: the first boundary at or after cx.
+            // The first boundary at or after cx.
             let ci = bounds.partition_point(|&b| b < cx);
             let t = &mut row[ci].text;
             if !t.is_empty() {
@@ -247,7 +249,7 @@ fn detect_stream(lines: &[Line]) -> Option<Table> {
     })
 }
 
-/// Go `columnBoundaries`: the midpoints of wide gaps between words that
+/// The column boundaries: the midpoints of wide gaps between words that
 /// recur, within the snap distance, on half the lines or more, and that no
 /// word crosses. Sorted, with near copies removed.
 fn column_boundaries(lines: &[Line]) -> Vec<f64> {
@@ -304,7 +306,7 @@ fn words_in_region(
     })
 }
 
-/// Go `snap`: the sorted values, each run within the snap distance of the
+/// The sorted values, each run within the snap distance of the
 /// mean of its run merged into that mean.
 pub(crate) fn snap(vals: &[f64]) -> Vec<f64> {
     if vals.is_empty() {
@@ -327,7 +329,7 @@ pub(crate) fn snap(vals: &[f64]) -> Vec<f64> {
     out
 }
 
-/// Go `trackIndex`: the band between two grid lines that holds `v`.
+/// The band between two grid lines that holds `v`.
 fn track_index(lines: &[f64], v: f64) -> Option<usize> {
     let n = lines.len();
     if n < 2 || v < lines[0] - SNAP_TOL || v > lines[n - 1] + SNAP_TOL {
@@ -336,7 +338,7 @@ fn track_index(lines: &[f64], v: f64) -> Option<usize> {
     Some((0..n - 1).find(|&i| v <= lines[i + 1]).unwrap_or(n - 2))
 }
 
-/// Go `nearestIndex`: the nearest grid line within the snap distance; the
+/// The nearest grid line within the snap distance; the
 /// last one of equal distance.
 fn nearest_index(lines: &[f64], v: f64) -> Option<usize> {
     let (mut best, mut best_d) = (None, SNAP_TOL);

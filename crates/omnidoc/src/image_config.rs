@@ -1,6 +1,5 @@
-//! Go `image.DecodeConfig` for the formats the omnidoc binary registers:
-//! PNG, JPEG, GIF, WebP (`golang.org/x/image/webp`) and HEIF. Each reader
-//! is a port of the header part of the Go decoder.
+//! The format and the size of an image, from its header only: PNG, JPEG,
+//! GIF, WebP and HEIF. No pixel data is decoded.
 
 use omnidoc_zip::crc32;
 
@@ -47,7 +46,7 @@ pub(crate) enum ConfigError {
 
 const UNEXPECTED_EOF: ConfigError = ConfigError::Truncated;
 
-/// Go `image.DecodeConfig`: the format by its magic bytes, then its header.
+/// The format of an image by its magic bytes, then its size from its header.
 pub(crate) fn decode_config(data: &[u8]) -> Result<Config, ConfigError> {
     let matches = |magic: &[u8]| {
         data.len() >= magic.len() && magic.iter().zip(data).all(|(&m, &b)| m == b'?' || m == b)
@@ -59,8 +58,8 @@ pub(crate) fn decode_config(data: &[u8]) -> Result<Config, ConfigError> {
     } else if matches(b"GIF8?a") {
         ("gif", gif(data))
     } else if matches(b"RIFF") {
-        // `golang.org/x/image/webp` registers "RIFF????WEBPVP8", and
-        // `nativewebp` registers "RIFF" with the same header reader.
+        // Each RIFF file is read as WebP; the reader refuses a RIFF file
+        // that is not WebP.
         ("webp", webp(data))
     } else if HEIF_BRANDS
         .iter()
@@ -85,8 +84,8 @@ const HEIF_BRANDS: [&[u8; 4]; 9] = [
     b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1",
 ];
 
-/// A reader over a byte slice with the Go `io.ReadFull` result: an error
-/// when fewer bytes are left.
+/// A reader over a byte slice. A read of more bytes than are left is an
+/// error.
 struct Bytes<'a> {
     data: &'a [u8],
     pos: usize,
@@ -273,7 +272,7 @@ fn jpeg(data: &[u8]) -> Result<(i64, i64), ConfigError> {
             marker = r.byte()?;
         }
         if marker == 0xd9 {
-            // EOI before SOS: Go finds no image.
+            // EOI before SOS: the file has no image.
             return Err(format("missing SOS marker"));
         }
         if (0xd0..=0xd7).contains(&marker) {
@@ -388,7 +387,7 @@ fn gif(data: &[u8]) -> Result<(i64, i64), ConfigError> {
 
 fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
     const INVALID: ConfigError = ConfigError::Webp;
-    // Go `riff.NewReader`.
+    // The RIFF header: "RIFF", the length, and the form type.
     let Some(&[_, _, _, _, l0, l1, l2, l3]) = data.first_chunk::<8>() else {
         return Err(ConfigError::Riff("no RIFF chunk header"));
     };
@@ -399,8 +398,7 @@ fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
     if &data[8..12] != b"WEBP" {
         return Err(INVALID);
     }
-    // The bytes after the header: Go reads them as a stream, so a chunk may
-    // be cut by the end of the file.
+    // The chunks after the header. The end of the file can cut a chunk.
     let mut pos = 12;
     let mut total = riff_len - 4;
     loop {
@@ -431,14 +429,15 @@ fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
                 if (len as i32) < 0 {
                     return Err(INVALID);
                 }
-                // Go `limitReader.ReadFull` over the chunk.
+                // Reads `n` bytes at `from` in the chunk; a read past the
+                // chunk length or past the end of the file is an error.
                 let read = |from: usize, n: usize| -> Result<&[u8], ConfigError> {
                     if from + n > len as usize {
                         return Err(UNEXPECTED_EOF);
                     }
                     match chunk.get(from..from + n) {
                         Some(b) => Ok(b),
-                        // Go `io.ReadFull`: no byte is `EOF`.
+                        // The file ends before the bytes.
                         None if chunk.len() <= from => Err(ConfigError::Truncated),
                         None => Err(UNEXPECTED_EOF),
                     }
@@ -500,7 +499,7 @@ fn webp(data: &[u8]) -> Result<(i64, i64), ConfigError> {
                 return Ok((w as i64 + 1, h as i64 + 1));
             }
             _ => {
-                // Go drains the chunk, then reads the padding byte.
+                // Skips the chunk, then its padding byte.
                 if have < len as usize {
                     return Err(ConfigError::Riff("short chunk data"));
                 }

@@ -1,11 +1,7 @@
-//! The box tree as GitHub-Flavored Markdown or plain text. Port of Go
-//! `pkg/internal/markdownwrite` and `markdown_backend.go`.
+//! The box tree as GitHub-Flavored Markdown or plain text.
 //!
-//! Two Go defects are not copied. In plain text, Go writes the cells of a
-//! table as Markdown (escapes, emphasis markers, `<br>` and `\|`); here a
-//! cell is plain text, its blocks joined by a space. In plain text, Go
-//! writes the alt text of an image with its Markdown escapes; here it is
-//! the alt text.
+//! Plain text has no Markdown syntax: a table cell is plain text, its
+//! blocks joined by a space, and an image is its alt text with no escapes.
 
 use std::io::Write;
 
@@ -20,7 +16,7 @@ use super::images::ImageExporter;
 use crate::error::Repr;
 use crate::{Document, Error, Format};
 
-/// Go `MarkdownOptions`.
+/// The settings of the Markdown and plain text writer.
 #[derive(Clone, Default)]
 pub struct MarkdownOptions {
     /// Plain text: no heading hashes, emphasis markers or link URLs.
@@ -37,7 +33,8 @@ pub struct MarkdownOptions {
 }
 
 impl Document {
-    /// Go `WriteMarkdown`.
+    /// Writes the structure of the document as Markdown, or as plain text
+    /// with `plain`.
     pub fn write_markdown(&self, out: &mut dyn Write, opts: &MarkdownOptions) -> Result<(), Error> {
         let format = if opts.plain {
             Format::Text
@@ -67,7 +64,7 @@ impl Document {
             .map_err(|source| Repr::Output { format, source }.into())
     }
 
-    /// Go `WriteText`: `write_markdown` with `plain`.
+    /// `write_markdown` with `plain`.
     pub fn write_text(&self, out: &mut dyn Write, opts: &MarkdownOptions) -> Result<(), Error> {
         let opts = MarkdownOptions {
             plain: true,
@@ -77,7 +74,7 @@ impl Document {
     }
 }
 
-/// Go `truncateWriter`: the first `max` bytes, back to a character
+/// The first `max` bytes, back to a character
 /// boundary.
 fn truncate(s: &str, max: usize) -> &str {
     if s.len() <= max {
@@ -213,7 +210,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `inlineOpt`: the inline subtree as one line. `suppress_bold` drops
+    /// The inline subtree as one line. `suppress_bold` drops
     /// the bold of a heading or a header cell; `without_lists` leaves out the
     /// nested lists of a list item.
     fn inline(&self, b: &BoxNode, suppress_bold: bool, without_lists: bool) -> String {
@@ -231,7 +228,7 @@ impl<'a> Writer<'a> {
         collapse_spaces(&out)
     }
 
-    /// Go `imageMarkup`: `![alt](src)`, or nothing with no `src`. In plain
+    /// `![alt](src)`, or nothing with no `src`. In plain
     /// text, the alt text.
     fn image_markup(&self, r: &ReplacedContent) -> String {
         let attr = |k: &str| r.attrs.get(k).map_or("", String::as_str);
@@ -248,8 +245,8 @@ impl<'a> Writer<'a> {
         format!("![{}]({})", escape_text(attr("alt")), escape_url(&src))
     }
 
-    /// Go `renderRun`: from the outside in, link, strike, italic, bold,
-    /// code.
+    /// The run with its markers, from the outside in: link, strike,
+    /// italic, bold, code.
     fn render_run(&self, r: &StyledRun) -> String {
         if !r.literal.is_empty() {
             return r.literal.clone();
@@ -278,9 +275,9 @@ impl<'a> Writer<'a> {
         s
     }
 
-    /// Go `list`: all the items in one block, so that no blank line splits
-    /// the list. A child that is not an item is a block in its place, between
-    /// two parts of the list; Go drops it (rule writer-list-siblings).
+    /// All the items in one block, so that no blank line splits the list.
+    /// A child that is not an item is a block in its place, between two
+    /// parts of the list (rule writer-list-siblings).
     fn list(&mut self, items: &[BoxNode], depth: usize) {
         let mut lines = Vec::new();
         for c in items {
@@ -329,7 +326,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `table`: a GFM pipe table, or columns padded with spaces in plain
+    /// A GFM pipe table, or columns padded with spaces in plain
     /// text. A spanned cell is written in each slot that it covers; a caption
     /// is a bold line above the table.
     fn table(&mut self, b: &BoxNode) {
@@ -377,7 +374,7 @@ impl<'a> Writer<'a> {
         self.emit(&parts.join("\n\n"));
     }
 
-    /// Go `renderCell`: in Markdown, the blocks of the cell joined by
+    /// In Markdown, the blocks of the cell joined by
     /// `<br>`, with `|` escaped. In plain text, the blocks joined by a space.
     fn cell_text(&self, cell: &BoxNode, header: bool) -> String {
         let parts: Vec<String> = cell_blocks(cell)
@@ -440,7 +437,7 @@ fn gfm_table(rows: &[Vec<(&str, &str)>]) -> String {
     lines.join("\n")
 }
 
-/// Go `plainTable`: columns padded to the longest text, in bytes; only the
+/// A plain text table: columns padded to the longest text, in bytes; only the
 /// spaces at the end of the last line are trimmed.
 fn plain_table(rows: &[Vec<(&str, &str)>], cols: usize) -> String {
     let mut widths = vec![0; cols];
@@ -463,7 +460,8 @@ fn plain_table(rows: &[Vec<(&str, &str)>], cols: usize) -> String {
     lines.join("\n").trim_end_matches(' ').to_string()
 }
 
-/// Go `escapeText`.
+/// The text with a backslash before each Markdown syntax character
+/// (`` \ ` * _ [ ] ``).
 fn escape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -475,7 +473,7 @@ fn escape_text(s: &str) -> String {
     out
 }
 
-/// Go `escapeURL`: the space and the parentheses, which end a link.
+/// The URL with percent escapes for the space and the parentheses, which end a link.
 fn escape_url(s: &str) -> String {
     s.replace(' ', "%20")
         .replace('(', "%28")

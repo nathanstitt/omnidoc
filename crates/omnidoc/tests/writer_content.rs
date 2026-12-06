@@ -1,6 +1,6 @@
 //! The structure writers keep all the content of the box tree. Each test is
-//! a shape of the tree that a writer lost content of (a defect that the
-//! port copied from Go, fixed after the port; `docs/port/PORTING.md`).
+//! a shape of the tree that a writer lost content of (a defect that is
+//! fixed; `docs/port/PORTING.md`).
 
 use base64::Engine as _;
 use omnidoc::{ConvertOptions, Document, Format, HtmlWriteOptions, OpenOptions};

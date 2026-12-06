@@ -1,19 +1,18 @@
 //! The Markdown frontend: CommonMark and GFM (tables, strikethrough, task
-//! lists, autolinks) to an HTML document with the default stylesheet. Port
-//! of Go `pkg/internal/markdown`. Go uses goldmark; this port uses `comrak`,
-//! so the HTML is the `comrak` HTML (see `docs/port/PORTING.md` for the measured
-//! differences).
+//! lists, autolinks) to an HTML document with the default stylesheet. The
+//! HTML is the `comrak` HTML (see `docs/port/PORTING.md` for the measured
+//! differences from earlier versions).
 
-/// The most block-level containers one line may open (Go
-/// `maxBlockNesting`). Go refuses more because goldmark is quadratic in it;
-/// the bound is kept so that the same inputs are refused.
+/// The most block-level containers one line may open. A line that opens
+/// more is refused; the bound stays at 1024 so that the inputs that earlier
+/// versions refused are refused still (`docs/port/PARITY-CONTRACT.md`).
 const MAX_BLOCK_NESTING: usize = 1024;
 
 use std::fmt::Write;
 
 use comrak::nodes::{NodeValue, TableAlignment};
 
-/// Go `DefaultCSS`.
+/// The stylesheet of each Markdown document.
 const DEFAULT_CSS: &str = "body {
 \tfont-family: sans-serif;
 \tline-height: 1.5;
@@ -58,14 +57,14 @@ img {
     "line {line} opens {depth} block markers, more than the limit of {}",
     MAX_BLOCK_NESTING
 )]
-pub struct TooDeep {
+pub(crate) struct TooDeep {
     pub line: usize,
     pub depth: usize,
 }
 
 /// The HTML document, or the refusal of a line that opens more than 1024
 /// containers.
-pub fn to_html(src: &[u8]) -> Result<Vec<u8>, TooDeep> {
+pub(crate) fn to_html(src: &[u8]) -> Result<Vec<u8>, TooDeep> {
     if let Some((line, depth)) = too_deep(src) {
         return Err(TooDeep { line, depth });
     }
@@ -80,7 +79,7 @@ pub fn to_html(src: &[u8]) -> Result<Vec<u8>, TooDeep> {
     let root = comrak::parse_document(&arena, &text, &options);
     let mut body = String::with_capacity(text.len() * 2);
     // Writing to a `String` cannot fail.
-    let _ = GoldmarkCells::format_document(root, &options, &mut body);
+    let _ = StyleAlignedCells::format_document(root, &options, &mut body);
     let mut out = Vec::with_capacity(body.len() + 1024);
     out.extend_from_slice(b"<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
     out.extend_from_slice(DEFAULT_CSS.as_bytes());
@@ -90,9 +89,9 @@ pub fn to_html(src: &[u8]) -> Result<Vec<u8>, TooDeep> {
     Ok(out)
 }
 
-// The alignment of a table cell as goldmark writes it (`style`), not as
-// comrak writes it (`align`): the CSS engine reads the style.
-comrak::create_formatter!(GoldmarkCells, {
+// The alignment of a table cell as a `style` attribute, not as comrak
+// writes it (`align`): the CSS engine reads the style.
+comrak::create_formatter!(StyleAlignedCells, {
     NodeValue::TableCell => |context, node, entering| {
         let header = node
             .parent()
@@ -121,7 +120,7 @@ comrak::create_formatter!(GoldmarkCells, {
     },
 });
 
-/// Go `deepestBlockNesting`: the first line (1-based) that opens more than
+/// The first line (1-based) that opens more than
 /// the limit, with its count. Lines in a fenced code block are skipped.
 fn too_deep(src: &[u8]) -> Option<(usize, usize)> {
     let mut fence: &[u8] = &[];
@@ -150,7 +149,8 @@ fn too_deep(src: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
-/// Go `leadingBlockMarkers`: the container markers at the start of a line.
+/// The count of container markers (`>`, list bullets and ordered list
+/// numbers) at the start of a line.
 fn leading_block_markers(line: &[u8]) -> usize {
     let (mut n, mut i) = (0, 0);
     let blank = |b: u8| b == b' ' || b == b'\t';
@@ -194,7 +194,7 @@ fn leading_block_markers(line: &[u8]) -> usize {
     n
 }
 
-/// Go `fenceDelimiter`: the run of three or more backticks or tildes that
+/// The run of three or more backticks or tildes that
 /// opens or closes a fence, after up to three spaces.
 fn fence_delimiter(line: &[u8]) -> Option<&[u8]> {
     let mut i = 0;

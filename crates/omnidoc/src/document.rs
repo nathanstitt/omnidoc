@@ -1,6 +1,4 @@
-//! An open document: its pages, their sizes, and their rasters. Port of Go
-//! `omnidoc.go`, `open.go`, the HTML part of `html_backend.go`,
-//! `reflow_backend.go` and `pdf_backend.go`.
+//! An open document: its pages, their sizes, and their rasters.
 
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
@@ -23,15 +21,15 @@ use crate::format::Format;
 use crate::frontends;
 
 /// The width of the layout viewport of a document with no size, in CSS
-/// pixels (Go `defaultViewportPt`).
+/// pixels.
 const DEFAULT_VIEWPORT_PT: f64 = 1280.0;
-/// The US Letter page in CSS pixels (Go `LetterWidthPt`, `LetterHeightPt`).
+/// The US Letter page in CSS pixels.
 pub const LETTER_WIDTH_PT: f64 = 816.0;
 pub const LETTER_HEIGHT_PT: f64 = 1056.0;
-/// The largest raster (Go `maxRasterPixels`).
+/// The largest raster, in pixels.
 const MAX_RASTER_PIXELS: f64 = (1u64 << 27) as f64;
 
-/// The options of an open (Go `OpenOption`s).
+/// The options of an open.
 #[derive(Clone)]
 pub struct OpenOptions {
     viewport_pt: f64,
@@ -46,11 +44,10 @@ pub struct OpenOptions {
     /// are found before the fonts of the operating system.
     doc_font_dir: Option<String>,
     media: Media,
-    /// Go `WithSheets`: the sheets of an XLSX input.
+    /// The sheets of an XLSX input (see [`OpenOptions::sheets`]).
     sheets: Vec<String>,
     /// The size options in the order of the calls: a frontend that puts a
-    /// size before the caller's options (Go `append([]Option{WithPageSize(…)},
-    /// opts...)`) replays them.
+    /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
 }
 
@@ -85,7 +82,7 @@ impl OpenOptions {
         OpenOptions::default()
     }
 
-    /// Go `WithViewportWidth`: the layout width of a document with no page
+    /// The layout width of a document with no page
     /// size. A value of 0 or less is ignored.
     pub fn viewport_width(mut self, px: f64) -> Self {
         self.size_calls.push(SizeCall::Viewport(px));
@@ -95,7 +92,8 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithPageSize`: pages of this size, which wins over `@page`.
+    /// Pages of this size, which wins over `@page`. A size that is not
+    /// above 0 is ignored.
     pub fn page_size(mut self, width_pt: f64, height_pt: f64) -> Self {
         self.size_calls.push(SizeCall::Page(width_pt, height_pt));
         if width_pt > 0.0 && height_pt > 0.0 {
@@ -107,7 +105,7 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithDefaultPaged`: US Letter pages unless `@page` gives a size.
+    /// US Letter pages unless `@page` gives a size.
     pub fn default_paged(mut self) -> Self {
         self.size_calls.push(SizeCall::DefaultPaged);
         self.paged = true;
@@ -141,31 +139,33 @@ impl OpenOptions {
         o
     }
 
-    /// Go `WithResourceLoader`.
+    /// The loader of linked resources (stylesheets, images, fonts).
     pub fn resource_loader(mut self, loader: Arc<dyn ResourceLoader>) -> Self {
         self.loader = Some(loader);
         self
     }
 
-    /// Go `WithSystemFontProvider`.
+    /// The provider of system fonts, in place of the fonts of the document
+    /// directory and of the operating system.
     pub fn system_font_provider(mut self, provider: Arc<dyn SystemFontProvider>) -> Self {
         self.sys = Some(provider);
         self
     }
 
-    /// Go `WithBundledFonts`: no fonts of the operating system.
+    /// Bundled fonts only: no fonts of the operating system.
     pub fn bundled_fonts(mut self) -> Self {
         self.bundled_fonts = true;
         self
     }
 
-    /// Go `WithFallbackFontDir`.
+    /// A directory of font files that are tried for a character that no
+    /// face of the family list and no bundled face has.
     pub fn fallback_font_dir(mut self, dir: impl Into<String>) -> Self {
         self.fallback_font_dir = Some(dir.into());
         self
     }
 
-    /// Go `WithSheets`: render only these sheets of an XLSX input, in this
+    /// Renders only these sheets of an XLSX input, in this
     /// order (a hidden sheet too). A name that no sheet has fails the open
     /// with [`ErrorKind::SheetNotFound`]. An empty list changes nothing.
     pub fn sheets<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
@@ -176,14 +176,14 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithPrintMedia`.
+    /// Lays out for print media (`@media print`) in place of screen.
     pub fn print_media(mut self) -> Self {
         self.media = Media::Print;
         self
     }
 }
 
-/// The options of a raster (Go `RasterOptions`).
+/// The options of a raster.
 #[derive(Clone, Default)]
 pub struct RasterOptions {
     /// The resolution; 150 if `None` (or a value that is not above 0).
@@ -255,7 +255,7 @@ pub struct Document {
 }
 
 impl OpenOptions {
-    /// Go `ConvertOptions.inputOptions`: the options of a conversion first,
+    /// The options of a conversion first,
     /// then the caller's (which win): bundled fonts, and print media for a
     /// PDF output that asks for it.
     pub(crate) fn with_convert_defaults(mut self, bundled_fonts: bool, print: bool) -> OpenOptions {
@@ -280,8 +280,7 @@ impl Document {
 }
 
 impl Document {
-    /// Go `structureRoot`: the box tree of the document for a writer.
-    /// Go `reflowResources`: the loader of the source, if it has one.
+    /// The loader of the source, if it has one.
     pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
         match &self.renderer {
             Renderer::Reflow { loader, .. } => loader.as_deref(),
@@ -290,6 +289,7 @@ impl Document {
         }
     }
 
+    /// The box tree of the document for a writer of `to`.
     pub(crate) fn structure_root(&self, to: Format) -> Result<&BoxNode, Error> {
         match &self.renderer {
             Renderer::Reflow {
@@ -301,7 +301,7 @@ impl Document {
     }
 }
 
-/// Go `dataURILoader`: loads `data:` URIs only.
+/// A loader of `data:` URIs only.
 struct DataUriLoader;
 
 impl ResourceLoader for DataUriLoader {
@@ -341,7 +341,7 @@ pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, Error> {
     })
 }
 
-/// Go `filepath.Dir`.
+/// The directory of `path`, or "." when the path has none.
 pub(crate) fn dir_of(path: &str) -> String {
     match Path::new(path).parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_string_lossy().into_owned(),
@@ -350,7 +350,7 @@ pub(crate) fn dir_of(path: &str) -> String {
 }
 
 impl Document {
-    /// Go `Open`: a file, with the format from its content and its name.
+    /// Opens a file (or an HTTP(S) URL), with the format from its content and its name.
     pub fn open(path: &str, opts: OpenOptions) -> Result<Document, Error> {
         if is_http_url(path) {
             return Document::open_url(path, opts);
@@ -362,7 +362,7 @@ impl Document {
         open_detected(format, data, &dir_of(path), opts)
     }
 
-    /// Go `OpenURL`: a web page, fetched over HTTP(S). Its stylesheets,
+    /// Opens a web page, fetched over HTTP(S). Its stylesheets,
     /// images and fonts are fetched relative to its URL, unless the options
     /// give a loader.
     pub fn open_url(raw_url: &str, opts: OpenOptions) -> Result<Document, Error> {
@@ -387,7 +387,7 @@ impl Document {
         html_document(&data.data, opts)
     }
 
-    /// Go `OpenAs`: a file in a given format.
+    /// Opens a file in a given format. A URL is opened only as HTML.
     pub fn open_as(format: Format, path: &str, opts: OpenOptions) -> Result<Document, Error> {
         if is_http_url(path) {
             if format == Format::Html {
@@ -404,7 +404,7 @@ impl Document {
         open_detected(format, data, &dir_of(path), opts)
     }
 
-    /// Go `OpenBytes`: the format from the content.
+    /// Opens a document from bytes, with the format from the content.
     pub fn open_bytes(data: Vec<u8>, opts: OpenOptions) -> Result<Document, Error> {
         let span = open_span("", None).entered();
         let format = detect_format(&data, "");
@@ -412,7 +412,7 @@ impl Document {
         open_detected(format, data, "", opts)
     }
 
-    /// Go `OpenBytesAs`.
+    /// Opens a document from bytes in a given format.
     pub fn open_bytes_as(
         format: Format,
         data: Vec<u8>,
@@ -422,14 +422,14 @@ impl Document {
         open_detected(format, data, "", opts)
     }
 
-    /// Go `OpenReader`.
+    /// Reads all of `r` and opens it as [`Document::open_bytes`] does.
     pub fn open_reader(mut r: impl std::io::Read, opts: OpenOptions) -> Result<Document, Error> {
         let mut data = Vec::new();
         r.read_to_end(&mut data).map_err(Repr::ReadInput)?;
         Document::open_bytes(data, opts)
     }
 
-    /// Go `OpenHTMLFile`: linked resources and fonts come from the
+    /// Opens an HTML file. Linked resources and fonts come from the
     /// directory of the file (options can replace them).
     pub fn open_html_file(path: &str, opts: OpenOptions) -> Result<Document, Error> {
         let _span = open_span(path, Some(Format::Html)).entered();
@@ -437,7 +437,7 @@ impl Document {
         html_document(&data, with_dir(opts, &dir_of(path)))
     }
 
-    /// Go `OpenHTMLBytes`.
+    /// Opens HTML from bytes.
     pub fn open_html_bytes(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         let _span = open_span("", Some(Format::Html)).entered();
         html_document(data, opts)
@@ -448,7 +448,7 @@ impl Document {
         self.format
     }
 
-    /// Go `PageCount`.
+    /// The count of pages.
     pub fn page_count(&self) -> usize {
         match &self.renderer {
             Renderer::Pdf { doc, .. } => doc.page_count(),
@@ -456,12 +456,12 @@ impl Document {
         }
     }
 
-    /// Go `AllPages`.
+    /// The index of each page, in order.
     pub fn all_pages(&self) -> Vec<usize> {
         (0..self.page_count()).collect()
     }
 
-    /// Go `PageSize`: the size of a page in points, after `/Rotate`.
+    /// The size of a page in points, after `/Rotate`.
     pub fn page_size(&self, index: usize) -> Result<(f64, f64), Error> {
         self.renderer_page_size(index)
             .map_err(|e| e.context(Op::PageSize(index)))
@@ -495,7 +495,7 @@ impl Document {
         }
     }
 
-    /// Go `fitRaster`: the DPI that fits the page in the largest raster.
+    /// The options with the DPI that fits the page in the largest raster.
     fn fit_raster(&self, index: usize, opts: &RasterOptions) -> Result<RasterOptions, Error> {
         let mut opts = opts.clone();
         if opts.max_width_px.is_none() && opts.max_height_px.is_none() {
@@ -530,7 +530,7 @@ impl Document {
         Ok(opts)
     }
 
-    /// Go `RasterizePage`: one page as a premultiplied RGBA image.
+    /// Rasterizes one page as a premultiplied RGBA image.
     pub fn rasterize_page(&self, index: usize, opts: &RasterOptions) -> Result<Pixmap, Error> {
         let _span = tracing::info_span!(
             "omnidoc.rasterize",
@@ -546,7 +546,7 @@ impl Document {
             .map_err(|e| e.context(Op::Rasterize(index)))
     }
 
-    /// Go `RasterizePages`: pages on `opts.workers` threads, in the order
+    /// Rasterizes pages on `opts.workers` threads, in the order
     /// of `indices`.
     pub fn rasterize_pages(&self, indices: &[usize], opts: &RasterOptions) -> Vec<PageResult> {
         let workers = opts
@@ -628,11 +628,10 @@ impl Document {
     }
 }
 
-/// Go `PDFOptions`.
+/// The options of [`Document::write_pdf`].
 ///
-/// Go also has `BundledFonts`; it has no effect on `WritePDF` (the layout
-/// is made when the document opens), so it is an option of [`OpenOptions`]
-/// only.
+/// Bundled fonts are an option of [`OpenOptions`] only: the layout is made
+/// when the document opens.
 #[derive(Clone, Default)]
 pub struct PdfOptions {
     /// The page size in points. When it is `None` (or not above 0), each
@@ -655,7 +654,7 @@ pub struct PdfOptions {
 }
 
 impl Document {
-    /// Go `WritePDF`: a reflow document (anything that the CSS engine laid
+    /// Writes a reflow document (anything that the CSS engine laid
     /// out) as a PDF with selectable text. A PDF has no layout to write
     /// again, and gives [`ErrorKind::NoStructure`].
     pub fn write_pdf(&self, out: &mut dyn std::io::Write, opts: &PdfOptions) -> Result<(), Error> {
@@ -679,7 +678,7 @@ impl Document {
     }
 }
 
-/// Go `SVGOptions`.
+/// The options of [`Document::write_svg`].
 #[derive(Clone, Default)]
 pub struct SvgOptions {
     /// User units for each point; 1 if `None` (or a value that is not above
@@ -700,7 +699,7 @@ pub struct SvgOptions {
 }
 
 impl Document {
-    /// Go `WriteSVG`: page `index` as an SVG document of paths, clips,
+    /// Writes page `index` as an SVG document of paths, clips,
     /// masks and gradients, with glyphs as outlines.
     pub fn write_svg(
         &self,
@@ -770,7 +769,7 @@ impl Document {
         })
     }
 
-    /// Go `paintVector`: the content of a page on any device.
+    /// Paints the content of a page on any device.
     fn paint_vector(
         &self,
         index: usize,
@@ -811,7 +810,7 @@ impl Document {
     }
 }
 
-/// Go `reflowPagePixels`.
+/// The raster size in pixels of a reflow page, and the scale from points.
 fn reflow_page_pixels(
     w_pt: f64,
     h_pt: f64,
@@ -834,7 +833,7 @@ fn reflow_page_pixels(
         }
         .into());
     }
-    // Go converts to int; a value of 0 or less (or NaN) is one pixel.
+    // A side of 0 or less gives a raster of one pixel.
     let (w, h) = (fw as i64, fh as i64);
     if w <= 0 || h <= 0 {
         return Ok((1, 1, scale));
@@ -843,18 +842,15 @@ fn reflow_page_pixels(
 }
 
 fn pdf_page(doc: &omnidoc_pdf::Document, index: usize) -> Result<&omnidoc_pdf::Page, Error> {
-    // The kind is not PageOutOfRange for a PDF, as in Go.
+    // The kind is not PageOutOfRange for a PDF.
     doc.page(index)
         .ok_or_else(|| page_out_of_range(index, doc.page_count()).with_kind(ErrorKind::Other))
 }
 
 /// The font provider when the caller gives none: the fonts in the
 /// directory of the document, then (unless `bundled_fonts`) the fonts of
-/// the operating system.
-///
-/// Go installs the directory provider in place of the operating system
-/// fonts, so an HTML, Markdown or DOCX file never finds an installed font
-/// (rule `os-fonts-with-dir`, `docs/port/PORTING.md`).
+/// the operating system. So an HTML, Markdown or DOCX file finds an
+/// installed font too (rule `os-fonts-with-dir`, `docs/port/PORTING.md`).
 fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvider>> {
     let mut chain: Vec<Arc<dyn SystemFontProvider>> = Vec::new();
     if let Some(dir) = &opts.doc_font_dir {
@@ -871,7 +867,7 @@ fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvide
 }
 
 /// The loader and font provider of a directory, before the options of the
-/// caller (Go `openReflowFrontend`, `OpenHTMLFile`).
+/// caller: an option that the caller sets wins.
 fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
     if opts.loader.is_none() {
         opts.loader = Some(Arc::new(DirLoader { base: dir.into() }));
@@ -882,7 +878,8 @@ fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
     opts
 }
 
-/// Go `openDetected`.
+/// Opens `data` as `format`. `dir` is the directory of the source file
+/// ("" for bytes); it gives linked resources and fonts.
 pub(crate) fn open_detected(
     format: Format,
     data: Vec<u8>,
@@ -1002,7 +999,7 @@ pub(crate) fn open_detected(
     }
 }
 
-/// Go `docxDocument`: the boxes of the document, laid out on the pages of
+/// A DOCX document: the boxes of the document, laid out on the pages of
 /// its section with the bundled fonts only.
 fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     let resolver = crate::docx::Resolver::new(doc);
@@ -1023,9 +1020,8 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         ),
         running: Some(&running),
     };
-    // Go recovers a panic of the layout as one empty page. (Go laid out a
-    // DOCX with no logger, so its layout warnings were lost.) The guard
-    // stays: the line layout calls `unicode_bidi`, whose reordering asserts
+    // A panic of the layout becomes one empty page. The guard is needed:
+    // the line layout calls `unicode_bidi`, whose reordering asserts
     // its line range, and `harfrust`, whose lookups unwrap inside `shape`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
@@ -1048,7 +1044,7 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     }
 }
 
-/// Go `htmlDocument`: parse, boxes, fonts, layout.
+/// An HTML document: parse, boxes, fonts, layout.
 fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
     let doc = omnidoc_html::Document::parse(data).map_err(Repr::Html)?;
     let loader = opts.loader.clone();
@@ -1070,8 +1066,8 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         pages: tree.pages.clone(),
         running: Some(&tree.running),
     };
-    // Go recovers a panic of the layout as one empty page and logs it. The
-    // guard stays for the reason given in `docx_document`.
+    // A panic of the layout becomes one empty page and a log event, for the
+    // reason given in `docx_document`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut engine = Engine::new(faces.clone(), loader.as_deref());
         engine.set_author_sheets(tree.author_sheets.clone());

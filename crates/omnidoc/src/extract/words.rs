@@ -1,4 +1,4 @@
-//! Glyphs grouped into words and lines (Go `words.go`), with the tolerance
+//! Glyphs grouped into words and lines, with the tolerance
 //! rules of pdfplumber `extract_words`: a horizontal gap wider than a part of
 //! the font size, or a space glyph, ends a word; a baseline shift wider than
 //! a part of the font size ends a line.
@@ -40,10 +40,11 @@ const LINE_GAP_FRAC: f64 = 0.5;
 /// x; a glyph joins the line when its baseline is within the tolerance of
 /// the largest size of the line.
 ///
-/// (Go `buildLines` sorts with a comparison that treats baselines within
-/// the tolerance as equal, which is not an order, and compares a glyph with
-/// the size of the glyph before it. So it can mix the glyphs of two lines
-/// that are near, and cut a line where a small glyph follows a large one.)
+/// The sort does not use the tolerance: a comparison that treats near
+/// baselines as equal is not an order, and can mix the glyphs of two near
+/// lines. The largest size of the line, not the size of the glyph before,
+/// sets the tolerance, so a small glyph after a large one does not cut the
+/// line.
 pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
     if glyphs.is_empty() {
         return Vec::new();
@@ -72,7 +73,7 @@ pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
     lines
 }
 
-/// Go `assembleLine`: the glyphs of one baseline as words.
+/// The glyphs of one baseline as words.
 fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
 
@@ -169,7 +170,8 @@ pub(crate) fn line_right(words: &[Word]) -> f64 {
     words.iter().map(|w| w.x1).reduce(f64::max).unwrap_or(0.0)
 }
 
-/// Go `median`: 0 for no value.
+/// The median of the values; the mean of the two middle values for an even
+/// count; 0 for no value.
 pub(crate) fn median(vals: &[f64]) -> f64 {
     if vals.is_empty() {
         return 0.0;
@@ -184,7 +186,7 @@ pub(crate) fn median(vals: &[f64]) -> f64 {
     }
 }
 
-/// Go `bodyFontSize`: the median line size, each line counted once for each
+/// The body font size: the median line size, each line counted once for each
 /// word, so that the body text outweighs the headings.
 pub(crate) fn body_font_size(lines: &[Line]) -> f64 {
     let mut sizes = Vec::new();
@@ -258,9 +260,8 @@ pub(crate) mod tests {
         assert_eq!(build_lines(&gs)[0].text(), "a\u{FFFD}");
     }
 
-    /// A small glyph after a large one on a raised baseline: Go cuts the
-    /// line after it and mixes the order; the baseline grouping keeps one
-    /// line, in x order.
+    /// A small glyph after a large one on a raised baseline: the baseline
+    /// grouping keeps one line, in x order.
     #[test]
     fn mixed_sizes_stay_on_one_line() {
         let mut gs = glyph_string("ALL", 72.0, 82.3, 6.0, 0.0);

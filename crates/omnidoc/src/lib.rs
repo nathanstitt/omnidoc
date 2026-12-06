@@ -1,5 +1,4 @@
-//! The public API of omnidoc: open, render and convert documents. Port of
-//! Go `pkg/omnidoc`.
+//! The public API of omnidoc: open, render and convert documents.
 //!
 //! What a call cannot render or convert exactly is a `tracing` event at
 //! level WARN; install a subscriber to see it. Each call that works on a

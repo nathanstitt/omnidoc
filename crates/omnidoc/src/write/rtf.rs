@@ -1,5 +1,4 @@
-//! The box tree as RTF. Port of Go `pkg/internal/rtfwrite` and
-//! `rtfwrite_backend.go`.
+//! The box tree as RTF.
 //!
 //! The block meaning is in the names of the styles (`heading N`, `Quote`,
 //! `CodeBlock`, `HorizontalRule`), lists are `\ls`/`\ilvl` with a `\pntext`
@@ -22,7 +21,7 @@ use crate::error::Repr;
 use crate::{Document, Error, Format};
 use omnidoc_render::ErrorChain;
 
-/// Go `RTFOptions`.
+/// The page settings of the RTF writer.
 #[derive(Clone, Default)]
 pub struct RtfOptions {
     /// The page size in points; US Letter (612×792) if one of them is
@@ -35,7 +34,7 @@ pub struct RtfOptions {
 }
 
 impl Document {
-    /// Go `WriteRTF`: the structure of the document (headings, paragraphs,
+    /// Writes as RTF the structure of the document (headings, paragraphs,
     /// emphasis, links, lists, quotes, code, tables, images), not its
     /// layout.
     pub fn write_rtf(&self, out: &mut dyn Write, opts: &RtfOptions) -> Result<(), Error> {
@@ -78,7 +77,7 @@ struct Writer<'a> {
     ordered_lists: usize,
 }
 
-/// Go `twips`: points to twentieths of a point.
+/// Points to twentieths of a point, rounded half up.
 fn twips(pt: f64) -> i64 {
     (pt * 20.0 + 0.5) as i64
 }
@@ -197,7 +196,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `inlineRuns`.
+    /// The runs of the inline content of `b` (see `paragraph_runs`).
     fn inline_runs(&self, b: &BoxNode) -> Vec<StyledRun> {
         self.inline_runs_of(b, &|_| true)
     }
@@ -269,7 +268,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `imageRun`: the image as a `\pict`, or its alt text if it cannot
+    /// The image as a `\pict`, or its alt text if it cannot
     /// be embedded. RTF holds PNG and JPEG; other formats become PNG.
     fn image_run(&self, rc: &ReplacedContent) -> String {
         if rc.tag != "img" {
@@ -342,10 +341,9 @@ impl Writer<'_> {
         self.list_items(items, 0, id);
     }
 
-    /// Go `listItems`: each item is a paragraph with `\ls`, `\ilvl` and a
-    /// `\pntext` marker; a nested list follows its item one level down. A
-    /// child that is not an item is a block in its place; Go drops it (rule
-    /// writer-list-siblings).
+    /// Each item is a paragraph with `\ls`, `\ilvl` and a `\pntext`
+    /// marker; a nested list follows its item one level down. A child that
+    /// is not an item is a block in its place (rule writer-list-siblings).
     fn list_items(&mut self, items: &[BoxNode], depth: usize, id: usize) {
         for item in items {
             if item.display != DisplayKind::ListItem {
@@ -395,7 +393,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `table`: `\trowd`/`\cellx` rows; a spanned cell is written in each
+    /// The table as `\trowd`/`\cellx` rows; a spanned cell is written in each
     /// slot that it covers, and a header row has `\trhdr`. The caption is a
     /// bold paragraph above the table.
     fn table(&mut self, b: &BoxNode) {
@@ -440,8 +438,8 @@ impl Writer<'_> {
         }
     }
 
-    /// The runs of a cell; the blocks of a cell are separated by `\line`
-    /// (Go joins their text, rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
+    /// The runs of a cell; the blocks of a cell are separated by `\line`,
+    /// as `<br>` in HTML (rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
     /// The blocks in a wrapper are blocks of the cell (rule
     /// writer-cell-blocks).
     fn cell_runs(&self, cell: &BoxNode) -> Vec<StyledRun> {
@@ -476,7 +474,7 @@ impl Writer<'_> {
     }
 }
 
-/// Go `justifyOf`.
+/// The RTF alignment control of `text-align`; none for left.
 fn justify_of(b: &BoxNode) -> &'static str {
     match b.style.text_align.as_str() {
         "center" => "\\qc",
@@ -486,7 +484,7 @@ fn justify_of(b: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `escapeRTF`: the syntax characters escaped, tab and newline as
+/// The text with the syntax characters escaped, tab and newline as
 /// control words, and other than ASCII as `\u` with a `?` fallback (UTF-16
 /// pairs above the BMP).
 fn escape_rtf(s: &str) -> String {

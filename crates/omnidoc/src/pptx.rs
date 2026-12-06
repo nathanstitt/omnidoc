@@ -1,5 +1,4 @@
-//! The PPTX reader (Go `pkg/internal/pptx`) and the PPTX frontend (Go
-//! `pptx_frontend.go`). The reader takes the shapes of each visible slide:
+//! The PPTX reader and the PPTX frontend. The reader takes the shapes of each visible slide:
 //! text frames with the format of their paragraphs and runs, pictures, and
 //! tables, with the frames of placeholders from the layout and the master
 //! when the slide gives none. Animations, transitions, SmartArt, charts
@@ -33,7 +32,7 @@ const REL_IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/r
 /// A presentation that cannot be read.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum PptxError {
+pub(crate) enum PptxError {
     /// The data is not a ZIP archive.
     #[error("not a PPTX file")]
     Zip(#[source] omnidoc_zip::Error),
@@ -67,7 +66,7 @@ pub enum PptxError {
 
 /// A parsed presentation: the slide size and the visible slides in order.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Presentation {
+pub(crate) struct Presentation {
     pub slide_w_pt: f64,
     pub slide_h_pt: f64,
     pub slides: Vec<Slide>,
@@ -75,12 +74,12 @@ pub struct Presentation {
 
 /// The shapes of a slide in document order (a later shape paints on top).
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Slide {
+pub(crate) struct Slide {
     pub shapes: Vec<Shape>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShapeKind {
+pub(crate) enum ShapeKind {
     /// A text frame (`p:sp`).
     Text,
     /// An embedded image (`p:pic`).
@@ -92,7 +91,7 @@ pub enum ShapeKind {
 /// A shape at its frame in points. A zero width or height is a frame that
 /// the source does not give.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Shape {
+pub(crate) struct Shape {
     pub kind: ShapeKind,
     pub x_pt: f64,
     pub y_pt: f64,
@@ -108,7 +107,7 @@ pub struct Shape {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Bullet {
+pub(crate) enum Bullet {
     #[default]
     None,
     /// A glyph bullet (`a:buChar`).
@@ -118,7 +117,7 @@ pub enum Bullet {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
+pub(crate) enum Align {
     Center,
     Right,
     Justify,
@@ -136,7 +135,7 @@ impl Align {
 
 /// An `a:p`.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Paragraph {
+pub(crate) struct Paragraph {
     /// The indent level from 0: the decimal `lvl`, so it can be negative
     /// or a limit of `i64` (0 for text that is not a number).
     pub level: i64,
@@ -148,7 +147,7 @@ pub struct Paragraph {
 /// An `a:r`, or an `a:fld` with its text. A line break (`a:br`) is a run
 /// with `line_break` and no text.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct Run {
+pub(crate) struct Run {
     pub text: String,
     pub line_break: bool,
     pub bold: bool,
@@ -160,7 +159,7 @@ pub struct Run {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct ImageRef {
+pub(crate) struct ImageRef {
     pub data: Vec<u8>,
     /// The part name (`ppt/media/image1.png`).
     pub name: String,
@@ -168,7 +167,7 @@ pub struct ImageRef {
 
 /// An `a:tc`.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TableCell {
+pub(crate) struct TableCell {
     pub paragraphs: Vec<Paragraph>,
     /// The spans, 1 or more.
     pub grid_span: i64,
@@ -178,8 +177,8 @@ pub struct TableCell {
 }
 
 impl Presentation {
-    /// Go `OpenBytes`.
-    pub fn open_bytes(data: &[u8]) -> Result<Presentation, PptxError> {
+    /// Reads a presentation from the bytes of a PPTX file.
+    pub(crate) fn open_bytes(data: &[u8]) -> Result<Presentation, PptxError> {
         let zr = omnidoc_zip::Archive::new(data).map_err(PptxError::Zip)?;
         let mut parts = HashMap::new();
         for (i, f) in zr.files.iter().enumerate() {
@@ -216,7 +215,7 @@ impl Rels {
 
     /// The relationship of a type that a part has at most once (the main
     /// part, the layout of a slide, the master of a layout). Two are an
-    /// error; Go took either (the order of a map).
+    /// error (ECMA-376 Part 1 13.3).
     fn single_of_type(&self, part: &str, typ: &str) -> Result<Option<&Rel>, PptxError> {
         let mut of_type = self.0.iter().filter(|r| r.typ == typ);
         let first = of_type.next();
@@ -260,7 +259,7 @@ impl Package<'_> {
         (data.len() <= MAX_PART_SIZE).then_some(data)
     }
 
-    /// Go `relsOf`: the relationships of a part ("" is the package), with
+    /// The relationships of a part ("" is the package), with
     /// internal targets resolved against the directory of the part. `None`
     /// when the relationship part is missing or does not parse.
     fn rels_of(&self, part: &str) -> Option<Rels> {
@@ -293,7 +292,8 @@ impl Package<'_> {
         Some(rels)
     }
 
-    /// Go `firstRelOfType`, for a type that a part has at most once.
+    /// The relationship of `typ` of a part, for a type that a part has at
+    /// most once. `None` when the part has none or has no relationship part.
     fn single_rel_of_type(&self, part: &str, typ: &str) -> Result<Option<Rel>, PptxError> {
         let Some(rels) = self.rels_of(part) else {
             return Ok(None);
@@ -301,7 +301,7 @@ impl Package<'_> {
         Ok(rels.single_of_type(part, typ)?.cloned())
     }
 
-    /// Go `parsePresentation`.
+    /// The presentation from the main part and its slides.
     fn presentation(&self) -> Result<Presentation, PptxError> {
         let main = self
             .single_rel_of_type("/", REL_OFFICE_DOCUMENT)?
@@ -369,7 +369,7 @@ impl Package<'_> {
         Ok(frames)
     }
 
-    /// Go `parseSlidePart`: the shapes of a slide, with the inherited
+    /// The shapes of a slide, with the inherited
     /// frames and the image bytes.
     fn slide(
         &self,
@@ -430,7 +430,7 @@ impl Package<'_> {
     }
 }
 
-/// Go `slideHidden`: `show="0"` (or "false") on a `sld` root.
+/// Whether a slide is hidden: `show="0"` (or "false") on a `sld` root.
 fn slide_hidden(data: &[u8]) -> bool {
     let mut dec = Decoder::new(data);
     loop {
@@ -511,7 +511,7 @@ impl RawShape {
     }
 }
 
-/// Go `scanShapes`: each `sp`, `pic` and `graphicFrame` of a part, at any
+/// Each `sp`, `pic` and `graphicFrame` of a part, at any
 /// depth.
 fn scan_shapes(data: &[u8]) -> Result<Vec<RawShape>, PptxError> {
     let mut dec = Decoder::new(data);
@@ -537,7 +537,7 @@ fn scan_shapes(data: &[u8]) -> Result<Vec<RawShape>, PptxError> {
     }
 }
 
-/// Go `consumeShape`: the tokens up to the end of the element `end` (its
+/// Reads the tokens up to the end of the element `end` (its
 /// start is read), with `handle` called on each start element.
 fn consume(
     dec: &mut Decoder,
@@ -678,7 +678,7 @@ fn int_or_limit(s: &str) -> i64 {
     }
 }
 
-/// Go `parseParagraph`: an `a:p` (its start is read), its properties and
+/// An `a:p` (its start is read), its properties and
 /// its runs.
 fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
     let mut para = Paragraph::default();
@@ -771,8 +771,8 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
     Ok(para)
 }
 
-/// Go `emuAttr`: the first attribute with the name that parses as an
-/// `int64`, in points, or 0.
+/// The first attribute `name` that parses as an `i64` (in EMU), in points,
+/// or 0.
 fn emu_attr(attrs: &[Attr], name: &str) -> f64 {
     attrs
         .iter()
@@ -794,9 +794,9 @@ fn pt(v: f64) -> String {
     v.to_string()
 }
 
-/// Go `presentationToHTML`: each slide as a page, with each shape at its
+/// The HTML of a presentation: each slide as a page, with each shape at its
 /// position.
-pub fn presentation_to_html(p: &Presentation) -> Vec<u8> {
+pub(crate) fn presentation_to_html(p: &Presentation) -> Vec<u8> {
     let (w, h) = (pt(p.slide_w_pt), pt(p.slide_h_pt));
     let mut b =
         String::from("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
@@ -827,7 +827,7 @@ pub fn presentation_to_html(p: &Presentation) -> Vec<u8> {
     out
 }
 
-/// Go `readingOrder`: titles first, then from the top, then from the left
+/// The shapes in reading order: titles first, then from the top, then from the left
 /// (a stable sort). The paint is absolute, so the order only changes the
 /// structure writers and the stacking.
 fn reading_order(shapes: &[Shape]) -> Vec<&Shape> {
@@ -883,7 +883,7 @@ fn write_shape(b: &mut Vec<u8>, sh: &Shape) {
     b.extend_from_slice(b"</div>\n");
 }
 
-/// Go `writeTextShape`: a title as a heading, consecutive bulleted
+/// Writes a text shape: a title as a heading, consecutive bulleted
 /// paragraphs as (nested) lists, the others as paragraphs.
 fn write_text_shape(b: &mut Vec<u8>, sh: &Shape) {
     let paras = &sh.paragraphs;
@@ -907,7 +907,7 @@ fn write_text_shape(b: &mut Vec<u8>, sh: &Shape) {
     }
 }
 
-/// Go `writeBulletRun`: consecutive bulleted paragraphs nested by level. A
+/// Writes consecutive bulleted paragraphs nested by level. A
 /// deeper list opens in the open `<li>` (a nested list is a child of its
 /// item), so an item closes when the walk comes back to its level or above.
 fn write_bullet_run(b: &mut Vec<u8>, paras: &[Paragraph]) {
@@ -923,12 +923,11 @@ fn write_bullet_run(b: &mut Vec<u8>, paras: &[Paragraph]) {
         *open_li = !stack.is_empty();
     };
     for p in paras {
-        // Go int arithmetic: the level can be a limit of int.
+        // The level can be a limit of `i64`, so the sum wraps.
         let want = p.level.wrapping_add(1);
         let len = |s: &Vec<&str>| s.len() as i64;
-        // Go indexes `stack[-1]` and panics when the level is negative
-        // (or `lvl` is a limit of int, so that `want` wraps); only the open
-        // lists close here, and the item has no list.
+        // When the level is negative (or `want` wraps), only the open lists
+        // close here, and the item has no list.
         while len(&stack) > want && !stack.is_empty() {
             close_one(b, &mut stack, &mut open_li);
         }
@@ -976,7 +975,7 @@ fn write_table_shape(b: &mut Vec<u8>, sh: &Shape) {
     b.extend_from_slice(b"</table>");
 }
 
-/// Go `writeRuns`: each run with its direct format.
+/// Writes each run with its direct format.
 fn write_runs(b: &mut Vec<u8>, runs: &[Run]) {
     for r in runs {
         if r.line_break {
@@ -1085,7 +1084,7 @@ mod tests {
     }
 
     // ECMA-376 Part 1 21.1.2.2.4: a text field (`a:fld`) holds a run of
-    // text, the value of the field when the file was saved. Go dropped it.
+    // text, the value of the field when the file was saved.
     #[test]
     fn field_text_is_a_run() {
         let p = open(&text_shape(
@@ -1098,8 +1097,7 @@ mod tests {
     }
 
     // A line break is the `a:br` element (ECMA-376 Part 1 21.1.2.2.1). A
-    // run whose text is a line feed is text, which HTML shows as a space;
-    // Go wrote it as a break.
+    // run whose text is a line feed is text, which HTML shows as a space.
     #[test]
     fn only_a_break_element_is_a_line_break() {
         let html = |body: &str| {
@@ -1119,8 +1117,8 @@ mod tests {
     }
 
     // A package has one main part, a slide one layout and a layout one
-    // master (ECMA-376 Part 1 13.3). Go took either of two relationships
-    // of such a type (the order of a map); two are an error.
+    // master (ECMA-376 Part 1 13.3). Two relationships of such a type are
+    // an error.
     #[test]
     fn two_relationships_of_a_single_type_are_an_error() {
         let layout =
@@ -1153,9 +1151,8 @@ mod tests {
     }
 
     // ECMA-376 Part 1 20.1.7.6: the frame is the `a:off` and `a:ext` of the
-    // `xfrm` of the shape. Go read each element named `ext`, so an
-    // extension list entry (`a:extLst/a:ext`) after the transform set the
-    // size to 0.
+    // `xfrm` of the shape. An extension list entry (`a:extLst/a:ext`) after
+    // the transform does not change the size.
     #[test]
     fn extension_list_is_not_the_frame() {
         let p = open(&text_shape("<a:p><a:r><a:t>Hi</a:t></a:r></a:p>"));

@@ -1,4 +1,4 @@
-//! `Document::open_url` (Go `OpenURL`): the error texts of Go, and a page
+//! `Document::open_url`: the error texts of a failed fetch, and a page
 //! whose image is fetched relative to its URL from a local server.
 
 use std::io::{BufRead, BufReader, Write};

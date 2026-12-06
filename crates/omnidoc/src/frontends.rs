@@ -13,14 +13,14 @@ use crate::image_config::decode_config;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-/// Go `strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")`: the
-/// text of the HTML that a reader builds.
+/// Appends `s` to `out` with `&`, `<` and `>` escaped: the text of the
+/// HTML that a reader builds.
 pub(crate) fn escape_into(out: &mut Vec<u8>, s: &[u8]) {
     Escape::MARKUP_TEXT.escape_bytes_into(out, s);
 }
 
-/// Go `strings.ToValidUTF8(s, "\u{FFFD}")`: each run of bytes that are not
-/// UTF-8 becomes one replacement character.
+/// `s` as valid UTF-8: each run of bytes that are not UTF-8 becomes one
+/// replacement character (U+FFFD).
 fn to_valid_utf8(s: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut invalid = false;
@@ -38,8 +38,8 @@ fn to_valid_utf8(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Go `textToHTML`: the text in a `<pre>`.
-pub fn text_to_html(data: &[u8]) -> Vec<u8> {
+/// An HTML document with the text in a `<pre>`.
+pub(crate) fn text_to_html(data: &[u8]) -> Vec<u8> {
     let s = data.strip_prefix(BOM).unwrap_or(data);
     let mut lf = Vec::with_capacity(s.len());
     let mut i = 0;
@@ -64,7 +64,7 @@ pub fn text_to_html(data: &[u8]) -> Vec<u8> {
     b
 }
 
-/// One line of Go `csv.Reader.readLine`: up to and with the `\n`, with
+/// One line of CSV input at `pos`: up to and with the `\n`, with
 /// `\r\n` as `\n`, and a `\r` at the end of the input dropped. `None` at the
 /// end.
 fn read_line<'a>(data: &'a [u8], pos: &mut usize) -> Option<std::borrow::Cow<'a, [u8]>> {
@@ -93,9 +93,11 @@ fn length_nl(b: &[u8]) -> usize {
     usize::from(b.last() == Some(&b'\n'))
 }
 
-/// Go `encoding/csv` with `LazyQuotes` and any number of fields: it has no
-/// error with these settings. Rows are padded to the widest.
-pub fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
+/// The rows of CSV text with `comma` as the separator (RFC 4180). The reader
+/// is lax and has no error: a quote in an unquoted field, or a lone quote in
+/// a quoted field, is kept as text. Empty lines are skipped. Rows can have
+/// different counts of fields; they are padded to the widest.
+pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
     let data = data.strip_prefix(BOM).unwrap_or(data);
     let mut pos = 0;
     let mut rows = Vec::new();
@@ -165,8 +167,8 @@ pub fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
     rows
 }
 
-/// Go `rowsToHTML`: a table with the first row as its head.
-pub fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
+/// An HTML document with a table with the first row as its head.
+pub(crate) fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(b"<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
     b.extend_from_slice(b"body { font-family: sans-serif; margin: 32px; }\n");
@@ -217,8 +219,8 @@ pub(crate) fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Go `OpenImageBytes` up to the HTML: the format, the size, and a document
-/// of one page of the image's pixel size.
+/// The HTML of an image file: the format, the size, and a document of one
+/// page of the image's pixel size.
 pub(crate) fn image_html(data: &[u8]) -> Result<(Format, u32, u32, Vec<u8>), Error> {
     let cfg = decode_config(data).map_err(Repr::ImageConfig)?;
     let (format, mime) = match cfg.kind {
@@ -255,7 +257,7 @@ pub(crate) fn image_html(data: &[u8]) -> Result<(Format, u32, u32, Vec<u8>), Err
     Ok((format, w as u32, h as u32, sb.into_bytes()))
 }
 
-/// Go `webp.IsAnimated`: a VP8X container with the animation flag.
+/// Whether a WebP file is animated: a VP8X container with the animation flag.
 fn is_animated_webp(data: &[u8]) -> bool {
     data.len() > 20
         && &data[0..4] == b"RIFF"
@@ -266,7 +268,7 @@ fn is_animated_webp(data: &[u8]) -> bool {
 
 const SVGZ_MAX_SIZE: usize = 64 << 20;
 
-/// Go `OpenSVGBytes`: one page of the SVG viewport size, with the scene as
+/// The pages of an SVG file: one page of the SVG viewport size, with the scene as
 /// its only item. A gzip stream (`.svgz`) is read first.
 pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     let unzipped;

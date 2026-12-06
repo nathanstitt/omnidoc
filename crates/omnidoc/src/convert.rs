@@ -1,4 +1,4 @@
-//! The conversion entry points (Go `convert.go`): [`convert`],
+//! The conversion entry points: [`convert`],
 //! [`convert_file`] and [`Document::write`].
 
 use std::io::{Read, Write};
@@ -11,7 +11,7 @@ use crate::{
     RtfOptions, SvgOptions, XlsxOptions,
 };
 
-/// Go `ConvertOptions`: the options of [`convert`], [`convert_file`] and
+/// The options of [`convert`], [`convert_file`] and
 /// [`Document::write`]. Only the options of the output format are read.
 /// `bundled_fonts` applies to each stage that does not set its own.
 #[derive(Clone, Default)]
@@ -22,8 +22,8 @@ pub struct ConvertOptions {
     /// The output format. [`convert`] needs it; [`convert_file`] finds it
     /// from the extension of the output path when it is not set.
     pub to: Format,
-    /// The layout of an input that goes through the HTML pipeline (Go
-    /// `HTML`). Its settings win over the ones that the conversion adds
+    /// The layout of an input that goes through the HTML pipeline. Its
+    /// settings win over the ones that the conversion adds
     /// (`bundled_fonts`, print media).
     pub open: OpenOptions,
     /// For [`Format::Pdf`]. `pdf.print` also lays out an HTML-family input
@@ -38,7 +38,7 @@ pub struct ConvertOptions {
     pub rtf: RtfOptions,
     pub pptx: PptxOptions,
     pub epub: EpubOptions,
-    /// For [`Format::Html`] (Go `HTMLOut`).
+    /// For [`Format::Html`].
     pub html_out: HtmlWriteOptions,
     /// For [`Format::Png`], [`Format::Jpeg`] and [`Format::WebP`];
     /// `image.page` is the page that is written.
@@ -51,7 +51,8 @@ pub struct ConvertOptions {
 }
 
 impl ConvertOptions {
-    /// Go `inputOptions`.
+    /// The open options of the input: `open` with the conversion defaults
+    /// (bundled fonts, and print media for a PDF output with `pdf.print`).
     fn input_options(&self) -> OpenOptions {
         self.open
             .clone()
@@ -59,7 +60,7 @@ impl ConvertOptions {
     }
 }
 
-/// Go `Convert`: reads one document from `input` and writes it to `out` as
+/// Reads one document from `input` and writes it to `out` as
 /// `opts.to`. The input format is `opts.from`, or found from the content
 /// (Markdown and plain text have no signature, so they need `from`). A pair
 /// that cannot convert fails before any layout.
@@ -84,7 +85,7 @@ pub fn convert(
     doc.write(out, opts.to, opts)
 }
 
-/// Go `ConvertFile`: converts the file at `in_path` into `out_path`
+/// Converts the file at `in_path` into `out_path`
 /// (created or truncated). The input format is `opts.from`, or found from
 /// the content and the name; the output format is `opts.to`, or found from
 /// the extension of `out_path`.
@@ -138,7 +139,7 @@ fn convert_span(path: &str, opts: &ConvertOptions) -> tracing::Span {
     span
 }
 
-/// Go `Convert` after the open: the document written to a new file.
+/// Writes an open document to a new file at `out_path`.
 fn write_converted(doc: Document, out_path: &str, opts: &ConvertOptions) -> Result<(), Error> {
     let mut f = std::fs::File::create(out_path).map_err(|source| Repr::Create {
         path: out_path.to_string(),
@@ -173,7 +174,7 @@ fn image_options(opts: &ConvertOptions, to: Format) -> ImageOptions {
 }
 
 impl Document {
-    /// Go `Document.Write`: the document as `to`. It checks
+    /// Writes the document as `to`. It checks
     /// [`can_convert`] against the format of the document, so a document
     /// to its own format is [`ErrorKind::SameFormat`] (the writers for each
     /// format do not check this).

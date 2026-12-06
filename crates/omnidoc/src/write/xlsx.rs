@@ -1,5 +1,4 @@
-//! The tables of the box tree as an XLSX workbook. Port of Go
-//! `pkg/internal/xlsxwrite` and `xlsxwrite_backend.go`.
+//! The tables of the box tree as an XLSX workbook.
 //!
 //! One worksheet for each table, with the name of its caption; a span is a
 //! merged range, a header cell is bold, and a text that is a number in its
@@ -19,13 +18,13 @@ use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
 use crate::error::Repr;
 use crate::{Document, Error, Format};
 
-/// Go `XLSXOptions`. It has no field now; what the format cannot hold is a
+/// The settings of the XLSX writer. It has no field now; what the format cannot hold is a
 /// `tracing` warning.
 #[derive(Clone, Default)]
 pub struct XlsxOptions {}
 
 impl Document {
-    /// Go `WriteXLSX`: the tables of the document as a workbook, one sheet
+    /// Writes the tables of the document as a workbook, one sheet
     /// for each table.
     pub fn write_xlsx(&self, out: &mut dyn Write, _opts: &XlsxOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "xlsx").entered();
@@ -71,8 +70,8 @@ fn caption_text(table: &BoxNode) -> String {
 /// The most characters of a sheet name (Excel counts UTF-16 units).
 const MAX_SHEET_NAME: usize = 31;
 
-/// `s` cut to `max` UTF-16 units at a character boundary. Go cuts at a
-/// byte, which can split a character (rule `fixed/xlsx-sheet-names`).
+/// `s` cut to `max` UTF-16 units at a character boundary, so that no
+/// character is split (rule `fixed/xlsx-sheet-names`).
 fn cut_utf16(s: &str, max: usize) -> &str {
     let mut units = 0;
     for (i, c) in s.char_indices() {
@@ -85,12 +84,12 @@ fn cut_utf16(s: &str, max: usize) -> &str {
 }
 
 /// The ends that a sheet name cannot have: white space, and an apostrophe,
-/// which Excel does not accept at an end (Go keeps it).
+/// which Excel does not accept at an end.
 fn trim_name(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\'')
 }
 
-/// Go `sheetNamer`: valid names that are not the same with case ignored.
+/// Gives the sheets valid names that are not the same with case ignored.
 #[derive(Default)]
 struct SheetNamer {
     used: HashSet<String>,
@@ -127,7 +126,7 @@ impl SheetNamer {
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const SHEET_OPEN: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">";
 
-/// Go `sheetXML`: the first slot of each cell has its value; the slots of
+/// The worksheet of a table: the first slot of each cell has its value; the slots of
 /// a span are empty and the span is a merged range.
 fn sheet_xml(table: &BoxNode) -> String {
     let grid = build_occupancy_grid(table);
@@ -168,7 +167,7 @@ fn sheet_xml(table: &BoxNode) -> String {
     sb
 }
 
-/// Go `writeCell`: a number cell when the text is the shortest form of a
+/// A number cell when the text is the shortest form of a
 /// finite number (so "007" stays text), else an inline string. A header
 /// cell has the bold style (xf 1).
 fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
@@ -177,7 +176,7 @@ fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
     }
     let at = format!("{}{}", column_name(c as i64 + 1), r + 1);
     let style = if header { " s=\"1\"" } else { "" };
-    // Go also writes NaN and ±Inf as numbers, which Excel cannot read (rule
+    // NaN and ±Inf are text: Excel cannot read them as numbers (rule
     // fixed/xlsx-non-finite).
     if let Some(f) = text.parse::<f64>().ok().filter(|f| f.is_finite()) {
         if format_g(f) == text || (f as i64).to_string() == text {
@@ -201,7 +200,8 @@ const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes
 </styleSheet>
 "#;
 
-/// Go `assemblePackage`: the parts in a fixed order with fixed times.
+/// The package of the workbook: the parts in a fixed order with fixed
+/// times, so that the same input gives the same bytes.
 fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, omnidoc_zip::Error> {
     let (mut wb_sheets, mut wb_rels, mut ct_sheets) = (String::new(), String::new(), String::new());
     for (i, (name, _)) in sheets.iter().enumerate() {

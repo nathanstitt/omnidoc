@@ -1,6 +1,5 @@
-//! A DOCX document to boxes, and the paged layout of the boxes. Port of Go
-//! `pkg/internal/style` (the style cascade), `pkg/internal/cssbox` (the
-//! lowering) and `docxDocument` of `reflow_backend.go`.
+//! A DOCX document to boxes, and the paged layout of the boxes: the style
+//! cascade, the lowering to boxes, and the page geometry.
 //!
 //! The model comes from `omnidoc-docx`. Each paragraph is a block with an
 //! inline formatting context; a run of numbered paragraphs is a list; a
@@ -30,18 +29,17 @@ pub(crate) const RUNNING_HEADER: &str = "docxheader";
 pub(crate) const RUNNING_FOOTER: &str = "docxfooter";
 
 /// The deepest list level that gets its own container. Word has levels 0
-/// to 8; Go makes one container for each level up to `ilvl`, so a crafted
-/// `ilvl` of 2000000000 makes that many.
+/// to 8. A list makes one container for each level up to `ilvl`, so with no
+/// limit a crafted `ilvl` of 2000000000 makes that many.
 const MAX_LIST_LEVEL: i64 = 8;
 
-/// The widest span of a cell, as the HTML `colspan` limit. Go keeps the span
-/// of the document, and a `gridSpan` of 2000000000 makes the table layout
-/// use gigabytes.
+/// The widest span of a cell, as the HTML `colspan` limit. With no limit, a
+/// `gridSpan` of 2000000000 makes the table layout use gigabytes.
 const MAX_GRID_SPAN: i64 = 1000;
 
 // ------------------------------------------------------------- the cascade
 
-/// The run properties after the cascade (Go `style.EffectiveRun`).
+/// The run properties after the cascade.
 struct EffectiveRun {
     family: String,
     bold: bool,
@@ -58,8 +56,7 @@ struct EffectiveRun {
     style_id: String,
 }
 
-/// The paragraph properties after the cascade (Go
-/// `style.EffectiveParagraph`).
+/// The paragraph properties after the cascade.
 struct EffectiveParagraph {
     justify: Justify,
     space_before_pt: f64,
@@ -72,7 +69,7 @@ struct EffectiveParagraph {
     page_break_before: bool,
 }
 
-/// Go `style.Resolver`: the properties of each style with its `basedOn`
+/// The style cascade: the properties of each style with its `basedOn`
 /// chain merged, and the document defaults.
 pub(crate) struct Resolver<'d> {
     doc: &'d Docx,
@@ -188,7 +185,7 @@ impl<'d> Resolver<'d> {
     }
 }
 
-/// Go `mergeRun`: the properties that `over` sets win.
+/// Merges two sets of run properties: the properties that `over` sets win.
 fn merge_run(mut out: RunProps, over: &RunProps) -> RunProps {
     if over.family.is_some() {
         out.family.clone_from(&over.family);
@@ -212,7 +209,8 @@ fn merge_run(mut out: RunProps, over: &RunProps) -> RunProps {
     out
 }
 
-/// Go `mergePara`.
+/// Merges two sets of paragraph properties: the properties that `over` sets
+/// win, and a page break before in either one stays.
 fn merge_para(mut out: ParagraphProps, over: &ParagraphProps) -> ParagraphProps {
     out.justify = over.justify.or(out.justify);
     out.spacing_before = over.spacing_before.or(out.spacing_before);
@@ -293,7 +291,7 @@ fn paragraph_style(eff: &EffectiveParagraph) -> ComputedStyle {
     cs
 }
 
-/// Go `paragraphSemantics`: the role of a paragraph style.
+/// The role of a paragraph style.
 fn paragraph_semantics(style_id: &str) -> (&'static str, Option<u8>) {
     const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
     let key = omnidoc_xml::case::to_lower(&style_id.replace(' ', ""));
@@ -326,7 +324,7 @@ fn text_box(text: &str, style: ComputedStyle) -> BoxNode {
     }
 }
 
-/// Go `runTextBox`: a text box with the paragraph style and the run style.
+/// A text box with the paragraph style and the run style.
 fn run_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode {
     let mut cs = para.clone();
     cs.display = "inline".into();
@@ -396,7 +394,7 @@ fn hard_break_box(para: &ComputedStyle) -> BoxNode {
     text_box("\n", cs)
 }
 
-/// Go `drawingBox`: an inline image; `src` is the relationship id, which
+/// An inline image; `src` is the relationship id, which
 /// [`media_loader`] resolves. The size attributes are in points, which the
 /// layout reads as its unit.
 fn drawing_box(dr: &Drawing, para: &ComputedStyle) -> BoxNode {
@@ -440,7 +438,7 @@ fn drawing_float(dr: &Drawing) -> FloatKind {
     }
 }
 
-/// Go `effectiveContent`: the content with the insertions accepted and the
+/// The content with the insertions accepted and the
 /// deletions and comment marks removed.
 fn effective_content<'a>(children: &'a [ParaChild], out: &mut Vec<&'a ParaChild>) {
     for ch in children {
@@ -476,7 +474,7 @@ struct Lower<'d> {
     rels: Option<&'d Rels>,
 }
 
-/// Go `listCounter`: the last value of each level of each list.
+/// The last value of each level of each list.
 #[derive(Default)]
 struct ListCounter(BTreeMap<i64, BTreeMap<i64, i64>>);
 
@@ -519,7 +517,7 @@ impl Lower<'_> {
         out
     }
 
-    /// Go `lowerParagraph`: the floats of the paragraph, then its blocks (a
+    /// The boxes of a paragraph: the floats of the paragraph, then its blocks (a
     /// page break starts a new block).
     fn paragraph(&self, p: &Paragraph) -> Vec<BoxNode> {
         let eff = self.r.effective_paragraph(&p.props);
@@ -584,7 +582,7 @@ impl Lower<'_> {
         floats
     }
 
-    /// Go `lowerListRun`: nested containers by level, a list item for each
+    /// The box of a run of list paragraphs: nested containers by level, a list item for each
     /// paragraph.
     fn list_run(&self, blocks: &[Block], ctr: &mut ListCounter) -> BoxNode {
         let container = || BoxNode {
@@ -721,9 +719,9 @@ fn close_level(stack: &mut Vec<BoxNode>) {
 
 /// Puts a block at the end of a box. A paragraph is an inline formatting
 /// context, so its inline content first goes in an anonymous block and the
-/// paragraph becomes a block formatting context (CSS 2.1 9.2.1.1). Go puts
-/// the block in the inline context, and the layout skips it: the nested
-/// levels of a list were not drawn.
+/// paragraph becomes a block formatting context (CSS 2.1 9.2.1.1). The
+/// layout skips a block in an inline context, so without this the nested
+/// levels of a list are not drawn.
 fn nest_block(b: &mut BoxNode, block: BoxNode) {
     if b.formatting == FormattingContext::Inline {
         let inline = std::mem::take(&mut b.children);
@@ -756,7 +754,7 @@ fn anonymous_block_style(p: &ComputedStyle) -> ComputedStyle {
     }
 }
 
-/// Go `formatMarker`: the value in the style of the level, put in the
+/// The marker text of a list item: the value in the style of the level, put in the
 /// first `%N` of the level text.
 fn format_marker(lvl: &NumLevel, value: i64) -> String {
     let style = match lvl.format {
@@ -776,8 +774,8 @@ fn format_marker(lvl: &NumLevel, value: i64) -> String {
 }
 
 /// The row span of each cell that starts a vertical merge, by (row, cell).
-/// A cell of the column with no `vMerge` ends the merge; Go keeps it open,
-/// so a later `continue` cell extends a merge above an unmerged cell.
+/// A cell of the column with no `vMerge` ends the merge, so a later
+/// `continue` cell does not extend a merge above an unmerged cell.
 fn row_spans(tb: &Table) -> HashMap<(usize, usize), i64> {
     let mut spans = HashMap::new();
     let mut active: HashMap<i64, (usize, usize)> = HashMap::new();
@@ -880,7 +878,7 @@ fn cell_style(p: &CellProps) -> ComputedStyle {
     cs
 }
 
-/// Go `cssbox.Lower`: the root and the body, with the blocks of the body.
+/// The box tree of a document: the root and the body, with the blocks of the body.
 pub(crate) fn lower(doc: &Docx, r: &Resolver<'_>) -> BoxNode {
     let lw = Lower {
         r,
@@ -894,7 +892,7 @@ pub(crate) fn lower(doc: &Docx, r: &Resolver<'_>) -> BoxNode {
     root
 }
 
-/// Go `LowerRunning`: the default header and footer of the section, as
+/// The default header and footer of the section, as
 /// running elements.
 pub(crate) fn lower_running(doc: &Docx, r: &Resolver<'_>) -> BTreeMap<String, BoxNode> {
     let lw = Lower {
@@ -918,7 +916,7 @@ pub(crate) fn lower_running(doc: &Docx, r: &Resolver<'_>) -> BTreeMap<String, Bo
     out
 }
 
-/// Go `MediaLoader`: the media of each internal relationship, by its id.
+/// The media of each internal relationship, by its id.
 pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
     let mut m = HashMap::new();
     for (id, rel) in doc.rels.iter().filter(|(_, r)| !r.external) {
@@ -935,7 +933,7 @@ pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
     MapLoader(m)
 }
 
-/// Go `docxPageSheet`: an `@page` rule with the size and the margins of the
+/// An `@page` rule with the size and the margins of the
 /// section, and the running header and footer. Points are written as px,
 /// which the layout reads as the same unit.
 pub(crate) fn page_sheet(doc: &Docx, header: bool, footer: bool) -> Stylesheet {

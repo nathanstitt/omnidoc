@@ -1,4 +1,4 @@
-//! The structure of a PDF (Go `pkg/internal/extract`): paragraphs, headings,
+//! The structure of a PDF: paragraphs, headings,
 //! lists, tables and pictures, found from the positions of the glyphs and
 //! the vector graphics, as a box tree that the structure writers walk.
 //!

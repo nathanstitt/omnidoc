@@ -1,5 +1,5 @@
-//! A document opened from a file finds the fonts that are installed (Go
-//! does not: rule `os-fonts-with-dir` in `docs/port/PORTING.md`), and with
+//! A document opened from a file finds the fonts that are installed (rule
+//! `os-fonts-with-dir` in `docs/port/PORTING.md`), and with
 //! bundled fonts it does not. A font in the directory of the document is
 //! found in each mode. The test uses the first of some common families that
 //! is installed and that has no bundled substitute; with none, it is skipped.

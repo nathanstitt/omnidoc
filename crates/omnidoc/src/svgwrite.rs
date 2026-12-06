@@ -1,5 +1,4 @@
 //! The SVG backend: a [`Device`] that writes paint calls as SVG markup.
-//! Port of Go `pkg/internal/svgwrite`.
 //!
 //! Device space is SVG user space (origin top-left, y down), so coordinates
 //! are written as they are. Paths, clips, groups and gradients stay vector.
@@ -8,19 +7,13 @@
 //!
 //! Glyphs are written as outlines: one `<path>` in `<defs>` for each
 //! distinct outline, and a `<use>` for each glyph, with an `aria-label` that
-//! holds the source characters.
+//! holds the source characters. The definitions are keyed on the outline,
+//! not on the face: a PDF font is made again at each `Tf`, and the address
+//! of a face can be reused by another face.
 //!
-//! Differences from Go:
-//!
-//! - A glyph outline is defined once for each distinct outline. Go keys the
-//!   definitions on the face object, and writes the same outline again for
-//!   each face object (a PDF font is made again at each `Tf`). A Rust face is
-//!   a borrow, and its address can be reused by another face.
-//! - Text in attributes and elements is escaped once for XML, and characters
-//!   that XML does not allow are dropped. Go quotes `aria-label` with Go
-//!   string escapes (`\\`, `\x01`), which XML does not read.
-//! - A mask that covers no area hides its group. Go writes the group with no
-//!   mask, so its content shows.
+//! Text in attributes and elements is escaped once for XML, and characters
+//! that XML does not allow are dropped. A mask that covers no area hides its
+//! group.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -39,9 +32,9 @@ use omnidoc_xml::escape::Escape;
 /// form), as in the raster backend.
 const MAX_PIXELS: u64 = 1 << 27;
 
-/// Go `Options`: the document-level settings of [`SvgDevice::finish`].
+/// The document-level settings of [`SvgDevice::finish`].
 #[derive(Debug, Clone, Default)]
-pub struct Options {
+pub(crate) struct Options {
     /// Fills the page before the content. `None` leaves it transparent.
     pub background: Option<Rgba8>,
     /// The root `<title>`; none if `None`.
@@ -64,7 +57,7 @@ const NO_AREA: ClipBounds = ClipBounds {
     max_y: 0.0,
 };
 
-/// Go `intersectClip`: `None` is "not clipped"; an empty result is a
+/// The intersection of two clip bounds. `None` is "not clipped"; an empty result is a
 /// zero rectangle, not `None`.
 fn intersect_clip(a: Option<ClipBounds>, b: Option<ClipBounds>) -> Option<ClipBounds> {
     let (Some(a), Some(b)) = (a, b) else {
@@ -97,8 +90,8 @@ struct GroupFrame {
     elem_base: usize,
 }
 
-/// Go `Device`: the markup of one page.
-pub struct SvgDevice {
+/// A device that collects the markup of one page.
+pub(crate) struct SvgDevice {
     root: String,
     /// `<clipPath>`, `<mask>`, gradient and glyph definitions. They are for
     /// the page, so an id resolves from anywhere.
@@ -118,7 +111,7 @@ pub struct SvgDevice {
 impl SvgDevice {
     /// A device for a page of `w` by `h` user units. What SVG cannot hold
     /// is a `tracing` warning, one time for each kind.
-    pub fn new(w: u32, h: u32) -> Self {
+    pub(crate) fn new(w: u32, h: u32) -> Self {
         Self {
             root: String::new(),
             defs: String::new(),
@@ -134,8 +127,8 @@ impl SvgDevice {
         }
     }
 
-    /// Go `WriteTo`: closes the open elements and returns the document.
-    pub fn finish(mut self, opts: &Options) -> String {
+    /// Closes the open elements and returns the document.
+    pub(crate) fn finish(mut self, opts: &Options) -> String {
         while !self.groups.is_empty() {
             self.end_group(1.0, BlendMode::Normal, None, None);
         }
@@ -222,7 +215,7 @@ impl SvgDevice {
             .push_str("<clipPath id=\"empty-clip\"><path d=\"\"/></clipPath>\n");
     }
 
-    /// Go `maskDef`: the mask as a `<mask>` definition, and its id.
+    /// The mask as a `<mask>` definition, and its id.
     fn mask_def(&mut self, m: Option<&GroupMask>) -> Option<String> {
         let img = alpha_to_pixmap(m?)?;
         let Some(href) = png_data_uri(&img) else {
@@ -241,7 +234,7 @@ impl SvgDevice {
         Some(id)
     }
 
-    /// Go `fillNativeGradient`: false if the geometry has no native form.
+    /// Fills the clip with a native SVG gradient; false if the geometry has no native form.
     fn fill_native_gradient(&mut self, desc: &ShadingDesc, ctm: Matrix, blend: BlendMode) -> bool {
         if desc.stops.is_empty() {
             return false;
@@ -319,7 +312,7 @@ impl SvgDevice {
         true
     }
 
-    /// Go `rasterizeShading`: samples the shader over the clip bounds and
+    /// Samples the shader over the clip bounds and
     /// embeds the image.
     fn rasterize_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
         let Some(inv) = invert_matrix(ctm) else {
@@ -628,7 +621,7 @@ impl Device for SvgDevice {
     }
 }
 
-/// Go `invertMatrix`: `None` if the determinant is near 0.
+/// The inverse of `m`; `None` if the determinant is near 0.
 fn invert_matrix(m: Matrix) -> Option<Matrix> {
     let det = m.a * m.d - m.b * m.c;
     if det > -1e-12 && det < 1e-12 {
@@ -645,10 +638,10 @@ fn invert_matrix(m: Matrix) -> Option<Matrix> {
     })
 }
 
-/// Go `formatCoord`: at most 4 decimals, no trailing zeros. A value that is
+/// A coordinate as text: at most 4 decimals, no trailing zeros. A value that is
 /// not finite is 0, and a large value is clamped, so a viewer does not drop
 /// the element.
-pub fn format_coord(f: f64) -> String {
+pub(crate) fn format_coord(f: f64) -> String {
     const MAX: f64 = 3.403e38;
     let f = if f.is_finite() {
         f.clamp(-MAX, MAX)
@@ -665,7 +658,7 @@ pub fn format_coord(f: f64) -> String {
     s
 }
 
-/// Go `appendPathData`: `M`, `L`, `C` and `Z`, separated by spaces.
+/// Appends the path data of `p`: `M`, `L`, `C` and `Z`, separated by spaces.
 fn append_path_data(sb: &mut String, p: &Path) {
     for (i, s) in p.segments.iter().enumerate() {
         if i > 0 {
@@ -705,7 +698,7 @@ fn is_identity(m: Matrix) -> bool {
     m.a == 1.0 && m.b == 0.0 && m.c == 0.0 && m.d == 1.0 && m.e == 0.0 && m.f == 0.0
 }
 
-/// Go `colorAttr`: the RGB as hex, and the alpha in `[0,1]`.
+/// A colour as attribute values: the RGB as hex, and the alpha in `[0,1]`.
 fn color_attr(c: Rgba8) -> (String, f64) {
     (
         format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b),
@@ -713,7 +706,7 @@ fn color_attr(c: Rgba8) -> (String, f64) {
     )
 }
 
-/// Go `writeOpacity`: the attribute only when not opaque.
+/// Writes an opacity attribute, only when the value is less than 1.
 fn write_opacity(sb: &mut String, name: &str, v: f64) {
     if v >= 1.0 {
         return;
@@ -731,7 +724,7 @@ fn write_fill_attrs(sb: &mut String, paint: &FillPaint) {
     }
 }
 
-/// Go `writeStrokeAttrs`. The values are in device space, as the path.
+/// Writes the stroke attributes. The values are in device space, as the path.
 fn write_stroke_attrs(sb: &mut String, paint: &StrokePaint) {
     let (hex, alpha) = color_attr(paint.color);
     let _ = write!(sb, " fill=\"none\" stroke=\"{hex}\"");
@@ -759,7 +752,7 @@ fn write_stroke_attrs(sb: &mut String, paint: &StrokePaint) {
     write_dash_attrs(sb, &paint.dash_array, paint.dash_phase);
 }
 
-/// Go `writeDashAttrs`: no dash for an empty list, a negative dash or a sum
+/// Writes the dash attributes: no dash for an empty list, a negative dash or a sum
 /// of 0 (solid).
 fn write_dash_attrs(sb: &mut String, dashes: &[f64], phase: f64) {
     if dashes.is_empty() || dashes.iter().any(|&d| d < 0.0) {
@@ -813,7 +806,7 @@ fn write_stops(sb: &mut String, stops: &[ShadingStop]) {
     }
 }
 
-/// Go `pngDataURI`: the image as a `data:image/png` URL, with straight
+/// The image as a `data:image/png` URL, with straight
 /// alpha. `None` for an empty or malformed image.
 fn png_data_uri(img: &Pixmap) -> Option<String> {
     let (w, h) = (img.width, img.height);
@@ -855,8 +848,8 @@ fn png_data_uri(img: &Pixmap) -> Option<String> {
     Some(uri)
 }
 
-/// Go `color.NRGBAModel` of a premultiplied pixel (16-bit arithmetic). A
-/// channel above the alpha (not valid) is clamped.
+/// A premultiplied pixel with straight alpha, computed with 16-bit
+/// channel values. A channel above the alpha (not valid) is clamped.
 fn unpremultiply(p: [u8; 4]) -> [u8; 4] {
     let a = u32::from(p[3]) * 0x101;
     let ch = |c: u8| -> u8 {
@@ -869,7 +862,7 @@ fn unpremultiply(p: [u8; 4]) -> [u8; 4] {
     [ch(p[0]), ch(p[1]), ch(p[2]), p[3]]
 }
 
-/// Go `alphaToImage`: the coverage in the alpha channel of a white image,
+/// The coverage in the alpha channel of a white image,
 /// for a `<mask mask-type="alpha">`. `None` for a mask with no area.
 fn alpha_to_pixmap(m: &AlphaMask) -> Option<Pixmap> {
     let (w, h) = (m.rect.width(), m.rect.height());
@@ -895,8 +888,8 @@ fn alpha_to_pixmap(m: &AlphaMask) -> Option<Pixmap> {
     })
 }
 
-/// Go `escapeText`, with the characters that XML does not allow dropped
-/// (rule xml-chars).
+/// `s` escaped for XML text and attributes, with the characters that XML
+/// does not allow dropped (rule xml-chars).
 fn escape_text(s: &str) -> String {
     Escape::XML_QUOTES.escape(s)
 }

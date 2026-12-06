@@ -1,5 +1,4 @@
-//! The structure of the box tree as a PPTX deck. Port of Go
-//! `pkg/internal/pptxwrite` and `pptxwrite_backend.go`.
+//! The structure of the box tree as a PPTX deck.
 //!
 //! Each `h1` and `h2` starts a slide with the heading as its title; the
 //! blocks after it are the body: one text box of paragraphs and list items,
@@ -27,7 +26,7 @@ use crate::error::Repr;
 use crate::{Document, Error, Format};
 use omnidoc_render::ErrorChain;
 
-/// Go `PPTXOptions`.
+/// The settings of the PPTX writer.
 #[derive(Clone, Default)]
 pub struct PptxOptions {
     /// The slide size in points; 960 x 540 (16:9) when one is `None` (or
@@ -37,7 +36,7 @@ pub struct PptxOptions {
 }
 
 impl Document {
-    /// Go `WritePPTX`: the structure of the document as a deck, a slide for
+    /// Writes the structure of the document as a deck, a slide for
     /// each `h1` and `h2`.
     pub fn write_pptx(&self, out: &mut dyn Write, opts: &PptxOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "pptx").entered();
@@ -73,7 +72,7 @@ enum Bullet {
     Auto,
 }
 
-/// Go `para`: one `a:p`.
+/// One paragraph (`a:p`) of a text box.
 struct Para {
     level: usize,
     bullet: Bullet,
@@ -92,7 +91,7 @@ impl Para {
     }
 }
 
-/// Go `picShape`: an embedded picture of `w` x `h` CSS pixels.
+/// An embedded picture of `w` x `h` CSS pixels.
 #[derive(Clone)]
 struct Pic {
     media: usize,
@@ -107,7 +106,8 @@ enum Shape<'a> {
     Pic(Pic),
 }
 
-/// Go `slideAcc`. A title of `None` is an untitled slide.
+/// A slide that the walk fills: its title and its shapes. A title of
+/// `None` is an untitled slide.
 #[derive(Default)]
 struct Slide<'a> {
     title: Option<Vec<StyledRun>>,
@@ -142,7 +142,7 @@ impl<'a> Writer<'a> {
         self.slides.last_mut().expect("a slide")
     }
 
-    /// Go `flushText`: the pending paragraphs as a text box, then the
+    /// Adds the pending paragraphs as a text box, then the
     /// pictures that they queued.
     fn flush_text(&mut self) {
         if !self.paras.is_empty() {
@@ -207,14 +207,14 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `addPara`: a paragraph with no run is dropped.
+    /// Adds a pending paragraph; a paragraph with no run is dropped.
     fn add_para(&mut self, p: Para) {
         if !p.runs.is_empty() {
             self.paras.push(p);
         }
     }
 
-    /// Go `codeBlock`: a paragraph for each line that is not empty.
+    /// A code block: a paragraph for each line that is not empty.
     fn code_block(&mut self, b: &BoxNode) {
         crate::warn("pptxwrite: code block flattens to plain paragraphs");
         let text = raw_text(b);
@@ -228,10 +228,9 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `list`: the items as paragraphs with a bullet or a number, at
-    /// level `depth`; a nested list follows its item one level down. A child
-    /// that is not an item is a block in its place; Go drops it (rule
-    /// writer-list-siblings).
+    /// The items as paragraphs with a bullet or a number, at level
+    /// `depth`; a nested list follows its item one level down. A child that
+    /// is not an item is a block in its place (rule writer-list-siblings).
     fn list(&mut self, items: &'a [BoxNode], depth: usize) {
         let bullet = if container_is_ordered(items) {
             Bullet::Auto
@@ -266,7 +265,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `table`: the caption as a bold paragraph, then the table after
+    /// The caption as a bold paragraph, then the table after
     /// the pending text.
     fn table(&mut self, b: &'a BoxNode) {
         if let Some(cap) = b
@@ -291,11 +290,11 @@ impl<'a> Writer<'a> {
         self.cur().shapes.push(Shape::Table(grid));
     }
 
-    /// Go `inlineRuns`: the runs of `b`, coalesced, with the spaces
-    /// collapsed, no empty run and no space at the two ends. The alt text of
-    /// an image that is not embedded is a plain run. A link target is
-    /// dropped (logged). The flag tells if the tree had a run at all: Go
-    /// makes a heading with none an untitled slide.
+    /// The runs of `b`, coalesced, with the spaces collapsed, no empty run
+    /// and no space at the two ends. The alt text of an image that is not
+    /// embedded is a plain run. A link target is dropped (logged). The flag
+    /// tells if the tree had a run at all: a heading with none makes an
+    /// untitled slide.
     fn inline_runs(&self, b: &BoxNode, keep: &dyn Fn(&BoxNode) -> bool) -> (Vec<StyledRun>, bool) {
         let mut raw = Vec::new();
         collect_runs_of(
@@ -337,7 +336,7 @@ impl<'a> Writer<'a> {
         (runs, any)
     }
 
-    /// Go `imageRun`: the image as a media part (once for each `src`) and a
+    /// The image as a media part (once for each `src`) and a
     /// queued picture, or its alt text when it cannot be embedded.
     fn image_run(&self, rc: &ReplacedContent) -> String {
         if rc.tag != "img" {
@@ -410,7 +409,8 @@ impl<'a> Writer<'a> {
         String::new()
     }
 
-    /// Go `assemble`: the parts in a fixed order with fixed times.
+    /// The package of the deck: the parts in a fixed order with fixed
+    /// times, so that the same input gives the same bytes.
     fn assemble(&self) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
         let n = self.slides.len();
@@ -475,7 +475,7 @@ impl<'a> Writer<'a> {
         zw.finish()
     }
 
-    /// Go `slideXML`: the title, then the shapes from top to bottom. The
+    /// The XML of a slide: the title, then the shapes from top to bottom. The
     /// result has the media indices of the slide, each once.
     fn slide_xml(&self, s: &Slide) -> (String, Vec<usize>) {
         let (slide_w, slide_h) = (self.slide_w, self.slide_h);
@@ -540,7 +540,7 @@ impl<'a> Writer<'a> {
                     sb.push_str("</a:graphicData></a:graphic></p:graphicFrame>");
                     y += h + margin_y / 2.0;
                     // The images of the cells follow the table: a cell holds
-                    // text only. Go drops them (rule pptx-cell-image).
+                    // text only (rule pptx-cell-image).
                     let cell_pics = std::mem::take(&mut self.media.borrow_mut().pending);
                     for p in &cell_pics {
                         pic(&mut sb, p, &mut y, &mut id);
@@ -556,10 +556,10 @@ impl<'a> Writer<'a> {
         (sb, refs)
     }
 
-    /// Go `writeTableXML`: the first slot of a cell has its spans and its
+    /// The XML of a table: the first slot of a cell has its spans and its
     /// paragraphs; the other slots of a span are merge cells. A cell that does
     /// not own all the slots of its spans has no span, and its other slots
-    /// are empty cells (Go writes spans that overlap, rule pptx-overlap).
+    /// are empty cells, so that no spans overlap (rule pptx-overlap).
     fn table_xml(&self, sb: &mut String, grid: &Grid, width_pt: f64) {
         sb.push_str("<a:tbl><a:tblPr/><a:tblGrid>");
         let col_w = emu(width_pt) / grid.cols as i64;
@@ -629,8 +629,8 @@ impl<'a> Writer<'a> {
 
 impl Writer<'_> {
     /// The paragraphs of a table cell: one for each block with inline
-    /// content. Go makes one paragraph of all the text of the cell, with
-    /// nothing between the blocks (rule pptx-cell-blocks).
+    /// content, so that the text of two blocks does not join (rule
+    /// pptx-cell-blocks).
     fn cell_paras(&self, b: &BoxNode, out: &mut Vec<Vec<StyledRun>>) {
         for c in cell_blocks(b) {
             let runs = self.inline_runs(c, &|_| true).0;
@@ -642,7 +642,7 @@ impl Writer<'_> {
     }
 }
 
-/// Go `alignOf`.
+/// The DrawingML alignment of `text-align`.
 fn align_of(b: &BoxNode) -> &'static str {
     match b.style.text_align.as_str() {
         "center" => "center",
@@ -652,7 +652,8 @@ fn align_of(b: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `emu`: points to EMU (12700 for each point), with Go's truncation.
+/// Points to EMU (12700 for each point): add 0.5, then truncate toward
+/// zero.
 fn emu(pt: f64) -> i64 {
     (pt * 12700.0 + 0.5) as i64
 }
@@ -667,7 +668,7 @@ fn frame_xml(x: f64, y: f64, w: f64, h: f64) -> String {
     )
 }
 
-/// Go `writeParaXML`. `size_pt` above 0 gives each run a font size.
+/// The XML of a paragraph. `size_pt` above 0 gives each run a font size.
 fn write_para(
     sb: &mut String,
     bullet: Bullet,

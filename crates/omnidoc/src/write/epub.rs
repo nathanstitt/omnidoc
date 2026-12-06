@@ -1,5 +1,4 @@
-//! The structure of the box tree as an EPUB 3 book. Port of Go
-//! `pkg/internal/epubwrite` and `epubwrite_backend.go`.
+//! The structure of the box tree as an EPUB 3 book.
 //!
 //! The document is cut into chapters at each `h1` (the content before the
 //! first is an untitled chapter), with a `nav.xhtml` table of contents. Each
@@ -23,7 +22,7 @@ use crate::error::Repr;
 use crate::{Document, Error, Format};
 use omnidoc_render::ErrorChain;
 
-/// Go `EPUBOptions`.
+/// The settings of the EPUB writer.
 #[derive(Clone, Default)]
 pub struct EpubOptions {
     /// The `dc:title` of the book; when `None` (or empty), the text of the
@@ -32,7 +31,7 @@ pub struct EpubOptions {
 }
 
 impl Document {
-    /// Go `WriteEPUB`: the structure of the document as an EPUB 3 book, a
+    /// Writes the structure of the document as an EPUB 3 book, a
     /// chapter for each `h1`.
     pub fn write_epub(&self, out: &mut dyn Write, opts: &EpubOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "epub").entered();
@@ -64,7 +63,8 @@ impl Document {
         let bodies: Vec<String> = chapters
             .iter()
             .map(|ch| {
-                // A container of the blocks of the chapter, as Go makes.
+                // The HTML writer writes the chapter from a new container
+                // that holds the blocks of the chapter.
                 let container = BoxNode {
                     children: ch.blocks.iter().map(|b| (*b).clone()).collect(),
                     ..BoxNode::default()
@@ -92,7 +92,7 @@ impl Document {
     }
 }
 
-/// Go `chapter`: the heading (none for the untitled first chapter) and
+/// A chapter: the heading (none for the untitled first chapter) and
 /// the blocks.
 #[derive(Default)]
 struct Chapter<'a> {
@@ -101,7 +101,7 @@ struct Chapter<'a> {
     blocks: Vec<&'a BoxNode>,
 }
 
-/// Go `collectBlocks`: the blocks of the tree in order, through the
+/// The blocks of the tree in order, through the
 /// wrappers, as the structure writers walk them.
 fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
     let whole = b.heading_level().is_some()
@@ -119,7 +119,7 @@ fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
     }
 }
 
-/// Go `splitChapters`: a chapter starts at each `h1`; the blocks before
+/// The chapters of the blocks: a chapter starts at each `h1`; the blocks before
 /// the first are an untitled chapter.
 fn split_chapters<'a>(blocks: &[&'a BoxNode]) -> Vec<Chapter<'a>> {
     let mut out: Vec<Chapter> = Vec::new();
@@ -140,7 +140,7 @@ fn split_chapters<'a>(blocks: &[&'a BoxNode]) -> Vec<Chapter<'a>> {
     out
 }
 
-/// Go `headingText`: the plain text of a heading.
+/// The plain text of a heading.
 fn heading_text(h: &BoxNode) -> String {
     let mut runs = Vec::new();
     collect_runs(h, InlineState::default(), &|_| String::new(), &mut runs);
@@ -164,7 +164,7 @@ struct Writer<'a> {
 const XML_DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 
 impl Writer<'_> {
-    /// Go `imageSrc`: a `data:` URL stays inline; another reference is
+    /// The `src` of an image in the book: a `data:` URL stays inline; another reference is
     /// fetched and embedded once, and the result is its `href`. A reference
     /// that cannot be embedded is kept (logged).
     fn image_src(&self, src: &str) -> String {
@@ -207,8 +207,8 @@ impl Writer<'_> {
         href
     }
 
-    /// Go `assemble`: the `mimetype` entry first and stored, then the parts
-    /// in a fixed order with fixed times.
+    /// The package of the book: the `mimetype` entry first and stored (as
+    /// EPUB OCF requires), then the parts in a fixed order with fixed times.
     fn assemble(
         &self,
         title: &str,

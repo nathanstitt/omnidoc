@@ -1,4 +1,4 @@
-//! Crop rectangles for image output of an exact size (Go `pkg/crop`).
+//! Crop rectangles for image output of an exact size.
 //!
 //! The raster options fit a page in a box and keep its aspect, so they
 //! cannot give an image of exactly N × N pixels from a page that is not
@@ -31,7 +31,7 @@ pub enum Strategy {
     Rect,
 }
 
-/// A rectangle of pixels (Go `image.Rectangle`): `x0..x1` × `y0..y1`.
+/// A rectangle of pixels: `x0..x1` × `y0..y1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
     pub x0: i32,
@@ -57,7 +57,7 @@ impl Rect {
         self.x0 >= self.x1 || self.y0 >= self.y1
     }
 
-    /// Go `Rectangle.Intersect`: the empty rectangle if they do not touch.
+    /// The intersection; the empty rectangle if they do not touch.
     pub fn intersect(&self, o: &Rect) -> Rect {
         let r = Rect {
             x0: self.x0.max(o.x0),
@@ -73,7 +73,7 @@ impl Rect {
     }
 }
 
-/// Go `Rectangle.String`: `(x0,y0)-(x1,y1)`.
+/// The text form `(x0,y0)-(x1,y1)`.
 impl std::fmt::Display for Rect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "({},{})-({},{})", self.x0, self.y0, self.x1, self.y1)
@@ -101,7 +101,7 @@ const DEFAULT_SKIN_WEIGHT: f64 = 0.5;
 const DEFAULT_CENTER_WEIGHT: f64 = 0.3;
 
 impl Weights {
-    /// Go `DefaultWeights`: each weight set to its default, for a caller
+    /// Each weight set to its default, for a caller
     /// that changes one term.
     pub fn defaults() -> Weights {
         Weights {
@@ -128,15 +128,15 @@ pub struct Options {
     pub weights: Weights,
 }
 
-/// The largest output of [`scale`], in pixels (Go has no limit). The work
+/// The largest output of [`scale`], in pixels. The work
 /// buffers of the resize take up to 32 bytes for each output pixel.
 pub const MAX_OUTPUT_PIXELS: u64 = 1 << 24;
 
-/// The largest image that [`Strategy::Saliency`] scores, in pixels (Go has
-/// no limit). The score takes 24 bytes for each pixel.
+/// The largest image that [`Strategy::Saliency`] scores, in pixels. The
+/// score takes 24 bytes for each pixel.
 pub const MAX_SALIENCY_PIXELS: u64 = 1 << 24;
 
-/// Go `crop.Rect`: the crop rectangle of `img`. The result is always in the
+/// The crop rectangle of `img`. The result is always in the
 /// image.
 pub fn rect(img: &Pixmap, opts: &Options) -> Result<Rect, Error> {
     if opts.width == 0 || opts.height == 0 {
@@ -185,7 +185,7 @@ fn bounds(img: &Pixmap) -> Rect {
     }
 }
 
-/// Go `fitWindow`: the largest window of the ratio `w`:`h` in `bounds`.
+/// The largest window of the ratio `w`:`h` in `bounds`.
 fn fit_window(bounds: Rect, w: u32, h: u32) -> (i32, i32) {
     let (bw, bh) = (i64::from(bounds.width()), i64::from(bounds.height()));
     let (w, h) = (i64::from(w), i64::from(h));
@@ -201,7 +201,7 @@ fn fit_window(bounds: Rect, w: u32, h: u32) -> (i32, i32) {
     (x, y)
 }
 
-/// Go `anchorWindow`: a window of size `win` in `bounds`, placed by the
+/// A window of size `win` in `bounds`, placed by the
 /// strategy. The axis that the strategy does not set is centred.
 fn anchor_window(bounds: Rect, win: (i32, i32), s: Strategy) -> Rect {
     let slack_x = bounds.width() - win.0;
@@ -221,10 +221,9 @@ fn anchor_window(bounds: Rect, win: (i32, i32), s: Strategy) -> Rect {
 /// The sliding stride, as a part of the smaller side of the window.
 const CANDIDATE_STEP_FRACTION: i32 = 16;
 
-/// Go `saliencyRect`: the candidate window with the highest mean score.
-/// The centred window wins a tie. Go scores the rows on several threads
-/// and keeps, on a tie between two other windows, the one whose thread
-/// finishes first; Rust scores in order and keeps the first.
+/// The candidate window with the highest mean score. The centred window
+/// wins a tie; on a tie between two other windows, the first in row order
+/// wins.
 fn saliency_rect(img: &Pixmap, win: (i32, i32), weights: &Weights) -> Rect {
     let b = bounds(img);
     let (w, h) = (b.width() as usize, b.height() as usize);
@@ -248,7 +247,8 @@ fn saliency_rect(img: &Pixmap, win: (i32, i32), weights: &Weights) -> Rect {
     best
 }
 
-/// Go `color.RGBA()` of a pixel, shifted to 8 bits: premultiplied.
+/// The 8-bit RGB of a pixel with premultiplied alpha, computed with 16-bit
+/// channel values.
 fn premultiplied8(px: &[u8], alpha: AlphaKind) -> [u32; 3] {
     let c = |v: u8| -> u32 {
         match alpha {
@@ -259,7 +259,7 @@ fn premultiplied8(px: &[u8], alpha: AlphaKind) -> [u32; 3] {
     [c(px[0]), c(px[1]), c(px[2])]
 }
 
-/// Go `scoreMap`: the saliency score of each pixel, row by row.
+/// The saliency score of each pixel, row by row.
 ///
 /// On the skin term: the published YCbCr skin ranges are mostly tuned on
 /// lighter skin and give darker skin less weight. Two choices reduce this:
@@ -276,7 +276,7 @@ fn score_map(img: &Pixmap, weights: &Weights) -> Vec<f64> {
     let mut flat = vec![0.0; w * h];
     for (i, px) in img.data.chunks_exact(4).enumerate() {
         let [r, g, bl] = premultiplied8(px, img.alpha).map(f64::from);
-        // Rec. 601 luma, as the YCbCr conversion of Go `image/color`.
+        // Rec. 601 luma, as in the JFIF YCbCr conversion.
         luma[i] = 0.299 * r + 0.587 * g + 0.114 * bl;
         let maxc = r.max(g.max(bl));
         let minc = r.min(g.min(bl));
@@ -325,7 +325,7 @@ fn score_map(img: &Pixmap, weights: &Weights) -> Vec<f64> {
     out
 }
 
-/// Go `integral`: a summed-area table for the mean of a rectangle.
+/// A summed-area table for the mean of a rectangle.
 struct Integral {
     w: usize,
     sum: Vec<f64>,
@@ -358,18 +358,18 @@ impl Integral {
     }
 }
 
-/// Go `crop.Scale`: the crop of `img`, resized to exactly
+/// The crop of `img`, resized to exactly
 /// `opts.width` × `opts.height` (premultiplied alpha).
 pub fn scale(img: &Pixmap, opts: &Options) -> Result<Pixmap, Error> {
     scale_rect(img, opts).map(|(p, _)| p)
 }
 
-/// Go `crop.ScaleRect`: [`scale`], and the rectangle of `img` that it
+/// Does [`scale`] and returns the rectangle of `img` that it
 /// cropped. For [`Strategy::Saliency`] the rectangle comes from the content;
 /// pass it back with [`Strategy::Rect`] to make the same crop again.
 ///
-/// The resampling is Catmull-Rom (Go `x/image/draw.CatmullRom` with the
-/// `Src` operator). A source smaller than the target is made larger.
+/// The resampling is Catmull-Rom, and the result replaces the destination
+/// (no compositing). A source smaller than the target is made larger.
 pub fn scale_rect(img: &Pixmap, opts: &Options) -> Result<(Pixmap, Rect), Error> {
     let r = rect(img, opts)?;
     if u64::from(opts.width) * u64::from(opts.height) > MAX_OUTPUT_PIXELS {
@@ -383,7 +383,7 @@ pub fn scale_rect(img: &Pixmap, opts: &Options) -> Result<(Pixmap, Rect), Error>
     Ok((catmull_rom(img, r, opts.width, opts.height), r))
 }
 
-/// Go `CatmullRom.At`.
+/// The Catmull-Rom kernel at distance `t` (0 <= `t` < 2).
 fn catmull_rom_at(t: f64) -> f64 {
     if t < 1.0 {
         (1.5 * t - 2.5) * t * t + 1.0
@@ -407,14 +407,14 @@ struct Source {
     inv_total_weight_ffff: f64,
 }
 
-/// Go `distrib`.
+/// The kernel weights of one axis of a resize.
 struct Distrib {
     sources: Vec<Source>,
     /// The source coordinate and its weight.
     contribs: Vec<(usize, f64)>,
 }
 
-/// Go `newDistrib`: `sw` source columns (or rows) over `dw` destination
+/// The weights of `sw` source columns (or rows) over `dw` destination
 /// columns (or rows).
 fn new_distrib(dw: u32, sw: u32) -> Distrib {
     let scale = f64::from(sw) / f64::from(dw);
@@ -462,20 +462,20 @@ fn new_distrib(dw: u32, sw: u32) -> Distrib {
     Distrib { sources, contribs }
 }
 
-/// Go `ftou`: [0, 1] to [0, 0xffff].
+/// A value in [0, 1] to [0, 0xffff], rounded and clamped.
 fn ftou(f: f64) -> u16 {
     let i = (65535.0 * f + 0.5) as i32;
     i.clamp(0, 0xffff) as u16
 }
 
-/// Go `kernelScaler.Scale` with `scaleX_RGBA` (or `scaleX_NRGBA`) and
-/// `scaleY_RGBA_Src`, for the source rectangle `sr` of `img`.
+/// The source rectangle `sr` of `img`, resized to `dw` × `dh` with the
+/// Catmull-Rom kernel, a horizontal pass and then a vertical pass. The
+/// output has premultiplied alpha.
 ///
-/// Go makes the horizontal pass of each source row into a buffer of
-/// `dw` × `sh` pixels, and then the vertical pass. Here each source row is
-/// made once and added at once to the destination rows that use it, in
-/// the same order, so the sums are the same; only the destination rows
-/// that are not complete are kept.
+/// The passes do not keep a full buffer of `dw` × `sh` pixels. Each source
+/// row is made once and added at once to the destination rows that use it,
+/// in the order of a two-pass resize, so the sums are the same; only the
+/// destination rows that are not complete are kept.
 fn catmull_rom(img: &Pixmap, sr: Rect, dw: u32, dh: u32) -> Pixmap {
     let (sw, sh) = (sr.width() as u32, sr.height() as u32);
     let horizontal = new_distrib(dw, sw);
@@ -583,7 +583,7 @@ mod tests {
         p
     }
 
-    /// Go's two-pass resize, with the full buffer, for the test.
+    /// The plain two-pass resize, with the full buffer, for the test.
     fn two_pass(img: &Pixmap, sr: Rect, dw: u32, dh: u32) -> Pixmap {
         let (sw, sh) = (sr.width() as u32, sr.height() as u32);
         let hz = new_distrib(dw, sw);

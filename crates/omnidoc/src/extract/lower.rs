@@ -1,4 +1,4 @@
-//! The box tree of the structure (Go `lower.go`). The writers walk it as
+//! The box tree of the structure. The writers walk it as
 //! they walk the tree of an HTML document: a heading is a block with a
 //! semantic tag and a level, a list item has a marker, a table has rows and
 //! cells with spans, and a picture is an `<img>` in a paragraph.
@@ -19,7 +19,7 @@ use super::words::{body_font_size, build_lines, Line};
 /// Where a line is part of a table.
 const SNAP_TOL: f64 = 3.0;
 
-/// Go `Lower`: the box tree of the document. A root block holds a body
+/// The box tree of the document. A root block holds a body
 /// block, which holds the blocks of each page in order.
 pub(crate) fn lower(doc: &Arc<Document>) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
@@ -37,7 +37,7 @@ pub(crate) fn initial_style() -> ComputedStyle {
     ComputedStyle::initial()
 }
 
-/// Go `lowerPage`: the blocks of a page, with its table and pictures in
+/// The blocks of a page, with its table and pictures in
 /// reading order.
 fn lower_page(pc: PageContent) -> Vec<BoxNode> {
     let mut lines = build_lines(&pc.glyphs);
@@ -87,7 +87,7 @@ fn lower_page(pc: PageContent) -> Vec<BoxNode> {
     group_list_items(out)
 }
 
-/// Go `groupListItems`: each run of list items of one kind in an `ol` or a
+/// Puts each run of list items of one kind in an `ol` or a
 /// `ul` block. An item of the other kind starts a new list.
 fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
     let mut out = Vec::new();
@@ -113,7 +113,8 @@ fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
     out
 }
 
-/// Go `listTag`: "ol" for a marker that ends in "." or ")".
+/// The list tag of an item: "ol" for a marker that ends in "." or ")",
+/// else "ul".
 fn list_tag(item: &BoxNode) -> &'static str {
     let ordered = item.marker.as_ref().is_some_and(|m| {
         let t = m.text.trim();
@@ -126,7 +127,7 @@ fn list_tag(item: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `removeTableLines`: the lines outside the table (with the snap
+/// The lines outside the table (with the snap
 /// distance).
 fn remove_table_lines(lines: Vec<Line>, t: &Table) -> Vec<Line> {
     lines
@@ -195,7 +196,7 @@ fn run_boxes(b: &Block, parent: &ComputedStyle) -> Vec<BoxNode> {
 
 const HEADING_TAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
-/// Go `lowerTable`: a table of rows; a cell that a span covers has no box.
+/// The box of a table: a table of rows; a cell that a span covers has no box.
 fn lower_table(t: &Table) -> BoxNode {
     let mut table_style = initial_style();
     table_style.display = "table".into();
@@ -238,7 +239,7 @@ fn lower_table(t: &Table) -> BoxNode {
     }
 }
 
-/// Go `blockBox`: a block with the initial style and `display: block`.
+/// A block with the initial style and `display: block`.
 pub(crate) fn block_box(formatting: FormattingContext) -> BoxNode {
     let mut st = initial_style();
     st.display = "block".into();
@@ -251,7 +252,7 @@ pub(crate) fn block_box(formatting: FormattingContext) -> BoxNode {
     }
 }
 
-/// Go `textBox`: text with the style of its parent, inline.
+/// Text with the style of its parent, inline.
 fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
     let mut st = parent.clone();
     st.display = "inline".into();
@@ -443,8 +444,7 @@ mod tests {
             item("• "),
         ]);
         let tags: Vec<(&str, usize)> = out.iter().map(|b| (b.sem_tag, b.children.len())).collect();
-        // A bullet after an ordered item starts a new list (Go kept one
-        // list with the tag of its first item).
+        // A bullet after an ordered item starts a new list.
         assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2), ("ul", 2)]);
         assert_eq!(list_tag(&item(" ")), "ul");
         assert_eq!(list_tag(&para), "ul");

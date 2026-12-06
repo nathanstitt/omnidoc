@@ -1,5 +1,5 @@
-//! The start of a gzip stream, as Go `compress/gzip` reads it. Only the
-//! format sniff uses it.
+//! A gzip reader (RFC 1952) with a limit on the output. The format sniff
+//! reads the start of a stream with it.
 
 use omnidoc_zip::crc32;
 use omnidoc_zip::inflate::{inflate, End};
@@ -10,7 +10,7 @@ const FLAG_NAME: u8 = 1 << 3;
 const FLAG_COMMENT: u8 = 1 << 4;
 
 /// Reads the header of one member at `data`; returns the length of the
-/// header, or `None` on a Go error.
+/// header, or `None` if the header is not valid or is cut.
 fn header(data: &[u8]) -> Option<usize> {
     if data.len() < 10 || data[0] != 0x1f || data[1] != 0x8b || data[2] != 8 {
         return None;
@@ -25,7 +25,8 @@ fn header(data: &[u8]) -> Option<usize> {
     }
     for flag in [FLAG_NAME, FLAG_COMMENT] {
         if flags & flag != 0 {
-            // Go reads a string into a 512-byte buffer, with the NUL.
+            // A name or a comment longer than 512 bytes (with the NUL) is
+            // not valid.
             let rest = data.get(pos..)?;
             let nul = rest.iter().take(512).position(|&b| b == 0)?;
             pos += nul + 1;
@@ -41,9 +42,9 @@ fn header(data: &[u8]) -> Option<usize> {
     Some(pos)
 }
 
-/// Go `io.ReadAll(io.LimitReader(gzipReader, limit))` after a successful
-/// `gzip.NewReader`: the bytes read before the limit, the end, or an error.
-/// `None` when `NewReader` fails.
+/// The bytes of the stream up to `limit`. The read stops at the limit, at
+/// the end or at the first error, and keeps the bytes read before it.
+/// `None` when the header of the first member is not valid.
 pub(crate) fn prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
     let mut pos = header(data)?;
     let mut out = Vec::new();
@@ -65,7 +66,7 @@ pub(crate) fn prefix(data: &[u8], limit: usize) -> Option<Vec<u8>> {
             return Some(out);
         }
         pos += 8;
-        // The next member, if any (Go reads streams one after another).
+        // The next member, if any: members are read one after another.
         match header(&data[pos..]) {
             Some(n) => pos += n,
             None => return Some(out),
@@ -110,8 +111,8 @@ pub(crate) enum Fault {
     Checksum,
 }
 
-/// Go `readHeader` with its errors. `Ok(None)` is the clean end of the
-/// stream (no byte left: Go `io.EOF`).
+/// Reads the header of one member and returns its length. `Ok(None)` is
+/// the clean end of the stream (no byte left).
 fn read_header(data: &[u8]) -> Result<Option<usize>, Fault> {
     if data.is_empty() {
         return Ok(None);
@@ -157,8 +158,8 @@ fn read_header(data: &[u8]) -> Result<Option<usize>, Fault> {
     Ok(Some(pos))
 }
 
-/// Go `gzip.NewReader` and then `io.ReadAll(io.LimitReader(r, limit))`:
-/// every member, one after another. The text of a corrupt deflate stream
+/// The bytes of the stream up to `limit`, or the first error: every member,
+/// one after another. The text of a corrupt deflate stream
 /// has no offset (see `omnidoc_zip`).
 pub(crate) fn read_all(data: &[u8], limit: usize) -> Result<Vec<u8>, GzipError> {
     let mut pos = match read_header(data) {

@@ -1,6 +1,5 @@
 //! The PDF structure extraction finds bold and italic text from the style
-//! of its font (Go did not: the glyph sinks had no weight or slant; rule
-//! `extract-emphasis` in `docs/port/PORTING.md`).
+//! of its font (rule `extract-emphasis` in `docs/port/PORTING.md`).
 
 use omnidoc::{Document, MarkdownOptions, OpenOptions};
 

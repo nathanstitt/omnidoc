@@ -1,12 +1,12 @@
-//! Document formats. Port of Go `format.go`.
+//! Document formats.
 
 use omnidoc_xml::case::to_lower;
 use omnidoc_zip::path::ext;
 
 use crate::error::{Error, Repr};
 
-/// A document format. Go `Format` is a string type; `Unknown` is the
-/// empty string.
+/// A document format. Each format has a short name (see [`Format::as_str`]);
+/// the name of `Unknown` is the empty string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Format {
     #[default]
@@ -56,7 +56,7 @@ impl Format {
         &ALL
     }
 
-    /// The Go string value.
+    /// The short lower-case name, or "" for `Unknown`.
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Unknown => "",
@@ -80,7 +80,8 @@ impl Format {
         }
     }
 
-    /// The input and output capabilities (Go `formatCaps`).
+    /// The input and output capabilities: whether omnidoc can read it and
+    /// whether it can write it. `None` for `Unknown`.
     fn caps(self) -> Option<(bool, bool)> {
         match self {
             Format::Unknown => None,
@@ -99,8 +100,8 @@ impl Format {
         self.caps().is_some_and(|c| c.1)
     }
 
-    /// Go `ParseFormat`: a format name or a file extension, case and a
-    /// leading dot ignored.
+    /// The format of a name or a file extension. Case, white space around
+    /// it and a leading dot are ignored.
     pub fn parse(s: &str) -> Result<Format, Error> {
         let word = to_lower(s.trim_matches(is_white_space));
         let word = word.strip_prefix('.').unwrap_or(&word);
@@ -126,7 +127,7 @@ impl Format {
         })
     }
 
-    /// Go `FormatFromMIME`. Parameters are ignored; an unknown `text/*`
+    /// The format of a MIME type. Parameters are ignored; an unknown `text/*`
     /// type is plain text.
     pub fn from_mime(mime_type: &str) -> Format {
         let base = mime_type.split(';').next().unwrap_or("");
@@ -166,7 +167,7 @@ impl Format {
         }
     }
 
-    /// Go `Format.MIME`: the canonical MIME type, or "" for `Unknown`.
+    /// The canonical MIME type, or "" for `Unknown`.
     pub fn mime(self) -> &'static str {
         match self {
             Format::Unknown => "",
@@ -194,7 +195,7 @@ impl Format {
         }
     }
 
-    /// Go `FormatFromPath`: the format of a file extension.
+    /// The format of the file extension of `path`, case ignored.
     pub fn from_path(path: &str) -> Format {
         match to_lower(ext(path)).as_str() {
             ".pdf" => Format::Pdf,
@@ -225,13 +226,12 @@ impl std::fmt::Display for Format {
     }
 }
 
-/// Whether `c` has the Unicode White_Space property: the characters that
-/// Go `strings.TrimSpace` trims.
+/// Whether `c` has the Unicode White_Space property.
 fn is_white_space(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// Go `CanConvert`: whether `from` can be converted to `to`.
+/// Whether `from` can be converted to `to`.
 pub fn can_convert(from: Format, to: Format) -> Result<(), Error> {
     if from == Format::Unknown {
         return Err(Repr::UnknownInput.into());

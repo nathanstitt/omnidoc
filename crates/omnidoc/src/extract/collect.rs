@@ -1,4 +1,4 @@
-//! The glyphs, ruling lines and images of a page (Go `collect.go`).
+//! The glyphs, ruling lines and images of a page.
 
 use std::sync::Arc;
 
@@ -36,9 +36,8 @@ pub(crate) struct PageContent {
 }
 
 /// The budget, in bytes of RGBA pixels, of the images that the extraction of
-/// one document keeps. Go keeps each image that a page paints, with no
-/// limit, so a small file that paints a large image many times takes much
-/// memory.
+/// one document keeps. Without a limit, a small file that paints a large
+/// image many times takes much memory.
 pub(crate) const MAX_IMAGE_BYTES: usize = 512 << 20;
 
 /// The image budget left for a document.
@@ -56,11 +55,11 @@ impl Default for ImageBudget {
     }
 }
 
-/// Go `isWhitespaceGlyph`: a glyph of code 32 is a space only if it has no
+/// A glyph of code 32 is a space only if it has no
 /// character or a space character. A subset font can give code 32 a visible
 /// glyph.
 fn is_whitespace_glyph(g: &TextGlyph) -> bool {
-    // Go `unicode.IsSpace`: the Latin-1 spaces and the White_Space property.
+    // A space character has the Unicode White_Space property.
     g.is_space && (g.rune == 0 || char::from_u32(g.rune).is_some_and(char::is_whitespace))
 }
 
@@ -79,7 +78,7 @@ fn glyph(g: &TextGlyph) -> Glyph {
     }
 }
 
-/// Go `collector.vector`: the rules of a painted path.
+/// The rules of a painted path.
 fn vector_rules(op: &VectorOp, rules: &mut Vec<Rule>) {
     match op.kind {
         VectorKind::Stroke if op.stroke_width <= MAX_RULE_THICKNESS => {
@@ -90,7 +89,7 @@ fn vector_rules(op: &VectorOp, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `rulesFromStrokedSegments`: each straight segment that is near
+/// The rules of a stroked path: each straight segment that is near
 /// horizontal or vertical.
 fn stroked_rules(p: &Path, rules: &mut Vec<Rule>) {
     let mut pen = None;
@@ -104,8 +103,8 @@ fn stroked_rules(p: &Path, rules: &mut Vec<Rule>) {
                 pen = Some(pt);
             }
             Segment::CubeTo { to, .. } => pen = Some(to),
-            // The closing segment is not a rule (Go does not keep the start
-            // of the subpath).
+            // The closing segment is not a rule: the start of the subpath
+            // is not kept.
             Segment::Close => pen = None,
         }
     }
@@ -130,7 +129,7 @@ fn record_segment(x0: f64, y0: f64, x1: f64, y1: f64, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `rulesFromFilledBars`: each thin filled subpath of 3 points or more.
+/// The rules of a filled path: each thin filled subpath of 3 points or more.
 fn filled_bar_rules(p: &Path, rules: &mut Vec<Rule>) {
     for (min_x, min_y, max_x, max_y) in subpath_bounds(p) {
         let (w, h) = (max_x - min_x, max_y - min_y);
@@ -152,7 +151,7 @@ fn filled_bar_rules(p: &Path, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `subpathBounds`: the box of the points of each subpath that has 3
+/// The box of the points of each subpath that has 3
 /// points or more. The control points of a curve count.
 fn subpath_bounds(p: &Path) -> Vec<(f64, f64, f64, f64)> {
     let mut out = Vec::new();
@@ -189,7 +188,7 @@ fn subpath_bounds(p: &Path) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-/// Go `nullDevice`: paints nothing. It keeps the images, and the box of the
+/// A device that paints nothing. It keeps the images, and the box of the
 /// clip, to crop them.
 struct NullDevice<'b> {
     w: u32,
@@ -208,7 +207,7 @@ impl Device for NullDevice<'_> {
     fn stroke(&mut self, _: &Path, _: &StrokePaint) {}
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, _: BlendMode) {
-        // Go `collector.image`: an image with no alpha, or with a box that
+        // An image with no alpha, or with a box that
         // is not finite, is not kept.
         if alpha.is_nan() || alpha <= 0.0 {
             return;
@@ -275,7 +274,7 @@ impl Device for NullDevice<'_> {
     }
 }
 
-/// Go `pageResources`: fonts, forms and images. Shadings, patterns,
+/// The resources of a page for extraction: fonts, forms and images. Shadings, patterns,
 /// graphics states and color spaces do not change the structure, so they
 /// are not resolved.
 struct ExtractResources(Arc<dyn Resources>);
@@ -311,7 +310,7 @@ impl Resources for ExtractResources {
     }
 }
 
-/// Go `pageExtractMatrix`: PDF space to a y-down space at scale 1, with
+/// PDF space to a y-down space at scale 1, with
 /// the `/Rotate` of the page. Glyphs sorted by y are then in reading order.
 fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
     let m = |a, b, c, d, e, f| Matrix { a, b, c, d, e, f };
@@ -323,7 +322,7 @@ fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
     }
 }
 
-/// Go `Collect`: the content of the page at `index`. A panic in the
+/// The content of the page at `index`. A panic in the
 /// interpreter is caught, and the content collected before it is kept.
 pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudget) -> PageContent {
     let Some(pg) = doc.page(index) else {
@@ -348,8 +347,8 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
     };
     let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract");
     let res: Arc<dyn Resources> = Arc::new(ExtractResources(Arc::new(res)));
-    // Go converts the page size with `int(math.Ceil(...))`; the device size
-    // is not read.
+    // The page size is rounded up to whole pixels; the device size is not
+    // read.
     let dim = |v: f64| v.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
     let mut dev = NullDevice {
         w: dim(wpt),

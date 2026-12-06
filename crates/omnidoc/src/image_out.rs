@@ -1,4 +1,4 @@
-//! Image output (Go `image_backend.go`): a page as a PNG, a JPEG or a
+//! Image output: a page as a PNG, a JPEG or a
 //! WebP image, with an optional crop to an exact size.
 
 use std::io::Write;
@@ -44,7 +44,7 @@ impl ImageOptions {
 }
 
 impl Document {
-    /// Go `WriteImage`: rasterizes page `index` and encodes it to `out`.
+    /// Rasterizes page `index` and encodes it to `out`.
     /// It works on each format of document.
     pub fn write_image(
         &self,
@@ -55,7 +55,7 @@ impl Document {
         self.write_image_rect(out, index, opts).map(|_| ())
     }
 
-    /// Go `WriteImageRect`: [`Document::write_image`], and the rectangle of
+    /// Does [`Document::write_image`] and returns the rectangle of
     /// the rasterized page that was cropped (all the page with no crop).
     pub fn write_image_rect(
         &self,
@@ -68,12 +68,12 @@ impl Document {
     }
 }
 
-/// Go `EncodeImage`: encodes an image that is already rasterized.
+/// Encodes an image that is already rasterized.
 pub fn encode_image(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
     encode_image_rect(out, img, opts).map(|_| ())
 }
 
-/// Go `EncodeImageRect`: [`encode_image`], and the rectangle of `img` that
+/// Does [`encode_image`] and returns the rectangle of `img` that
 /// it cropped (all of `img` with no crop).
 pub fn encode_image_rect(
     out: &mut dyn Write,
@@ -104,7 +104,7 @@ pub(crate) enum EncodeError {
     Webp(image_webp::EncodingError),
 }
 
-/// Go `encodeImageTo`.
+/// Encodes `img` in the format of `opts` and writes it to `out`.
 fn encode(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
     let format = opts.format();
     let encoded = match format {
@@ -122,7 +122,7 @@ fn is_opaque(img: &Pixmap) -> bool {
     img.data.chunks_exact(4).all(|p| p[3] == 255)
 }
 
-/// The pixels with straight alpha (Go `color.NRGBAModel`).
+/// The RGBA pixels with straight alpha.
 fn straight(img: &Pixmap) -> Vec<u8> {
     match img.alpha {
         AlphaKind::Straight => img.data.clone(),
@@ -142,8 +142,8 @@ fn straight(img: &Pixmap) -> Vec<u8> {
     }
 }
 
-/// The colour bytes with premultiplied alpha, without the alpha (Go
-/// `color.RGBA()` shifted to 8 bits): what the JPEG encoder of Go reads.
+/// The colour bytes with premultiplied alpha, without the alpha. A JPEG has
+/// no alpha, so a transparent pixel becomes black.
 fn premultiplied_rgb(img: &Pixmap) -> Vec<u8> {
     img.data
         .chunks_exact(4)
@@ -157,7 +157,7 @@ fn premultiplied_rgb(img: &Pixmap) -> Vec<u8> {
         .collect()
 }
 
-/// Go `png.Encode`: RGB for an opaque image, else RGBA with straight alpha.
+/// An 8-bit PNG: RGB for an opaque image, else RGBA with straight alpha.
 fn encode_png(img: &Pixmap) -> Result<Vec<u8>, EncodeError> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, img.width, img.height);
@@ -178,7 +178,7 @@ fn encode_png(img: &Pixmap) -> Result<Vec<u8>, EncodeError> {
     Ok(out)
 }
 
-/// Go `jpeg.Encode` (4:2:0, baseline).
+/// A baseline JPEG with 4:2:0 chroma subsampling, at `quality`.
 fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, EncodeError> {
     if img.width > 65535 || img.height > 65535 {
         return Err(EncodeError::TooLarge {
@@ -201,7 +201,7 @@ fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, EncodeError> {
 /// The largest side of a WebP image.
 const WEBP_MAX_DIMENSION: u32 = 16383;
 
-/// Go `webp.Encode`: lossless VP8L with straight alpha.
+/// A lossless (VP8L) WebP with straight alpha.
 fn encode_webp(img: &Pixmap) -> Result<Vec<u8>, EncodeError> {
     let (width, height) = (img.width, img.height);
     if width == 0 || height == 0 {

@@ -1,4 +1,4 @@
-//! Content-first format detection. Port of Go `detect.go`.
+//! Content-first format detection.
 
 use omnidoc_cfb::File as Cfb;
 use omnidoc_zip::Archive;
@@ -6,7 +6,7 @@ use omnidoc_zip::Archive;
 use crate::format::Format;
 use crate::gzip;
 
-/// Go `DetectFormat`: the format from the magic bytes, then from the
+/// The format from the magic bytes, then from the
 /// extension of `hint`, then from a sniff of SVG and HTML text.
 pub fn detect_format(data: &[u8], hint: &str) -> Format {
     let f = detect_magic(data);
@@ -153,7 +153,7 @@ fn classify_opc(data: &[u8]) -> Format {
 }
 
 /// `b` with leading and trailing white space removed: the Unicode white
-/// space of valid UTF-8, else ASCII white space (Go `strings.TrimSpace`).
+/// space of valid UTF-8, else ASCII white space.
 fn trim_space_bytes(b: &[u8]) -> &[u8] {
     match std::str::from_utf8(b) {
         Ok(s) => s

@@ -1,5 +1,5 @@
-//! The RTF converter (Go `pkg/internal/rtf`) and the RTF frontend (Go
-//! `rtf_frontend.go`): RTF to the HTML of the reflow pipeline. The
+//! The RTF converter and the RTF frontend: RTF to the HTML of the reflow
+//! pipeline. The
 //! converter reads paragraphs and character formats, alignment and
 //! indents, the font, colour and style tables, hyperlink fields, lists,
 //! tables, PNG and JPEG pictures, the page geometry, and the cp1252 and
@@ -9,15 +9,12 @@
 //! Text is bytes: the bytes of a document go to the HTML as they are (a
 //! document in UTF-8 reads correctly; `\ansicpg` is not read).
 //!
-//! Go defects that the port does not copy (each has a rule in
-//! `docs/port/PORTING.md`): a parameter saturates (Go wraps); `\u` out of the
-//! range of a character is U+FFFD (Go truncates to 32 bits); `\binN` data
-//! is skipped (Go reads it as RTF); the `\u` alternative characters are
-//! skipped in each destination (Go: only in the body); a font name is
-//! escaped in the `style` attribute; `HYPERLINK \l` (a bookmark) is plain
-//! text (Go links to the bookmark name); `HYPERLINK` is found without
-//! `ToUpper` offsets (which can panic in Go); text in a picture group after
-//! its picture is ignored (a nil dereference in Go).
+//! Edge cases (each has a rule in `docs/port/PORTING.md`): a parameter
+//! saturates at the bounds of its type; `\u` out of the range of a
+//! character is U+FFFD; `\binN` data is skipped; the `\u` alternative
+//! characters are skipped in each destination; a font name is escaped in
+//! the `style` attribute; `HYPERLINK \l` (a bookmark) is plain text; text in
+//! a picture group after its picture is ignored.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -30,7 +27,7 @@ use crate::frontends::base64;
 /// The data does not start with `{\rtf`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("not an RTF document")]
-pub struct NotRtf;
+pub(crate) struct NotRtf;
 
 /// The cap on `\ilvl`: the HTML opens one list for each level, so an
 /// unbounded level is an unbounded output. Word has nine levels.
@@ -192,7 +189,7 @@ fn cp1252(b: u8) -> char {
 // ---------------------------------------------------------- byte strings
 
 /// The characters of UTF-8 bytes, with one U+FFFD for each byte that is
-/// not valid UTF-8 (as Go `range` decodes a string).
+/// not valid UTF-8.
 fn decode_chars_lossy(s: &[u8]) -> Vec<char> {
     let mut out = Vec::new();
     for chunk in s.utf8_chunks() {
@@ -206,8 +203,8 @@ fn char_bytes(c: char) -> Vec<u8> {
     c.to_string().into_bytes()
 }
 
-/// Go `strings.TrimSpace` on bytes: Unicode white space at each end; a byte
-/// that is not UTF-8 is not white space.
+/// `s` without the Unicode white space at each end; a byte that is not
+/// UTF-8 is not white space.
 fn trim_space(s: &[u8]) -> &[u8] {
     let mut start = 0;
     while start < s.len() {
@@ -241,7 +238,8 @@ fn trailing_char(s: &[u8]) -> Option<(char, usize)> {
     })
 }
 
-/// Go `strings.Fields` joined by one space (for matching names).
+/// The words of `s` (split at Unicode white space) joined by one space, for
+/// matching names.
 fn fields_joined(s: &[u8]) -> String {
     String::from_utf8_lossy(s)
         .split_whitespace()
@@ -249,8 +247,7 @@ fn fields_joined(s: &[u8]) -> String {
         .join(" ")
 }
 
-/// Go `strings.Map` that drops spaces and tabs: a byte that is not UTF-8
-/// becomes U+FFFD.
+/// `s` without spaces and tabs. A byte that is not UTF-8 becomes U+FFFD.
 fn drop_space(s: &[u8]) -> Vec<u8> {
     if s.is_ascii() || std::str::from_utf8(s).is_ok() {
         return s
@@ -277,7 +274,7 @@ enum HexError {
     OddLength,
 }
 
-/// Go `hex.DecodeString`.
+/// The bytes of a string of hexadecimal digit pairs (either case).
 fn hex_decode(s: &[u8]) -> Result<Vec<u8>, HexError> {
     let mut out = Vec::with_capacity(s.len() / 2);
     for pair in s.chunks(2) {
@@ -433,9 +430,9 @@ struct Converter<'a> {
     marg_b: i64,
 }
 
-/// Go `ToHTML`: an RTF document as a standalone HTML document. The parts
+/// An RTF document as a standalone HTML document. The parts
 /// that are left out (a picture format, bad picture data) are logged.
-pub fn to_html(data: &[u8]) -> Result<Vec<u8>, NotRtf> {
+pub(crate) fn to_html(data: &[u8]) -> Result<Vec<u8>, NotRtf> {
     let head = String::from_utf8_lossy(&data[..data.len().min(16)]);
     if !head
         .trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n'])
@@ -826,7 +823,7 @@ impl Converter<'_> {
             .extend_from_slice(s);
     }
 
-    /// Go `flushParagraph`: the paragraph as a block, a table cell, or a
+    /// Writes the paragraph as a block, a table cell, or a
     /// list item. The stylesheet name gives the block: "heading N" (or
     /// `\outlinelevel`), Quote, CodeBlock and HorizontalRule.
     fn flush_paragraph(&mut self) {
@@ -889,7 +886,7 @@ impl Converter<'_> {
         self.blocks.push(block);
     }
 
-    /// Go `flushList`: the list items as nested lists. A deeper item opens
+    /// Writes the list items as nested lists. A deeper item opens
     /// a list in the open item; a top-level item of another `\ls` starts a
     /// new list.
     fn flush_list(&mut self) {
@@ -1161,7 +1158,7 @@ fn hyperlink_url(inst: &[u8]) -> Option<Vec<u8>> {
     (end > 0).then(|| s[..end].to_vec())
 }
 
-/// Go `headingOf`: the level of a "heading N" style, else of
+/// The level of a "heading N" style, else of
 /// `\outlinelevelN` (level N + 1); `None` for a paragraph that is not a
 /// heading.
 fn heading_of(style: &str, outline: Option<i64>) -> Option<i64> {
