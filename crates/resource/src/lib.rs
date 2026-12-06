@@ -44,7 +44,7 @@ pub enum LoadError {
     Status { url: String, status: u16 },
     /// A response body larger than the limit.
     #[error("{url}: response larger than {limit} bytes")]
-    TooLarge { url: String, limit: i64 },
+    TooLarge { url: String, limit: u64 },
     /// The resource is there and cannot be read.
     #[error("read {reference:?}")]
     Io {

@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::url::{self, Url};
@@ -25,7 +25,7 @@ use crate::proxy::{CgiProxy, ProxyConfig, ProxyFunc};
 use crate::{LoadError, Resource, ResourceLoader};
 
 /// The largest body of a response (32 MiB), when the loader gives none.
-pub const DEFAULT_MAX_BYTES: i64 = 32 << 20;
+pub const DEFAULT_MAX_BYTES: u64 = 32 << 20;
 
 /// The time limit of one fetch, with its redirects and its body.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,20 +38,45 @@ const MAX_REDIRECTS: usize = 10;
 /// [`LoadError::NotFound`] when the resource is not there (a status that
 /// is not 2xx, a body that is too large, a scheme that is not supported),
 /// so that a remote resource that is not there is the same as a local one.
+///
+/// The loader owns its proxy settings and its connections; a clone shares
+/// them.
 #[derive(Debug, Clone)]
 pub struct HttpLoader {
     /// The URL of the document. A user name and password in it go in an
     /// `Authorization: Basic` header of each fetch of the same origin.
     pub base: Url,
-    /// The largest body of a response; 0 or less is [`DEFAULT_MAX_BYTES`].
-    /// A larger body is [`LoadError::NotFound`].
-    pub max_bytes: i64,
+    /// The largest body of a response; [`DEFAULT_MAX_BYTES`] if `None`. A
+    /// larger body is [`LoadError::TooLarge`].
+    pub max_bytes: Option<u64>,
+    client: Arc<Client>,
 }
 
 impl HttpLoader {
+    /// A loader with the proxy settings of the environment, read now.
     pub fn new(base: Url) -> HttpLoader {
-        HttpLoader { base, max_bytes: 0 }
+        HttpLoader::with_proxy(base, &ProxyConfig::from_environment())
     }
+
+    /// A loader with these proxy settings.
+    pub fn with_proxy(base: Url, proxy: &ProxyConfig) -> HttpLoader {
+        HttpLoader {
+            base,
+            max_bytes: None,
+            client: Arc::new(Client {
+                proxies: proxy.proxy_func(),
+                agents: Mutex::new(HashMap::new()),
+            }),
+        }
+    }
+}
+
+/// The proxy settings of a loader, and its agents: one for each proxy,
+/// which keeps its connections.
+#[derive(Debug)]
+struct Client {
+    proxies: ProxyFunc,
+    agents: Mutex<HashMap<String, ureq::Agent>>,
 }
 
 impl ResourceLoader for HttpLoader {
@@ -61,7 +86,7 @@ impl ResourceLoader for HttpLoader {
         let u = self.base.resolve_reference(&parsed);
         match u.scheme.as_str() {
             "data" => decode_data_url(&u.opaque),
-            "http" | "https" => fetch(&u, self.max_bytes),
+            "http" | "https" => fetch(&self.client, &u, self.max_bytes),
             scheme => Err(LoadError::Scheme {
                 reference: reference.to_string(),
                 scheme: scheme.to_string(),
@@ -86,7 +111,7 @@ pub fn redact(u: &Url) -> String {
 }
 
 /// Go `HTTPLoader.fetch`.
-fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
+fn fetch(client: &Client, u: &Url, max_bytes: Option<u64>) -> Result<Resource, LoadError> {
     let shown = redact(u);
     let mut outbound = u.clone();
     let auth = outbound.user.take().map(|user| {
@@ -95,7 +120,7 @@ fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
         pair.extend(user.password.unwrap_or_default());
         format!("Basic {}", base64(&pair))
     });
-    let response = get(&outbound, auth.as_deref()).map_err(|source| LoadError::Fetch {
+    let response = get(client, &outbound, auth.as_deref()).map_err(|source| LoadError::Fetch {
         url: shown.clone(),
         source,
     })?;
@@ -103,12 +128,7 @@ fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
     if !(200..=299).contains(&status) {
         return Err(LoadError::Status { url: shown, status });
     }
-    let max = if max_bytes <= 0 {
-        DEFAULT_MAX_BYTES
-    } else {
-        max_bytes
-    }
-    .min(i64::MAX - 1);
+    let max = max_bytes.unwrap_or(DEFAULT_MAX_BYTES).min(u64::MAX - 1);
     let content_type = response
         .header("content-type")
         .unwrap_or_default()
@@ -116,13 +136,13 @@ fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
     let mut data = Vec::new();
     response
         .into_reader()
-        .take(max as u64 + 1)
+        .take(max + 1)
         .read_to_end(&mut data)
         .map_err(|source| LoadError::Body {
             url: shown.clone(),
             source,
         })?;
-    if data.len() as u64 > max as u64 {
+    if data.len() as u64 > max {
         return Err(LoadError::TooLarge {
             url: shown,
             limit: max,
@@ -186,7 +206,7 @@ impl std::error::Error for Transport {
 }
 
 /// Go `http.Client.Do` of a GET: the response, after the redirects.
-fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
+fn get(client: &Client, first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
     let mut target = first.clone();
     let mut referer: Option<String> = None;
     let mut requests = 0;
@@ -197,7 +217,7 @@ fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
         if target.host.is_empty() {
             return Err(FetchError::NoHost);
         }
-        let mut request = agent(&target)?.get(&request_url(&target));
+        let mut request = agent(client, &target)?.get(&request_url(&target));
         if let Some(auth) = auth.filter(|_| same_origin(first, &target)) {
             request = request.set("Authorization", auth);
         }
@@ -260,25 +280,14 @@ fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme == b.scheme && port(a) == port(b)
 }
 
-/// The proxy settings of the environment, read one time (as Go
-/// `http.ProxyFromEnvironment`).
-fn proxies() -> &'static ProxyFunc {
-    static PROXIES: OnceLock<ProxyFunc> = OnceLock::new();
-    PROXIES.get_or_init(|| ProxyConfig::from_environment().proxy_func())
-}
-
-/// The agent of a request: one for each proxy, which keeps its
-/// connections.
-fn agent(target: &Url) -> Result<ureq::Agent, FetchError> {
-    static AGENTS: OnceLock<Mutex<HashMap<String, ureq::Agent>>> = OnceLock::new();
-    let proxy = proxies()
+/// The agent of a request: one for each proxy of the client.
+fn agent(client: &Client, target: &Url) -> Result<ureq::Agent, FetchError> {
+    let proxy = client
+        .proxies
         .proxy_for(target)?
         .map(|p| p.to_string())
         .unwrap_or_default();
-    let mut agents = AGENTS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut agents = client.agents.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(agent) = agents.get(&proxy) {
         return Ok(agent.clone());
     }

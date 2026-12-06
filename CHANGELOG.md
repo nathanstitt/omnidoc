@@ -86,6 +86,12 @@ A Rust workspace replaces the Go module. The record of the port is in
     `{}` and `{:?}`.
   - The command line writes `error: a: b: c` (the error and each cause) in place of
     `omnidoc: <text>`. The exit codes are unchanged.
+- `omnidoc_resource::HttpLoader` owns its proxy settings and its connections; there is no
+  process-wide proxy or connection pool. `HttpLoader::new` reads the proxy environment
+  variables when it is called (Go read them one time for each process);
+  `HttpLoader::with_proxy` takes a `ProxyConfig`. A clone shares the connections.
+  `HttpLoader::max_bytes` is `Option<u64>` (`None` is `DEFAULT_MAX_BYTES`, not 0 or less);
+  `DEFAULT_MAX_BYTES` and `LoadError::TooLarge::limit` are `u64`.
 
 ### Added
 
