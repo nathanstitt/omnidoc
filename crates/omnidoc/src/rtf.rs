@@ -305,9 +305,9 @@ fn hex_decode(s: &[u8]) -> Result<Vec<u8>, HexError> {
     Ok(out)
 }
 
-/// Go `trimPt`.
+/// A number of points with the shortest digits and no exponent.
 fn pt(v: f64) -> String {
-    omnidoc_gostd::format_f(v)
+    v.to_string()
 }
 
 fn twips_pt(tw: i64) -> String {

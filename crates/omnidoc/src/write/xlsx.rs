@@ -10,9 +10,9 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write;
 
-use omnidoc_gostd::format_g;
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
+use omnidoc_xml::number::format_g;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
 use crate::error::Repr;

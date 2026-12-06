@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use omnidoc_xml::number::{format_g, parse_float};
+
 use super::{found, found_mut, remove_children, File};
 use crate::coords::{cell_ref, parse_range, Range};
 use crate::dom::Element;
@@ -293,7 +295,7 @@ impl<'a> SheetEdit<'a> {
         self.doc()
             .ok()
             .and_then(|r| r.child("sheetFormatPr"))
-            .and_then(|pr| omnidoc_gostd::parse_float(pr.attr_or("defaultRowHeight", "")))
+            .and_then(|pr| parse_float(pr.attr_or("defaultRowHeight", "")))
             .unwrap_or(0.0)
     }
 
@@ -303,7 +305,7 @@ impl<'a> SheetEdit<'a> {
         let mut base = crate::colwidth::DEFAULT_BASE_COL_WIDTH;
         if let Ok(root) = self.doc() {
             if let Some(pr) = root.child("sheetFormatPr") {
-                if let Some(w) = omnidoc_gostd::parse_float(pr.attr_or("defaultColWidth", "")) {
+                if let Some(w) = parse_float(pr.attr_or("defaultColWidth", "")) {
                     if w > 0.0 {
                         return w;
                     }
@@ -349,7 +351,7 @@ impl<'a> SheetEdit<'a> {
             .doc()
             .ok()
             .and_then(|r| r.child("sheetFormatPr"))
-            .and_then(|pr| omnidoc_gostd::parse_float(pr.attr_or("defaultColWidth", "")))
+            .and_then(|pr| parse_float(pr.attr_or("defaultColWidth", "")))
             .is_some_and(|w| w == chars);
         if same {
             return Ok(());
@@ -429,7 +431,7 @@ impl<'a> SheetEdit<'a> {
         if ht.is_empty() {
             return None;
         }
-        omnidoc_gostd::parse_float(ht)
+        parse_float(ht)
     }
 
     /// Go `SetRowHeight`.
@@ -493,7 +495,7 @@ impl<'a> SheetEdit<'a> {
             if col >= lo && col <= hi {
                 let w = c.attr_or("width", "");
                 if !w.is_empty() {
-                    return omnidoc_gostd::parse_float(w);
+                    return parse_float(w);
                 }
             }
         }
@@ -812,7 +814,7 @@ impl<'a> SheetEdit<'a> {
                 if raw.is_empty() {
                     return out;
                 }
-                match omnidoc_gostd::parse_float(raw) {
+                match parse_float(raw) {
                     None => Value::String(raw.to_string()),
                     Some(f) if numfmt::is_date(&self.num_fmt_code_for(out.style_id)) => {
                         numfmt::date_value(f, self.file.date1904())
@@ -1169,12 +1171,12 @@ fn same_xf_attrs(a: &Element, b: &Element) -> bool {
             .all(|at| b.attr(&at.key) == Some(at.value.as_str()))
 }
 
-/// Go `formatCellNumber`: plain decimal, or the shortest `%g` form when
-/// the plain form is longer than 25 characters.
+/// Plain decimal, or the shortest `%g` form when the plain form is longer
+/// than 25 characters (or the value is not finite).
 pub(crate) fn format_cell_number(v: f64) -> String {
-    let s = omnidoc_gostd::format_f(v);
-    if s.len() > 25 {
-        omnidoc_gostd::format_g(v)
+    let s = v.to_string();
+    if s.len() > 25 || !v.is_finite() {
+        format_g(v)
     } else {
         s
     }

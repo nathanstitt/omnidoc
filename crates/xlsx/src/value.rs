@@ -51,7 +51,7 @@ pub(crate) fn typed_value(
             if raw.is_empty() {
                 return Value::Empty;
             }
-            let Some(f) = omnidoc_gostd::parse_float(raw) else {
+            let Some(f) = omnidoc_xml::number::parse_float(raw) else {
                 return Value::String(c.value.clone());
             };
             let code = resolve_num_fmt(styles.num_fmt_id(c.style_idx), &styles.custom_fmt);

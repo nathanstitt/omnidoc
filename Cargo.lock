@@ -850,6 +850,7 @@ version = "2.0.0"
 dependencies = [
  "omnidoc",
  "omnidoc-gostd",
+ "omnidoc-xml",
  "omnidoc-zip",
  "png",
  "tracing",
@@ -898,6 +899,7 @@ name = "omnidoc-filtereffects"
 version = "0.0.0"
 dependencies = [
  "omnidoc-gostd",
+ "omnidoc-xml",
 ]
 
 [[package]]
@@ -928,9 +930,6 @@ dependencies = [
 [[package]]
 name = "omnidoc-gostd"
 version = "0.0.0"
-dependencies = [
- "libm",
-]
 
 [[package]]
 name = "omnidoc-heif"
@@ -1104,6 +1103,7 @@ dependencies = [
  "omnidoc-render",
  "omnidoc-svg-filter",
  "omnidoc-testlog",
+ "omnidoc-xml",
  "quick-xml",
  "thiserror",
  "tracing",
@@ -1176,6 +1176,7 @@ dependencies = [
 name = "omnidoc-xml"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "omnidoc-gostd",
  "quick-xml",
  "thiserror",

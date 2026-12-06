@@ -1010,7 +1010,7 @@ impl SheetEdit<'_> {
             row: 0,
             col: 0,
             typ: String::new(),
-            value: omnidoc_gostd::format_g(f),
+            value: omnidoc_xml::number::format_g(f),
             style_idx: cd.style_id,
             formula: String::new(),
             shared_si: -1,
@@ -1035,7 +1035,7 @@ impl SheetEdit<'_> {
         }
         match self.cell(row, col).value {
             Value::Number(f) => {
-                omnidoc_gostd::parse_float(&name.replace(',', "")).is_some_and(|v| v == f)
+                omnidoc_xml::number::parse_float(&name.replace(',', "")).is_some_and(|v| v == f)
             }
             Value::Date { time, .. } => {
                 let (y, m, d) = time.ymd();

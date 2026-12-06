@@ -6,8 +6,5 @@ license.workspace = true
 publish = false
 description = "Go standard library behaviour that the port reproduces: number syntax, case mapping."
 
-[dependencies]
-libm = "0.2"
-
 [lints]
 workspace = true

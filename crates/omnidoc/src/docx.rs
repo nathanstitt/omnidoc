@@ -937,7 +937,7 @@ pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
 /// which the layout reads as the same unit.
 pub(crate) fn page_sheet(doc: &Docx, header: bool, footer: bool) -> Stylesheet {
     let s = &doc.section;
-    let px = |t: Twips| format!("{}px", omnidoc_gostd::format_f(t.points()));
+    let px = |t: Twips| format!("{}px", t.points());
     let mut boxes = String::new();
     if header {
         boxes.push_str(&format!(

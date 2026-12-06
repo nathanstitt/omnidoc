@@ -99,13 +99,13 @@ pub fn general(f: f64) -> String {
     if f == (f as i64) as f64 && (-1e15..=1e15).contains(&f) {
         return (f as i64).to_string();
     }
-    omnidoc_gostd::format_g(f)
+    omnidoc_xml::number::format_g(f)
 }
 
 /// A number held as text through its format code. A value that is not a
 /// number stays as it is.
 pub fn format_raw(raw: &str, code: &str, date1904: bool) -> String {
-    match omnidoc_gostd::parse_float(raw) {
+    match omnidoc_xml::number::parse_float(raw) {
         Some(f) => format(f, code, date1904),
         None => raw.to_string(),
     }

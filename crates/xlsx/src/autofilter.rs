@@ -106,10 +106,10 @@ pub(crate) fn strip_anchors(r: &str) -> String {
     r.replace('$', "")
 }
 
-/// Go `strconv.ParseFloat` with the error ignored (0 for a syntax error,
-/// ±Inf for an overflow).
+/// A float attribute: 0 for text that is not a number, ±Inf for an
+/// overflow.
 fn attr_float(el: &Element, key: &str) -> f64 {
-    omnidoc_gostd::parse_float_lossy(el.attr_or(key, "")).unwrap_or(0.0)
+    omnidoc_xml::number::parse_float_or_inf(el.attr_or(key, "")).unwrap_or(0.0)
 }
 
 /// An optional float: `None` when absent or not valid.
@@ -118,7 +118,7 @@ fn attr_float_opt(el: &Element, key: &str) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
-    omnidoc_gostd::parse_float(v)
+    omnidoc_xml::number::parse_float(v)
 }
 
 /// Go `attrInt`: `strconv.Atoi` with the error ignored.

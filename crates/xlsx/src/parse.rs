@@ -740,10 +740,11 @@ pub(crate) fn parse_sheet(
                         match a.key.as_str() {
                             "defaultRowHeight" => {
                                 sheet.default_row_height =
-                                    omnidoc_gostd::parse_float_lossy(&a.value).unwrap_or(0.0);
+                                    omnidoc_xml::number::parse_float_or_inf(&a.value)
+                                        .unwrap_or(0.0);
                             }
                             "defaultColWidth" => {
-                                if let Some(w) = omnidoc_gostd::parse_float(&a.value) {
+                                if let Some(w) = omnidoc_xml::number::parse_float(&a.value) {
                                     if w > 0.0 {
                                         sheet.default_col_width = w;
                                     }
@@ -877,7 +878,7 @@ fn parse_row_element(
                 }
             }
             "ht" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     ht = Some(f);
                 }
             }
@@ -924,7 +925,7 @@ fn parse_col_element(
                 }
             }
             "width" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     width = Some(f);
                 }
             }
@@ -961,12 +962,12 @@ fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
     for a in attrs {
         match a.key.as_str() {
             "xSplit" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     x = f as i64;
                 }
             }
             "ySplit" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     y = f as i64;
                 }
             }

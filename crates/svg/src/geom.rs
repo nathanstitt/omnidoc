@@ -20,10 +20,10 @@ pub fn parse_number(s: &str) -> Option<f64> {
     parse_finite(s.trim_matches(is_trim_space))
 }
 
-/// `s` as a number (Go `strconv.ParseFloat` syntax, no white space), or
-/// `None` if it does not parse or is not finite.
+/// `s` as a number (the grammar of [`omnidoc_xml::number::parse_float`],
+/// no white space), or `None` if it does not parse or is not finite.
 fn parse_finite(s: &str) -> Option<f64> {
-    omnidoc_gostd::parse_float(s).filter(|v| v.is_finite())
+    omnidoc_xml::number::parse_float(s).filter(|v| v.is_finite())
 }
 
 /// Whether `c` is white space that is trimmed from a value: the characters

@@ -48,17 +48,17 @@ pub fn parse_int(v: &str) -> Result<i64, NumError> {
         })
 }
 
-/// Go `copyValue` into a `float64`: "" is 0, else `strconv.ParseFloat` of
-/// the trimmed text; a range error is an error.
+/// A float value: "" is 0, else the trimmed text in the grammar of
+/// [`crate::number::parse_float`]; a value out of range is an error.
 pub fn parse_float(v: &str) -> Result<f64, NumError> {
     if v.is_empty() {
         return Ok(0.0);
     }
     let t = v.trim();
-    match omnidoc_gostd::parse_float(t) {
+    match crate::number::parse_float(t) {
         Some(f) => Ok(f),
         None => {
-            if omnidoc_gostd::parse_float_lossy(t).is_some() {
+            if crate::number::parse_float_or_inf(t).is_some() {
                 Err(NumError::Range(t.to_string()))
             } else {
                 Err(NumError::Syntax(t.to_string()))

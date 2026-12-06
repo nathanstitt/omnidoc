@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::io::Write;
 
-use omnidoc_gostd::format_g;
+use omnidoc_xml::number::format_g;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Value {
@@ -153,12 +153,11 @@ fn underscore_ok(s: &str) -> bool {
     saw != b'_'
 }
 
-/// Go `strconv.ParseFloat(s, 64)`, with the error of Go `numError`.
+/// A float in the grammar of [`omnidoc_xml::number::parse_float`], with
+/// the error text of the flag set.
 fn parse_float(s: &str) -> Result<f64, &'static str> {
-    match (
-        omnidoc_gostd::parse_float(s),
-        omnidoc_gostd::parse_float_lossy(s),
-    ) {
+    use omnidoc_xml::number;
+    match (number::parse_float(s), number::parse_float_or_inf(s)) {
         (Some(v), _) => Ok(v),
         (None, Some(_)) => Err(RANGE_ERROR),
         (None, None) => Err(PARSE_ERROR),

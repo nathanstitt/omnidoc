@@ -789,9 +789,9 @@ fn has_text(paras: &[Paragraph]) -> bool {
         .any(|r| !r.text.trim().is_empty())
 }
 
-/// Go `pt`: a number of points with the shortest digits.
+/// A number of points with the shortest digits and no exponent.
 fn pt(v: f64) -> String {
-    omnidoc_gostd::format_f(v)
+    v.to_string()
 }
 
 /// Go `presentationToHTML`: each slide as a page, with each shape at its

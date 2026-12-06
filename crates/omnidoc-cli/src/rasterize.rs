@@ -134,7 +134,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
     if dpi <= 0.0 {
         return Err(format!(
             "--dpi must be positive, got {}",
-            omnidoc_gostd::format_g(dpi)
+            omnidoc_xml::number::format_g(dpi)
         ));
     }
     let (max_width, max_height) = (fs.get_int("max-width"), fs.get_int("max-height"));
