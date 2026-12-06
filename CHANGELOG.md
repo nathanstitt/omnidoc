@@ -249,6 +249,11 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - XLSX, XLS: `no-go-int-wrap-time` (a serial out of the date range -9999-01-01 to 9999-12-31 is
   a number, not a meaningless date; `set_date` of such a time is an error, and a date after
   about 2191 gets its correct serial).
+- XLSX: `no-go-int-wrap-xlsx` (a cell past column XFD or row 1048576 is a bad reference, a row or
+  column number out of the sheet is ignored, a shared formula moved out of the sheet gives
+  `#REF!`, the editor rejects cells, columns, notes and frozen panes out of the sheet, and new
+  sheet and format ids stay in `xsd:unsignedInt`; `set_col_width`, `clear_col_width` and
+  `set_frozen` now return `Result`).
 
 ## [1.1.2] — 2026-10-29
 

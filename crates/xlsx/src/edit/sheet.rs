@@ -75,6 +75,26 @@ pub struct SheetEdit<'a> {
     name: String,
 }
 
+/// A cell of the sheet: row 1 to 1048576, column 1 to 16384.
+pub(super) fn check_cell(row: i64, col: i64) -> Result<(), Error> {
+    if (1..=MAX_SHEET_ROWS).contains(&row) && (1..=MAX_SHEET_COLS).contains(&col) {
+        Ok(())
+    } else {
+        Err(Error::BadRef(format!("({row}, {col})")))
+    }
+}
+
+/// A column of the sheet: 1 to 16384.
+fn check_col(col: i64) -> Result<(), Error> {
+    if (1..=MAX_SHEET_COLS).contains(&col) {
+        Ok(())
+    } else {
+        Err(Error::Other(format!(
+            "xlsx: column {col} is outside [1, {MAX_SHEET_COLS}]"
+        )))
+    }
+}
+
 /// Go `strconv.Atoi(v)` with the error ignored: 0 on a syntax error.
 fn atoi0(v: &str) -> i64 {
     omnidoc_gostd::atoi_go(v).0
@@ -197,11 +217,15 @@ impl<'a> SheetEdit<'a> {
     }
 
     /// Go `SetFrozen`: the top rows and left columns frozen; (0, 0) removes
-    /// the pane.
-    pub fn set_frozen(&mut self, rows: i64, cols: i64) {
-        let Ok(root) = self.doc_mut() else {
-            return;
-        };
+    /// the pane. The cell after the pane must be in the sheet: rows 0 to
+    /// 1048575 and columns 0 to 16383, else an error.
+    pub fn set_frozen(&mut self, rows: i64, cols: i64) -> Result<(), Error> {
+        if !(0..MAX_SHEET_ROWS).contains(&rows) || !(0..MAX_SHEET_COLS).contains(&cols) {
+            return Err(Error::Other(format!(
+                "xlsx: frozen pane of {rows} rows and {cols} columns is outside the sheet"
+            )));
+        }
+        let root = self.doc_mut()?;
         let views = root.ensure_child_in_order("sheetViews", WORKSHEET_ORDER);
         let view = match views.index_of("sheetView") {
             Some(i) => found_mut(views, i),
@@ -212,8 +236,8 @@ impl<'a> SheetEdit<'a> {
             }
         };
         view.remove_child_named("pane");
-        if rows <= 0 && cols <= 0 {
-            return;
+        if rows == 0 && cols == 0 {
+            return Ok(());
         }
         let mut pane = Element::new("pane");
         if cols > 0 {
@@ -222,14 +246,12 @@ impl<'a> SheetEdit<'a> {
         if rows > 0 {
             pane.create_attr("ySplit", &rows.to_string());
         }
-        pane.create_attr(
-            "topLeftCell",
-            &cell_ref(rows.wrapping_add(1), cols.wrapping_add(1)),
-        );
+        pane.create_attr("topLeftCell", &cell_ref(rows + 1, cols + 1));
         pane.create_attr("activePane", active_pane(rows, cols));
         pane.create_attr("state", "frozen");
         // pane is the first child element of sheetView.
         view.insert_child_at(0, pane);
+        Ok(())
     }
 
     /// Go `ShowGridLines`.
@@ -501,10 +523,10 @@ impl<'a> SheetEdit<'a> {
     }
 
     /// Go `SetColWidth`: a `col` range that covers the column is split.
-    pub fn set_col_width(&mut self, col: i64, chars: f64) {
-        let Ok(root) = self.doc_mut() else {
-            return;
-        };
+    /// A column out of the sheet is an error.
+    pub fn set_col_width(&mut self, col: i64, chars: f64) -> Result<(), Error> {
+        check_col(col)?;
+        let root = self.doc_mut()?;
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
         let el = match isolate_col(cols, col) {
             Some(i) => found_mut(cols, i),
@@ -517,15 +539,15 @@ impl<'a> SheetEdit<'a> {
         };
         el.create_attr("width", &numfmt::general(chars));
         el.create_attr("customWidth", "1");
+        Ok(())
     }
 
-    /// Go `ClearColWidth`.
-    pub fn clear_col_width(&mut self, col: i64) {
-        let Ok(root) = self.doc_mut() else {
-            return;
-        };
+    /// Go `ClearColWidth`. A column out of the sheet is an error.
+    pub fn clear_col_width(&mut self, col: i64) -> Result<(), Error> {
+        check_col(col)?;
+        let root = self.doc_mut()?;
         let Some(ci) = root.index_of("cols") else {
-            return;
+            return Ok(());
         };
         let cols = found_mut(root, ci);
         if let Some(i) = isolate_col(cols, col) {
@@ -539,6 +561,7 @@ impl<'a> SheetEdit<'a> {
         if cols.elements().next().is_none() {
             root.remove_at(ci);
         }
+        Ok(())
     }
 
     /// Go `ColHidden`.
@@ -552,11 +575,7 @@ impl<'a> SheetEdit<'a> {
 
     /// Go `SetColHidden` (1 <= col <= 16384).
     pub fn set_col_hidden(&mut self, col: i64, hidden: bool) -> Result<(), Error> {
-        if !(1..=MAX_SHEET_COLS).contains(&col) {
-            return Err(Error::Other(format!(
-                "xlsx: column {col} is outside [1, {MAX_SHEET_COLS}]"
-            )));
-        }
+        check_col(col)?;
         if self.col_hidden(col) == hidden {
             return Ok(());
         }
@@ -645,9 +664,7 @@ impl<'a> SheetEdit<'a> {
 
     /// Go `cellFor`: the cell element, created and cleared of its value.
     fn cell_for(&mut self, row: i64, col: i64) -> Result<&mut Element, Error> {
-        if row < 1 || col < 1 {
-            return Err(Error::BadRef(format!("({row}, {col})")));
-        }
+        check_cell(row, col)?;
         if self.ensure_row(row).is_none() {
             return Err(Error::Other(format!(
                 "xlsx: sheet {} has no sheetData",
@@ -1074,7 +1091,8 @@ fn find_col(cols: &Element, col: i64) -> Option<usize> {
 }
 
 /// Go `isolateCol`: the range that covers `col` split so that `col` has
-/// its own `col` element; its token index.
+/// its own `col` element; its token index. `col` is a column of the sheet
+/// (`check_col`).
 fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
     let at = find_col(cols, col)?;
     let c = cols.element_at(at)?.clone();
@@ -1084,11 +1102,7 @@ fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
     }
     let mut pos = at;
     let mut own = None;
-    for (a, b) in [
-        (lo, col.wrapping_sub(1)),
-        (col, col),
-        (col.wrapping_add(1), hi),
-    ] {
+    for (a, b) in [(lo, col - 1), (col, col), (col + 1, hi)] {
         if a > b {
             continue;
         }
@@ -1245,5 +1259,42 @@ mod tests {
         assert!(sh.set_date(1, 1, date(10000, 1, 1, 0)).is_err());
         assert!(sh.set_date(1, 1, date(-10000, 12, 31, 0)).is_err());
         assert_eq!(sh.cell(1, 1).value, Value::Empty);
+    }
+
+    // A sheet has rows 1 to 1048576 and columns 1 to 16384. Go checked
+    // only the lower limit, and added and multiplied with wrapping `int`
+    // arithmetic (the column split, the cell under a frozen pane, the
+    // place of a note).
+    #[test]
+    fn cells_out_of_the_sheet_are_errors() {
+        let mut f = File::new();
+        let mut sh = f.sheet("Sheet1").unwrap();
+        assert!(sh.set_string(1_048_576, 16_384, "x").is_ok());
+        assert!(sh.set_string(1_048_577, 1, "x").is_err());
+        assert!(sh.set_number(1, 16_385, 1.0).is_err());
+        assert!(sh.set_col_width(16_384, 5.0).is_ok());
+        assert_eq!(sh.col_width(16_384), Some(5.0));
+        for col in [0, 16_385, i64::MIN, i64::MAX] {
+            assert!(sh.set_col_width(col, 5.0).is_err(), "{col}");
+            assert!(sh.clear_col_width(col).is_err(), "{col}");
+        }
+        assert!(sh.set_frozen(1_048_575, 16_383).is_ok());
+        assert_eq!(sh.frozen(), (1_048_575, 16_383));
+        assert!(sh.set_frozen(1_048_576, 0).is_err());
+        assert!(sh.set_frozen(0, 16_384).is_err());
+        assert!(sh.set_frozen(i64::MAX, i64::MAX).is_err());
+        assert_eq!(sh.frozen(), (1_048_575, 16_383));
+        assert!(sh.set_frozen(-1, 0).is_err());
+        assert!(sh.set_frozen(0, 0).is_ok());
+        assert_eq!(sh.frozen(), (0, 0));
+        let note = |row, col| crate::Comment {
+            row,
+            col,
+            author: "a".into(),
+            text: "t".into(),
+        };
+        assert!(sh.set_comment(note(1_048_576, 16_384)).is_ok());
+        assert!(sh.set_comment(note(i64::MAX, 1)).is_err());
+        assert!(sh.set_comment(note(1, 16_385)).is_err());
     }
 }

@@ -4,7 +4,7 @@
 //! editor does not model stay.
 
 use super::sheet::{ensure_cell, find_cell, SheetEdit};
-use super::{next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
+use super::{next_free_id, next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
 use crate::dom::{equal, Element};
 use crate::parse::{on_off, StyleTable};
 use crate::{numfmt, Border, Color, Error, Fill, Font, Style};
@@ -701,7 +701,7 @@ pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
     if let Some(id) = builtin_num_fmt_id(code) {
         return id;
     }
-    let mut max_id = 163i64;
+    let mut used = Vec::new();
     match root.child("numFmts") {
         Some(nfs) => {
             for nf in nfs.children_named("numFmt") {
@@ -709,20 +709,22 @@ pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
                 if nf.attr_or("formatCode", "") == code {
                     return id;
                 }
-                max_id = max_id.max(id);
+                used.push(id);
             }
         }
         None => {
             root.ensure_child_in_order("numFmts", STYLE_SHEET_ORDER);
         }
     }
+    // `numFmtId` is an `xsd:unsignedInt`; the ids below 164 are builtin.
+    let id = next_free_id(used, 164, i64::from(u32::MAX));
     let nfs = root.child_mut("numFmts").expect("present or added");
     let nf = nfs.create_element("numFmt");
-    nf.create_attr("numFmtId", &(max_id.wrapping_add(1)).to_string());
+    nf.create_attr("numFmtId", &id.to_string());
     nf.create_attr("formatCode", code);
     let n = nfs.children_named("numFmt").count();
     nfs.create_attr("count", &n.to_string());
-    max_id.wrapping_add(1)
+    id
 }
 
 /// Go `buildColorAttrs`.
@@ -815,4 +817,39 @@ fn build_border(bd: &Border) -> Element {
         }
     }
     border
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn styles(ids: &[&str]) -> Element {
+        let mut root = Element::new("styleSheet");
+        let nfs = root.create_element("numFmts");
+        for (i, id) in ids.iter().enumerate() {
+            let nf = nfs.create_element("numFmt");
+            nf.create_attr("numFmtId", id);
+            nf.create_attr("formatCode", &format!("0.{i}"));
+        }
+        root
+    }
+
+    #[test]
+    fn custom_format_id_after_the_largest() {
+        assert_eq!(num_fmt_id_for(&mut styles(&[]), "0.000x"), 164);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170", "165"]), "0.000x"), 171);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170"]), "0.0"), 170);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170"]), "0.00"), 2);
+    }
+
+    // `numFmtId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.8.30), and a
+    // custom id is 164 or more (the ids below are builtin). Go took the
+    // largest id plus one with wrapping `int` arithmetic.
+    #[test]
+    fn custom_format_id_stays_an_unsigned_int() {
+        let mut root = styles(&["4294967295", "9223372036854775807", "-4"]);
+        assert_eq!(num_fmt_id_for(&mut root, "0.000x"), 164);
+        let mut root = styles(&["164", "4294967295"]);
+        assert_eq!(num_fmt_id_for(&mut root, "0.000x"), 165);
+    }
 }

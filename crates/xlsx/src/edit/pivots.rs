@@ -639,6 +639,7 @@ impl File {
         let cache_id = next_free_id(
             pcs.children_named("pivotCache")
                 .filter_map(|pc| omnidoc_gostd::atoi(pc.attr_or("cacheId", "0"))),
+            1,
             i64::from(u32::MAX),
         );
         let pc = pcs.create_element("pivotCache");

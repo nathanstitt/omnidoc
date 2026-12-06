@@ -327,10 +327,14 @@ impl File {
             part_num += 1;
         }
         let part_name = format!("xl/worksheets/sheet{part_num}.xml");
-        let max_id = sheets
-            .iter()
-            .filter_map(|s| atoi(s.attr_or("sheetId", "0")))
-            .fold(0, i64::max);
+        // `sheetId` is an `xsd:unsignedInt`, 1 or more.
+        let sheet_id = next_free_id(
+            sheets
+                .iter()
+                .filter_map(|s| atoi(s.attr_or("sheetId", "0"))),
+            1,
+            i64::from(u32::MAX),
+        );
         let rels = self.root_mut(WORKBOOK_RELS)?;
         let rid = next_rel_id(rels);
         self.added.insert(
@@ -353,7 +357,7 @@ impl File {
             .expect("checked by sheet_elements")
             .create_element("sheet");
         el.create_attr("name", name);
-        el.create_attr("sheetId", &(max_id.wrapping_add(1)).to_string());
+        el.create_attr("sheetId", &sheet_id.to_string());
         el.create_attr(&attr, &rid);
 
         if let Ok(ct) = self.root_mut(CONTENT_TYPES) {
@@ -665,23 +669,23 @@ pub(crate) fn next_rel_id(rels: &Element) -> String {
     let used = rels
         .children_named("Relationship")
         .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(atoi));
-    format!("rId{}", next_free_id(used, i64::MAX))
+    format!("rId{}", next_free_id(used, 1, i64::MAX))
 }
 
-/// A new id in `1..=limit`: the one after the largest of `used`, or, when
-/// that is past `limit`, the smallest id that is not used. The ids out of
-/// the range take no place.
-pub(crate) fn next_free_id(used: impl IntoIterator<Item = i64>, limit: i64) -> i64 {
+/// A new id in `first..=limit`: the one after the largest of `used`, or,
+/// when that is past `limit`, the smallest id that is not used. The ids
+/// out of the range take no place.
+pub(crate) fn next_free_id(used: impl IntoIterator<Item = i64>, first: i64, limit: i64) -> i64 {
     let used: std::collections::BTreeSet<i64> = used
         .into_iter()
-        .filter(|n| (1..=limit).contains(n))
+        .filter(|n| (first..=limit).contains(n))
         .collect();
     match used.last() {
-        None => 1,
+        None => first,
         Some(&max) if max < limit => max + 1,
-        // A gap is at most `used.len() + 1`, which is in the range.
+        // A gap is at most `first + used.len()`, which is in the range.
         Some(_) => {
-            let mut n = 1;
+            let mut n = first;
             while used.contains(&n) {
                 n += 1;
             }
@@ -775,5 +779,29 @@ mod tests {
     fn next_rel_id_does_not_wrap() {
         let p = rels(&["rId1", "rId9223372036854775807", "rId3"]);
         assert_eq!(next_rel_id(p.root().unwrap()), "rId2");
+    }
+
+    fn sheet_ids(f: &mut File) -> Vec<String> {
+        f.sheet_elements()
+            .unwrap()
+            .iter()
+            .map(|s| s.attr_or("sheetId", "").to_string())
+            .collect()
+    }
+
+    // `sheetId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19). Go
+    // took the largest id plus one with wrapping `int` arithmetic.
+    #[test]
+    fn sheet_id_stays_an_unsigned_int() {
+        let mut f = File::new();
+        f.add_sheet("Two").unwrap();
+        assert_eq!(sheet_ids(&mut f), ["1", "2"]);
+        let wb = "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"4294967295\" r:id=\"rId1\"/><sheet name=\"B\" sheetId=\"9223372036854775807\" r:id=\"rId1\"/></sheets></workbook>";
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f.add_sheet("C").unwrap();
+        assert_eq!(
+            sheet_ids(&mut f),
+            ["4294967295", "9223372036854775807", "1"]
+        );
     }
 }

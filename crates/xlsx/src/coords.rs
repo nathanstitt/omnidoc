@@ -41,10 +41,13 @@ impl std::fmt::Display for BadRef {
 impl std::error::Error for BadRef {}
 
 /// The one-based (row, column) of an A1 reference. `$` anchors and the
-/// case of the letters are ignored. The column number wraps as in Go.
+/// case of the letters are ignored. A cell out of the sheet (past column
+/// XFD or row 1048576) is bad. (Go wrapped the column number.)
 pub fn parse_cell_ref(r: &str) -> Result<(i64, i64), BadRef> {
+    use crate::parse::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
     let s = r.trim().replace('$', "");
     let b = s.as_bytes();
+    let bad = || BadRef(r.to_string());
     let mut col = 0i64;
     let mut i = 0;
     while i < b.len() {
@@ -52,15 +55,17 @@ pub fn parse_cell_ref(r: &str) -> Result<(i64, i64), BadRef> {
         if !ch.is_ascii_uppercase() {
             break;
         }
-        col = col.wrapping_mul(26).wrapping_add(i64::from(ch - b'A' + 1));
+        col = col * 26 + i64::from(ch - b'A' + 1);
+        if col > MAX_SHEET_COLS {
+            return Err(bad());
+        }
         i += 1;
     }
-    let bad = || BadRef(r.to_string());
     if i == 0 || i == b.len() {
         return Err(bad());
     }
     match omnidoc_gostd::atoi_go(&s[i..]) {
-        (row, true) if row >= 1 => Ok((row, col)),
+        (row, true) if (1..=MAX_SHEET_ROWS).contains(&row) => Ok((row, col)),
         _ => Err(bad()),
     }
 }
@@ -95,5 +100,30 @@ impl std::fmt::Display for Range {
             return f.write_str(&start);
         }
         write!(f, "{start}:{}", cell_ref(self.end_row, self.end_col))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A cell of a sheet is in columns A to XFD and rows 1 to 1048576. Go
+    // read the column with wrapping `int` arithmetic, so a long run of
+    // letters wrapped to some column.
+    #[test]
+    fn references_out_of_the_sheet_are_bad() {
+        assert_eq!(parse_cell_ref("$xfd$1048576"), Ok((1_048_576, 16_384)));
+        assert_eq!(parse_cell_ref("B3"), Ok((3, 2)));
+        for r in [
+            "XFE1",
+            "A1048577",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1",
+            "A0",
+            "1",
+            "A",
+        ] {
+            assert_eq!(parse_cell_ref(r), Err(BadRef(r.into())), "{r}");
+        }
+        assert!(parse_range("A1:XFE2").is_err());
     }
 }

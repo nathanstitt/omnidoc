@@ -279,9 +279,7 @@ impl SheetEdit<'_> {
     /// Go `SetComment`: the note of a cell (in place of the one it has),
     /// with the comments and VML parts created on first use.
     pub fn set_comment(&mut self, c: Comment) -> Result<(), Error> {
-        if c.row < 1 || c.col < 1 {
-            return Err(Error::BadRef(format!("({}, {})", c.row, c.col)));
-        }
+        super::sheet::check_cell(c.row, c.col)?;
         let mut comments = self.comments();
         match comments
             .iter_mut()
@@ -861,12 +859,14 @@ fn vml_xml(comments: &[Comment]) -> String {
         "<o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"1\"/></o:shapelayout>\n",
     );
     sb.push_str("<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\"><v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>\n");
+    // Each note is in a cell of the sheet (`set_comment`, and the reader
+    // of the comments part takes only such cells).
     for (i, c) in comments.iter().enumerate() {
-        let (row0, col0) = (c.row.wrapping_sub(1), c.col.wrapping_sub(1));
+        let (row0, col0) = (c.row - 1, c.col - 1);
         sb.push_str(&format!(
             "<v:shape id=\"_x0000_s{}\" type=\"#_x0000_t202\" style=\"position:absolute;margin-left:80pt;margin-top:{}pt;width:108pt;height:60pt;z-index:{};visibility:hidden\" fillcolor=\"#ffffe1\" o:insetmode=\"auto\">",
             1025 + i,
-            row0.wrapping_mul(14).wrapping_add(2),
+            row0 * 14 + 2,
             i + 1
         ));
         sb.push_str("<v:fill color2=\"#ffffe1\"/><v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/><v:textbox style=\"mso-direction-alt:auto\"/>");

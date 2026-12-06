@@ -2761,6 +2761,24 @@ Go defects that the port copied, then fixed. The tests are in
   `time.rs`, `serial_out_of_the_date_range_is_a_number` in `crates/xlsx/src/numfmt.rs`,
   `date_serials` and `date_out_of_the_range_is_an_error` in `crates/xlsx/src/edit/sheet.rs`. No
   snapshot changes (the corpus has no date out of the range).
+- `no-go-int-wrap-xlsx`: the XLSX reader and editor copied the wraparound of Go `int` and had no
+  upper limit for a cell. A sheet has rows 1 to 1048576 and columns 1 to 16384, and `sheetId`
+  and `numFmtId` are `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19, 18.8.30). Now:
+  `parse_cell_ref` rejects a cell past XFD or row 1048576 (Go wrapped a long column); a `row`
+  or `col` element with a number out of the sheet is ignored (Go took `n - 1` of any number, and
+  clamped a large `max`); a shared formula reference moved out of the sheet is `#REF!` (Go had
+  no upper limit and wrapped); the editor gives an error for a cell, column, note or frozen
+  pane out of the sheet (`check_cell`, `check_col`; `set_col_width`, `clear_col_width` and
+  `set_frozen` now return `Result`, and a negative frozen count is an error); a new `sheetId`
+  or custom `numFmtId` is the one after the largest valid id, else the first free id
+  (`next_free_id`, now with a first id: 164 for a format). The column split, the cell after a
+  frozen pane and the place of a note use plain arithmetic on the checked values. Tests:
+  `references_out_of_the_sheet_are_bad` in `crates/xlsx/src/coords.rs`,
+  `row_and_column_numbers_out_of_the_sheet_are_ignored` in `parse.rs`,
+  `relative_references_move` and `references_moved_out_of_the_sheet_are_ref_errors` in
+  `formula.rs`, `cells_out_of_the_sheet_are_errors` in `edit/sheet.rs`,
+  `sheet_id_stays_an_unsigned_int` in `edit/mod.rs`, `custom_format_id_after_the_largest` and
+  `custom_format_id_stays_an_unsigned_int` in `edit/styles.rs`. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

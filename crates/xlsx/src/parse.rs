@@ -848,11 +848,11 @@ pub(crate) fn parse_sheet(
     sheet
 }
 
-/// A one-based number of the file as a zero-based index (Go `n - 1`, which
-/// wraps).
-fn zero_based(v: &str) -> Option<i64> {
+/// A one-based number of the file, 1 to `max`, as a zero-based index.
+/// (Go took `n - 1` of any number, which wraps.)
+fn zero_based(v: &str, max: i64) -> Option<i64> {
     match omnidoc_gostd::atoi_go(v) {
-        (n, true) => Some(n.wrapping_sub(1)),
+        (n, true) if (1..=max).contains(&n) => Some(n - 1),
         _ => None,
     }
 }
@@ -871,7 +871,7 @@ fn parse_row_element(
     for a in attrs {
         match a.key.as_str() {
             "r" => {
-                if let Some(n) = zero_based(&a.value) {
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_ROWS) {
                     row_num = n;
                 }
             }
@@ -913,12 +913,12 @@ fn parse_col_element(
     for a in attrs {
         match a.key.as_str() {
             "min" => {
-                if let Some(n) = zero_based(&a.value) {
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
                     min_col = n;
                 }
             }
             "max" => {
-                if let Some(n) = zero_based(&a.value) {
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
                     max_col = n;
                 }
             }
@@ -938,14 +938,9 @@ fn parse_col_element(
             _ => {}
         }
     }
-    if min_col < 0
-        || max_col < min_col
-        || min_col >= MAX_SHEET_COLS
-        || (width.is_none() && style.is_none() && !hidden)
-    {
+    if min_col < 0 || max_col < min_col || (width.is_none() && style.is_none() && !hidden) {
         return;
     }
-    let max_col = max_col.min(MAX_SHEET_COLS - 1);
     for c in min_col as usize..=max_col as usize {
         if let Some(w) = width {
             sheet.col_widths.insert(c, w);
@@ -1019,4 +1014,61 @@ fn parse_merge_ref(r: &str) -> Option<Merge> {
         row_span: (r2 - r1 + 1) as usize,
         col_span: (c2 - c1 + 1) as usize,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attrs(list: &[(&str, &str)]) -> Vec<crate::dom::Attr> {
+        list.iter()
+            .map(|(k, v)| crate::dom::Attr {
+                space: String::new(),
+                key: (*k).into(),
+                value: (*v).into(),
+            })
+            .collect()
+    }
+
+    // A row number is 1 to 1048576 and a column number 1 to 16384
+    // (ECMA-376 Part 1 18.3.1.73, 18.3.1.13). Go took `n - 1` with `int`
+    // arithmetic, so `r="-9223372036854775808"` wrapped to the largest row.
+    #[test]
+    fn row_and_column_numbers_out_of_the_sheet_are_ignored() {
+        let mut sheet = Sheet::default();
+        let styles = StyleTable::default();
+        let mut row_xfs = HashMap::new();
+        for r in ["-9223372036854775808", "0", "1048577"] {
+            parse_row_element(
+                &attrs(&[("r", r), ("hidden", "1")]),
+                &mut sheet,
+                &styles,
+                &mut row_xfs,
+            );
+        }
+        assert!(sheet.hidden_rows.is_empty());
+        parse_row_element(
+            &attrs(&[("r", "1048576"), ("hidden", "1")]),
+            &mut sheet,
+            &styles,
+            &mut row_xfs,
+        );
+        assert_eq!(sheet.hidden_rows.iter().collect::<Vec<_>>(), [&1_048_575]);
+
+        let mut col_styles = HashMap::new();
+        for (min, max) in [("-9223372036854775808", "1"), ("1", "16385"), ("0", "2")] {
+            parse_col_element(
+                &attrs(&[("min", min), ("max", max), ("width", "5")]),
+                &mut sheet,
+                &mut col_styles,
+            );
+        }
+        assert!(sheet.col_widths.is_empty());
+        parse_col_element(
+            &attrs(&[("min", "16384"), ("max", "16384"), ("width", "5")]),
+            &mut sheet,
+            &mut col_styles,
+        );
+        assert_eq!(sheet.col_widths.keys().collect::<Vec<_>>(), [&16_383]);
+    }
 }
