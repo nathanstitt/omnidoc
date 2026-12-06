@@ -2784,6 +2784,11 @@ Go defects that the port copied, then fixed. The tests are in
   (`rem_euclid`), so no number is computed. No output changes (at `i64::MAX` the wrapped sum had
   the right parity). The CSS counters were done before (rule `css-integer-clamp`: they saturate).
   Test: `page_rules` in `crates/css/src/page.rs`. No snapshot changes.
+- `css-unit-ascii-case`: `parse_length` in `crates/css/src/value.rs` matched the unit with
+  case, so `1PX` and `2Em` were not lengths and the declaration was dropped. CSS Values 4 §2.2:
+  units are ASCII case-insensitive; the unit and `auto` are now compared so. Test:
+  `units_are_ascii_case_insensitive` in `crates/css/src/value.rs`. No snapshot changes; no WPT
+  test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2860,7 +2865,6 @@ Wrong output (fix):
 - CSS (found 2026-12-05, second batch):
   - The rule scanner of `parse.rs` is not token-based: a `{` or `}` in a string
     (`content: "}"`) breaks the rule.
-  - Length units are case-sensitive in `value.rs` `parse_length` (`1PX` is invalid).
   - `line-height` and `transform` resolve `em` with the font size at that point of the
     declaration order (`line-height: 2em; font-size: 20px` uses the old size).
   - The legacy `<font size="++1">` is accepted.

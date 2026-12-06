@@ -43,10 +43,11 @@ impl Length {
 }
 
 /// A token as a length. A zero with no unit is a length; `auto` gives
-/// [`LengthUnit::Auto`]. A number that is not zero is not a length.
+/// [`LengthUnit::Auto`]. A number that is not zero is not a length. A unit
+/// and `auto` are ASCII case-insensitive (CSS Values 4 §2.2).
 pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
     match tok.kind {
-        TokenKind::Dimension => match &*tok.unit {
+        TokenKind::Dimension => match tok.unit.to_ascii_lowercase().as_str() {
             "px" => Some(Length::new(tok.num, LengthUnit::Px)),
             "pt" => Some(Length::new(tok.num, LengthUnit::Pt)),
             "em" => Some(Length::new(tok.num, LengthUnit::Em)),
@@ -55,7 +56,7 @@ pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
         },
         TokenKind::Percent => Some(Length::percent(tok.num)),
         TokenKind::Number if tok.num == 0.0 => Some(Length::ZERO),
-        TokenKind::Ident if tok.text == "auto" => Some(Length::AUTO),
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => Some(Length::AUTO),
         _ => None,
     }
 }
@@ -132,5 +133,13 @@ mod tests {
             parse_number_or_length(&tok),
             Some(Length::new(1.2, LengthUnit::Number))
         );
+    }
+
+    // CSS Values 4 §2.2: units and keywords are ASCII case-insensitive.
+    #[test]
+    fn units_are_ascii_case_insensitive() {
+        assert_eq!(first_length("1PX"), Some(Length::new(1.0, LengthUnit::Px)));
+        assert_eq!(first_length("2Em"), Some(Length::new(2.0, LengthUnit::Em)));
+        assert_eq!(first_length("AUTO"), Some(Length::AUTO));
     }
 }

@@ -256,6 +256,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `set_frozen` now return `Result`).
 - CSS: `no-go-int-wrap-css` (`:left` and `:right` no longer compute the page number with
   wrapping addition; no output changes).
+- CSS: `css-unit-ascii-case` (`1PX` and `2Em` were not lengths; units are ASCII
+  case-insensitive).
 
 ## [1.1.2] — 2026-10-29
 
