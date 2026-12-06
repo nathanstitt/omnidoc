@@ -190,6 +190,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   is now an error).
 - PDF filters: `predictor-params-error` (predictor parameters out of range wrapped as Go `int`
   or were read as the default; they are now an error).
+- PDF filters: `zlib-ignore-checksum` (a zlib stream with a bad checksum or corrupt data was
+  decoded again as raw deflate; the data is now inflated one time and the checksum is not read).
 
 ## [1.1.2] — 2026-10-29
 

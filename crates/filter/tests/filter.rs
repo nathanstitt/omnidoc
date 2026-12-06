@@ -29,6 +29,31 @@ fn flate_decode() {
     assert_eq!(&*got, b"the quick brown fox jumps over the lazy dog");
 }
 
+// --- Not in the Go file: rule `zlib-ignore-checksum`. Go checks the
+// Adler-32 and decodes the data again as raw deflate on a zlib error. ---
+
+#[test]
+fn zlib_bad_checksum_is_ignored() {
+    let mut data = FOX_ZLIB.to_vec();
+    let n = data.len();
+    data[n - 1] ^= 0xFF;
+    let got = decode(&data, &[Stage::new("FlateDecode")]).unwrap();
+    assert_eq!(&*got, b"the quick brown fox jumps over the lazy dog");
+}
+
+#[test]
+fn zlib_corrupt_data_is_not_read_again_as_raw_deflate() {
+    // After the zlib header 78 01, the stored block length FFFE has a bad
+    // complement, so the zlib data is corrupt. Read from the first byte as
+    // raw deflate, the same bytes are a stored block of "A" and an empty
+    // last block.
+    let data = [
+        0x78, 0x01, 0x00, 0xFE, 0xFF, 0x41, 0x01, 0x00, 0x00, 0xFF, 0xFF,
+    ];
+    let err = decode(&data, &[Stage::new("FlateDecode")]).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Malformed);
+}
+
 #[test]
 fn ascii_hex_decode() {
     for (input, want) in [

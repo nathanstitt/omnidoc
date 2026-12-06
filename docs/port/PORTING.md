@@ -250,8 +250,8 @@ that `crates/pdf/src/differential.rs` compares.
 - PDF: only the empty user password is tried. `aes_cbc_decrypt` gives malformed input back as it
   is, less the IV block.
 - Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
-- Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
-  only if that fails also. The zlib header test is the Go test (no preset dictionary).
+- Filter: the zlib header test is the Go test (no preset dictionary); data that fails it is read
+  as raw deflate.
 
 ## Go defects not reproduced (owner decision, 2026-12-01)
 
@@ -2568,6 +2568,14 @@ Go defects that the port copied, then fixed. The tests are in
   `predictor_params_are_not_read_with_no_predictor` in `crates/filter/tests/filter.rs`;
   `filter_chain` now sets the keys as `Some`. No snapshot changes: the corpus predictors have
   valid parameters.
+- `zlib-ignore-checksum`: a zlib stream with a wrong Adler-32, or with corrupt data, was decoded
+  again from its first byte as raw deflate, as in Go, and was an error only if that failed also.
+  Owner decision (2026-12-05): a bad checksum is accepted, as pdf.js and MuPDF do, in one decode.
+  The data after a valid zlib header is now inflated one time and the trailer is not read; a
+  corrupt stream is a `Malformed` error. A truncated stream still gives the bytes decoded so
+  far. Tests: `zlib_bad_checksum_is_ignored` (was an error) and
+  `zlib_corrupt_data_is_not_read_again_as_raw_deflate` (was decoded as "A") in
+  `crates/filter/tests/filter.rs`. No snapshot changes: the corpus zlib streams are valid.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2659,8 +2667,7 @@ error or follows the specification:
 Kept, because real files need it (owner decision, 2026-12-05):
 
 - A zlib stream with a bad Adler-32 is decoded; the checksum is ignored, as pdf.js and MuPDF
-  do. The Go double decode (zlib, then raw deflate) is not necessary for this: read the zlib
-  header, then inflate the data and do not check the trailer.
+  do, in one decode (done: rule `zlib-ignore-checksum`).
 - A truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
 
 Error text (owner decision, 2026-12-05): an error message need not be the Go text. Errors become
