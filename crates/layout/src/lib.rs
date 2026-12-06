@@ -106,7 +106,7 @@ pub enum Item {
 
 /// One `box-shadow`. The rectangle is the shape of the shadow: the border
 /// box for an outer shadow, the padding box for an inset shadow.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShadowItem {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -120,6 +120,9 @@ pub struct ShadowItem {
     pub spread: f64,
     pub color: Rgba8,
     pub inset: bool,
+    /// The radii of the padding box of a rounded box, for an inset shadow;
+    /// `None` for square corners. (Boxed: an item is small.)
+    pub radii: Option<Box<CornerRadii>>,
 }
 
 /// The standard deviation of the Gaussian blur of a `box-shadow` with the

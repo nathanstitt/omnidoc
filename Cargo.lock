@@ -981,6 +981,8 @@ dependencies = [
  "omnidoc-inline",
  "omnidoc-layout",
  "omnidoc-layout-font",
+ "omnidoc-layout-paint",
+ "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-resource",
  "omnidoc-svg",

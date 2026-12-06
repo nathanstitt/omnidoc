@@ -644,7 +644,6 @@ Quirks kept:
   a zero matrix.
 - A rule (underline, border of an inline box) does not move with the relative offset of its
   box (`translate_items`).
-- A rounded box paints no inset shadow.
 
 ## SVG filter primitives
 
@@ -2425,6 +2424,14 @@ Go defects that the port copied, then fixed. The tests are in
   `layer_value`. Tests: `backgrounds` in `crates/css/src/apply.rs`,
   `background_layers_use_their_own_values` in `crates/layout-css/tests/layout.rs`. No snapshot
   changes: the corpus has no background of two layers with different values.
+- `inset-shadow-rounded`: a box with rounded corners painted no inset shadow (Go skipped it).
+  CSS Backgrounds 3 §7.1: an inset shadow is in the padding box, clipped to it with its radii,
+  and its shape has the radii of the padding box less the spread (§7.1.1). `ShadowItem` has
+  the radii of the padding box (`radii`, boxed so that an item stays small); the paint clips
+  to the rounded padding box and draws a rounded shape, sharp or blurred. Test:
+  `rounded_box_paints_its_inset_shadow` in `crates/layout-css/tests/layout.rs` (rasterizes a
+  sharp and a blurred inset shadow in a round box). No snapshot changes: no rounded box of the
+  corpus has an inset shadow.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2453,8 +2460,7 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; no inset shadow on a rounded box; underline not moved by a
-  relative offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
+  children move again on each page; underline not moved by a relative offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.

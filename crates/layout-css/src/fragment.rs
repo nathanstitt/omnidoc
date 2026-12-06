@@ -245,11 +245,17 @@ impl Fragment<'_> {
 
     fn shadow_item(&self, s: &ShadowSpec) -> ShadowItem {
         let (mut x, mut y, mut w, mut h) = (self.x, self.y, self.w, self.h);
+        let mut radii = None;
         if s.inset {
+            // The padding box, with its radii (CSS Backgrounds 3 §7.1, rule
+            // inset-shadow-rounded).
             let [t, r, b, l] = self.border.map(|e| e.width);
             (x, y, w, h) = (x + l, y + t, w - l - r, h - t - b);
+            let inner = self.radii.inset(t, r, b, l).correct(w, h);
+            radii = (!inner.is_zero()).then(|| Box::new(inner));
         }
         ShadowItem {
+            radii,
             x_pt: x,
             y_pt: y,
             w_pt: w,
@@ -366,12 +372,11 @@ impl Fragment<'_> {
                 dst.push(Item::ClipPop);
             }
         }
+        self.append_shadows(dst, true);
         if rounded {
-            // Go paints no inset shadow in a rounded box.
             dst.extend(self.border_ring());
             return;
         }
-        self.append_shadows(dst, true);
         for side in SIDES {
             let e = &self.border[side as usize];
             if e.visible() {

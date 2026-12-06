@@ -152,6 +152,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Layout: `background-layer-values` (each background layer used the repeat, position, size,
   origin and clip of the first layer; the background longhands are now comma lists with one
   value for each layer, which repeat when shorter than the list of images).
+- Layout: `inset-shadow-rounded` (a box with rounded corners painted no inset shadow; it is now
+  painted in the padding box with its radii).
 
 ## [1.1.2] — 2026-10-29
 

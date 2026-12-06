@@ -305,7 +305,7 @@ fn rounded_rect_path(mat: Matrix, x: f64, y: f64, w: f64, h: f64, r: CornerRadii
     (!p.is_empty()).then_some(p)
 }
 
-fn clip_rounded_rect(
+pub(crate) fn clip_rounded_rect(
     dev: &mut dyn Device,
     mat: Matrix,
     x: f64,

@@ -21,6 +21,20 @@ fn pages(html: &str, w: f64, page_h: f64) -> Vec<Page> {
     engine.layout_paged(&tree.root, w, page_h).pages
 }
 
+/// The pixels of a page, painted on a white raster of `w`×`h` pixels (one
+/// pixel for each point).
+fn raster(page: &Page, w: u32, h: u32) -> omnidoc_render::Pixmap {
+    let mut dev = omnidoc_raster::RasterDevice::new(w, h, rgb(255, 255, 255)).expect("a raster");
+    omnidoc_layout_paint::paint_page(&mut dev, page, omnidoc_render::Matrix::IDENTITY);
+    dev.finish()
+}
+
+/// The RGB of the pixel at (x, y).
+fn pixel(p: &omnidoc_render::Pixmap, x: u32, y: u32) -> [u8; 3] {
+    let i = ((y * p.width + x) * 4) as usize;
+    [p.data[i], p.data[i + 1], p.data[i + 2]]
+}
+
 fn rgb(r: u8, g: u8, b: u8) -> Rgba8 {
     Rgba8::new(r, g, b, 255)
 }
@@ -185,4 +199,36 @@ fn background_layers_use_their_own_values() {
             ((false, false), (10.0, 20.0), (1.0, 2.0), (0.0, 0.0)),
         ]
     );
+}
+
+// CSS Backgrounds 3 §7.1: an inset shadow is in the padding box, with the
+// radii of the padding box; its hole has those radii less the spread.
+#[test]
+fn rounded_box_paints_its_inset_shadow() {
+    for shadow in [
+        "inset 0 0 0 20px rgb(255,0,0)",
+        "inset 0 0 8px 20px rgb(255,0,0)",
+    ] {
+        let html = format!(
+            r#"<html><body style="margin:0">
+            <div style="width:100px; height:100px; border:2px solid rgb(0,0,0); border-radius:52px;
+                background:rgb(0,0,255); box-shadow:{shadow}"></div></body></html>"#
+        );
+        let p = raster(&pages(&html, 104.0, 0.0)[0], 104, 104);
+        let [r, _, b] = pixel(&p, 52, 6);
+        assert!(
+            r > 200 && b < 50,
+            "{shadow}: the shadow at the top: {r} {b}"
+        );
+        let [r, _, b] = pixel(&p, 52, 52);
+        assert!(r < 50 && b > 200, "{shadow}: the middle: {r} {b}");
+        // Out of the round corner: the page.
+        assert_eq!(pixel(&p, 8, 8), [255, 255, 255], "{shadow}");
+        // In the corner of the padding box, out of the hole: the shadow.
+        let [r, _, b] = pixel(&p, 22, 22);
+        assert!(
+            r > 200 && b < 50,
+            "{shadow}: the shadow in the corner: {r} {b}"
+        );
+    }
 }
