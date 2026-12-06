@@ -1,5 +1,7 @@
-//! Go `net/http.DetectContentType`: the MIME sniffing of the WHATWG
-//! standard over the first 512 bytes, with the signature table of Go.
+//! Content-type sniffing: the MIME sniffing of the WHATWG standard over the
+//! first 512 bytes, with a fixed table of signatures (HTML tags, XML, PDF,
+//! PostScript, text byte-order marks, images, audio and video, fonts and
+//! archives).
 
 /// The bytes that the algorithm reads.
 const SNIFF_LEN: usize = 512;
@@ -168,9 +170,9 @@ impl Sig {
     }
 }
 
-/// Go `http.DetectContentType`: the content type of the first 512 bytes,
-/// or "application/octet-stream".
-pub fn detect_content_type(data: &[u8]) -> &'static str {
+/// The content type of the first 512 bytes of `data`, or
+/// "application/octet-stream" when no signature matches.
+pub(crate) fn detect_content_type(data: &[u8]) -> &'static str {
     let data = &data[..data.len().min(SNIFF_LEN)];
     let first_non_ws = data.iter().take_while(|&&b| is_ws(b)).count();
     SIGNATURES

@@ -23,6 +23,7 @@ mod image_out;
 mod markdown;
 mod pptx;
 mod rtf;
+mod sniff;
 mod write;
 mod xlsx;
 

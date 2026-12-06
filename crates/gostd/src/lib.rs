@@ -4,7 +4,6 @@
 //! same input gives the same result.
 
 pub mod path;
-pub mod sniff;
 pub mod time;
 pub mod url;
 

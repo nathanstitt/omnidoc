@@ -856,7 +856,7 @@ fn write_shape(b: &mut Vec<u8>, sh: &Shape) {
             b.extend_from_slice(
                 format!(
                     "<img src=\"data:{};base64,{}\" width=\"{}\" height=\"{}\">",
-                    omnidoc_gostd::sniff::detect_content_type(data),
+                    crate::sniff::detect_content_type(data),
                     base64(data),
                     pt(sh.w_pt),
                     pt(sh.h_pt)
