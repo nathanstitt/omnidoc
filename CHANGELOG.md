@@ -273,6 +273,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-grid-area-lines` (`grid-area: main; grid-row: 1` ignored the `grid-row`, and
   `grid-row: main` did not use the area; `grid-area: main` now sets the four lines to `main`;
   `GridPlacement::area_name` is removed).
+- CSS: `css-font-weight-number` (the weight was a bool, so `bolder` in a parent of weight 300
+  was bold; `ComputedStyle::font_weight` is now the computed number, `bold()` and `set_bold`
+  replace the `bold` field, and `<b>` and `<strong>` are `bolder`).
 
 ## [1.1.2] — 2026-10-29
 

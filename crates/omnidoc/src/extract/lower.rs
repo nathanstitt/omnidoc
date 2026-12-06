@@ -145,7 +145,7 @@ fn lower_block(b: &Block) -> BoxNode {
             bx.heading_lvl = i64::from(b.level);
             st.font_size_pt = size;
             // A heading is bold: the writers read the bold of the style.
-            st.bold = true;
+            st.set_bold(true);
             bx.children = vec![text_box(&b.text(), &st)];
         }
         BlockKind::ListItem => {
@@ -184,7 +184,9 @@ fn run_boxes(b: &Block, parent: &ComputedStyle) -> Vec<BoxNode> {
     runs.iter()
         .map(|(text, style)| {
             let mut st = parent.clone();
-            st.bold |= style.bold;
+            if style.bold {
+                st.set_bold(true);
+            }
             st.italic |= style.italic;
             text_box(text, &st)
         })
@@ -340,7 +342,7 @@ mod tests {
                 "    Inline  \"first\"",
             ]
         );
-        assert!(out[0].style.bold);
+        assert!(out[0].style.bold());
         assert_eq!(out[0].heading_lvl, 1);
         assert_eq!(out[0].style.font_size_pt, 20.0);
     }

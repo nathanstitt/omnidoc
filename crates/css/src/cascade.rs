@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use crate::apply::apply_declaration;
+use crate::apply::{apply_declaration, ParentFont};
 use crate::customprop::is_custom_property;
 use crate::dom::Node;
 use crate::hints::{dir_auto_requested, presentational_hints};
@@ -100,9 +100,8 @@ impl Resolver {
         let mut cs = self.cascade(n, &initial, FontBase::of(&initial));
         if cs.font_size_pt != initial_rem {
             let base = FontBase {
-                rem_font: initial_rem,
                 rem_other: cs.font_size_pt,
-                parent: initial.font_size_pt,
+                ..FontBase::of(&initial)
             };
             cs = self.cascade(n, &initial, base);
         }
@@ -258,16 +257,16 @@ impl Resolver {
     }
 }
 
-/// The font sizes that relative font units are of. `rem` is the font size
-/// of the root: for the font size itself (`rem_font`) and for the other
-/// properties (`rem_other`); they differ on the root element only. `em`
-/// and percentages in a font size are of the font size of the parent
-/// (`parent`).
+/// The font values that relative font values are of. `rem` is the font
+/// size of the root: for the font size itself (`rem_font`) and for the
+/// other properties (`rem_other`); they differ on the root element only.
+/// `em` and percentages in a font size, and `bolder` and `lighter`, are of
+/// the font of the parent (`parent`).
 #[derive(Debug, Clone, Copy)]
 struct FontBase {
     rem_font: f64,
     rem_other: f64,
-    parent: f64,
+    parent: ParentFont,
 }
 
 impl FontBase {
@@ -276,7 +275,10 @@ impl FontBase {
         FontBase {
             rem_font: parent.root_font_size_pt,
             rem_other: parent.root_font_size_pt,
-            parent: parent.font_size_pt,
+            parent: ParentFont {
+                size: parent.font_size_pt,
+                weight: parent.font_weight,
+            },
         }
     }
 }
@@ -488,7 +490,7 @@ mod tests {
         );
         let cs = r.compute_root(&el("div", "", "", &[]));
         assert_eq!(
-            (cs.z_index, cs.z_index_auto, cs.order, cs.bold),
+            (cs.z_index, cs.z_index_auto, cs.order, cs.bold()),
             (24415, false, 24416, true)
         );
         assert_eq!(cs.color, Rgba8::new(0, 0, 0, 255));
@@ -557,7 +559,12 @@ mod tests {
         child.parent = Some(parent_el);
         let cs = r.compute(&child, &parent);
         assert_eq!(
-            (cs.italic, cs.bold, cs.font_size_pt, cs.font_family.as_str()),
+            (
+                cs.italic,
+                cs.bold(),
+                cs.font_size_pt,
+                cs.font_family.as_str()
+            ),
             (true, true, 30.0, "sans")
         );
     }
@@ -651,6 +658,36 @@ mod tests {
         base.font_size_pt = 10.0;
         let decls = parse_declarations("font-size: 3em");
         assert_eq!(compute_margin_box(&decls, &base).font_size_pt, 30.0);
+    }
+
+    // CSS Fonts 4 §2.2: the computed weight is a number; `bolder` and
+    // `lighter` are of the weight of the parent, not of an earlier
+    // declaration; the bold face is for a weight above 500 (§5.2).
+    #[test]
+    fn font_weight_is_a_number() {
+        let r = resolver(
+            "",
+            "html { font-weight: 300 } p { font-weight: bolder } \
+             q { font-weight: 100; font-weight: bolder } b { font-weight: bolder } \
+             s { font: lighter 10px serif }",
+        );
+        let html = el("html", "", "", &[]);
+        let root = r.compute_root(&html);
+        let html: &'static El = Box::leak(Box::new(html));
+        let child = |tag: &'static str, parent: &ComputedStyle| {
+            let mut child = el(tag, "", "", &[]);
+            child.parent = Some(html);
+            r.compute(&child, parent)
+        };
+        let p = child("p", &root);
+        assert_eq!((p.font_weight, p.bold()), (400.0, false));
+        // In a parent of 400 (`p`), `bolder` is 700, also after `100`.
+        let q = child("q", &p);
+        assert_eq!((q.font_weight, q.bold()), (700.0, true));
+        let b = child("b", &q);
+        assert_eq!((b.font_weight, b.bold()), (900.0, true));
+        let s = child("s", &b);
+        assert_eq!((s.font_weight, s.bold()), (700.0, true));
     }
 
     // CSS Values 4 §6.1.1: `em` is of the computed font size of the element,

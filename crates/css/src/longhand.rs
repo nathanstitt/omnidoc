@@ -281,7 +281,7 @@ pub(crate) fn copy_longhand(to: &mut ComputedStyle, from: &ComputedStyle, name: 
         "box-shadow" => copy!(box_shadow),
         "font-family" => copy!(font_family),
         "font-size" => copy!(font_size_pt),
-        "font-weight" => copy!(bold),
+        "font-weight" => copy!(font_weight),
         "font-style" => copy!(italic),
         "line-height" => copy!(line_height),
         "text-align" => copy!(text_align),
@@ -394,7 +394,7 @@ pub(crate) fn copy_longhand(to: &mut ComputedStyle, from: &ComputedStyle, name: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apply::apply_declaration;
+    use crate::apply::{apply_declaration, ParentFont};
 
     /// A value of each property that the style models, not its initial
     /// value. Keep it in step with `apply_known` in `apply.rs`.
@@ -561,7 +561,15 @@ mod tests {
         for (property, value) in SAMPLES {
             let mut cs = start.clone();
             assert!(
-                apply_declaration(&mut cs, property, value, 16.0),
+                apply_declaration(
+                    &mut cs,
+                    property,
+                    value,
+                    ParentFont {
+                        size: 16.0,
+                        weight: 400.0
+                    }
+                ),
                 "{property}: {value}"
             );
             assert!(cs != start, "{property}: {value} is the initial value");

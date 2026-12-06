@@ -131,7 +131,7 @@ impl<'a> Engine<'a> {
 
     fn control_face(&self, b: &BoxNode) -> Option<Arc<omnidoc_font::Face>> {
         let style = omnidoc_font::Style {
-            bold: b.style.bold,
+            bold: b.style.bold(),
             italic: b.style.italic,
         };
         self.faces.resolve(&b.style.font_family, style)

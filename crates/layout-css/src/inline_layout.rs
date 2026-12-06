@@ -170,7 +170,7 @@ fn inline_box_style_for(b: &BoxNode) -> Option<Arc<InlineBoxStyle>> {
 
 fn font_style(s: &ComputedStyle) -> FontStyle {
     FontStyle {
-        bold: s.bold,
+        bold: s.bold(),
         italic: s.italic,
     }
 }
@@ -535,7 +535,7 @@ impl<'a> Engine<'a> {
                 runs.push(Run {
                     text: apply_text_transform(&child.text, &s.text_transform),
                     family: s.font_family.to_string(),
-                    bold: s.bold,
+                    bold: s.bold(),
                     italic: s.italic,
                     size_pt: s.font_size_pt,
                     color: s.color,
@@ -576,7 +576,7 @@ impl<'a> Engine<'a> {
                 self.warn_relative_inline(child, content_w);
                 let edge_run = |style: &Arc<InlineBoxStyle>, edge: InlineEdge| Run {
                     family: s.font_family.to_string(),
-                    bold: s.bold,
+                    bold: s.bold(),
                     italic: s.italic,
                     size_pt: s.font_size_pt,
                     inline_box: Some(style.clone()),

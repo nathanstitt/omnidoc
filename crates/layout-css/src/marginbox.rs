@@ -192,7 +192,7 @@ impl<'a> Engine<'a> {
         if s.font_size_pt > 0.0 {
             base.font_size_pt = s.font_size_pt;
         }
-        (base.bold, base.italic) = (s.bold, s.italic);
+        (base.font_weight, base.italic) = (s.font_weight, s.italic);
         if s.color.a != 0 {
             base.color = s.color;
         }
@@ -208,7 +208,7 @@ impl<'a> Engine<'a> {
         let run = Run {
             text: text.to_string(),
             family: cs.font_family.to_string(),
-            bold: cs.bold,
+            bold: cs.bold(),
             italic: cs.italic,
             size_pt: cs.font_size_pt,
             color: cs.color,

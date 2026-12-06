@@ -177,18 +177,25 @@ fn clean_family_list(value: &str) -> Text {
     }
 }
 
-/// Applies one declaration. `parent_font_size` is the computed font size of
-/// the parent, which `em`, percentages, `larger` and `smaller` in a font
-/// size are of. Returns `false`, and leaves the style as it was, if the
-/// property is not known or does not accept the value.
+/// The computed font size and weight of the parent: `em`, percentages,
+/// `larger` and `smaller` in a font size are of the size, and `bolder` and
+/// `lighter` of the weight.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ParentFont {
+    pub size: f64,
+    pub weight: f64,
+}
+
+/// Applies one declaration. Returns `false`, and leaves the style as it
+/// was, if the property is not known or does not accept the value.
 pub(crate) fn apply_declaration(
     cs: &mut ComputedStyle,
     property: &str,
     value: &str,
-    parent_font_size: f64,
+    parent: ParentFont,
 ) -> bool {
     // The cascade keeps custom properties itself.
-    !is_custom_property(property) && apply_known(cs, property, value, parent_font_size).is_some()
+    !is_custom_property(property) && apply_known(cs, property, value, parent).is_some()
 }
 
 /// [`apply_declaration`] for a property that is not a custom property.
@@ -196,7 +203,7 @@ fn apply_known(
     cs: &mut ComputedStyle,
     property: &str,
     value: &str,
-    parent_font_size: f64,
+    parent: ParentFont,
 ) -> Option<()> {
     match property {
         "display" => cs.display = raw(value),
@@ -242,10 +249,10 @@ fn apply_known(
         // `none` and a value that is not valid give no shadow.
         "box-shadow" => cs.box_shadow = parse_box_shadow(value).unwrap_or_default(),
         "background" => apply_background(cs, value)?,
-        "font" => parse_font(value, parent_font_size)?.apply(cs),
+        "font" => parse_font(value, parent)?.apply(cs),
         "font-family" => cs.font_family = clean_family_list(value),
-        "font-size" => cs.font_size_pt = font_size_value(value, parent_font_size)?,
-        "font-weight" => cs.bold = font_weight_is_bold(value.trim())?,
+        "font-size" => cs.font_size_pt = font_size_value(value, parent.size)?,
+        "font-weight" => cs.font_weight = font_weight(value.trim(), parent.weight)?,
         "font-style" => cs.italic = font_style_is_italic(&split_components(value))?,
         "line-height" => cs.line_height = line_height_value(value)?,
         "text-align" => {
@@ -1316,14 +1323,6 @@ pub fn is_bold_weight(weight: f64) -> bool {
     weight > 500.0
 }
 
-/// A `font-weight` as whether it is bold; `None` if it is not valid. The
-/// style models two weights, 400 and 700, so the parent weight is one of
-/// them: `bolder` of 400 is 700 and of 700 is 900, both bold; `lighter` of
-/// 400 is 100 and of 700 is 400, both not bold. So 400 gives the result.
-fn font_weight_is_bold(value: &str) -> Option<bool> {
-    font_weight(value, 400.0).map(is_bold_weight)
-}
-
 /// A `font-style` (CSS Fonts 4 §2.4: normal | italic | oblique
 /// <angle [-90deg,90deg]>?), from its components, as whether it is
 /// slanted; `None` if it is not valid. `oblique 0deg` is upright.
@@ -1342,7 +1341,7 @@ fn font_style_is_italic(comps: &[String]) -> Option<bool> {
 
 /// The value of the `font` shorthand.
 struct FontShorthand {
-    bold: bool,
+    weight: f64,
     italic: bool,
     size: f64,
     line_height: Length,
@@ -1351,7 +1350,7 @@ struct FontShorthand {
 
 impl FontShorthand {
     fn apply(self, cs: &mut ComputedStyle) {
-        (cs.bold, cs.italic, cs.font_size_pt) = (self.bold, self.italic, self.size);
+        (cs.font_weight, cs.italic, cs.font_size_pt) = (self.weight, self.italic, self.size);
         (cs.line_height, cs.font_family) = (self.line_height, self.family);
     }
 }
@@ -1360,10 +1359,10 @@ impl FontShorthand {
 /// family` (CSS Fonts 4 §2.8). The size is the first component that is a
 /// size. Each part that the value does not give is its initial value. The
 /// variant and the width are valid and not modelled. `None` if a component
-/// is not valid. A relative size is of `parent_font_size`; `em` and
+/// is not valid. A relative size or weight is of `parent`; `em` and
 /// percentages in the line height are of the computed font size, as for
 /// `line-height`.
-fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
+fn parse_font(value: &str, parent: ParentFont) -> Option<FontShorthand> {
     const WIDTHS: [&str; 8] = [
         "ultra-condensed",
         "extra-condensed",
@@ -1377,7 +1376,7 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
     let comps = background_components(value);
     let size_idx = comps
         .iter()
-        .position(|c| font_size_value(c, parent_font_size).is_some())?;
+        .position(|c| font_size_value(c, parent.size).is_some())?;
     let (mut style, mut variant, mut weight, mut width) = (None, None, None, None);
     let mut parts = &comps[..size_idx];
     // Four parts at most; `oblique` with its angle is one part.
@@ -1397,14 +1396,14 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
             }
             "small-caps" => set_once(&mut variant, ())?,
             _ if WIDTHS.contains(&lower.as_str()) => set_once(&mut width, ())?,
-            _ => set_once(&mut weight, font_weight_is_bold(c)?)?,
+            _ => set_once(&mut weight, font_weight(c, parent.weight)?)?,
         }
         parts = &parts[len..];
     }
     if !parts.is_empty() {
         return None;
     }
-    let size = font_size_value(&comps[size_idx], parent_font_size)?;
+    let size = font_size_value(&comps[size_idx], parent.size)?;
     let mut rest = &comps[size_idx + 1..];
     let mut line_height = Length::AUTO;
     if rest.first().map(String::as_str) == Some("/") {
@@ -1415,7 +1414,7 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
         return None; // no family
     }
     Some(FontShorthand {
-        bold: weight.unwrap_or(false),
+        weight: weight.unwrap_or(400.0),
         italic: style.unwrap_or(false),
         size,
         line_height,
@@ -1427,12 +1426,15 @@ fn parse_font(value: &str, parent_font_size: f64) -> Option<FontShorthand> {
 mod tests {
     use super::*;
 
-    const INITIAL_FONT_SIZE: f64 = 16.0;
+    const PARENT: ParentFont = ParentFont {
+        size: 16.0,
+        weight: 400.0,
+    };
 
     fn style(decls: &[(&str, &str)]) -> ComputedStyle {
         let mut cs = ComputedStyle::initial();
         for (p, v) in decls {
-            apply_declaration(&mut cs, p, v, INITIAL_FONT_SIZE);
+            apply_declaration(&mut cs, p, v, PARENT);
         }
         cs.resolve_font_relative();
         cs
@@ -1475,7 +1477,7 @@ mod tests {
             ("place-items", "center bogus"),
         ] {
             let mut cs = initial.clone();
-            apply_declaration(&mut cs, property, value, INITIAL_FONT_SIZE);
+            apply_declaration(&mut cs, property, value, PARENT);
             assert!(cs == initial, "{property}: {value}");
         }
         // The components that the grammar has but the style does not model
@@ -1488,7 +1490,7 @@ mod tests {
         assert_eq!(
             (
                 cs.text_decoration_line.as_str(),
-                cs.bold,
+                cs.bold(),
                 cs.font_size_pt,
                 cs.list_style_type.as_str()
             ),
@@ -1563,7 +1565,7 @@ mod tests {
     #[test]
     fn text() {
         let cs = style(&[("font", "italic bold 12px/1.5 'Times New Roman', serif")]);
-        assert!(cs.bold && cs.italic);
+        assert!(cs.bold() && cs.italic);
         assert_eq!(
             (cs.font_size_pt, cs.line_height, cs.font_family.as_str()),
             (
@@ -1579,7 +1581,7 @@ mod tests {
             ("font-weight", "500"),
         ]);
         assert_eq!(
-            (cs.font_size_pt, cs.line_height, cs.bold),
+            (cs.font_size_pt, cs.line_height, cs.bold()),
             (20.0, Length::new(30.0, LengthUnit::Pt), false)
         );
         let cs = style(&[
@@ -1981,9 +1983,9 @@ mod tests {
         // and from a normal weight.
         let bold = |v: &str| {
             let mut from_bold = style(&[("font-weight", "bold")]);
-            let valid = apply_declaration(&mut from_bold, "font-weight", v, INITIAL_FONT_SIZE);
+            let valid = apply_declaration(&mut from_bold, "font-weight", v, PARENT);
             let from_normal = style(&[("font-weight", v)]);
-            (valid, from_bold.bold, from_normal.bold)
+            (valid, from_bold.bold(), from_normal.bold())
         };
         for (v, want) in [
             ("normal", false),
@@ -2006,7 +2008,7 @@ mod tests {
         }
         let italic = |v: &str| {
             let mut cs = style(&[("font-style", "italic")]);
-            let valid = apply_declaration(&mut cs, "font-style", v, INITIAL_FONT_SIZE);
+            let valid = apply_declaration(&mut cs, "font-style", v, PARENT);
             (valid, cs.italic)
         };
         for (v, want) in [
@@ -2031,12 +2033,12 @@ mod tests {
             assert_eq!(italic(v), (false, true), "{v}");
         }
         let cs = style(&[("font", "oblique 20deg 600 12px serif")]);
-        assert_eq!((cs.italic, cs.bold, cs.font_size_pt), (true, true, 12.0));
+        assert_eq!((cs.italic, cs.bold(), cs.font_size_pt), (true, true, 12.0));
         let cs = style(&[
             ("font", "lighter 12px serif"),
             ("font", "bolder 12px serif"),
         ]);
-        assert!(cs.bold);
+        assert!(cs.bold());
         let cs = style(&[("font", "oblique 91deg 12px serif")]);
         assert_eq!((cs.italic, cs.font_size_pt), (false, 16.0));
     }

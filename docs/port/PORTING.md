@@ -2850,6 +2850,14 @@ Go defects that the port copied, then fixed. The tests are in
   no area is `auto`, as before: the lines of a track list have no names in this engine.
   Tests: `grid_area_name_is_four_lines` in `crates/layout-css/tests/layout.rs`, `track_lists`
   in `crates/css/src/grid.rs`. No snapshot changes; no WPT test changes.
+- `css-font-weight-number`: the style kept the weight as a bool, and `bolder` and `lighter`
+  were computed from 400, so `bolder` in a parent of weight 300 was bold (CSS Fonts 4 §2.2:
+  400), and `lighter` in a parent of 900 was not bold (700). `ComputedStyle::font_weight` is
+  now the computed weight (1 to 1000, inherited); `bolder` and `lighter` are of the weight of
+  the parent (`ParentFont`, also in the `font` shorthand), not of an earlier declaration;
+  `bold()` is a weight above 500, the face that font matching selects (§5.2). `ua.css` now
+  has `b, strong { font-weight: bolder }` (HTML §15.3.3). Test: `font_weight_is_a_number` in
+  `crates/css/src/cascade.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2922,9 +2930,6 @@ Wrong output (fix):
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`
     makes a wrapper higher but not its `clip_rect`.
-
-- CSS (found 2026-12-05, second batch):
-  - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
 
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an

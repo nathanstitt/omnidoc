@@ -50,7 +50,8 @@ pub struct ComputedStyle {
     pub font_size_pt: f64,
     /// The font size of the root element, for `rem`. Inherited.
     pub root_font_size_pt: f64,
-    pub bold: bool,
+    /// The computed `font-weight`, 1 to 1000 (CSS Fonts 4 §2.2).
+    pub font_weight: f64,
     pub italic: bool,
     pub line_height: Length,
     pub line_height_min: Length,
@@ -159,6 +160,16 @@ pub struct ComputedStyle {
 }
 
 impl ComputedStyle {
+    /// The weight selects the bold face ([`crate::is_bold_weight`]).
+    pub fn bold(&self) -> bool {
+        crate::is_bold_weight(self.font_weight)
+    }
+
+    /// Sets the weight to `bold` (700) or `normal` (400).
+    pub fn set_bold(&mut self, bold: bool) {
+        self.font_weight = if bold { 700.0 } else { 400.0 };
+    }
+
     /// Resolves the `em` and percentages of `line-height` and the `em` of
     /// `transform` with the computed font size of the element, after its
     /// declarations are applied (CSS Values 4 §6.1.1; CSS Inline 3
@@ -185,6 +196,7 @@ impl ComputedStyle {
             font_family: "serif".into(),
             font_size_pt: 16.0,
             root_font_size_pt: 16.0,
+            font_weight: 400.0,
             line_height: Length::AUTO,
             text_align: "start".into(),
             text_decoration_line: "none".into(),
@@ -257,7 +269,7 @@ impl ComputedStyle {
             font_family: parent.font_family.clone(),
             font_size_pt: parent.font_size_pt,
             root_font_size_pt: parent.root_font_size_pt,
-            bold: parent.bold,
+            font_weight: parent.font_weight,
             italic: parent.italic,
             line_height: parent.line_height,
             line_height_min: parent.line_height_min,

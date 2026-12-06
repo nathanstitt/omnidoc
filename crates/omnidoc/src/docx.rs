@@ -331,7 +331,7 @@ fn run_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode 
     cs.display = "inline".into();
     cs.white_space = "normal".into();
     cs.font_family = er.family.clone().into();
-    cs.bold = er.bold;
+    cs.set_bold(er.bold);
     cs.italic = er.italic;
     cs.font_size_pt = er.size_pt;
     cs.color = er.color;
@@ -685,7 +685,7 @@ impl Lower<'_> {
                 }
                 let mut cs = cell_style(&cell.props);
                 if row.props.is_header {
-                    cs.bold = true;
+                    cs.set_bold(true);
                 }
                 let mut cell_box = BoxNode {
                     kind: BoxKind::Block,

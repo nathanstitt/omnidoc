@@ -67,7 +67,7 @@ pub(crate) fn row_is_all_header(row: &BoxNode) -> bool {
 
 /// Go `IsHeaderCell`: a bold cell (the `<th>` of the UA sheet).
 pub(crate) fn is_header_cell(cell: &BoxNode) -> bool {
-    cell.style.bold
+    cell.style.bold()
 }
 
 /// Go `CellBoxesOf`: the cell children of a row.
@@ -149,7 +149,7 @@ pub(crate) fn collect_runs_of(
 
 /// The styling in force in `b`, when `st` is in force around it.
 pub(crate) fn inline_state_in(b: &BoxNode, mut st: InlineState) -> InlineState {
-    st.bold |= b.style.bold;
+    st.bold |= b.style.bold();
     st.italic |= b.style.italic;
     st.strike |= b.style.text_decoration_line.as_str() == "line-through";
     match b.sem_tag {
