@@ -3006,6 +3006,13 @@ Go defects that the port copied, then fixed. The tests are in
   grid or flex container (10), `flex-wrap: balance` (3), `border-image` (1), a percentage
   `gap` (2), a column flex container that wraps at its `max-height` (1), and named lines in
   `repeat(auto-fill, …)` (1).
+- `gap-percent` (found with the WPT set): a percentage `column-gap` or `row-gap` of a grid or
+  flex container was 0. CSS Box Alignment 3 §8.1: it is of the content box, the width for
+  `column-gap` and the height for `row-gap`. With a height that is not definite, a percentage
+  `row-gap` stays 0 (the second pass of §8.1, which resolves it against the used height for the
+  layout of the content, is not done; `grid-gutters-011` needs it). Test:
+  `percentage_gaps_use_the_content_box` in `crates/layout-css/tests/layout.rs`. WPT: 1 now
+  passes (`css-grid/alignment/grid-gutters-007`). No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

@@ -625,6 +625,40 @@ fn canvas_takes_the_body_background() {
     assert_eq!(propagate_canvas_background(&mut tree.root), rgb(0, 0, 255));
 }
 
+// CSS Box Alignment 3 §8.1: a percentage gap is of the content box: the
+// width for `column-gap`, the height for `row-gap`.
+#[test]
+fn percentage_gaps_use_the_content_box() {
+    let item = r#"<div style="background:rgb(255,0,0)"></div>"#.repeat(4);
+    let html = format!(
+        r#"<html><body style="margin:0">
+        <div style="display:grid; width:200px; height:100px; gap:10%;
+             grid-template-columns:50px 50px; grid-template-rows:20px 20px">{item}</div>
+        <div style="display:flex; flex-wrap:wrap; align-content:flex-start; width:200px;
+             height:100px; gap:10% 5%">
+          <div style="width:90px; height:20px; background:rgb(0,0,255)"></div>
+          <div style="width:90px; height:20px; background:rgb(0,0,255)"></div>
+          <div style="width:90px; height:20px; background:rgb(0,0,255)"></div></div>
+        </body></html>"#
+    );
+    let page = &pages(&html, 800.0, 0.0)[0];
+    let origins = |c| -> Vec<_> {
+        backgrounds(page, c)
+            .iter()
+            .map(|r| (rect(r).0, rect(r).1))
+            .collect()
+    };
+    assert_eq!(
+        origins(rgb(255, 0, 0)),
+        [(0.0, 0.0), (70.0, 0.0), (0.0, 30.0), (70.0, 30.0)]
+    );
+    // The flex lines are 10px apart, the items in a line 10px.
+    assert_eq!(
+        origins(rgb(0, 0, 255)),
+        [(0.0, 100.0), (100.0, 100.0), (0.0, 130.0)]
+    );
+}
+
 // CSS Sizing 3 §4 and CSS Flexbox 1 §9.8: the definite height of a flex or
 // grid container is its content height after `box-sizing` and
 // `min-height`/`max-height`; it is the size that the items fill.

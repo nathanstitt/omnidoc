@@ -241,8 +241,10 @@ fn main_len(it: &BoxNode, ax: FlexAxis) -> Length {
     }
 }
 
-fn gap(l: Length, fs: f64) -> f64 {
-    len_or_zero(l, fs, 0.0).max(0.0)
+/// A gap; a percentage is of `basis`, the content box size in the axis of
+/// the gap (CSS Box Alignment 3 §8.1).
+fn gap(l: Length, fs: f64, basis: f64) -> f64 {
+    len_or_zero(l, fs, basis).max(0.0)
 }
 
 struct FlexLine {
@@ -514,7 +516,11 @@ impl<'a> Engine<'a> {
             .iter()
             .map(|it| self.item_sizing(it, ax, inner_main, avail_cross))
             .collect();
-        let main_gap = gap(if ax.vertical { s.row_gap } else { s.column_gap }, fs);
+        // The basis of a percentage `column-gap` is the width, of a
+        // `row-gap` the height if it is definite, else 0.
+        let height = self.flex_definite_height().unwrap_or(0.0).max(0.0);
+        let (column_gap, row_gap) = (gap(s.column_gap, fs, content_w), gap(s.row_gap, fs, height));
+        let main_gap = if ax.vertical { row_gap } else { column_gap };
         let wrap = matches!(s.flex_wrap.as_str(), "wrap" | "wrap-reverse");
         let mut lines = collect_lines(&sizings, wrap, inner_main, main_gap, main_definite);
 
@@ -560,7 +566,7 @@ impl<'a> Engine<'a> {
         }
         let (mut cross_gap, mut cross_lead, mut cross_between) = (0.0, 0.0, 0.0);
         if lines.len() > 1 {
-            cross_gap = gap(if ax.vertical { s.column_gap } else { s.row_gap }, fs);
+            cross_gap = if ax.vertical { column_gap } else { row_gap };
             // `align-content`: the space that the lines do not use.
             let total = lines
                 .iter()

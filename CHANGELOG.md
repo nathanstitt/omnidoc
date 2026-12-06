@@ -311,6 +311,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   padding box of the grid, not its grid area, as its containing block).
 - CSS: `css-selector-combinators` (a selector with `>`, `+` or `~` was dropped;
   `Node::prev_sibling` and `ElementRef::prev_sibling` are new).
+- Layout: `gap-percent` (a percentage `column-gap` or `row-gap` was 0).
 
 ## [1.1.2] — 2026-10-29
 

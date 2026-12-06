@@ -722,13 +722,15 @@ impl<'a> Engine<'a> {
             pos_ctx.deferred.push(DeferredAbs::new(it, cb));
             false
         });
-        let col_gap = len_or_zero(s.column_gap, fs, 0.0).max(0.0);
-        let row_gap = len_or_zero(s.row_gap, fs, 0.0).max(0.0);
         // The content height of the container, if it is definite; 0 if not:
         // the containing block height of the items, `cb_height`, which
         // `layout_block` sets from the `height` after `box-sizing` and
         // `min-height`/`max-height`.
         let row_avail = self.cb_height.unwrap_or(0.0).max(0.0);
+        // A percentage gap is of the content box (CSS Box Alignment 3
+        // §8.1); of 0 if its height is not definite.
+        let col_gap = len_or_zero(s.column_gap, fs, content_w).max(0.0);
+        let row_gap = len_or_zero(s.row_gap, fs, row_avail).max(0.0);
         let col_tracks = s.grid_template_columns.expand_gap(content_w, col_gap);
         let row_tracks = s.grid_template_rows.expand_gap(row_avail, row_gap);
         let placements: Vec<&GridPlacement> =
