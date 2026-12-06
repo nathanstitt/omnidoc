@@ -10,6 +10,7 @@ The input documents of the snapshot test `crates/omnidoc/tests/corpus.rs`.
 | `pdf-gen/` | Small PDFs, one for each PDF feature (images, masks, shadings, fonts, damaged files) |
 | `gen/` | Fonts, HEIF images and other generated inputs |
 | `xls/`, `xlsx/`, `fonts/` | Spreadsheets and fonts |
+| `wpt/` | CSS reftests of the Web Platform Tests, which `crates/omnidoc/tests/wpt.rs` runs (see `wpt/README.md`) |
 | `snapshots/` | The recorded outputs of each input (see below) |
 
 The files of `pdf-gen/` and `gen/` were made by Go generators in omnidoc 1.x. The generators are

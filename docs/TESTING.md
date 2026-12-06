@@ -39,6 +39,12 @@ Windows, `cargo check` for `armv7-unknown-linux-gnueabihf`, and `cargo audit`. S
   recorded snapshots in `testdata/snapshots/`. A change that must not change output leaves
   them equal; a fix changes only the snapshots of the inputs that it fixes. See
   [testdata/README.md](../testdata/README.md).
+- **Reftests** (`crates/omnidoc/tests/wpt.rs`) render about 1,200 CSS reftests of the Web
+  Platform Tests in `testdata/wpt/` and their reference pages, and compare the rasters. The
+  tests that fail now are in `testdata/wpt/expected-fail.txt`. A test that passed and fails
+  is a regression; a test in the list that passes makes the list stale. After a fix, write
+  the list again with `OMNIDOC_UPDATE_WPT=1 cargo test -p omnidoc --test wpt` and examine
+  the diff: a fix removes lines and adds none.
 
 The differential tests against the Go code were deleted at the cut-over to Rust. Some
 crates had their coverage only from those tests, and now have few or no tests:

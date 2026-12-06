@@ -46,7 +46,8 @@ fn inputs(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let rel = rel.join(&name);
         if path.is_dir() {
-            if name != "snapshots" {
+            // `wpt/` holds reftests, which `tests/wpt.rs` runs.
+            if name != "snapshots" && name != "wpt" {
                 inputs(&path, &rel, out);
             }
             continue;
