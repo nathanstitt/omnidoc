@@ -310,6 +310,17 @@ fn split_declarations(body: &str) -> Vec<String> {
 ///
 /// `!important` is recognized as the end of the value, in each case;
 /// `! important` is not.
+/// The property that a legacy name is an alias of (CSS Box Alignment 3
+/// §8.4: the gaps of a grid).
+fn legacy_alias(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "grid-gap" => "gap",
+        "grid-row-gap" => "row-gap",
+        "grid-column-gap" => "column-gap",
+        _ => return None,
+    })
+}
+
 pub fn parse_declarations(body: &str) -> Vec<Declaration> {
     const BANG: &str = "!important";
     let mut out = Vec::new();
@@ -339,7 +350,8 @@ pub fn parse_declarations(body: &str) -> Vec<Declaration> {
         let property = if crate::is_custom_property(&prop) {
             prop.into_owned()
         } else {
-            prop.to_ascii_lowercase()
+            let name = prop.to_ascii_lowercase();
+            legacy_alias(&name).map_or(name, String::from)
         };
         out.push(Declaration {
             property,
@@ -420,6 +432,21 @@ mod tests {
             value: v.into(),
             important,
         }
+    }
+
+    // Rule `css-gap-legacy-aliases`: CSS Box Alignment 3 §8.4: `grid-gap`,
+    // `grid-row-gap` and `grid-column-gap` are names of `gap`, `row-gap`
+    // and `column-gap`.
+    #[test]
+    fn legacy_gap_names_are_aliases() {
+        assert_eq!(
+            parse_declarations("Grid-Gap: 1px; grid-row-gap: 2px; grid-column-gap: 3px"),
+            [
+                decl("gap", "1px", false),
+                decl("row-gap", "2px", false),
+                decl("column-gap", "3px", false)
+            ]
+        );
     }
 
     #[test]

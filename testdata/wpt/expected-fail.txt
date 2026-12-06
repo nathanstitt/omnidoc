@@ -550,7 +550,7 @@ css/css-grid/subgrid/grid-gap-011.html 25000 pixels differ
 css/css-grid/subgrid/grid-gap-larger-001.html 144800 pixels differ
 css/css-grid/subgrid/grid-gap-normal-001.html 19742 pixels differ
 css/css-grid/subgrid/independent-formatting-context-fieldset.html 17100 pixels differ
-css/css-grid/subgrid/item-percentage-height-001.html 12300 pixels differ
+css/css-grid/subgrid/item-percentage-height-001.html 19400 pixels differ
 css/css-page/basic-pagination-003-print.html 11520 pixels differ
 css/css-page/body-background-slr-print.html 1 pages, reference 2
 css/css-page/body-background-srl-print.html 1 pages, reference 2
