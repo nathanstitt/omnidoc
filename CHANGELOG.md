@@ -314,6 +314,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Layout: `gap-percent` (a percentage `column-gap` or `row-gap` was 0).
 - SVG: `svg-zero-viewbox` (a `viewBox` with a width or height of 0 was ignored; it now
   disables rendering; `ViewBox::disables_rendering` is new).
+- Resources: `dir-loader-svg-type` (`DirLoader` gave a `.svg` file no content type, so an SVG
+  image from a file was not drawn).
 
 ## [1.1.2] — 2026-10-29
 

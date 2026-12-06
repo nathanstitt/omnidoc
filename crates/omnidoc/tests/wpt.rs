@@ -65,6 +65,7 @@ impl ResourceLoader for WptLoader {
         let content_type = match full.extension().and_then(|e| e.to_str()) {
             Some("css") => "text/css",
             Some("html" | "htm" | "xht" | "xhtml") => "text/html",
+            Some("svg") => "image/svg+xml",
             _ => "",
         };
         Ok(Resource {

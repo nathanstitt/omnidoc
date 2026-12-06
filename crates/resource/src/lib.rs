@@ -132,6 +132,8 @@ fn content_type_by_ext(reference: &str) -> &'static str {
     {
         Some(".css") => "text/css",
         Some(".html" | ".htm") => "text/html",
+        // The SVG cache reads a resource as SVG only with this type.
+        Some(".svg") => "image/svg+xml",
         _ => "",
     }
 }
@@ -239,6 +241,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("root/sub")).unwrap();
         std::fs::write(dir.join("root/a.CSS"), "a").unwrap();
         std::fs::write(dir.join("root/sub/b.html"), "b").unwrap();
+        std::fs::write(dir.join("root/c.Svg"), "c").unwrap();
         std::fs::write(dir.join("secret.txt"), "s").unwrap();
         let loader = DirLoader {
             base: dir.join("root"),
@@ -249,6 +252,7 @@ mod tests {
             (&b"a"[..], "text/css")
         );
         assert_eq!(loader.load("sub/b.html").unwrap().content_type, "text/html");
+        assert_eq!(loader.load("c.Svg").unwrap().content_type, "image/svg+xml");
         assert_eq!(loader.load("sub/../a.CSS").unwrap().data, b"a");
         // A reference above the base is read from the base.
         assert_eq!(loader.load("../a.CSS").unwrap().data, b"a");

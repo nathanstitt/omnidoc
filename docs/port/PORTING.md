@@ -3020,6 +3020,13 @@ Go defects that the port copied, then fixed. The tests are in
   (`ViewBox::disables_rendering`). Test: `zero_view_box_disables_rendering` in
   `crates/svg/src/scene/mod.rs`. No snapshot changes. WPT: no change by itself; with
   `dir-loader-svg-type` the 4 `background-size/vector/zero-*` tests pass.
+- `dir-loader-svg-type` (found with the WPT set): `DirLoader` gave a `.svg` file no content
+  type, and the SVG cache reads a resource as SVG only with the type `image/svg+xml`. So an
+  SVG image or background from a file was not drawn. `.svg` now has the type `image/svg+xml`
+  (the WPT test loader is changed in the same way). Test: `dir_loader` in
+  `crates/resource/src/lib.rs`. No snapshot changes. WPT: 31 now pass
+  (`css-backgrounds/background-size/vector`); the rest of that folder differs in the default
+  size of an SVG image with no or percentage dimensions (CSS Images 3 §5.3).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
