@@ -1,0 +1,27 @@
+# cargo-about: the third-party licence file of the release
+# (`cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html`, run by the
+# `licenses` job of .github/workflows/ci.yml). The accepted list is the allow list
+# of deny.toml and docs/DEPENDENCIES.md.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "0BSD",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "ISC",
+    "CDLA-Permissive-2.0",
+]
+
+# The release ships only the command line; tests and benchmarks are not in it.
+ignore-dev-dependencies = true
+# Build-time crates (proc macros, build scripts) are not in the binary.
+ignore-build-dependencies = true
+
+# The workspace crates are the project itself (MIT, LICENSE).
+private = { ignore = true }
+
+# The licence files of `ring` hold more than one licence text.
+workarounds = ["ring"]

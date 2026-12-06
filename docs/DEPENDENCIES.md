@@ -6,8 +6,11 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
   One exception: the HTTP loader compiles C code through `ring`. The owner selected `ureq` with
   `rustls` on 2026-12-05 (`port/PORTING.md`, "HTTP loader"); `rustls` uses `ring`. It is the
   feature `http` of `omnidoc-resource`, which `omnidoc` turns on.
-- The project licence is MIT. No GPL, AGPL or MPL dependency. Accepted licences: MIT, BSD,
-  Apache-2.0, Zlib, 0BSD, Unicode-3.0.
+- The project licence is MIT. No GPL, AGPL or MPL dependency. Accepted licences: MIT,
+  BSD-2-Clause, BSD-3-Clause, Apache-2.0, Zlib, 0BSD, Unicode-3.0, Unicode-DFS-2016, ISC,
+  CDLA-Permissive-2.0. The allow list of `deny.toml` and the accepted list of `about.toml` (at
+  the repository root) are this list; CI (`cargo deny check`, job `licenses`) refuses a crate
+  with another licence.
 - Record each new direct dependency here with its reason.
 
 | Crate | Licence | Used by | Reason |
@@ -33,7 +36,7 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 | `regex` 1.13 (features `std`, `perf`, `unicode-case`) | MIT OR Apache-2.0 | `omnidoc` | The tag scan of EPUB chapters (Go `regexp`). The byte API, with the Go classes written out (`\s`, `[^…]` on bytes, ASCII `\b`), gives the Go matches. It brings `regex-automata`, `regex-syntax`, `aho-corasick` and `memchr` (MIT OR Apache-2.0, or Unlicense OR MIT) |
 | `image` 0.25 (no default features; feature `jpeg`) | MIT OR Apache-2.0 | `omnidoc` | The JPEG encoder of the image outputs and of the images that the PDF extraction keeps. Replaces Go `image/jpeg` (encoding) |
 | `finl_unicode` 1.5 (feature `categories`) | MIT OR Apache-2.0 (with Unicode-DFS-2016) | `omnidoc` | The letter and digit categories of the PDF extraction (Go `unicode.IsLetter`, `unicode.IsDigit`) |
-| `ureq` 2.12 (features `tls`, `gzip`) | MIT OR Apache-2.0 | `resource` (optional feature `http`, on by default) | The HTTP(S) loader, with `rustls` and the Mozilla roots of `webpki-roots`. Replaces Go `net/http`. `ring` compiles C code. It brings `rustls` (Apache-2.0 OR ISC OR MIT), `ring` (Apache-2.0 AND ISC) and `webpki-roots` (CDLA-Permissive-2.0): ISC and CDLA-Permissive-2.0 are not in the list of accepted licences above (open: owner decision) |
+| `ureq` 2.12 (features `tls`, `gzip`) | MIT OR Apache-2.0 | `resource` (optional feature `http`, on by default) | The HTTP(S) loader, with `rustls` and the Mozilla roots of `webpki-roots`. Replaces Go `net/http`. `ring` compiles C code. It brings `rustls` (Apache-2.0 OR ISC OR MIT), `ring` (Apache-2.0 AND ISC) and `webpki-roots` (CDLA-Permissive-2.0), and `untrusted` and `rustls-webpki` (ISC). The owner accepted ISC and CDLA-Permissive-2.0 on 2026-12-06 |
 | `tracing` 0.1.44 (no default features; feature `std`) | MIT | the library crates that log, and `omnidoc-cli` | The log of what a call cannot render or convert: a WARN event for each degradation, and a span for each call that works on a document. The caller installs a subscriber. Replaces the Go log callbacks. It brings `tracing-core` (MIT), `pin-project-lite` (Apache-2.0 OR MIT) and `once_cell` (MIT OR Apache-2.0) |
 | `thiserror` 2.0.21 | MIT OR Apache-2.0 | the library crates that can fail (`cfb`, `docx`, `filter`, `font`, `heif`, `hevc`, `html`, `layout-css`, `omnidoc`, `pdf`, `pdfwrite`, `raster`, `resource`, `svg`, `xls`, `xlsx`, `xml`, `zip`) | The `Display`, `Error` and `source()` impls of the error enums. A derive macro only; it adds no runtime code. It brings `thiserror-impl`, `proc-macro2`, `quote` and `syn` (MIT OR Apache-2.0) and `unicode-ident` ((MIT OR Apache-2.0) AND Unicode-3.0), at build time only |
 | `clap` 4.6.10 (no default features; features `derive`, `error-context`, `help`, `std`, `suggestions`, `usage`) | MIT OR Apache-2.0 | `omnidoc-cli` only | The flags of `convert` and `rasterize`, from derive structs. Replaces the port of Go `flag`. No `color` feature, so no terminal detection. It brings `clap_builder`, `clap_derive`, `clap_lex`, `anstyle`, `heck` (MIT OR Apache-2.0) and `strsim` (MIT) |
@@ -60,6 +63,11 @@ writers give; see `port/PORTING.md`, "Own code where a crate exists").
 data crates that `vello_cpu` brings). The owner accepted Zlib, 0BSD and Unicode-3.0 on 2026-12-01:
 they are permissive and compatible with the MIT licence of the project. On 2026-12-03 the owner
 accepted BSD-3-Clause (`alloc-no-stdlib`, `alloc-stdlib`), BSD-2-Clause (`comrak`) and
-Unicode-DFS-2016 (`finl_unicode`).
+Unicode-DFS-2016 (`finl_unicode`). On 2026-12-06 the owner accepted ISC (`ring`, `rustls`,
+`rustls-webpki`, `untrusted`) and CDLA-Permissive-2.0 (`webpki-roots`).
 
-Follow-up: add `cargo deny` to CI with this allow list.
+200 crates from crates.io in `Cargo.lock` on 2026-12-06 (all platforms): each licence expression is
+satisfied by the accepted list. CI checks this with `cargo deny check` (`deny.toml`) and
+writes `THIRD-PARTY-LICENSES.html` with `cargo about` (`about.toml`, `about.hbs`), an artifact
+of the `licenses` job in `.github/workflows/ci.yml`. The release archives of `dist` do not
+hold it yet: that needs a build step in the generated `release.yml` (`dist generate`).
