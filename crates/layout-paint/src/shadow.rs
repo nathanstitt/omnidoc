@@ -1,4 +1,4 @@
-//! `box-shadow`. Port of Go `boxshadow.go`.
+//! Paints `box-shadow`.
 
 use omnidoc_layout::{append_rounded_rect, shadow_sigma, CornerRadii, ShadowItem};
 use omnidoc_render::{AlphaKind, BlendMode, Device, FillPaint, FillRule, Matrix, Path, Pixmap};
@@ -332,7 +332,6 @@ mod tests {
         }
     }
 
-    // Go TestShadowRingPath*.
     #[test]
     fn ring_paths() {
         // An outer shadow: its shape and the part of the box in it.

@@ -1,5 +1,5 @@
-//! The CSS `filter` property. Port of Go `cssfilter.go` and of the filter
-//! bracket of `paint.go`.
+//! The CSS `filter` property: the filter functions, and the paint of the
+//! items that a filter applies to.
 
 use omnidoc_filtereffects::Function;
 use omnidoc_layout::{shadow_sigma, FilterItem, Item};
@@ -401,7 +401,6 @@ mod tests {
     use super::*;
     use omnidoc_render::AlphaKind;
 
-    // Go TestChainMargin.
     #[test]
     fn margins() {
         let funcs = [
@@ -421,7 +420,6 @@ mod tests {
         );
     }
 
-    // Go TestCSSFilterSurface.
     #[test]
     fn surfaces() {
         let fi = FilterItem {

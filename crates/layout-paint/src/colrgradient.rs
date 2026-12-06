@@ -1,5 +1,4 @@
-//! The gradient of a colour glyph layer (COLR v1). Port of Go
-//! `colrgradient.go`.
+//! The gradient of a colour glyph layer (COLR v1).
 
 use omnidoc_font::{ColorGradient, Extend};
 use omnidoc_render::{Rgba8, Shader};
@@ -12,7 +11,7 @@ pub(crate) struct ColorGradientShader<'g> {
 
 impl<'g> ColorGradientShader<'g> {
     /// `None` for a gradient with no stops or with no extent.
-    pub fn new(g: &'g ColorGradient, upem: f64) -> Option<Self> {
+    pub(crate) fn new(g: &'g ColorGradient, upem: f64) -> Option<Self> {
         let same_point = g.x0 == g.x1 && g.y0 == g.y1;
         let degenerate = if g.radial {
             g.r0 == g.r1 && same_point
@@ -144,7 +143,6 @@ mod tests {
     use super::*;
     use omnidoc_font::GradientStop;
 
-    // Go TestColrGradientShader*.
     #[test]
     fn linear_and_extend() {
         let stops = vec![

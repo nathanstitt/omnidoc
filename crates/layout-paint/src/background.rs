@@ -1,5 +1,4 @@
-//! Background images and gradients. Port of Go `background.go` and
-//! `gradient.go`.
+//! Background images and gradients.
 
 use std::sync::Arc;
 
@@ -224,7 +223,6 @@ mod tests {
     use super::*;
     use omnidoc_render::Rgba8;
 
-    // Go TestTilePositions.
     #[test]
     fn tiles() {
         let axis = |area, clip| Axis { area, clip };
@@ -254,7 +252,7 @@ mod tests {
         assert_eq!(axis_positions(TileRepeat::Space, 7.0, 60.0, &a), [7.0]);
     }
 
-    // Go TestGradientRamp: a mix to transparent keeps the colour.
+    // A mix to transparent keeps the colour.
     #[test]
     fn ramp() {
         let stop = |pos, color| GradientStop { pos, color };

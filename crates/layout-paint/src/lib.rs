@@ -1,5 +1,4 @@
-//! Paints the items of a laid out page on a [`Device`]. Port of Go
-//! `pkg/internal/layout/paint`.
+//! Paints the items of a laid out page on a [`Device`].
 //!
 //! Coordinates of the items are in points, y down; `mat` maps them to
 //! device pixels.
@@ -466,7 +465,7 @@ fn fit_dest(
     let [(fx, px), (fy, py)] = pos;
     let positioned = |w: f64, h: f64| (cx + (cw - w) * fx + px, cy + (ch - h) * fy + py, w, h);
     // The scale that fits inside the box, and the scale that covers it.
-    // (An `if`, as in Go: with a NaN ratio the second value wins.)
+    // (An `if`, not `f64::min`: with a NaN ratio the second value wins.)
     let (rx, ry) = (cw / iw, ch / ih);
     let inside = if rx < ry { rx } else { ry };
     let cover = if rx > ry { rx } else { ry };
@@ -530,7 +529,6 @@ fn paint_vector(dev: &mut dyn Device, v: &VectorItem, mat: Matrix) {
 mod tests {
     use super::*;
 
-    // Go TestFitDest.
     #[test]
     fn object_fit() {
         let c = (10.0, 20.0, 100.0, 50.0);
