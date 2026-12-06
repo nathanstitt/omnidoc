@@ -2514,6 +2514,16 @@ Go defects that the port copied, then fixed. The tests are in
   transparent, was opaque); `stop-opacity/50percent.svg`,
   `linearGradient/single-stop-with-opacity-used-by-fill-and-stroke.svg` and
   `structure/use/complex-style-resolving-order.svg` change by 1 in a channel (the rounding).
+- `svg-mask-inherit`: the content of a `mask` inherited from the ancestors of the `mask` element
+  and skipped the element, so `<mask fill="white">` did not reach its shapes. CSS Masking 1
+  §7.1 and SVG 2 §8.3: a `mask` is a container that is not drawn in place, so its content
+  inherits from it and its ancestors (not from the element that uses the mask; that part was
+  correct). Now the content inherits from the style of the `mask` element; the properties that
+  are not inherited (`opacity`, `mask`) are dropped by `build_node`. `display` does not apply to
+  a `mask` (CSS Masking 1 §7.1), so `display: none` on the mask or an ancestor does not hide
+  the content any more. Test: `mask_content_inherits_from_the_mask` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus mask sets an inherited
+  property on the `mask` element.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2564,7 +2574,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: mask content inherits from the wrong element; a percentage shape attribute is 0; a
+- SVG: a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
@@ -2611,8 +2621,6 @@ function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 
-- The content of a mask inherits from the ancestors of the `mask` element, not from the
-  `mask` element.
 - A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
 - A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 

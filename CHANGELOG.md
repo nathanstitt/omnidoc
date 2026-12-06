@@ -175,6 +175,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `stop-opacity` now take the cascade).
 - SVG: `svg-stop-opacity-multiply` (`stop-opacity` replaced the alpha of `stop-color`, so a
   stop colour such as `hsla(…, 0.5)` was opaque; the two now multiply).
+- SVG: `svg-mask-inherit` (the content of a `mask` skipped the `mask` element when it inherited,
+  so `<mask fill="white">` had no effect on its shapes; it now inherits from the `mask` element,
+  and `display: none` on the mask or its ancestors does not hide the content).
 
 ## [1.1.2] — 2026-10-29
 

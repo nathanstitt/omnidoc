@@ -538,4 +538,54 @@ mod tests {
             assert_eq!(shapes(&format!("<svg {NS}>{body}</svg>")), want, "{body}");
         }
     }
+
+    /// The styles of the shapes in the mask of the first masked shape.
+    fn mask_content_styles(body: &str) -> Vec<Style> {
+        fn masked(g: &Group) -> Option<&Arc<Mask>> {
+            g.kids.iter().find_map(|k| match k {
+                Node::Group(g) => masked(g),
+                Node::Shape(s) => s.mask.as_ref(),
+                Node::Text(_) => None,
+            })
+        }
+        let scene = Scene::parse(format!("<svg {NS}>{body}</svg>").as_bytes()).unwrap();
+        let mask = masked(&scene.root).expect("a masked shape");
+        mask.kids
+            .kids
+            .iter()
+            .filter_map(|k| match k {
+                Node::Shape(s) => Some(s.style.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Rule `svg-mask-inherit`: the content of a mask inherits from the
+    // `mask` element and its ancestors, not from the element that uses the
+    // mask (CSS Masking 1 §7.1, SVG 2 §8.3: a `mask` is a container). The
+    // `display` of the mask and of its ancestors does not apply.
+    #[test]
+    fn mask_content_inherits_from_the_mask() {
+        let lime = Rgba8::new(0, 255, 0, 255);
+        let rect = r#"<rect width="1" height="1"/>"#;
+        let user = r#"<rect width="1" height="1" fill="blue" mask="url(#m)"/>"#;
+
+        let got = mask_content_styles(&format!(
+            r#"<g fill="red"><mask id="m" fill="lime">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].fill, lime);
+
+        let got = mask_content_styles(&format!(
+            r#"<g fill="lime"><mask id="m">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got[0].fill, lime);
+
+        // `opacity` is not inherited.
+        let got = mask_content_styles(&format!(
+            r#"<g display="none"><mask id="m" display="none" opacity="0.5">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].opacity, 1.0);
+    }
 }
