@@ -86,7 +86,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
 | `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input is fetched with `Document::open_url`. Cancellation by context is not ported |
-| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `omnidoc_gostd::os` | Reproduced: the error texts of omnidoc hold it |
+| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `std::fs`; the `std::io::Error` is the `source()` of the omnidoc error | Not reproduced (owner decision, 2026-12-05: error text need not match Go). `omnidoc_gostd::os` is removed |
 | `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
 | `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
 | `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
@@ -3130,7 +3130,9 @@ Kept, because real files need it (owner decision, 2026-12-05):
 Error text (owner decision, 2026-12-05): an error message need not be the Go text. Errors become
 typed Rust errors (`thiserror` enums with `source()`, `std::io::Error` kept, no Go `%q` quoting,
 no rebuilt Go `os.PathError` or image decoder texts). This lands before the 2.0.0 tag, so the
-new texts are the 2.0 texts.
+new texts are the 2.0 texts (done, 2026-12-06: each library crate that can fail has its own
+`thiserror` enum; `omnidoc::Error` keeps `kind()` and the cause chain; the command line prints
+`error: a: b: c`).
 
 Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
 function with size-1 dimensions.

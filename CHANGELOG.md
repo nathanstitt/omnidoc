@@ -44,6 +44,31 @@ A Rust workspace replaces the Go module. The record of the port is in
   (`omnidoc_render::TraceContext`).
 - `omnidoc convert -v` reports the degradations of all the stages (the open, the render and
   the writer), not only those of the open. The text lines are unchanged.
+- Errors are typed, and the error texts are not the Go texts (owner decision, 2026-12-05). Each
+  library crate that can fail has its own `thiserror` enum, with its data in the variants and
+  the cause in `source()`. A text is short and lower case, and does not repeat the text of its
+  cause. Changes to the public API:
+  - `omnidoc::Error` keeps `kind()`, and its `source()` gives the cause. It is no longer
+    `Clone`, `PartialEq` or `Eq`. `ErrorKind` is `#[non_exhaustive]`. Match on `kind()`, not
+    on the text.
+  - `omnidoc_docx`: `ErrorKind` is removed and `Error` is an enum; `Document::open` and
+    `Document::save` return `Error`, not `std::io::Error`.
+  - `omnidoc_raster::RasterError`, `omnidoc_xml::XmlError`, `omnidoc_xml::NumError`,
+    `omnidoc_function::Error` and `omnidoc_font::InvalidWoff` are enums, not structs that hold
+    a text.
+  - New error types: `omnidoc_pdf::{Malformed, Encryption, FilterSite}`, `omnidoc_cfb::Corrupt`,
+    `omnidoc_xls::Corrupt`, `omnidoc_filter::{StageError, CcittError}`,
+    `omnidoc_xlsx::{BadRef, NotXlsx}`, `omnidoc_pdfwrite::Error`,
+    `omnidoc_layout_css::ImageError`, `omnidoc_resource::{FetchError, Transport, DataUrlError,
+    CgiProxy}` and `omnidoc_gostd::url::{ParseError, ParseErrorKind, AddrError}`. The variants
+    of the error enums of `zip`, `xlsx`, `xls`, `svg`, `heif` and `hevc` changed.
+  - Functions that returned `Result<_, String>` return the typed error:
+    `omnidoc_layout_css::decode_image_bytes`, `omnidoc_gostd::url::{parse, parse_addr}`,
+    `Url::set_path` and `ProxyFunc::proxy_for`.
+  - `omnidoc_gostd::os` (the Go `os.PathError` texts) is removed. `omnidoc_gostd::ErrorChain`
+    writes an error and its causes as `a: b: c`.
+  - The command line writes `error: a: b: c` (the error and each cause) in place of
+    `omnidoc: <text>`. The exit codes are unchanged.
 
 ### Added
 

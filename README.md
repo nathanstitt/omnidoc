@@ -127,8 +127,9 @@ For a host that receives uploads: `Document::open_reader` and
 `Document::open_bytes_as` accept data that has no file name. `Format::from_mime`
 maps a content type to a format, and `Format::valid_input` tells if omnidoc can
 read it. `Document::open_url` opens a web page. `omnidoc::encode_image` writes a
-`Pixmap` as PNG, JPEG or WebP. Each error is an `omnidoc::Error`, and
-`Error::kind` gives its `ErrorKind`.
+`Pixmap` as PNG, JPEG or WebP. Each error is an `omnidoc::Error`.
+`Error::kind` gives its `ErrorKind`, and `source()` gives the cause. Match on
+the kind, not on the text.
 
 The degradations are `tracing` events at level WARN. Each call that works on a
 document opens a span (`omnidoc.open`, `omnidoc.rasterize`, `omnidoc.write`,
