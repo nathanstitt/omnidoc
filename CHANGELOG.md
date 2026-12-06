@@ -468,6 +468,22 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   image from a file was not drawn).
 - Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
   again on the first page, with its absolutely positioned children).
+- PDF: `tiff-predictor-depths` (TIFF predictor 2 now decodes 1, 2, 4 and 16-bit components).
+- PDF: `postscript-plrm-errors`, `postscript-round-half-up` (in PostScript functions, division
+  by zero, `sqrt`/`ln`/`log` out of range and non-finite results are program errors, not 0;
+  `round` rounds a half up).
+- PDF: `filter-abbreviations-inline-only` (filter abbreviations are accepted only in inline
+  images, and a full key wins over its abbreviation).
+- PDF: `pdf-page-out-of-range` (a page index past the end gives `ErrorKind::PageOutOfRange`).
+- Images: `webp-key-frame` (a lossy WebP frame that is not a key frame is an error, not 0 × 0).
+- HEIF: `hevc-pps-per-slice` (each slice uses the PPS that it names; slices that name different
+  PPSs are an error).
+- Fonts: `osfont-ttc-face` (the OS font provider gives the face of a collection that it found,
+  for example bold Helvetica from `Helvetica.ttc`).
+- PDF writer: `pdfwrite-font-descriptor` (fonts have their PostScript names and real Flags and
+  ItalicAngle, so bold and italic survive a round trip).
+- Extraction: `extract-synthetic-emphasis`, `extract-emphasis-blocks` (synthetic bold and slant
+  are found, and headings and table cells keep bold and italic).
 - XLSX: `xlsx-rgb-hex` (security: a fill colour was checked only by its length, and the HTML of
   a workbook wrote it into the `style` attribute with no escape, so a crafted workbook could put
   markup into the HTML output; now a colour must be hex, and the attribute is escaped).

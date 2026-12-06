@@ -3048,6 +3048,53 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- `tiff-predictor-depths`: TIFF predictor 2 returned the data unchanged for each depth other
+  than 8 bits. Each component is now the sum of its difference and the same component of the
+  pixel to its left, modulo 2^bpc (TIFF 6.0 §14; ISO 32000-1 7.4.4.4); 16-bit samples are
+  big-endian; packed components start at the high bit of a byte-aligned row. Test:
+  `tiff_predictor_all_depths`. No snapshot changes.
+- `postscript-plrm-errors`, `postscript-round-half-up`: in a PostScript calculator function,
+  `div`/`idiv`/`mod` by zero, a non-finite `div`, an `exp` that overflows (or 0 to a negative
+  power, or a negative base with a non-integer exponent) are `undefinedresult`, and `sqrt` of a
+  negative number and `ln`/`log` of 0 or less are `rangecheck` (PLRM 8.2); they go to the
+  function error path (zeros clamped to `/Range`, one warning). Before, each gave 0. `round`
+  gives the greater integer for a half (−2.5 → −2). Tests: `arithmetic_errors_follow_the_plrm`,
+  `round_halves_go_up`. No snapshot changes.
+- `filter-abbreviations-inline-only`: the filter abbreviations (`AHx`, `A85`, `LZW`, `Fl`,
+  `RL`, `CCF`, `DCT`) were accepted on each stream; ISO 32000-1 Table 93 allows them only in
+  inline images. `decode_inline_image` writes them out in full; a full key wins over its
+  abbreviation by an explicit rule (before, by `BTreeMap` order). `DCT` in an inline image now
+  decodes. Tests: `abbreviated_filter_names_are_unknown`,
+  `abbreviated_filter_is_not_a_stream_filter`, `inline_image_abbreviations`. No snapshot
+  changes.
+- `pdf-page-out-of-range`: a PDF page index past the end gave `ErrorKind::Other`; now
+  `PageOutOfRange`, as for the other formats. Test: `crates/omnidoc/tests/page_index.rs`.
+- `webp-key-frame`: a lossy WebP whose frame is not a key frame gave 0 × 0; RFC 9649 §2.5
+  requires a key frame, so it is `ConfigError::WebpHeader`. Test:
+  `webp_frame_that_is_not_a_key_frame_is_an_error`.
+- `hevc-pps-per-slice`: each slice header was parsed with the PPS of the lowest id (again only
+  when there was more than one PPS). Now `slice_pps_id` reads `slice_pic_parameter_set_id`, each
+  header is parsed once with the PPS that it names, an absent PPS is `MissingPps`, and slices
+  that name different PPSs are an error (H.265 7.4.7.1). An `expect` is gone. Test:
+  `each_slice_uses_the_pps_that_it_names`. No snapshot changes.
+- `osfont-ttc-face`: `OsFontProvider::load_styled` returned the whole TTC and ignored the face
+  index of fontdb, so bold Helvetica (`Helvetica.ttc`) was face 0. `collection_face` copies the
+  requested face to a standalone SFNT with checked reads. Tests:
+  `collection_face_is_the_requested_face`, `bold_face_of_an_installed_collection` (skipped when
+  Helvetica is not installed).
+- `pdfwrite-font-descriptor`: each written font was `DTACUL+Embedded` with Flags 4 and
+  ItalicAngle 0. `Face::info` reads the PostScript name, italic angle, fixed pitch, weight and
+  serif class (SFNT `name`, `post`, `OS/2`, `head`; Type 1 clear text). The descriptor sets
+  FixedPitch, Serif, Italic, ForceBold, and exactly one of Symbolic and Nonsymbolic (ISO
+  32000-1 9.8.2). Only a TrueType subset gets a six-letter tag (9.6.4); a CIDFontType0 Type0
+  BaseFont is `name-Identity-H`. Tests: `face_info`, `written_pdf_keeps_bold_and_italic`.
+- `extract-synthetic-emphasis`, `extract-emphasis-blocks`: extraction marks a glyph bold in
+  render mode 2 or 6, and italic when its rendering matrix leans right by a tangent above 0.1
+  (`SYNTHETIC_SLANT`). Headings use the runs of the block, and table cells keep the style of
+  their words (`blocks::style_runs`); `Block::text` is removed. Tests:
+  `synthetic_bold_and_slant`, `emphasis_in_headings_and_cells`. Snapshot change:
+  `external/pdf/google-doc-document.pdf/out.md`: the table's header row and first column are
+  bold (`Arial-BoldMT`, bold in `p1.png`).
 - `xlsx-rgb-hex` (found 2026-12-06, security): `normalize_rgb` checked only the length of a
   colour, and `cell_style_attr` wrote the fill colour into a `style` attribute with no escape,
   so a crafted `rgb` value put markup into the HTML of a workbook. Now a colour must be 6 or 8
@@ -3080,9 +3127,7 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
-- Image headers (found 2026-12-06): `image_config.rs` gives 0 × 0 for a WebP whose `VP8 `
-  frame is not a key frame; the first frame of a lossy WebP must be a key frame (RFC 9649
-  §2.5), so it is an error. The tests that PORTING names for this module
+- Image headers (found 2026-12-06): the tests that PORTING names for this module
   (`crates/omnidoc/tests/image_config.rs`, `detect.rs`, `epub.rs`, `crates/zip/tests/zip.rs`)
   are not in the repository; the unit tests in `image_config.rs` are new (2026-12-06).
 - Found while narrowing visibility (2026-12-06):
@@ -3091,14 +3136,12 @@ Wrong output (fix):
     `MAX_LIST_LEVEL` for this.
   - `document.rs` `docx_document`: a layout panic gives an empty page with no warning (the
     HTML path logs it).
-  - `crates/hevc/src/lib.rs`: the PPS of the first slice is used for all slices.
   - XLSX editor: the style setters check only `row < 1` / `col < 1`; `set_row_height` and
     `ensure_row` accept 0, negative rows and rows past 1048576.
   - `crates/docx/src/write.rs` `run()` drops a footnote or endnote reference of id 0, which the
     reader makes (check whether this is on purpose).
   - `crates/layout-css/src/inline_layout.rs` `measure_content_uncached`: glyphs of `rest` may
     be skipped when `break_next` gives an empty line.
-  - A PDF page index out of range gives `ErrorKind::Other`, not `PageOutOfRange`.
   - Generated tables (`xls/charmap.rs`, `font/encoding.rs`, `inline/tables.rs`) have no
     generator in the repository.
 - Rust patterns (found 2026-12-06):
@@ -3106,10 +3149,12 @@ Wrong output (fix):
     or Σ (Unicode simple case folding does).
   - `next_date_chunk` (`crates/xlsx/src/time.rs`) panics on a layout that is not a date
     layout; only constant layouts reach it now.
-  - Four `catch_unwind` guards protect only our own code: `crates/pdfwrite/src/page.rs`,
-    `crates/omnidoc/src/extract/collect.rs`, and two in `crates/heif/src/lib.rs`. To remove
-    them, the code below them must be shown free of panics; a fuzz harness is the way to find
-    the inputs that panic.
+  - Four `catch_unwind` guards stay: two in `crates/heif/src/lib.rs` cover only our own code
+    (`omnidoc-hevc`, `heif`: about 370 index expressions that a hostile file reaches); the one
+    in `crates/omnidoc/src/extract/collect.rs` also covers `skrifa`, `zune-jpeg` and
+    `hayro-jbig2`, and the one in `crates/pdfwrite/src/page.rs` also covers `vello_cpu` and
+    `skrifa`. To remove the two HEIF guards, the decoder must be shown free of panics; a fuzz
+    harness is the way to find the inputs that panic.
   - "Go `X`" doc comments and Go-style message texts: done (2026-12-06). The comments of the
     Rust code describe each item on its own terms; none names Go. What remains: the Go font
     family (`assets/gofont/`, a font name), the rule ID `no-go-int-wrap-pdf`, and the MIT
@@ -3215,13 +3260,6 @@ Wrong output (fix):
   - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (see that
     entry), for example `margin-left-044`: negative margins with borders.
 - Office formats and fonts (found 2026-12-05):
-  - `OsFontProvider::load_styled` returns the whole TTC file and ignores the face index of
-    fontdb: a bold Helvetica (`Helvetica.ttc`) loads face 0 (regular).
-  - The PDF writer (`crates/pdfwrite/src/font.rs`) writes each font as BaseFont
-    `DTACUL+Embedded`, Flags 4 and ItalicAngle 0: bold and italic are lost when a written PDF is
-    extracted again.
-  - Extraction does not find synthetic bold (render mode 2) or a slanted text matrix, and does
-    not keep emphasis in headings and table cells.
   - Wrapping arithmetic is still in `crates/docx` (parse.rs, write.rs), `omnidoc/src/docx.rs`,
     `omnidoc/src/pptx.rs` (`level + 1`) and `crates/zip` (offsets).
   - `set_row_height` and `clear_row_height` accept a row past 1048576.
@@ -3232,15 +3270,20 @@ Wrong output (fix):
     that folder does not exist.
 
 - PDF (found 2026-12-05):
-  - The TIFF predictor 2 decodes only 8-bit components; other depths pass through unchanged.
-  - PostScript `round` rounds half away from zero (PLRM: half up). `sqrt` of a negative number
-    and an `exp` overflow give 0 (PLRM: `rangecheck`, `undefinedresult`). `div`, `idiv` and
-    `mod` by zero give 0.
-  - An Indexed index past the palette is black (check ISO 32000-1 8.6.6.3: clamp to `hival`?).
-  - The filter abbreviations are accepted on all streams, not only on inline images; in an
-    inline image with a full key and its abbreviation, the `BTreeMap` order selects the key.
-  - The soft mask is one group for each shown string; this differs from a mask for each glyph
-    where glyphs overlap with partial alpha.
+  - An Indexed index past the palette is black (check ISO 32000-1 8.6.6.3: clamp to `hival`?
+    MuPDF clamps: `pixmap.c:2045`, `colorspace.c:930`). The fix is one line in
+    `decode_raw_image` (`crates/raster/src/image.rs`); the test `raw_gray_and_indexed` asserts
+    black for index 7.
+  - Text and soft masks: the soft mask is one group for each shown string. ISO 32000-1 9.3.8:
+    with the text knockout parameter `TK` true (the default), the whole text object is one
+    elementary object; with `TK` false, each glyph is. `TK` is not read, and the device has no
+    knockout group.
+  - The colour space abbreviations (`G`, `RGB`, `CMYK`, `I`) are accepted in image XObjects
+    (`image_cs_by_name`, `resolve_cs_array`); the inline path needs them in `[/I /RGB …]`
+    arrays, so those must be written out in full first.
+  - The PDF writer writes fixed FontBBox, Ascent, Descent, CapHeight and StemV values; the
+    Serif flag is never set for a Type 1 face (bundled TeX Gyre Termes); Symbolic is decided
+    from the drawn characters, not from all glyphs of the program.
 
 - SVG (found 2026-12-05):
   - The clip, mask and marker memos have the id as their only key: content built in one
