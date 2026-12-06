@@ -59,12 +59,38 @@ pub fn new(
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
 ) -> Result<Arc<dyn GlyphSource>, FontError> {
+    let (font, warnings) = new_with_warnings(doc, font_dict, provider);
+    for message in warnings {
+        tracing::warn!("{message}");
+    }
+    font
+}
+
+/// As [`new`], with the warnings returned, in order, instead of logged. A
+/// caller that keeps the font and gives it again can log them again, so
+/// that the log does not depend on the cache.
+pub fn new_with_warnings(
+    doc: &Document,
+    font_dict: &Dict,
+    provider: Option<&dyn Provider>,
+) -> (Result<Arc<dyn GlyphSource>, FontError>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let font = make(doc, font_dict, provider, &mut warnings);
+    (font, warnings)
+}
+
+fn make(
+    doc: &Document,
+    font_dict: &Dict,
+    provider: Option<&dyn Provider>,
+    warnings: &mut Vec<String>,
+) -> Result<Arc<dyn GlyphSource>, FontError> {
     let subtype = doc.get_name(font_dict.get("Subtype")).unwrap_or_default();
     match subtype.as_bytes() {
         b"TrueType" | b"Type1" | b"MMType1" => {
             let program = match embedded_simple_program(doc, font_dict) {
                 Err(FontError::NoEmbeddedProgram) => {
-                    standard_substitute_program(doc, font_dict, provider)?
+                    standard_substitute_program(doc, font_dict, provider, warnings)?
                 }
                 other => other?,
             };
@@ -126,8 +152,9 @@ fn standard_substitute_program(
     doc: &Document,
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
+    warnings: &mut Vec<String>,
 ) -> Result<Program, FontError> {
-    let log = |message: String| tracing::warn!("{message}");
+    let mut log = |message: String| warnings.push(message);
     let name = doc
         .get_name(font_dict.get("BaseFont"))
         .unwrap_or_default()

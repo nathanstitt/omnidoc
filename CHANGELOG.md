@@ -179,6 +179,11 @@ A Rust workspace replaces the Go module. The record of the port is in
   60 clipped and masked groups: 55 MB of resident memory, not 1060 MB; 0.48 s, not 9.1 s;
   218 KB of output, not 3.5 MB. After a paint error, the output holds the start of the
   document.
+- A PDF font is made one time for each page, not at each `Tf`; the log is the same. A page of
+  `cropped-rotated-scaled.pdf` rasters in 13.6 ms, not 39.0 ms; a 39-page PDF with large
+  embedded fonts in 0.41 s, not 55.3 s. A sampled function interpolates only over its inputs
+  with more than one sample (it took 2^m steps for m inputs). With 64 or more inputs, it now
+  reads its samples (it gave the lowest decode value).
 
 ### Added
 

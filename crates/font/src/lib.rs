@@ -23,7 +23,7 @@ mod woff;
 pub use bullet::circle_path;
 pub use colr::{ColorGradient, Extend, GradientStop};
 pub use face::{Face, LoadError, Style};
-pub use pdf_font::{new, FontError, Provider};
+pub use pdf_font::{new, new_with_warnings, FontError, Provider};
 pub(crate) use program::Program;
 pub use program::{ProgramKind, UnsupportedFontProgram};
 pub use runes::Runes;

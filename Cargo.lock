@@ -1101,6 +1101,7 @@ dependencies = [
  "omnidoc-font",
  "omnidoc-pdf",
  "omnidoc-render",
+ "omnidoc-testlog",
  "thiserror",
  "tracing",
  "vello_cpu",

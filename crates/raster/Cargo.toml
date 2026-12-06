@@ -18,5 +18,8 @@ thiserror = "2.0.21"
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
+
 [lints]
 workspace = true

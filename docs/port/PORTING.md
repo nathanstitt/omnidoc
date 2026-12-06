@@ -226,7 +226,8 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
-- Raster (Go defect kept, a follow-up): a font is made again at each `Tf`.
+- Raster (Go defect kept, fixed 2026-12-06): a font was made again at each `Tf`. Now a font
+  object is made one time for each page (see "Slow paths").
 - Content: `Tf` reads the size from the last operand; the operand stack
   keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
@@ -3220,8 +3221,23 @@ new texts are the 2.0 texts (done, 2026-12-06: each library crate that can fail 
 `thiserror` enum; `omnidoc::Error` keeps `kind()` and the cause chain; the command line prints
 `error: a: b: c`).
 
-Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
-function with size-1 dimensions.
+Slow paths (done, 2026-12-06):
+
+- A font was made again at each `Tf`. `PageResources` (`raster/src/page.rs`) now keeps the
+  font of each font object (number, generation) for the page and its forms; a direct font
+  dictionary is made at each use, as before. The warnings of the font
+  (`omnidoc_font::new_with_warnings`) and its error are logged at each use, as when the font
+  was made each time, so the logs do not change. Measured (release, 150 dpi, all pages, median
+  of 3 runs of 10): `external/pdf/cropped-rotated-scaled.pdf` 39.0 → 13.6 ms,
+  `external/pdf/pdflatex-4-pages.pdf` 37.0 → 35.0 ms, `external/pdf/multicolumn.pdf` 20.3 →
+  18.5 ms; the 39-page PDF that the PDF writer makes of `htmldoc/index.html` (each page has the
+  fonts of the whole document, and a `Tf` for each run), 72 dpi: 55.3 s → 0.41 s. All pages
+  of the 949 corpus inputs, and of the PDFs that the writer makes of them, have the same pixels.
+- The interpolation of a sampled function ran over the 2^m corners of all m inputs, also for
+  an input with one sample. It now runs over the corners of the inputs with more than one
+  sample only; the result is bit for bit the same (a size-1 input has the weight 1 exactly).
+  An input count of 64 or more gave 0 corners (the shift overflowed), so the samples were not
+  read; now it gives the sample (`sampled::tests`).
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
@@ -3289,8 +3305,8 @@ function with size-1 dimensions.
     the page needs and which is not ported.
   - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
     the output can go in with the port; others wait for parity. Known candidates: fonts made
-    again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
-    for each group.
+    again at each text run (at each `Tf`: done, see "Slow paths"); gradients sampled for each
+    device pixel; one pixmap for each group.
 - Fixed (2026-12-05): the two image defects above (`raster-smask-straight`, `raster-16bit`).
 
 - Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").

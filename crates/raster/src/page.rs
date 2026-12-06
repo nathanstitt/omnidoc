@@ -1,7 +1,8 @@
 //! A PDF page on a device: the page matrix, the page resources, and the
 //! bitmap entry point.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Resources, SoftMask, TintTransform,
@@ -166,6 +167,17 @@ fn page_matrix(page: &Page, scale: f64) -> Matrix {
     }
 }
 
+/// A font that was made, and the warnings that making it gave.
+struct CachedFont {
+    font: Result<Arc<dyn GlyphSource>, String>,
+    warnings: Vec<String>,
+}
+
+/// The fonts of a page and its forms, by the object (number, generation)
+/// of the font dictionary. A content stream selects a font at each `Tf`,
+/// often many times for each font; the font is made one time.
+type FontCache = Mutex<HashMap<(i64, i64), Arc<CachedFont>>>;
+
 /// The resources of a page or form, for the interpreter.
 pub struct PageResources {
     doc: Arc<Document>,
@@ -173,6 +185,8 @@ pub struct PageResources {
     provider: Option<Arc<dyn Provider>>,
     /// The start of the font and form messages.
     prefix: &'static str,
+    /// Shared with the resources of the forms of the page.
+    fonts: Arc<FontCache>,
 }
 
 impl PageResources {
@@ -189,6 +203,7 @@ impl PageResources {
             dict,
             provider,
             prefix,
+            fonts: Arc::default(),
         }
     }
 
@@ -198,7 +213,18 @@ impl PageResources {
             dict,
             provider: self.provider.clone(),
             prefix: self.prefix,
+            fonts: self.fonts.clone(),
         })
+    }
+
+    /// Makes the font of a font dictionary.
+    fn make_font(&self, font_dict: &Dict) -> CachedFont {
+        let (font, warnings) =
+            omnidoc_font::new_with_warnings(&self.doc, font_dict, self.provider.as_deref());
+        CachedFont {
+            font: font.map_err(|e| ErrorChain(&e).to_string()),
+            warnings,
+        }
     }
 
     /// The entry `name` of the resource category.
@@ -312,12 +338,42 @@ fn color_space_components(doc: &Document, o: &Object) -> usize {
 }
 
 impl Resources for PageResources {
+    /// A font in an object is made one time for the page (a direct font
+    /// dictionary each time). Each call logs the warnings of the font, as
+    /// when it was made, so that the log does not depend on the cache.
     fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
-        let font_dict = self.doc.get_dict(self.entry("Font", name).as_ref())?;
-        match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref()) {
-            Ok(font) => Some(font),
+        let entry = self.entry("Font", name);
+        let font_dict = self.doc.get_dict(entry.as_ref())?;
+        let made = match entry {
+            Some(Object::Reference(r)) => {
+                let key = (r.number, r.generation);
+                let cached = self
+                    .fonts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&key)
+                    .cloned();
+                match cached {
+                    Some(made) => made,
+                    None => {
+                        let made = Arc::new(self.make_font(&font_dict));
+                        self.fonts
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(key, made.clone());
+                        made
+                    }
+                }
+            }
+            _ => Arc::new(self.make_font(&font_dict)),
+        };
+        for message in &made.warnings {
+            tracing::warn!(target: "omnidoc_font::pdf_font", "{message}");
+        }
+        match &made.font {
+            Ok(font) => Some(font.clone()),
             Err(e) => {
-                log(|| format!("{}: font {name:?}: {}", self.prefix, ErrorChain(&e)));
+                log(|| format!("{}: font {name:?}: {e}", self.prefix));
                 None
             }
         }
@@ -447,5 +503,31 @@ impl Resources for PageResources {
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_object_is_made_once_and_logs_at_each_use() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/pdf-gen/text.pdf"
+        );
+        let doc = Arc::new(Document::open(path).unwrap());
+        let page = doc.page(0).unwrap();
+        let res = PageResources::new(doc.clone(), page.resources.clone(), None, "raster");
+        let form = res.child(page.resources.clone());
+        let ((a, b, c), logs) =
+            omnidoc_testlog::messages(|| (res.font("F1"), res.font("F1"), form.font("F1")));
+        let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+        assert!(Arc::ptr_eq(&a, &b) && Arc::ptr_eq(&a, &c));
+        let substituted = logs
+            .iter()
+            .filter(|m| m.contains("substituting bundled"))
+            .count();
+        assert_eq!(substituted, 3, "{logs:?}");
     }
 }

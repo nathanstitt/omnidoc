@@ -25,6 +25,10 @@ pub(crate) struct Sampled {
     max_val: f64,
     /// The stride of each dimension, in samples (not components).
     strides: Vec<usize>,
+    /// The dimensions with more than one sample, in order. A dimension of
+    /// size 1 has one corner, so the interpolation runs over the `2^k`
+    /// corners of these `k` dimensions only, not the `2^m` of all.
+    active: Vec<usize>,
 }
 
 impl Sampled {
@@ -127,6 +131,7 @@ impl Sampled {
                 Some(this)
             })
             .collect();
+        let active = (0..size.len()).filter(|&i| size[i] > 1).collect();
 
         Ok(Sampled {
             domain,
@@ -138,6 +143,7 @@ impl Sampled {
             samples,
             max_val: ((1u64 << bps) - 1) as f64,
             strides,
+            active,
         })
     }
 
@@ -166,22 +172,17 @@ impl Sampled {
             frac[i] = if self.size[i] == 1 { 0.0 } else { e - l as f64 };
         }
 
-        // Multilinear interpolation over the 2^m corners of the cell.
+        // Multilinear interpolation over the corners of the cell. A
+        // dimension of size 1 has its index 0 and a weight of exactly 1, so
+        // it adds nothing to the base or the weight.
         let mut raw = vec![0.0f64; self.n];
-        let corners = 1u64.checked_shl(m as u32).unwrap_or(0);
-        'corners: for c in 0..corners {
+        let corners = 1u64.checked_shl(self.active.len() as u32).unwrap_or(0);
+        for c in 0..corners {
             let mut weight = 1.0;
             let mut base = 0;
-            for i in 0..m {
-                let upper = (c >> i) & 1 == 1;
-                if upper {
-                    if self.size[i] == 1 {
-                        continue 'corners;
-                    }
-                    weight *= frac[i];
-                } else {
-                    weight *= 1.0 - frac[i];
-                }
+            for (bit, &i) in self.active.iter().enumerate() {
+                let upper = (c >> bit) & 1 == 1;
+                weight *= if upper { frac[i] } else { 1.0 - frac[i] };
                 base += (lo[i] + usize::from(upper)) * self.strides[i];
             }
             if weight == 0.0 {
@@ -200,5 +201,62 @@ impl Sampled {
             .collect();
         clamp_to_range(&mut out, Some(&self.range));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function of one output with 8-bit samples, the domain `[0 1]` in
+    /// each input and the default encode.
+    fn sampled(size: Vec<usize>, samples: Vec<u32>) -> Sampled {
+        let m = size.len();
+        let strides = size
+            .iter()
+            .scan(1usize, |stride, &s| {
+                let this = *stride;
+                *stride *= s;
+                Some(this)
+            })
+            .collect();
+        Sampled {
+            domain: [0.0, 1.0].repeat(m),
+            range: vec![0.0, 1.0],
+            encode: size.iter().flat_map(|&s| [0.0, (s - 1) as f64]).collect(),
+            decode: vec![0.0, 1.0],
+            n: 1,
+            samples,
+            max_val: 255.0,
+            strides,
+            active: (0..m).filter(|&i| size[i] > 1).collect(),
+            size,
+        }
+    }
+
+    #[test]
+    fn size_one_dimensions_add_no_corners() {
+        // 40 inputs, one of them with 2 samples: 2 corners, not 2^40.
+        let mut size = vec![1; 40];
+        size[17] = 2;
+        let f = sampled(size, vec![0, 255]);
+        let mut input = vec![0.3; 40];
+        input[17] = 0.25;
+        assert_eq!(f.eval(&input), [0.25]);
+        // 70 inputs of size 1: one corner (the shift of 2^70 overflows).
+        let f = sampled(vec![1; 70], vec![255]);
+        assert_eq!(f.eval(&[0.5; 70]), [1.0]);
+    }
+
+    #[test]
+    fn size_one_dimension_between_two_others() {
+        // Inputs of size 2, 1 and 2: the corners of the first and the third.
+        let f = sampled(vec![2, 1, 2], vec![0, 100, 200, 255]);
+        assert_eq!(f.eval(&[0.0, 0.7, 0.0]), [0.0]);
+        assert_eq!(f.eval(&[1.0, 0.7, 0.0]), [100.0 / 255.0]);
+        assert_eq!(f.eval(&[0.0, 0.2, 1.0]), [200.0 / 255.0]);
+        assert_eq!(f.eval(&[1.0, 0.2, 1.0]), [1.0]);
+        let mid = f.eval(&[0.5, 0.0, 0.5])[0];
+        assert!((mid - (0.0 + 100.0 + 200.0 + 255.0) / 4.0 / 255.0).abs() < 1e-12);
     }
 }
