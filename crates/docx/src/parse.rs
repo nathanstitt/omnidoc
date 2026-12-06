@@ -231,16 +231,15 @@ fn border(e: &StartElement) -> Border {
     }
 }
 
-/// Go `applyTblW`: a `pct` width or a `dxa` (or untyped) width.
-fn table_width(e: &StartElement, dxa: &mut Twips, pct: &mut i64) {
-    let Some(v) = w_int(e, "w") else {
-        return;
-    };
-    if w_attr(e, "type") == Some("pct") {
-        *pct = v;
+/// Go `applyTblW`: a `pct` width or a `dxa` (or untyped) width; a width of
+/// 0 is not set.
+fn table_width(e: &StartElement) -> Option<TableWidth> {
+    let v = w_int(e, "w").filter(|&v| v != 0)?;
+    Some(if w_attr(e, "type") == Some("pct") {
+        TableWidth::Pct(v)
     } else {
-        *dxa = Twips(v);
-    }
+        TableWidth::Dxa(Twips(v))
+    })
 }
 
 // ---------------------------------------------------------------- reader
@@ -967,7 +966,7 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             match s.name.local.as_str() {
-                "tblW" => table_width(s, &mut props.width_dxa, &mut props.width_pct),
+                "tblW" => props.width = table_width(s),
                 "jc" => props.justify = justify(w_val(s)),
                 "tblBorders" => {
                     props.borders = r.parse_borders("tblBorders")?;
@@ -1059,8 +1058,10 @@ impl<'a> Reader<'a> {
                     }
                 }
                 "tcW" => {
-                    let mut pct = 0;
-                    table_width(s, &mut cell.props.width_dxa, &mut pct);
+                    // A cell keeps only a `dxa` width.
+                    if let Some(TableWidth::Dxa(w)) = table_width(s) {
+                        cell.props.width_dxa = Some(w);
+                    }
                 }
                 "vAlign" => {
                     cell.props.v_align = match w_val(s) {
@@ -1376,7 +1377,7 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
             "num" => {
                 let id = w_int(&s, "numId").unwrap_or(0);
                 let mut inst = NumInstance {
-                    abstract_id: -1,
+                    abstract_id: None,
                     overrides: BTreeMap::new(),
                 };
                 r.children("num", |r, s| {
@@ -1386,7 +1387,7 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
                     match s.name.local.as_str() {
                         "abstractNumId" => {
                             if let Some(v) = w_int(s, "val") {
-                                inst.abstract_id = v;
+                                inst.abstract_id = Some(v);
                             }
                         }
                         "lvlOverride" => {

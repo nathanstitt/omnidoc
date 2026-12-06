@@ -686,7 +686,7 @@ fn build_numbering(ordered_lists: i64) -> docx::Numbering {
     instances.insert(
         BULLET_NUM_ID,
         docx::NumInstance {
-            abstract_id: 0,
+            abstract_id: Some(0),
             overrides: BTreeMap::new(),
         },
     );
@@ -694,7 +694,7 @@ fn build_numbering(ordered_lists: i64) -> docx::Numbering {
         instances.insert(
             BULLET_NUM_ID + i,
             docx::NumInstance {
-                abstract_id: 1,
+                abstract_id: Some(1),
                 overrides: [(0, docx::LevelOverride { start: Some(1) })].into(),
             },
         );

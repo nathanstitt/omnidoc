@@ -15,8 +15,8 @@ use omnidoc_css::{format_counter, ComputedStyle, Length, LengthUnit, Stylesheet}
 use omnidoc_docx::{
     Block, Border, BoxBorders, BreakKind, CellProps, CellVAlign, Color, Document as Docx, Drawing,
     HeaderFooter, Justify, LineRule, NumFmt, NumLevel, Numbering, ParaChild, Paragraph,
-    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, Table, TableProps, Twips,
-    VMerge, VertAlign, Wrap,
+    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, Table, TableProps,
+    TableWidth, Twips, VMerge, VertAlign, Wrap,
 };
 use omnidoc_layout_css::{
     BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, MarkerContent, ReplacedContent,
@@ -846,11 +846,13 @@ fn table_style(p: &TableProps) -> ComputedStyle {
     let mut cs = ComputedStyle::initial();
     cs.display = "table".into();
     cs.border_collapse = "collapse".into();
-    if p.width_dxa.0 > 0 {
-        cs.width = pt(p.width_dxa.points());
-    } else if p.width_pct > 0 {
+    match p.width {
+        Some(TableWidth::Dxa(w)) if w.0 > 0 => cs.width = pt(w.points()),
         // A `pct` width is in fiftieths of a percent.
-        cs.width = Length::new(p.width_pct as f64 / 50.0, LengthUnit::Percent);
+        Some(TableWidth::Pct(w)) if w > 0 => {
+            cs.width = Length::new(w as f64 / 50.0, LengthUnit::Percent);
+        }
+        _ => {}
     }
     apply_borders(&mut cs, &p.borders);
     if let Some(c) = p.shading {
@@ -862,8 +864,8 @@ fn table_style(p: &TableProps) -> ComputedStyle {
 fn cell_style(p: &CellProps) -> ComputedStyle {
     let mut cs = ComputedStyle::initial();
     cs.display = "table-cell".into();
-    if p.width_dxa.0 > 0 {
-        cs.width = pt(p.width_dxa.points());
+    if let Some(w) = p.width_dxa.filter(|w| w.0 > 0) {
+        cs.width = pt(w.points());
     }
     cs.vertical_align = match p.v_align {
         CellVAlign::Center => "middle",

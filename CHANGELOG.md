@@ -111,6 +111,10 @@ A Rust workspace replaces the Go module. The record of the port is in
     `omnidoc_svgwrite::Options::title` is `Option<String>`.
 - `omnidoc_layout_css::BoxNode::heading_lvl` is `Option<u8>` (`None` for a box that is not a
   heading, not 0). `BoxNode::heading_level()` gives the level when it is 1 to 6.
+- `omnidoc_docx`: `TableProps::width` is `Option<TableWidth>` (`TableWidth::Dxa` or
+  `TableWidth::Pct`) in place of `width_dxa` and `width_pct` with 0 for not set;
+  `CellProps::width_dxa` is `Option<Twips>`; `NumInstance::abstract_id` is `Option<i64>`, not
+  -1. A `w:num` with no `w:abstractNumId` is written without one (it was written with -1).
 
 ### Added
 

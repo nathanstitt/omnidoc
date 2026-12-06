@@ -1041,10 +1041,14 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
 
 fn tbl_pr(sb: &mut String, p: &TableProps) {
     let mut b = String::new();
-    if p.width_dxa.0 != 0 {
-        let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", p.width_dxa.0);
-    } else if p.width_pct != 0 {
-        let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"pct\"/>", p.width_pct);
+    match p.width {
+        Some(TableWidth::Dxa(w)) => {
+            let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", w.0);
+        }
+        Some(TableWidth::Pct(w)) => {
+            let _ = write!(b, "<w:tblW w:w=\"{w}\" w:type=\"pct\"/>");
+        }
+        None => {}
     }
     if p.justify != Justify::Left {
         let _ = write!(b, "<w:jc w:val=\"{}\"/>", justify_val(p.justify));
@@ -1061,8 +1065,8 @@ fn tbl_pr(sb: &mut String, p: &TableProps) {
 
 /// The width, borders, shading and vertical alignment of a cell.
 fn cell_props(b: &mut String, p: &CellProps) {
-    if p.width_dxa.0 != 0 {
-        let _ = write!(b, "<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", p.width_dxa.0);
+    if let Some(w) = p.width_dxa {
+        let _ = write!(b, "<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", w.0);
     }
 }
 
@@ -1184,11 +1188,10 @@ fn numbering_xml(num: &Numbering) -> String {
         sb.push_str("</w:abstractNum>");
     }
     for (num_id, inst) in &num.instances {
-        let _ = write!(
-            sb,
-            "<w:num w:numId=\"{num_id}\"><w:abstractNumId w:val=\"{}\"/>",
-            inst.abstract_id
-        );
+        let _ = write!(sb, "<w:num w:numId=\"{num_id}\">");
+        if let Some(id) = inst.abstract_id {
+            let _ = write!(sb, "<w:abstractNumId w:val=\"{id}\"/>");
+        }
         for (ilvl, ov) in &inst.overrides {
             let _ = write!(sb, "<w:lvlOverride w:ilvl=\"{ilvl}\">");
             if let Some(start) = ov.start {
