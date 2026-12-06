@@ -552,23 +552,24 @@ fn place_items(
 
 // ---- Layout (Go `grid.go`) ----
 
-/// The explicit tracks, and the implicit tracks up to `n`: each has the
-/// first size of the `grid-auto-*` list (or `auto`). Go has the same
-/// result: its index into the list is always 0, because it reads the
-/// length of the slice that it appends to.
+/// The explicit tracks, and the implicit tracks up to `n`: the implicit
+/// tracks take the sizes of the `grid-auto-*` list in turn, from its first
+/// size (CSS Grid 2 §7.6), or `auto` for an empty list (rule
+/// grid-auto-tracks-cycle). The placement makes no implicit track before
+/// the explicit grid.
 fn extend_implicit(mut tracks: Vec<TrackSize>, n: i64, auto: &[TrackSize]) -> Vec<TrackSize> {
     let auto_fn = SizingFn {
         kind: TrackKind::Auto,
         ..Default::default()
     };
-    let implicit = auto.first().copied().unwrap_or(TrackSize {
+    let default = [TrackSize {
         min: auto_fn,
         max: auto_fn,
-    });
+    }];
+    let list = if auto.is_empty() { &default[..] } else { auto };
     let n = n.max(0) as usize;
-    if tracks.len() < n {
-        tracks.resize(n, implicit);
-    }
+    let explicit = tracks.len();
+    tracks.extend((explicit..n).map(|i| list[(i - explicit) % list.len()]));
     tracks
 }
 
@@ -937,5 +938,27 @@ mod tests {
             resolve_track_sizes(&[auto, px(50.0)], &[item], 120.0, 0.0),
             [70.0, 50.0]
         );
+    }
+
+    // CSS Grid 2 §7.6: the implicit tracks after the explicit grid take the
+    // sizes of the `grid-auto-*` list in turn, from its first size.
+    #[test]
+    fn implicit_tracks_cycle_through_the_auto_list() {
+        let px = |v: f64| {
+            let f = SizingFn {
+                kind: TrackKind::Length,
+                len: Length {
+                    value: v,
+                    unit: LengthUnit::Px,
+                },
+                fr: 0.0,
+            };
+            TrackSize { min: f, max: f }
+        };
+        let tracks = extend_implicit(vec![px(1.0)], 6, &[px(10.0), px(20.0)]);
+        let sizes: Vec<f64> = tracks.iter().map(|t| t.min.len.value).collect();
+        assert_eq!(sizes, [1.0, 10.0, 20.0, 10.0, 20.0, 10.0]);
+        let auto = extend_implicit(Vec::new(), 2, &[]);
+        assert!(auto.iter().all(|t| t.min.kind == TrackKind::Auto));
     }
 }

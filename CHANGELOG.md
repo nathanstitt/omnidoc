@@ -141,6 +141,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   shorthand, in its place in the cascade).
 - Layout: `table-grid-budget-log` (a table cell past the grid budget of the CSS table layout was
   dropped with no log line).
+- Layout: `grid-auto-tracks-cycle` (each implicit grid track had the first size of
+  `grid-auto-rows` / `grid-auto-columns`; the implicit tracks now take the sizes of the list in
+  turn).
 
 ## [1.1.2] — 2026-10-29
 

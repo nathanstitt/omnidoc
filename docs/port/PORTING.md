@@ -536,8 +536,6 @@ Quirks kept:
   its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
   position in the header band; a strip of height 0 at the band edge repeats too.
-- Each implicit grid track has the first size of `grid-auto-rows` / `grid-auto-columns`. Go
-  means to cycle through the list, and its index is always 0.
 - A grid container does not take its absolutely positioned children out of its items.
 - The visual order is that of the Go library: runs where the level direction changes, in
   logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
@@ -594,7 +592,7 @@ fragments, 25 636 items, 0 differences**. Not compared: the 15 documents with SV
 is not ported yet.
 
 The generated grid documents found one difference that the literals of the Go tests did not
-reach (the implicit track quirk below).
+reach (the implicit track sizes, since fixed: rule `grid-auto-tracks-cycle`).
 
 Pagination: `Engine::layout_paged` (pages of one size) and `Engine::layout_paged_doc` (`@page`
 rules: sizes, margins, named pages, margin boxes with counters, named strings and running
@@ -2389,6 +2387,13 @@ Go defects that the port copied, then fixed. The tests are in
   count of dropped cells, as `writer-grid-budget-log` does for the writers. Test:
   `grid_budget_drops_cells` in `crates/layout-css/src/table.rs`. No snapshot changes: no table of
   the corpus is past the budget.
+- `grid-auto-tracks-cycle`: each implicit grid track had the first size of `grid-auto-rows` /
+  `grid-auto-columns` (Go meant to cycle, but its index read the length of the slice that it
+  appended to, so it was always 0). CSS Grid 2 §7.6: the implicit tracks take the sizes of the
+  list in turn, so `grid-auto-rows: 10px 20px` gives rows of 10, 20, 10, … px. The layout makes
+  no implicit track before the explicit grid, so the backward cycle of the specification has no
+  case. Test: `implicit_tracks_cycle_through_the_auto_list` in `crates/layout-css/src/grid.rs`.
+  No snapshot changes: the corpus has no `grid-auto-*` list of two or more sizes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2416,8 +2421,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
-  children as items; split blocks share displaced backgrounds, a relative split block is painted
+- Layout: a grid keeps absolute children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background
   layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
   offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
@@ -2482,8 +2486,7 @@ SVG scene (Go quirks kept):
 - Pagination: give each part of a split block its own background layers; paginate a relatively
   positioned block that is split; do not move the shared children of the root for each page.
 
-- Grid: cycle through the `grid-auto-rows` / `grid-auto-columns` list for implicit tracks; take
-  absolutely positioned children out of the grid items.
+- Grid: take absolutely positioned children out of the grid items.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
