@@ -295,11 +295,9 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
     // cannot be done leaves no empty file.
     can_convert(doc.format(), to).map_err(|e| chain(&e))?;
 
-    // A flag of 0 or less is the default of the option. (So `--margin 0`
-    // is the default margin, as in Go, although the usage says "0 for
-    // none".)
+    // A page size of 0 or less is the default size.
     let positive = |name: &str| Some(fs.get_float(name)).filter(|&v| v > 0.0);
-    let margin = positive("margin");
+    let margin = margin_flag(&fs)?;
     let (page_w, page_h) = (positive("page-width"), positive("page-height"));
     let title = fs.get_str("title");
     let opts = ConvertOptions {
@@ -340,6 +338,19 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
 /// to the directory of the output, so that the links resolve when the two
 /// move together. For stdout, or a directory with no relative path, it is
 /// `dir` as given.
+/// The `--margin` flag: absent is the default of the writer, 0 is no
+/// margin, and a negative or non-finite value is an error.
+fn margin_flag(fs: &FlagSet) -> Result<Option<f64>, String> {
+    if !fs.is_set("margin") {
+        return Ok(None);
+    }
+    let margin = fs.get_float("margin");
+    if !margin.is_finite() || margin < 0.0 {
+        return Err(format!("--margin must be 0 or more, not {margin}"));
+    }
+    Ok(Some(margin))
+}
+
 fn image_link_prefix(dir: &str, output: &str) -> String {
     if output != "-" {
         if let Some(rel) = rel(&path::dir(output), dir) {
@@ -589,6 +600,23 @@ fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn margin() {
+        let margin = |args: &[&str]| {
+            let mut fs = convert_flags();
+            fs.parse(
+                args.iter().map(|s| s.to_string()).collect(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+            margin_flag(&fs)
+        };
+        assert_eq!(margin(&[]), Ok(None));
+        assert_eq!(margin(&["--margin", "0"]), Ok(Some(0.0)));
+        assert_eq!(margin(&["--margin", "12.5"]), Ok(Some(12.5)));
+        assert!(margin(&["--margin", "-1"]).is_err());
+    }
 
     #[test]
     fn relative() {

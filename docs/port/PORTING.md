@@ -3034,6 +3034,10 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- `cli-margin-zero` (found 2026-12-06): `omnidoc convert --margin 0` gave the default margin,
+  not no margin, although the help says "0 for none". Now an absent flag is the default of the
+  writer, 0 is no margin, and a negative or non-finite value is an error. Test: `margin` in
+  `crates/omnidoc-cli/src/convert.rs`. No snapshot changes.
 - `css-absolute-units` (found with the WPT set): a property value read only `px`, `pt` and
   `em`, so `in`, `cm`, `mm`, `Q` and `pc` made the declaration invalid, and `pt` was the same
   as `px`. Now each absolute unit is its fixed ratio of `px` (CSS Values 4 §6.2: 1in = 2.54cm =
@@ -3066,9 +3070,6 @@ Wrong output (fix):
     them, the code below them must be shown free of panics; a fuzz harness is the way to find
     the inputs that panic.
   - Many "Go `X`" doc comments and Go-style message texts remain.
-  - `omnidoc convert --margin 0` gives the default margin of 36 pt, not no margin (the help
-    says "0 for none"; Go has the same bug). `PdfOptions::margin_pt` is now an `Option`, so
-    the fix is in the CLI only (`crates/omnidoc-cli/src/convert.rs`).
   - Sentinel values: the public options, the layout boxes, the DOCX model and the RTF and
     XLSX readers use `Option`, enums and `usize` now. Sentinels that remain: the one-based
     `i64` row and column of the XLSX editor API (about 29 functions; `column_name` and
