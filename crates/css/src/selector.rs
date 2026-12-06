@@ -3,7 +3,7 @@
 
 use crate::dom::Node;
 use crate::number::parse_integer;
-use crate::token::{Token, TokenKind, Tokenizer};
+use crate::token::{starts_ident, Token, TokenKind, Tokenizer};
 
 /// A specificity (ids, classes, types). The derived order compares the
 /// three in that order.
@@ -266,7 +266,9 @@ fn parse_one_selector(tokens: &[SelToken]) -> Option<Selector> {
         match kind {
             TokenKind::Ident if start => ss.tag = t.tok.value.to_string(),
             TokenKind::Delim if start && t.tok.text == "*" => {}
-            TokenKind::Hash if !t.tok.value.is_empty() => ss.id = t.tok.value.to_string(),
+            // Selectors 4 §16: an id selector is a hash token of type "id";
+            // `#123` is not one.
+            TokenKind::Hash if starts_ident(t.tok.text) => ss.id = t.tok.value.to_string(),
             TokenKind::Delim if t.tok.text == "." => {
                 let name = tokens.get(i).filter(|n| n.tok.kind == TokenKind::Ident)?;
                 i += 1;
@@ -492,6 +494,20 @@ mod tests {
             ]
         );
         assert_eq!(diag[0].1, "a > b");
+    }
+
+    // Selectors 4 §16 and CSS Syntax 3 §4.3.9: only a hash of type "id"
+    // (its name starts an ident) is an id selector.
+    #[test]
+    fn id_selectors_need_an_id_hash() {
+        for bad in ["#123", "#-1", "p#1a", "#"] {
+            let (sels, _) = parse_selector_list(bad);
+            assert!(sels.is_empty(), "{bad}");
+        }
+        for good in ["#a1", "#-a", "#\\31 23", "#_x", "#--"] {
+            let (sels, _) = parse_selector_list(good);
+            assert_eq!(sels.len(), 1, "{good}");
+        }
     }
 
     #[test]

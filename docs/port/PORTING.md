@@ -2789,6 +2789,11 @@ Go defects that the port copied, then fixed. The tests are in
   units are ASCII case-insensitive; the unit and `auto` are now compared so. Test:
   `units_are_ascii_case_insensitive` in `crates/css/src/value.rs`. No snapshot changes; no WPT
   test changes.
+- `css-id-hash`: each hash token with a name was an id selector, so `#123` matched
+  `id="123"`. Selectors 4 §16: an id selector is a hash token of type "id", whose name starts an
+  ident sequence (CSS Syntax 3 §4.3.9); `#123` and `#-1` now make the selector invalid, and
+  `#\31 23` is the id `123`. Test: `id_selectors_need_an_id_hash` in
+  `crates/css/src/selector.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2870,7 +2875,6 @@ Wrong output (fix):
   - The legacy `<font size="++1">` is accepted.
   - `ua.css` has no rules for `small` and `big`.
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
-  - `#123` is accepted as an id selector (Selectors 4 needs an id-type hash).
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.

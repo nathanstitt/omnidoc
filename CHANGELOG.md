@@ -258,6 +258,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   wrapping addition; no output changes).
 - CSS: `css-unit-ascii-case` (`1PX` and `2Em` were not lengths; units are ASCII
   case-insensitive).
+- CSS: `css-id-hash` (`#123` was an id selector; only a hash whose name starts an identifier is).
 
 ## [1.1.2] — 2026-10-29
 

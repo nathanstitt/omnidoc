@@ -102,6 +102,20 @@ fn is_name_char(c: u8) -> bool {
     is_name_start(c) || c.is_ascii_digit()
 }
 
+/// The source text starts an ident sequence (CSS Syntax 3 §4.3.9): a name
+/// start, a valid escape, or a `-` followed by a name start, a `-` or a
+/// valid escape. A hash token whose name does is of type "id".
+pub(crate) fn starts_ident(src: &str) -> bool {
+    let b = src.as_bytes();
+    let escape =
+        |at: usize| b.get(at) == Some(&b'\\') && !b.get(at + 1).is_some_and(|&c| is_newline(c));
+    match b.first() {
+        Some(b'-') => b.get(1).is_some_and(|&c| is_name_start(c)) || escape(1),
+        Some(&c) if is_name_start(c) => true,
+        _ => escape(0),
+    }
+}
+
 fn is_newline(c: u8) -> bool {
     matches!(c, b'\n' | b'\r' | 0x0C)
 }
