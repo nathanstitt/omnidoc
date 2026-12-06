@@ -14,7 +14,7 @@ use crate::engine::{
 };
 use crate::flex::content_offsets;
 use crate::fragment::FragId;
-use crate::geom::{is_auto, len_or_zero, HeightLimits};
+use crate::geom::{is_auto, len_or_zero, used_edges, HeightLimits};
 use crate::inline_layout::effective_direction;
 
 /// A growth limit that is not set yet.
@@ -808,16 +808,22 @@ impl<'a> Engine<'a> {
         let col_total_gap = col_gap * (n_cols - 1).max(0) as f64;
         let row_total_gap = row_gap * (n_rows - 1).max(0) as f64;
 
-        // The columns, from the content widths of the items.
+        // The columns, from the widths of the margin boxes of the items at
+        // their content widths (CSS Grid 2 §12.3); a percentage margin or
+        // padding is 0 here.
         let col_specs = track_specs(&col_tracks, content_w, fs);
         let col_items: Vec<TrackItem> = items
             .iter()
             .zip(&areas)
-            .map(|(it, a)| TrackItem {
-                start: a.col_start,
-                span: a.col_span(),
-                min_content: self.measure_min_content(it),
-                max_content: self.measure_max_content(it),
+            .map(|(it, a)| {
+                let ed = used_edges(it, 0.0);
+                let outer = |content: f64| content + ed.insets_x() + ed.ml + ed.mr;
+                TrackItem {
+                    start: a.col_start,
+                    span: a.col_span(),
+                    min_content: outer(self.measure_min_content(it)),
+                    max_content: outer(self.measure_max_content(it)),
+                }
             })
             .collect();
         let mut col_sizes = resolve_track_sizes(&col_specs, &col_items, content_w, col_total_gap);
@@ -840,8 +846,10 @@ impl<'a> Engine<'a> {
         let row_items: Vec<TrackItem> = areas
             .iter()
             .zip(&frags)
-            .map(|(a, f)| {
-                let h = self.frags.0[*f].h;
+            .zip(items.iter().zip(&item_w))
+            .map(|((a, f), (it, w))| {
+                let ed = used_edges(it, *w);
+                let h = self.frags.0[*f].h + ed.mt + ed.mb;
                 TrackItem {
                     start: a.row_start,
                     span: a.row_span(),
@@ -965,35 +973,70 @@ impl<'a> Engine<'a> {
                 e.with_cb_height(Some(ah), |e| e.layout_item_block(it, w, None))
             };
             let percent_height = it.style.height.unit == LengthUnit::Percent;
+            // The margins are in the grid area (CSS Grid 2 §6.2); a
+            // percentage margin is of the width of the area. An `auto`
+            // margin takes the free space, and the item does not stretch on
+            // its axis (§11.2).
+            let ed = used_edges(it, aw);
+            let st = &it.style;
+            let (auto_l, auto_r) = (is_auto(st.margin_left), is_auto(st.margin_right));
+            let (auto_t, auto_b) = (is_auto(st.margin_top), is_auto(st.margin_bottom));
+            let ji = if (auto_l || auto_r) && ji == "stretch" {
+                "start"
+            } else {
+                ji
+            };
+            let ai = if (auto_t || auto_b) && ai == "stretch" {
+                "start"
+            } else {
+                ai
+            };
+            let (avail_w, avail_h) = (aw - ed.ml - ed.mr, ah - ed.mt - ed.mb);
             let mut laid_out_again = false;
-            let mut used_w = item_w[i];
             if ji != "stretch" && auto_width {
-                // An item that is not stretched has its content width.
-                used_w = self.measure_max_content(it).min(aw);
-                if (used_w - item_w[i]).abs() > 0.01 || percent_height {
-                    frags[i] = in_area(self, used_w);
-                    laid_out_again = true;
-                }
-            } else if ji == "stretch" {
-                used_w = aw;
+                // An item that is not stretched has its fit-content width;
+                // its block layout gets a containing block of that width
+                // with its margins.
+                let insets = ed.insets_x();
+                let (min_c, max_c) = (self.measure_min_content(it), self.measure_max_content(it));
+                let fit = max_c.min((avail_w - insets).max(min_c)) + insets;
+                frags[i] = in_area(self, fit + ed.ml + ed.mr);
+                laid_out_again = true;
             }
-            if !auto_width {
-                used_w = self.frags.0[frags[i]].w;
-            }
+            // The block layout of the item at the width of its area gives
+            // the stretched width, in the limits of min-width and max-width.
+            let used_w = self.frags.0[frags[i]].w;
+            let free_w = avail_w - used_w;
             let item_rtl = effective_direction(it) == "rtl";
-            let x = area_left + self_align_offset(ji, aw - used_w, rtl, item_rtl);
+            let x = area_left
+                + ed.ml
+                + match (auto_l, auto_r) {
+                    (true, true) => free_w.max(0.0) / 2.0,
+                    (true, false) => free_w.max(0.0),
+                    (false, true) => 0.0,
+                    _ => self_align_offset(ji, free_w, rtl, item_rtl),
+                };
             if percent_height && !laid_out_again {
-                frags[i] = in_area(self, used_w);
+                frags[i] = in_area(self, aw);
                 laid_out_again = true;
             }
             let mut used_h = self.frags.0[frags[i]].h;
             if ai == "stretch" && is_auto(it.style.height) {
                 if !laid_out_again {
-                    frags[i] = in_area(self, used_w);
+                    frags[i] = in_area(self, aw);
                 }
-                used_h = ah;
+                let limits = HeightLimits::of(it, Some(ah), &ed);
+                used_h = limits.clamp(avail_h - ed.insets_y()) + ed.insets_y();
             }
-            let y = area_top + self_align_offset(ai, ah - used_h, false, false);
+            let free_h = avail_h - used_h;
+            let y = area_top
+                + ed.mt
+                + match (auto_t, auto_b) {
+                    (true, true) => free_h.max(0.0) / 2.0,
+                    (true, false) => free_h.max(0.0),
+                    (false, true) => 0.0,
+                    _ => self_align_offset(ai, free_h, false, false),
+                };
             let (fx, fy) = (self.frags.0[frags[i]].x, self.frags.0[frags[i]].y);
             self.frags.translate(frags[i], x - fx, y - fy);
             let f = &mut self.frags.0[frags[i]];

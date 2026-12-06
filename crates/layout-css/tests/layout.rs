@@ -1041,3 +1041,25 @@ fn absolute_grid_child_is_self_aligned_in_its_area() {
     let r = backgrounds(&pages(html, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
     assert_eq!((r.x_pt, r.y_pt), (115.0, 60.0));
 }
+
+// Rule `css-grid-item-margins`: CSS Grid 2 §6.2, §11.2, §12.3: the margins
+// of a grid item are in its grid area, a stretched item keeps in its
+// min-width and max-width, `auto` margins take the free space, and the
+// tracks size to the margin boxes of the items.
+#[test]
+fn grid_item_margins_are_in_the_grid_area() {
+    let html = "<html><body style='margin:0'><div style='display:grid; width:300px; \
+                grid-template-columns:200px'><div style='margin:10px 5px 0 20px; height:10px; \
+                background:rgb(1,0,0)'></div><div style='height:10px; max-width:30px; \
+                background:rgb(2,0,0)'></div><div style='margin:0 auto; width:50px; \
+                height:10px; background:rgb(3,0,0)'></div></div><div style='display:grid; \
+                grid-template-columns:max-content; grid-template-rows:20px'><div \
+                style='margin:0 7px 0 3px; padding:0 4px; background:rgb(4,0,0)'><div \
+                style='width:10px'></div></div></div></body></html>";
+    let page = &pages(html, 400.0, 0.0)[0];
+    let at = |n: u8| rect(&backgrounds(page, rgb(n, 0, 0))[0]);
+    assert_eq!(at(1), (20.0, 10.0, 175.0, 10.0));
+    assert_eq!(at(2), (0.0, 20.0, 30.0, 10.0));
+    assert_eq!(at(3), (75.0, 30.0, 50.0, 10.0));
+    assert_eq!(at(4), (3.0, 40.0, 18.0, 20.0));
+}
