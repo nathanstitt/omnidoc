@@ -514,20 +514,20 @@ impl Renderer {
             paint(dev, alpha);
             return;
         }
-        dev.save();
-        dev.begin_group();
-        warned.group_depth.set(warned.group_depth.get() + 1);
-        paint(dev, 1.0);
-        warned.group_depth.set(warned.group_depth.get() - 1);
         let bbox = || user_bounds(placed);
         let clip_mask = clip.map(|cp| self.build_clip_mask(dev, cp, tm, Some(&bbox)));
         let soft_mask = mask.and_then(|mk| self.build_mask(dev, mk, tm, Some(&bbox)));
-        dev.end_group(
+        dev.save();
+        dev.begin_group(
             alpha,
             BlendMode::Normal,
             clip_mask.as_ref(),
             soft_mask.as_ref(),
         );
+        warned.group_depth.set(warned.group_depth.get() + 1);
+        paint(dev, 1.0);
+        warned.group_depth.set(warned.group_depth.get() - 1);
+        dev.end_group();
         dev.restore();
     }
 

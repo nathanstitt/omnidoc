@@ -60,18 +60,18 @@ impl Device for TransformDevice<'_> {
         self.inner.push_clip(&path.transform(self.m), rule);
     }
 
-    fn begin_group(&mut self) {
-        self.inner.begin_group();
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
-        self.inner.end_group(alpha, blend, clip_mask, soft_mask);
+        self.inner.begin_group(alpha, blend, clip_mask, soft_mask);
+    }
+
+    fn end_group(&mut self) {
+        self.inner.end_group();
     }
 
     fn save(&mut self) {

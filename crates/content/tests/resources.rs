@@ -123,8 +123,8 @@ fn kinds(ops: &[Op]) -> String {
             Op::Image { .. } => "image",
             Op::Shading(..) => "shading",
             Op::PushClip(..) => "clip",
-            Op::BeginGroup => "begin",
-            Op::EndGroup { .. } => "end",
+            Op::BeginGroup { .. } => "begin",
+            Op::EndGroup => "end",
             Op::Save => "save",
             Op::Restore => "restore",
             Op::LumMask { .. } => "lum",
@@ -189,21 +189,21 @@ fn pattern_fills() {
 #[test]
 fn soft_mask_group() {
     let ops = run("/Mask gs 0 0 9 9 re f /NoMask gs 0 0 9 9 re f");
-    assert_eq!(kinds(&ops), "save begin fill lum end restore fill");
+    assert_eq!(kinds(&ops), "lum save begin fill end restore fill");
     let Op::LumMask {
         size,
         alpha_only,
         body,
         id,
-    } = &ops[3]
+    } = &ops[0]
     else {
         panic!()
     };
     assert_eq!((*size, *alpha_only, *id), ((100, 100), false, 0));
     assert_eq!(kinds(body), "clip fill");
-    let Op::EndGroup {
+    let Op::BeginGroup {
         alpha, soft, clip, ..
-    } = &ops[4]
+    } = &ops[2]
     else {
         panic!()
     };
@@ -216,10 +216,10 @@ fn soft_mask_group() {
 #[test]
 fn text_under_soft_mask() {
     let ops = run("/Mask gs BT /Sq 1 Tf (ab) Tj ET");
-    assert_eq!(kinds(&ops), "save begin other other lum end restore");
-    assert!(matches!(ops[2], Op::FillGlyph(..)));
+    assert_eq!(kinds(&ops), "lum save begin other other end restore");
+    assert!(matches!(ops[3], Op::FillGlyph(..)));
     let ops = run("/Mask gs BT /Sq 1 Tf 1 Tr (a) Tj ET");
-    assert_eq!(kinds(&ops), "save begin stroke lum end restore");
+    assert_eq!(kinds(&ops), "lum save begin stroke end restore");
     assert_eq!(kinds(&run("/Mask gs BT /Sq 1 Tf 3 Tr (a) Tj ET")), "");
     assert_eq!(kinds(&run("BT /Sq 1 Tf (a) Tj ET")), "other");
 }

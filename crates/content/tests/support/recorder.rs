@@ -29,13 +29,13 @@ pub enum Op {
     },
     Shading(GridShader, BlendMode),
     PushClip(Path, FillRule),
-    BeginGroup,
-    EndGroup {
+    BeginGroup {
         alpha: f64,
         blend: BlendMode,
         clip: i32,
         soft: i32,
     },
+    EndGroup,
     Save,
     Restore,
     BuildClipMask {
@@ -243,11 +243,7 @@ impl Device for Recorder {
         self.ops.push(Op::PushClip(path.clone(), rule));
     }
 
-    fn begin_group(&mut self) {
-        self.ops.push(Op::BeginGroup);
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
@@ -255,12 +251,16 @@ impl Device for Recorder {
         soft_mask: Option<&GroupMask>,
     ) {
         let (clip, soft) = (self.mask_id(clip_mask), self.mask_id(soft_mask));
-        self.ops.push(Op::EndGroup {
+        self.ops.push(Op::BeginGroup {
             alpha,
             blend,
             clip,
             soft,
         });
+    }
+
+    fn end_group(&mut self) {
+        self.ops.push(Op::EndGroup);
     }
 
     fn save(&mut self) {

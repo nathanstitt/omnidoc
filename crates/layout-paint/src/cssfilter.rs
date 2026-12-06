@@ -354,9 +354,9 @@ impl Painter {
         depth: usize,
     ) {
         let unfiltered = |painter: &mut Self, dev: &mut dyn Device| {
-            dev.begin_group();
+            dev.begin_group(1.0, BlendMode::Normal, None, None);
             painter.paint_items(dev, inner, mat, depth);
-            dev.end_group(1.0, BlendMode::Normal, None, None);
+            dev.end_group();
         };
         if fi.funcs.is_empty() {
             return unfiltered(self, dev);

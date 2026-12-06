@@ -599,15 +599,15 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             paint(self);
             return;
         };
+        let group_mask = self.render_soft_mask(&mask, self.gs.soft_mask_ctm);
         self.dev.save();
-        self.dev.begin_group();
+        self.dev
+            .begin_group(1.0, self.gs.blend.mode, None, group_mask.as_ref());
         // The mask is off while the content paints: a nested paint call must
         // not mask a second time.
         paint(self);
-        let group_mask = self.render_soft_mask(&mask, self.gs.soft_mask_ctm);
         self.gs.soft_mask = Some(mask);
-        self.dev
-            .end_group(1.0, self.gs.blend.mode, None, group_mask.as_ref());
+        self.dev.end_group();
         self.dev.restore();
     }
 
@@ -817,24 +817,24 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.run_form_content(form, depth);
             return;
         }
-        self.dev.save();
-        self.dev.begin_group();
+        let mask = self.gs.soft_mask.take();
+        let group_mask = mask
+            .as_ref()
+            .and_then(|m| self.render_soft_mask(m, self.gs.soft_mask_ctm));
         let saved = (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend);
+        let alpha = if group_alpha { saved.0 } else { 1.0 };
+        self.dev.save();
+        self.dev
+            .begin_group(alpha, saved.2.mode, None, group_mask.as_ref());
         if group_alpha {
             // The group gets the alpha and the blend mode one time, when it
             // composites.
             (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend) = (1.0, 1.0, Blend::NORMAL);
         }
-        let mask = self.gs.soft_mask.take();
         self.run_form_content(form, depth);
         (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend) = saved;
-        let group_mask = mask
-            .as_ref()
-            .and_then(|m| self.render_soft_mask(m, self.gs.soft_mask_ctm));
         self.gs.soft_mask = mask;
-        let alpha = if group_alpha { saved.0 } else { 1.0 };
-        self.dev
-            .end_group(alpha, saved.2.mode, None, group_mask.as_ref());
+        self.dev.end_group();
         self.dev.restore();
     }
 

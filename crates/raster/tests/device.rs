@@ -170,10 +170,10 @@ fn fill_off_canvas_no_op() {
 #[test]
 fn group_opacity_no_seam_at_overlap() {
     let mut dev = new_test_device(100, 100);
-    dev.begin_group();
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
     dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(RED));
     dev.fill(&rect_path(30.0, 30.0, 70.0, 70.0), &fill(BLUE));
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
     let img = dev.finish();
     let (overlap, non_overlap) = (at(&img, 40, 40), at(&img, 60, 60));
     assert_eq!(
@@ -190,11 +190,11 @@ fn group_opacity_no_seam_at_overlap() {
 #[test]
 fn nested_groups_composite() {
     let mut dev = new_test_device(100, 100);
-    dev.begin_group();
-    dev.begin_group();
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
     dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(BLACK));
-    dev.end_group(0.5, BlendMode::Normal, None, None);
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
+    dev.end_group();
     let img = dev.finish();
     let c = at(&img, 20, 20);
     assert!(
@@ -216,9 +216,9 @@ fn group_mask_restricts_composite() {
     for row in mask.data.chunks_exact_mut(100) {
         row[..50].fill(255);
     }
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, Some(&Arc::new(mask)), None);
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, Some(&Arc::new(mask)), None);
+    dev.end_group();
     let img = dev.finish();
     let c = at(&img, 25, 50);
     assert!(c.r >= 200 && c.g <= 50, "inside mask = {c:?}");
@@ -231,7 +231,7 @@ fn group_mask_restricts_composite() {
 #[test]
 fn unbalanced_end_group_no_panic() {
     let mut dev = new_test_device(100, 100);
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
     dev.fill(&rect_path(10.0, 10.0, 30.0, 30.0), &fill(RED));
     assert!(at(&dev.finish(), 20, 20).r >= 200);
 }
@@ -241,14 +241,14 @@ fn group_save_restore_cannot_corrupt_outer_clip() {
     let mut dev = new_test_device(100, 100);
     dev.save();
     dev.push_clip(&rect_path(10.0, 10.0, 30.0, 30.0), FillRule::NonZero);
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, None, None);
     dev.save();
     dev.push_clip(&rect_path(0.0, 0.0, 100.0, 100.0), FillRule::NonZero);
     dev.restore();
     dev.restore(); // extra: must be clamped
     dev.restore(); // extra
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, None, None);
+    dev.end_group();
     dev.restore();
     let img = dev.finish();
     assert!(at(&img, 20, 20).r >= 200, "inside outer clip must be red");
@@ -276,9 +276,9 @@ fn circle_path(cx: f64, cy: f64, r: f64) -> Path {
 fn red_through_clip_mask(paths: &[MaskPath<'_>]) -> Pixmap {
     let mut dev = new_test_device(100, 100);
     let mask = dev.build_clip_mask(paths);
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, Some(&mask), None);
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, Some(&mask), None);
+    dev.end_group();
     dev.finish()
 }
 
@@ -465,7 +465,7 @@ fn render_offscreen_does_not_disturb_the_receiver() {
         // Leave state open: it must not leak into the receiver.
         scratch.save();
         scratch.push_clip(&full, FillRule::NonZero);
-        scratch.begin_group();
+        scratch.begin_group(1.0, BlendMode::Normal, None, None);
     });
     dev.fill(&full, &fill(Rgba8::new(0, 255, 0, 255)));
     let c = at(&dev.finish(), 5, 5);

@@ -36,6 +36,9 @@ struct ClipLevel {
 struct Group {
     ctx: RenderContext,
     levels: Vec<ClipLevel>,
+    alpha: f64,
+    blend: BlendMode,
+    mask: Option<Mask>,
 }
 
 pub struct RasterDevice {
@@ -596,33 +599,39 @@ impl Device for RasterDevice {
         }
     }
 
-    fn begin_group(&mut self) {
-        let child = self.child_ctx(self.w, self.h);
-        let ctx = std::mem::replace(&mut self.ctx, child);
-        let levels = std::mem::replace(&mut self.levels, vec![ClipLevel::default()]);
-        self.groups.push(Group { ctx, levels });
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
+        let mask = combine_masks(
+            u32::from(self.w),
+            u32::from(self.h),
+            &[clip_mask, soft_mask],
+        )
+        .map(|data| Mask::from_parts(data, self.w, self.h));
+        let child = self.child_ctx(self.w, self.h);
+        let ctx = std::mem::replace(&mut self.ctx, child);
+        let levels = std::mem::replace(&mut self.levels, vec![ClipLevel::default()]);
+        self.groups.push(Group {
+            ctx,
+            levels,
+            alpha,
+            blend,
+            mask,
+        });
+    }
+
+    fn end_group(&mut self) {
         let Some(g) = self.groups.pop() else { return };
         let mut child = std::mem::replace(&mut self.ctx, g.ctx);
         self.levels = g.levels;
-        if alpha > 0.0 {
+        if g.alpha > 0.0 {
             let pix = render(&mut child);
-            let mask = combine_masks(
-                u32::from(self.w),
-                u32::from(self.h),
-                &[clip_mask, soft_mask],
-            )
-            .map(|data| Mask::from_parts(data, self.w, self.h));
             // The clips of the parent are still pushed, so the outer clip applies.
-            self.draw_layer(pix, alpha.min(1.0) as f32, blend, mask);
+            self.draw_layer(pix, g.alpha.min(1.0) as f32, g.blend, g.mask);
         }
         self.spare.push(child);
     }

@@ -227,11 +227,6 @@ impl Renderer {
             self.paint_kids(dev, node, gm, alpha, warned);
             return;
         }
-        dev.save();
-        dev.begin_group();
-        warned.group_depth.set(warned.group_depth.get() + 1);
-        self.paint_kids(dev, node, gm, 1.0, warned);
-        warned.group_depth.set(warned.group_depth.get() - 1);
         let clip_mask = node
             .clip_path
             .as_ref()
@@ -240,12 +235,17 @@ impl Renderer {
             .mask
             .as_ref()
             .and_then(|mk| self.build_mask(dev, mk, gm, None));
-        dev.end_group(
+        dev.save();
+        dev.begin_group(
             alpha * node.opacity,
             BlendMode::Normal,
             clip_mask.as_ref(),
             soft_mask.as_ref(),
         );
+        warned.group_depth.set(warned.group_depth.get() + 1);
+        self.paint_kids(dev, node, gm, 1.0, warned);
+        warned.group_depth.set(warned.group_depth.get() - 1);
+        dev.end_group();
         dev.restore();
     }
 
@@ -342,22 +342,22 @@ impl Renderer {
             self.paint_fill(dev, s, &dp, sm, alpha * opacity, warned);
             self.paint_stroke(dev, s, &dp, sm, alpha * opacity, warned);
         } else {
-            dev.save();
-            dev.begin_group();
-            warned.group_depth.set(warned.group_depth.get() + 1);
-            self.paint_fill(dev, s, &dp, sm, alpha, warned);
-            self.paint_stroke(dev, s, &dp, sm, alpha, warned);
-            warned.group_depth.set(warned.group_depth.get() - 1);
             let bounds = || s.path.bounds();
             let clip_mask: Option<GroupMask> =
                 clip.map(|cp| self.build_clip_mask(dev, cp, sm, Some(&bounds)));
             let soft_mask = mask.and_then(|mk| self.build_mask(dev, mk, sm, Some(&bounds)));
-            dev.end_group(
+            dev.save();
+            dev.begin_group(
                 opacity,
                 BlendMode::Normal,
                 clip_mask.as_ref(),
                 soft_mask.as_ref(),
             );
+            warned.group_depth.set(warned.group_depth.get() + 1);
+            self.paint_fill(dev, s, &dp, sm, alpha, warned);
+            self.paint_stroke(dev, s, &dp, sm, alpha, warned);
+            warned.group_depth.set(warned.group_depth.get() - 1);
+            dev.end_group();
             dev.restore();
         }
         self.paint_markers(dev, s, sm, alpha * opacity, warned);

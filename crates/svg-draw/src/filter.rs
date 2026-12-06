@@ -197,9 +197,9 @@ pub(crate) fn paint_unfiltered(
         return;
     }
     dev.save();
-    dev.begin_group();
+    dev.begin_group(alpha, BlendMode::Normal, None, None);
     paint_source(dev);
-    dev.end_group(alpha, BlendMode::Normal, None, None);
+    dev.end_group();
     dev.restore();
 }
 
@@ -301,17 +301,17 @@ impl Renderer {
         if alpha <= 0.0 {
             return;
         }
-        dev.save();
-        dev.begin_group();
-        paint_filtered(dev, 1.0);
         let clip_mask = clip.map(|cp| self.build_clip_mask(dev, cp, m, target));
         let soft_mask = mask.and_then(|mk| self.build_mask(dev, mk, m, target));
-        dev.end_group(
+        dev.save();
+        dev.begin_group(
             alpha,
             BlendMode::Normal,
             clip_mask.as_ref(),
             soft_mask.as_ref(),
         );
+        paint_filtered(dev, 1.0);
+        dev.end_group();
         dev.restore();
     }
 

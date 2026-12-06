@@ -237,8 +237,8 @@ impl Device for NullDevice<'_> {
         self.clip = self.clip.intersect(ClipBox::of_path(path));
     }
 
-    fn begin_group(&mut self) {}
-    fn end_group(&mut self, _: f64, _: BlendMode, _: Option<&GroupMask>, _: Option<&GroupMask>) {}
+    fn begin_group(&mut self, _: f64, _: BlendMode, _: Option<&GroupMask>, _: Option<&GroupMask>) {}
+    fn end_group(&mut self) {}
 
     fn save(&mut self) {
         self.clip_stack.push(self.clip);

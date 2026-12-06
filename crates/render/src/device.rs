@@ -65,24 +65,28 @@ pub trait Device {
     /// Starts an isolated offscreen group. Paint calls until the matching
     /// [`Device::end_group`] composite against transparent black, not against
     /// the content that is already painted.
-    fn begin_group(&mut self);
-
-    /// Closes the most recent open group and composites its result onto the
-    /// surface that was active before it.
     ///
+    /// The arguments say how the group composites when it closes. They are
+    /// given when the group starts, so that a backend can open a native
+    /// layer; the caller builds the masks before it paints the content.
     /// `alpha` in `[0,1]` scales the group coverage. `clip_mask` (a flattened
     /// clip-path union from [`Device::build_clip_mask`]) and `soft_mask` (a
     /// rendered mask from [`Device::build_luminance_mask`]) are two separate,
     /// optional per-pixel restrictions. If the two are present, their product
     /// applies. They are not combined by the caller, because a vector backend
     /// writes them as two different constructs.
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     );
+
+    /// Closes the most recent open group and composites its result onto the
+    /// surface that was active before it, as its [`Device::begin_group`]
+    /// said.
+    fn end_group(&mut self);
 
     /// Pushes the clip state.
     fn save(&mut self);
@@ -188,7 +192,7 @@ impl AlphaMask {
     }
 }
 
-/// The mask that [`Device::end_group`] applies. See [`AlphaMask`].
+/// The mask that [`Device::begin_group`] gives to a group. See [`AlphaMask`].
 pub type GroupMask = Arc<AlphaMask>;
 
 /// How the alpha of a [`Pixmap`] is stored.

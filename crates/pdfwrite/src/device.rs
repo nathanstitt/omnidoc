@@ -141,13 +141,17 @@ fn intersect(a: Option<ClipBounds>, b: Option<ClipBounds>) -> Option<ClipBounds>
     Some(r)
 }
 
-/// The state that `begin_group` put aside.
+/// The state that `begin_group` put aside, and how the group composites.
 struct GroupFrame {
     buf: String,
     res: Resources,
     gs_names: GsNames,
     outer_clip: Option<ClipBounds>,
     clip_stack: Vec<Option<ClipBounds>>,
+    alpha: f64,
+    blend: BlendMode,
+    clip_mask: Option<GroupMask>,
+    soft_mask: Option<GroupMask>,
 }
 
 type GsNames = HashMap<(Option<u64>, Option<u64>, BlendMode, Option<SoftMask>), String>;
@@ -191,7 +195,7 @@ impl<'e> PageDevice<'e> {
     /// operators are balanced.
     pub(crate) fn finish(mut self) -> (String, Resources) {
         while !self.groups.is_empty() {
-            self.end_group(1.0, BlendMode::Normal, None, None);
+            self.end_group();
         }
         for _ in 0..self.clip_stack.len() {
             self.buf.push_str("Q\n");
@@ -319,16 +323,6 @@ impl<'e> PageDevice<'e> {
                     blend: g.blend,
                 },
             );
-        }
-    }
-
-    /// The forms list that the next `end_group` makes current: the one of
-    /// the enclosing scope when a group is open. A mask is used by the
-    /// `gs` that `end_group` writes in the enclosing content.
-    fn enclosing_forms(&mut self) -> &mut Vec<PendingForm> {
-        match self.groups.last_mut() {
-            Some(g) => &mut g.res.forms,
-            None => &mut self.res.forms,
         }
     }
 
@@ -736,29 +730,35 @@ impl Device for PageDevice<'_> {
 
     /// The content until `end_group` goes into a form of its own. The clip
     /// is put aside and applied one time, when the form is painted.
-    fn begin_group(&mut self) {
-        self.groups.push(GroupFrame {
-            buf: std::mem::take(&mut self.buf),
-            res: std::mem::take(&mut self.res),
-            gs_names: std::mem::take(&mut self.gs_names),
-            outer_clip: self.clip_rect.take(),
-            clip_stack: std::mem::take(&mut self.clip_stack),
-        });
-    }
-
-    /// The group is a transparency form, painted with its alpha and blend
-    /// mode, the clip mask as a clip rectangle and the soft mask in the
-    /// `gs`.
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
+        self.groups.push(GroupFrame {
+            buf: std::mem::take(&mut self.buf),
+            res: std::mem::take(&mut self.res),
+            gs_names: std::mem::take(&mut self.gs_names),
+            outer_clip: self.clip_rect.take(),
+            clip_stack: std::mem::take(&mut self.clip_stack),
+            alpha,
+            blend,
+            clip_mask: clip_mask.cloned(),
+            soft_mask: soft_mask.cloned(),
+        });
+    }
+
+    /// The group is a transparency form, painted with its alpha and blend
+    /// mode, the clip mask as a clip rectangle and the soft mask in the
+    /// `gs`.
+    fn end_group(&mut self) {
         let Some(frame) = self.groups.pop() else {
             return;
         };
+        let (alpha, blend) = (frame.alpha, frame.blend);
+        let (clip_mask, soft_mask) = (frame.clip_mask.as_ref(), frame.soft_mask.as_ref());
         // Close what the group left open.
         for _ in 0..self.clip_stack.len() {
             self.buf.push_str("Q\n");
@@ -859,7 +859,9 @@ impl Device for PageDevice<'_> {
 
     /// The content goes in a form of its own, and the mask that is given
     /// back stands for that form; `end_group` finds it by identity and
-    /// writes a native soft mask.
+    /// writes a native soft mask. The form is a resource of the current
+    /// content: the mask is built before its group starts, and the `gs`
+    /// that uses it is written there.
     ///
     /// For an alpha mask the soft mask reads the alpha of the form, not its
     /// luminosity (rule pdf-mask-alpha).
@@ -876,7 +878,7 @@ impl Device for PageDevice<'_> {
         let mut scratch = PageDevice::new(w, h, self.embed);
         paint(&mut scratch);
         let (content, res) = scratch.finish();
-        let forms = self.enclosing_forms();
+        let forms = &mut self.res.forms;
         let name = format!("Fm{}", forms.len());
         forms.push(PendingForm {
             name: name.clone(),
@@ -980,7 +982,7 @@ mod tests {
         let mut d = PageDevice::new(10.0, 10.0, &e);
         d.restore();
         d.save();
-        d.begin_group();
+        d.begin_group(1.0, BlendMode::Normal, None, None);
         d.save();
         let (c, res) = d.finish();
         assert_eq!(c, "q\nq\n/Fm0 Do\nQ\nQ\n");
@@ -991,13 +993,13 @@ mod tests {
     fn soft_mask_is_found_by_identity() {
         let e = FontEmbedder::default();
         let mut d = PageDevice::new(10.0, 10.0, &e);
-        d.begin_group();
         let m = d
             .build_luminance_mask((5, 5), true, &mut |dev| {
                 dev.fill(&rect_path(), &FillPaint::default())
             })
             .unwrap();
-        d.end_group(0.5, BlendMode::Normal, None, Some(&m));
+        d.begin_group(0.5, BlendMode::Normal, None, Some(&m));
+        d.end_group();
         let (_, res) = d.finish();
         // The mask form is beside the group form, where the gs is.
         assert_eq!(res.forms.len(), 2);
@@ -1007,6 +1009,35 @@ mod tests {
             Some(SoftMask {
                 form: "Fm0".into(),
                 alpha: true
+            })
+        );
+    }
+
+    /// A mask built in an open group is a resource of that group, where
+    /// the `gs` of the inner group is.
+    #[test]
+    fn soft_mask_in_a_group_is_a_resource_of_that_group() {
+        let e = FontEmbedder::default();
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        d.begin_group(1.0, BlendMode::Normal, None, None);
+        let m = d
+            .build_luminance_mask((5, 5), false, &mut |dev| {
+                dev.fill(&rect_path(), &FillPaint::default())
+            })
+            .unwrap();
+        d.begin_group(0.5, BlendMode::Normal, None, Some(&m));
+        d.end_group();
+        d.end_group();
+        let (_, res) = d.finish();
+        assert_eq!(res.forms.len(), 1);
+        let outer = &res.forms[0].res;
+        assert_eq!(outer.forms.len(), 2);
+        let (_, g) = &outer.ext_gstates[0];
+        assert_eq!(
+            g.smask,
+            Some(SoftMask {
+                form: "Fm0".into(),
+                alpha: false
             })
         );
     }
@@ -1074,7 +1105,6 @@ mod tests {
     fn raster_mask_is_an_opaque_gray_image() {
         let e = FontEmbedder::default();
         let mut d = PageDevice::new(10.0, 10.0, &e);
-        d.begin_group();
         let m = Arc::new(AlphaMask {
             rect: IRect {
                 min_x: 0,
@@ -1084,7 +1114,8 @@ mod tests {
             },
             data: vec![128],
         });
-        d.end_group(1.0, BlendMode::Normal, None, Some(&m));
+        d.begin_group(1.0, BlendMode::Normal, None, Some(&m));
+        d.end_group();
         let (_, res) = d.finish();
         let mask = res
             .forms

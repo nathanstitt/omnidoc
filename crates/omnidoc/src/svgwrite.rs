@@ -83,17 +83,22 @@ struct Elem {
     clip: Option<ClipBounds>,
 }
 
-/// One open group: its content, and the depth of the element stack when it
-/// started.
+/// One open group: its content, the depth of the element stack when it
+/// started, and how it composites.
 struct GroupFrame {
     scratch: String,
     elem_base: usize,
+    alpha: f64,
+    blend: BlendMode,
+    clip_mask: Option<GroupMask>,
+    soft_mask: Option<GroupMask>,
 }
 
 /// A device that writes the markup of one page to its output as it comes.
 ///
-/// The content of an open group is held until the group ends, because
-/// [`Device::end_group`] gives the attributes of its element. The
+/// The content of an open group is held until the group ends: a group with
+/// no content writes nothing, and the ids of its mask definitions come
+/// after those of its content. The
 /// `<clipPath>`, `<mask>`, gradient and glyph definitions are written to the
 /// output when they are made, before the content that refers to them (also
 /// when that content is in a group that is still held). An id resolves from
@@ -160,7 +165,7 @@ impl<'o> SvgDevice<'o> {
     /// the first error of the output.
     pub(crate) fn finish(mut self) -> std::io::Result<()> {
         while !self.groups.is_empty() {
-            self.end_group(1.0, BlendMode::Normal, None, None);
+            self.end_group();
         }
         while !self.elems.is_empty() {
             self.pop_elem();
@@ -564,20 +569,24 @@ impl Device for SvgDevice<'_> {
         }
     }
 
-    fn begin_group(&mut self) {
-        self.groups.push(GroupFrame {
-            scratch: String::new(),
-            elem_base: self.elems.len(),
-        });
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
+        self.groups.push(GroupFrame {
+            scratch: String::new(),
+            elem_base: self.elems.len(),
+            alpha,
+            blend,
+            clip_mask: clip_mask.cloned(),
+            soft_mask: soft_mask.cloned(),
+        });
+    }
+
+    fn end_group(&mut self) {
         let Some(base) = self.groups.last().map(|g| g.elem_base) else {
             return;
         };
@@ -589,6 +598,8 @@ impl Device for SvgDevice<'_> {
         let Some(frame) = self.groups.pop() else {
             return;
         };
+        let (alpha, blend) = (frame.alpha, frame.blend);
+        let (clip_mask, soft_mask) = (frame.clip_mask.as_ref(), frame.soft_mask.as_ref());
         let body = frame.scratch;
         if body.is_empty() {
             return;
@@ -1014,10 +1025,10 @@ mod tests {
     fn unbalanced_calls_close() {
         let out = svg(10, 10, |d| {
             d.restore();
-            d.end_group(1.0, BlendMode::Normal, None, None);
+            d.end_group();
             d.save();
             d.push_clip(&tri(), FillRule::EvenOdd);
-            d.begin_group();
+            d.begin_group(1.0, BlendMode::Normal, None, None);
             d.fill(&tri(), &FillPaint::default());
         });
         assert!(out.contains("clip-rule=\"evenodd\""));
@@ -1037,10 +1048,10 @@ mod tests {
         };
         let mut d = SvgDevice::new(&mut out, 10, 10, &opts);
         d.push_clip(&tri(), FillRule::NonZero);
-        d.begin_group();
+        d.begin_group(0.5, BlendMode::Normal, None, None);
         d.push_clip(&tri(), FillRule::NonZero);
         d.fill(&tri(), &FillPaint::default());
-        d.end_group(0.5, BlendMode::Normal, None, None);
+        d.end_group();
         d.finish().unwrap();
         let out = String::from_utf8(out).unwrap();
         let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} in {out}"));
@@ -1104,7 +1115,7 @@ mod tests {
     #[test]
     fn finish_closes_an_open_group() {
         let out = svg(10, 10, |d| {
-            d.begin_group();
+            d.begin_group(1.0, BlendMode::Normal, None, None);
             d.fill(&tri(), &FillPaint::default());
         });
         assert!(out.contains("<path"));
@@ -1241,9 +1252,9 @@ mod tests {
         assert_eq!(pix.data, [255, 255, 255, 10, 255, 255, 255, 20]);
         let m = Arc::new(m);
         let out = svg(10, 10, |d| {
-            d.begin_group();
+            d.begin_group(1.0, BlendMode::Normal, None, Some(&m));
             d.fill(&tri(), &FillPaint::default());
-            d.end_group(1.0, BlendMode::Normal, None, Some(&m));
+            d.end_group();
         });
         assert!(
             out.contains("x=\"5\" y=\"6\" width=\"2\" height=\"1\">"),
@@ -1251,14 +1262,14 @@ mod tests {
         );
         // An empty soft mask hides the group.
         let out = svg(10, 10, |d| {
-            d.begin_group();
-            d.fill(&tri(), &FillPaint::default());
-            d.end_group(
+            d.begin_group(
                 1.0,
                 BlendMode::Normal,
                 None,
                 Some(&Arc::new(AlphaMask::empty())),
             );
+            d.fill(&tri(), &FillPaint::default());
+            d.end_group();
         });
         assert!(!out.contains("<path"));
     }
@@ -1285,9 +1296,9 @@ mod tests {
             Some(rect(10, 10, 11 + r, 11 + r))
         );
         let out = svg(100, 50, |d| {
-            d.begin_group();
+            d.begin_group(1.0, BlendMode::Normal, Some(&m), None);
             d.fill(&tri(), &FillPaint::default());
-            d.end_group(1.0, BlendMode::Normal, Some(&m), None);
+            d.end_group();
         });
         let (w, h) = (11 + 2 * r, 3 + 2 * r);
         let want = format!(
@@ -1304,10 +1315,10 @@ mod tests {
         p.move_to(0.0, 0.0);
         p.line_to(5.0, 5.0);
         let out = svg(10, 10, |d| {
-            d.begin_group();
-            d.fill(&p, &FillPaint::default());
             let empty = d.build_clip_mask(&[]);
-            d.end_group(1.0, BlendMode::Normal, Some(&empty), None);
+            d.begin_group(1.0, BlendMode::Normal, Some(&empty), None);
+            d.fill(&p, &FillPaint::default());
+            d.end_group();
         });
         assert!(!out.contains("<path"));
         // A mask with an area and no coverage hides the group too.
@@ -1318,9 +1329,9 @@ mod tests {
             max_y: 10,
         }));
         let out = svg(10, 10, |d| {
-            d.begin_group();
+            d.begin_group(1.0, BlendMode::Normal, None, Some(&zero));
             d.fill(&tri(), &FillPaint::default());
-            d.end_group(1.0, BlendMode::Normal, None, Some(&zero));
+            d.end_group();
         });
         assert!(!out.contains("<path") && !out.contains("<mask"), "{out}");
     }
