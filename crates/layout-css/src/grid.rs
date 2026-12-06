@@ -25,8 +25,8 @@ const INF: f64 = f64::MAX;
 struct TrackSpec {
     /// The min, if it is a length; 0 if not.
     base_floor: f64,
-    /// The max, if it is a length; below 0 if not.
-    max_fixed: f64,
+    /// The max, if it is a length that is not below 0.
+    max_fixed: Option<f64>,
     is_flex: bool,
     fr: f64,
     /// The min, or the max, is `auto`, `min-content` or `max-content`.
@@ -62,7 +62,8 @@ fn is_content_sizing(fn_: SizingFn) -> bool {
 fn track_specs(tracks: &[TrackSize], available: f64, fs: f64) -> Vec<TrackSpec> {
     let spec = |t: &TrackSize| TrackSpec {
         base_floor: sizing_len(t.min, available, fs).unwrap_or(0.0),
-        max_fixed: sizing_len(t.max, available, fs).unwrap_or(-1.0),
+        // A NaN max stays fixed, with no limit, as in Go.
+        max_fixed: sizing_len(t.max, available, fs).filter(|&v| v >= 0.0 || v.is_nan()),
         is_flex: t.max.kind == TrackKind::Flex,
         fr: t.max.fr,
         min_is_content: is_content_sizing(t.min),
@@ -92,7 +93,7 @@ fn distribute_extra(
     };
     let not_fixed = |i: &usize| {
         if to_limit {
-            specs[*i].max_fixed < 0.0
+            specs[*i].max_fixed.is_none()
         } else {
             specs[*i].min_is_content
         }
@@ -157,11 +158,9 @@ fn resolve_track_sizes(
     let mut lim: Vec<f64> = specs
         .iter()
         .map(|s| {
-            if s.max_fixed >= 0.0 {
-                s.max_fixed.max(s.base_floor)
-            } else {
-                INF
-            }
+            s.max_fixed
+                .filter(|&v| v >= 0.0)
+                .map_or(INF, |v| v.max(s.base_floor))
         })
         .collect();
     let max_span = items.iter().fold(1, |m, it| m.max(it.span));
@@ -1018,11 +1017,11 @@ mod tests {
     fn track_sizes() {
         let px = |v: f64| TrackSpec {
             base_floor: v,
-            max_fixed: v,
+            max_fixed: Some(v),
             ..Default::default()
         };
         let fr = |v: f64| TrackSpec {
-            max_fixed: -1.0,
+            max_fixed: None,
             is_flex: true,
             fr: v,
             min_is_content: true,
@@ -1033,7 +1032,7 @@ mod tests {
             [100.0, 100.0, 300.0]
         );
         let auto = TrackSpec {
-            max_fixed: -1.0,
+            max_fixed: None,
             min_is_content: true,
             max_is_content: true,
             ..Default::default()

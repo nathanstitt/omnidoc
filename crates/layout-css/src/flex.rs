@@ -22,8 +22,8 @@ pub(crate) struct FlexItemSizing {
     pub grow: f64,
     pub shrink: f64,
     pub min_main: f64,
-    /// Below 0 for no maximum.
-    pub max_main: f64,
+    /// `None` for no maximum; not below 0.
+    pub max_main: Option<f64>,
     pub main_start: f64,
     pub main_end: f64,
     pub cross_start: f64,
@@ -42,13 +42,12 @@ impl FlexItemSizing {
     }
 }
 
-/// `v` in the limits; `hi` below 0 is no upper limit.
-fn clamp_f(v: f64, lo: f64, hi: f64) -> f64 {
+/// `v` in the limits; `hi` `None` is no upper limit.
+fn clamp_f(v: f64, lo: f64, hi: Option<f64>) -> f64 {
     let v = if v < lo { lo } else { v };
-    if hi >= 0.0 && v > hi {
-        hi
-    } else {
-        v
+    match hi {
+        Some(hi) if v > hi => hi,
+        _ => v,
     }
 }
 
@@ -395,11 +394,10 @@ impl<'a> Engine<'a> {
         } else {
             (s.min_width, s.max_width)
         };
-        let max_main = if max_l.unit == LengthUnit::Auto {
-            -1.0
-        } else {
-            len_or_zero(max_l, fs, 0.0)
-        };
+        // A negative maximum is none, as in Go.
+        let max_main = (max_l.unit != LengthUnit::Auto)
+            .then(|| len_or_zero(max_l, fs, 0.0))
+            .filter(|&v| v >= 0.0);
         let min_main = if min_l.unit == LengthUnit::Auto {
             // The automatic minimum: the min-content size, not above the
             // size of the item and its maximum.
@@ -411,8 +409,8 @@ impl<'a> Engine<'a> {
             if let Some(v) = own_main.filter(|v| *v < auto_min) {
                 auto_min = v;
             }
-            if max_main >= 0.0 && max_main < auto_min {
-                auto_min = max_main;
+            if let Some(max) = max_main.filter(|&m| m < auto_min) {
+                auto_min = max;
             }
             auto_min
         } else {
@@ -702,7 +700,7 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    fn item(base: f64, grow: f64, shrink: f64, min: f64, max: f64) -> FlexItemSizing {
+    fn item(base: f64, grow: f64, shrink: f64, min: f64, max: Option<f64>) -> FlexItemSizing {
         FlexItemSizing {
             base,
             hypothetical: clamp_f(base, min, max),
@@ -718,25 +716,25 @@ mod tests {
     #[test]
     fn flexible_lengths() {
         let grow = [
-            item(100.0, 1.0, 1.0, 0.0, -1.0),
-            item(100.0, 3.0, 1.0, 0.0, -1.0),
+            item(100.0, 1.0, 1.0, 0.0, None),
+            item(100.0, 3.0, 1.0, 0.0, None),
         ];
         assert_eq!(resolve_flexible_lengths(&grow, 400.0, 0.0), [150.0, 250.0]);
         let capped = [
-            item(100.0, 1.0, 1.0, 0.0, 120.0),
-            item(100.0, 1.0, 1.0, 0.0, -1.0),
+            item(100.0, 1.0, 1.0, 0.0, Some(120.0)),
+            item(100.0, 1.0, 1.0, 0.0, None),
         ];
         assert_eq!(
             resolve_flexible_lengths(&capped, 400.0, 0.0),
             [120.0, 280.0]
         );
         let shrink = [
-            item(300.0, 0.0, 1.0, 0.0, -1.0),
-            item(100.0, 0.0, 1.0, 0.0, -1.0),
+            item(300.0, 0.0, 1.0, 0.0, None),
+            item(100.0, 0.0, 1.0, 0.0, None),
         ];
         assert_eq!(resolve_flexible_lengths(&shrink, 200.0, 0.0), [150.0, 50.0]);
         // A sum of factors below 1 uses that fraction of the free space.
-        let part = [item(100.0, 0.5, 1.0, 0.0, -1.0)];
+        let part = [item(100.0, 0.5, 1.0, 0.0, None)];
         assert_eq!(resolve_flexible_lengths(&part, 300.0, 0.0), [200.0]);
     }
 

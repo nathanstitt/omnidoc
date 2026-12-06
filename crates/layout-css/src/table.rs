@@ -24,8 +24,8 @@ struct GridRow<'a> {
 struct GridCol<'a> {
     has_width: bool,
     width: f64,
-    /// A percentage width, or below 0 for none.
-    pct: f64,
+    /// A percentage width that is not below 0.
+    pct: Option<f64>,
     x: f64,
     min: f64,
     max: f64,
@@ -37,7 +37,7 @@ impl GridCol<'_> {
     const IMPLICIT: GridCol<'static> = GridCol {
         has_width: false,
         width: 0.0,
-        pct: -1.0,
+        pct: None,
         x: 0.0,
         min: 0.0,
         max: 0.0,
@@ -96,6 +96,11 @@ fn pct_width_of(b: &BoxNode) -> Option<f64> {
     (b.style.width.unit == LengthUnit::Percent).then_some(b.style.width.value)
 }
 
+/// The percentage width of a column or cell; a percentage below 0 is none.
+fn col_pct(b: &BoxNode) -> Option<f64> {
+    pct_width_of(b).filter(|&p| p >= 0.0)
+}
+
 impl<'a> TableGrid<'a> {
     /// Adds `n` columns of a column box; gives the number of columns that
     /// are past `MAX_GRID_COLS`, which are not made.
@@ -107,9 +112,7 @@ impl<'a> TableGrid<'a> {
         if let Some(w) = specified_fixed_width(node) {
             (col.has_width, col.width) = (true, w);
         }
-        if let Some(pct) = pct_width_of(node) {
-            col.pct = pct;
-        }
+        col.pct = col_pct(node);
         let made = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
         self.cols.extend(std::iter::repeat_n(col, made));
         n - made
@@ -328,19 +331,17 @@ impl<'a> TableGrid<'a> {
                         (col.has_width, col.width) = (true, per);
                     }
                 }
-                if let Some(pct) = pct_width_of(cell.node) {
+                if let Some(pct) = col_pct(cell.node) {
                     cols.iter_mut()
-                        .filter(|c| c.pct < 0.0)
-                        .for_each(|c| c.pct = pct);
+                        .filter(|c| c.pct.is_none())
+                        .for_each(|c| c.pct = Some(pct));
                 }
             }
         }
-        for col in self
-            .cols
-            .iter_mut()
-            .filter(|c| c.pct >= 0.0 && !c.has_width)
-        {
-            (col.has_width, col.width) = (true, used * col.pct / 100.0);
+        for col in self.cols.iter_mut().filter(|c| !c.has_width) {
+            if let Some(pct) = col.pct {
+                (col.has_width, col.width) = (true, used * pct / 100.0);
+            }
         }
         let fixed_sum: f64 = self
             .cols
@@ -690,8 +691,8 @@ impl<'a> Engine<'a> {
                 col.min = col.width;
                 col.max = col.max.max(col.min);
             }
-            if let Some(pct) = pct_width_of(node).filter(|p| *p > col.pct) {
-                col.pct = pct;
+            if let Some(pct) = col_pct(node).filter(|p| col.pct.is_none_or(|c| *p > c)) {
+                col.pct = Some(pct);
             }
         }
         // A cell with a column span makes its columns wider.
@@ -729,11 +730,15 @@ impl<'a> Engine<'a> {
         };
         let used = used.max(sum_min);
         let mut pct_reserved = 0.0;
-        for col in g.cols.iter_mut().filter(|c| c.pct >= 0.0) {
-            col.width = (used * col.pct / 100.0).max(col.min);
-            pct_reserved += col.width;
+        for col in &mut g.cols {
+            if let Some(pct) = col.pct {
+                col.width = (used * pct / 100.0).max(col.min);
+                pct_reserved += col.width;
+            }
         }
-        let auto: Vec<usize> = (0..g.cols.len()).filter(|&i| g.cols[i].pct < 0.0).collect();
+        let auto: Vec<usize> = (0..g.cols.len())
+            .filter(|&i| g.cols[i].pct.is_none())
+            .collect();
         if auto.len() < g.cols.len() {
             distribute_auto(&mut g.cols, &auto, (used - pct_reserved).max(0.0));
         } else {
