@@ -255,8 +255,10 @@ bullet's design rationale is in its PR:
   pages, and the 16 margin boxes; `break-inside`; widows and orphans via mid-block line
   fragmentation; running headers and footers with page counters; `@page marks`/`bleed`;
   `string-set`/`string()`; `position: running()`/`content: element()`; and named-page multi-width
-  reflow. Margin boxes inherit font family, size, weight, style and color from the root element;
-  their own declarations override. `@page`-level font declarations are not applied. The html/body
+  reflow. Margin boxes paint in a fixed order, the order CSS Paged Media 3 lists them in
+  (top-left-corner clockwise to left-top), so output is the same on every run. Margin boxes inherit
+  font family, size, weight, style and color from the root element; their own declarations
+  override. `@page`-level font declarations are not applied. The html/body
   wrapper's border and background are one box sliced across pages on both the single-geometry and
   the named-page paths: the top edge (with the wrapper's top padding) on the first page only, the
   bottom edge on the last page only, and on every other page the box runs to the content bottom.

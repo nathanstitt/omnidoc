@@ -236,21 +236,33 @@ func (s Stylesheet) ResolvePage(i int, name string, blank bool) UsedPage {
 	// Cascade: apply in ascending specificity then source order so the strongest wins
 	// last. Declarations are merged by property (last write wins); margin boxes merge
 	// by slot.
-	bySlot := map[MarginBoxSlot]UsedMarginBox{}
+	//
+	// The boxes come out in slot order, the order CSS Paged Media 3 lists them in
+	// (top-left-corner clockwise to left-top). What matters is that it is FIXED:
+	// this used to range over a map, so each run painted the boxes in a different
+	// order, and a PDF writer, which numbers glyphs in the order it first meets them,
+	// produced different bytes for the same document on every run.
+	var bySlot [marginBoxCount]UsedMarginBox
+	var present [marginBoxCount]bool
 	for _, pr := range matched {
 		applyPageDecls(&up, pr.Decls)
 		for _, mb := range pr.Margin {
-			ub := bySlot[mb.Box]
+			if mb.Box < 0 || mb.Box >= marginBoxCount {
+				continue // not a slot the parser produces; never index past the array
+			}
+			ub := &bySlot[mb.Box]
+			present[mb.Box] = true
 			ub.Slot = mb.Box
 			ub.Decls = append(ub.Decls, mb.Decls...)
 			if c, ok := lastDecl(mb.Decls, "content"); ok {
 				ub.Content = c
 			}
-			bySlot[mb.Box] = ub
 		}
 	}
-	for _, mb := range bySlot {
-		up.MarginBoxes = append(up.MarginBoxes, mb)
+	for slot, ok := range present {
+		if ok {
+			up.MarginBoxes = append(up.MarginBoxes, bySlot[slot])
+		}
 	}
 	return up
 }

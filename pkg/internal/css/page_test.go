@@ -253,3 +253,26 @@ func TestParsePageMarksBleed(t *testing.T) {
 		t.Errorf("defaults = %q/%.2f, want \"\"/0", none.Marks, none.Bleed)
 	}
 }
+
+// TestResolvePageMarginBoxOrder: margin boxes come out in slot order, the order CSS
+// Paged Media 3 lists them in (top-left-corner clockwise to left-top), whatever order the
+// stylesheet declares them in and whichever rule contributes them, and the same
+// order on every call. It used to be map-iteration order, which changed from run
+// to run and with it the bytes of every PDF with more than one margin box.
+func TestResolvePageMarginBoxOrder(t *testing.T) {
+	ss := Parse(`
+		@page { @left-top { content: "l" } @bottom-center { content: "b" } @top-center { content: "t" } }
+		@page :first { @right-middle { content: "r" } @top-left-corner { content: "c" } }`)
+	want := []MarginBoxSlot{MarginTopLeftCorner, MarginTopCenter, MarginRightMiddle, MarginBottomCenter, MarginLeftTop}
+	for run := 0; run < 20; run++ {
+		got := ss.ResolvePage(0, "", false).MarginBoxes
+		if len(got) != len(want) {
+			t.Fatalf("got %d margin boxes, want %d", len(got), len(want))
+		}
+		for i := range want {
+			if got[i].Slot != want[i] {
+				t.Fatalf("run %d: box %d is slot %v, want %v (slot order)", run, i, got[i].Slot, want[i])
+			}
+		}
+	}
+}
