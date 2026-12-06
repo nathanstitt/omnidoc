@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::document::{Document, XrefEntry};
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 use crate::lexer::is_whitespace;
 use crate::object::{Dict, Name, Object, Reference};
 use crate::parser::{find, rfind, ObjParser};
@@ -30,7 +30,7 @@ impl Document {
 
         self.find_trailer_for_rebuild()?;
         if self.xref.is_empty() {
-            return malformed("rebuild found no objects");
+            return malformed(Malformed::RebuildNoObjects);
         }
         Ok(())
     }
@@ -66,7 +66,7 @@ impl Document {
                 return Ok(());
             }
         }
-        malformed("no trailer or catalog found during rebuild")
+        malformed(Malformed::RebuildNoTrailer)
     }
 }
 

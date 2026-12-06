@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::document::Document;
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, FilterSite, Malformed};
 use crate::object::{number, Dict, Object};
 
 /// A rectangle in default user space units (points).
@@ -52,10 +52,10 @@ impl Document {
     /// Walks the page tree from the catalog and makes the flat page list.
     pub(crate) fn load_pages(&mut self) -> Result<(), Error> {
         let Some(root) = self.get_dict(self.trailer_get("Root")) else {
-            return malformed("missing document catalog (/Root)");
+            return malformed(Malformed::NoCatalog);
         };
         let Some(pages_root) = self.get_dict(root.get("Pages")) else {
-            return malformed("missing page tree (/Pages)");
+            return malformed(Malformed::NoPageTree);
         };
         let mut pages = Vec::new();
         self.walk_page_tree(
@@ -66,7 +66,7 @@ impl Document {
             &mut pages,
         )?;
         if pages.is_empty() {
-            return malformed("document has no pages");
+            return malformed(Malformed::NoPages);
         }
         self.pages = pages;
         Ok(())
@@ -84,7 +84,7 @@ impl Document {
         pages: &mut Vec<Page>,
     ) -> Result<(), Error> {
         if depth > 64 {
-            return malformed("page tree too deep (possible cycle)");
+            return malformed(Malformed::PageTreeDepth);
         }
         if let Some(mb) = self.rectangle(node.get("MediaBox")) {
             inh.media_box = Some(mb);
@@ -203,30 +203,23 @@ impl Page {
             Object::Array(a) => {
                 let streams: Vec<_> = a.iter().filter_map(|e| doc.get_stream(Some(e))).collect();
                 if streams.is_empty() && !a.is_empty() {
-                    return malformed("page /Contents array holds no readable streams");
+                    return malformed(Malformed::ContentsUnreadable);
                 }
                 streams
             }
-            other => {
-                return malformed(format!(
-                    "page /Contents is {}, not a stream or array",
-                    type_name(&other)
-                ));
-            }
+            other => return malformed(Malformed::ContentsType(type_name(&other))),
         };
         let mut buf = Vec::new();
         for (i, s) in streams.iter().enumerate() {
             let (data, image_filter) = doc.decoded_stream(s).map_err(|e| match e {
                 Error::Filter { source, .. } => Error::Filter {
-                    context: format!("page content stream {i}"),
+                    site: FilterSite::ContentStream(i),
                     source,
                 },
                 other => other,
             })?;
             if image_filter.is_some() {
-                return malformed(format!(
-                    "page content stream {i} unexpectedly image-encoded"
-                ));
+                return malformed(Malformed::ContentImage(i));
             }
             if i > 0 {
                 buf.push(b'\n');

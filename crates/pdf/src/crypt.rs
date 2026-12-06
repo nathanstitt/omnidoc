@@ -11,7 +11,7 @@ use md5::{Digest, Md5};
 use sha2::{Sha256, Sha384, Sha512};
 
 use crate::document::Document;
-use crate::error::Error;
+use crate::error::{Encryption, Error};
 use crate::object::{Dict, Object, Stream};
 
 const PASSWORD_PAD: [u8; 32] = [
@@ -40,8 +40,8 @@ pub(crate) struct Encrypter {
     method: Method,
 }
 
-fn unsupported<T>(message: impl Into<String>) -> Result<T, Error> {
-    Err(Error::Encrypted(message.into()))
+fn unsupported<T>(why: Encryption) -> Result<T, Error> {
+    Err(Error::Encrypted(why))
 }
 
 impl Document {
@@ -50,13 +50,12 @@ impl Document {
             return Ok(None);
         };
         let Some(enc_dict) = self.get_dict(Some(enc_obj)) else {
-            return unsupported("/Encrypt is not a dictionary");
+            return unsupported(Encryption::NotDict);
         };
         let filter = self.get_name(enc_dict.get("Filter"));
         if filter.as_ref().is_none_or(|f| f != "Standard") {
-            return unsupported(format!(
-                "unsupported security handler /{}",
-                filter.unwrap_or_default()
+            return unsupported(Encryption::Handler(
+                filter.map(|f| f.to_string()).unwrap_or_default(),
             ));
         }
         let r = self.get_int(enc_dict.get("R")).unwrap_or(0);
@@ -74,7 +73,7 @@ impl Document {
                 .setup_rc4_or_aes(&enc_dict, r, &o, &u, p, &id0)
                 .map(Some),
             5 | 6 => self.setup_aes_v3(&enc_dict, r, &u).map(Some),
-            _ => unsupported(format!("unsupported /Encrypt R={r}")),
+            _ => unsupported(Encryption::Revision(r)),
         }
     }
 
@@ -136,10 +135,10 @@ impl Document {
             return Ok(Method::None);
         }
         let Some(cf) = self.get_dict(enc_dict.get("CF")) else {
-            return unsupported(format!("/CF missing for crypt filter \"{stm_f}\""));
+            return unsupported(Encryption::NoCryptFilters(stm_f.to_string()));
         };
         let Some(fd) = self.get_dict(cf.get_name(&stm_f)) else {
-            return unsupported(format!("crypt filter \"{stm_f}\" not found in /CF"));
+            return unsupported(Encryption::CryptFilter(stm_f.to_string()));
         };
         let cfm = self.get_name(fd.get("CFM")).unwrap_or_default();
         match cfm.as_bytes() {
@@ -147,14 +146,14 @@ impl Document {
             b"AESV2" => Ok(Method::AesV2),
             b"AESV3" => Ok(Method::AesV3),
             b"Identity" | b"" => Ok(Method::None),
-            _ => unsupported(format!("unsupported crypt filter method /{cfm}")),
+            _ => unsupported(Encryption::Method(cfm.to_string())),
         }
     }
 
     fn setup_aes_v3(&self, enc_dict: &Dict, r: i64, u: &[u8]) -> Result<Encrypter, Error> {
         let ue = self.string(enc_dict.get("UE")).unwrap_or_default();
         if u.len() < 48 || ue.len() < 32 {
-            return unsupported("malformed AESV3 /U or /UE");
+            return unsupported(Encryption::AesV3Keys);
         }
         let (hash, validation_salt, key_salt) = (&u[0..32], &u[32..40], &u[40..48]);
         let password: &[u8] = &[];
@@ -163,7 +162,7 @@ impl Document {
         }
         let intermediate = hash_2b(password, key_salt, r);
         let Ok(cipher) = aes::Aes256::new_from_slice(&intermediate) else {
-            return unsupported("AESV3 key derivation");
+            return unsupported(Encryption::AesV3Key);
         };
         // CBC with a zero IV, no padding.
         let mut key = ue[..32].to_vec();

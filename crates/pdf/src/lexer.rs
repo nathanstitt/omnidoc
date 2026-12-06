@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
@@ -132,7 +132,7 @@ impl<'a> Lexer<'a> {
                 self.pos += 2;
                 Ok(Token::plain(TokenKind::DictClose, start))
             }
-            b'>' => malformed(format!("unexpected '>' at offset {start}")),
+            b'>' => malformed(Malformed::UnexpectedGt(start)),
             b'(' => self.lex_literal_string(),
             b'/' => Ok(self.lex_name()),
             // PostScript-calculator delimiters: standalone keywords, so that
@@ -199,10 +199,10 @@ impl<'a> Lexer<'a> {
         }
         let text = &self.src[start..self.pos];
         let Some(num) = parse_number(text) else {
-            return malformed(format!(
-                "bad number {:?} at offset {start}",
-                String::from_utf8_lossy(text)
-            ));
+            return malformed(Malformed::Number {
+                text: String::from_utf8_lossy(text).into_owned(),
+                offset: start,
+            });
         };
         let kind = if is_real {
             TokenKind::Real
@@ -226,10 +226,10 @@ impl<'a> Lexer<'a> {
             // A delimiter that has no other handling. Consume one byte, so
             // that the caller cannot loop on it.
             self.pos += 1;
-            return malformed(format!(
-                "unexpected byte {:?} at offset {start}",
-                self.src[start] as char
-            ));
+            return malformed(Malformed::UnexpectedByte {
+                byte: self.src[start] as char,
+                offset: start,
+            });
         }
         Ok(self.slice_token(TokenKind::Keyword, start))
     }
@@ -244,7 +244,7 @@ impl<'a> Lexer<'a> {
                 b'\\' => {
                     self.pos += 1;
                     let Some(e) = self.peek_at(0) else {
-                        return malformed(format!("unterminated string escape at offset {start}"));
+                        return malformed(Malformed::StringEscape(start));
                     };
                     match e {
                         b'n' => out.push(b'\n'),
@@ -304,7 +304,7 @@ impl<'a> Lexer<'a> {
                 }
             }
         }
-        malformed(format!("unterminated literal string at offset {start}"))
+        malformed(Malformed::UnterminatedString(start))
     }
 
     fn lex_hex_string(&mut self) -> Result<Token<'a>, Error> {
@@ -328,16 +328,16 @@ impl<'a> Lexer<'a> {
             }
             if !is_whitespace(c) {
                 let Some(h) = hex_digit(c) else {
-                    return malformed(format!(
-                        "bad hex digit {:?} at offset {}",
-                        c as char, self.pos
-                    ));
+                    return malformed(Malformed::HexDigit {
+                        digit: c as char,
+                        offset: self.pos,
+                    });
                 };
                 nibbles.push(h);
             }
             self.pos += 1;
         }
-        malformed(format!("unterminated hex string at offset {start}"))
+        malformed(Malformed::UnterminatedHex(start))
     }
 }
 

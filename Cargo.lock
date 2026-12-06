@@ -1035,6 +1035,7 @@ dependencies = [
  "md-5",
  "omnidoc-filter",
  "sha2",
+ "thiserror",
 ]
 
 [[package]]

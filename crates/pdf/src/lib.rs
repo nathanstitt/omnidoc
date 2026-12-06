@@ -22,6 +22,6 @@ mod xref;
 
 pub use content_scan::{ContentItem, ContentScanner};
 pub use document::Document;
-pub use error::Error;
+pub use error::{Encryption, Error, FilterSite, Malformed};
 pub use object::{debug, int_value, number, Dict, Name, Object, Reference, Stream};
 pub use page::{Page, Rectangle};

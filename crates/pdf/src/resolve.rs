@@ -4,7 +4,7 @@ use std::sync::Arc;
 use omnidoc_filter::{CcittParams, Params, Stage};
 
 use crate::document::{Document, XrefEntry};
-use crate::error::Error;
+use crate::error::{Error, FilterSite};
 use crate::object::{int_value, Dict, Name, Object, Stream};
 use crate::parser::ObjParser;
 
@@ -143,7 +143,7 @@ impl Document {
         let (stages, image_filter) = self.filter_stages(&s.dict);
         let out = omnidoc_filter::decode_with_limit(&s.raw, &stages, self.max_decoded_size)
             .map_err(|source| Error::Filter {
-                context: "decoding stream".into(),
+                site: FilterSite::Stream,
                 source,
             })?;
         Ok((out, image_filter))

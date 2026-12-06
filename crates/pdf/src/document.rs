@@ -85,17 +85,15 @@ impl Document {
             // Many real PDFs have a broken cross-reference table: scan the
             // file for "N G obj".
             if let Err(rebuild_err) = d.rebuild_xref() {
-                return Err(Error::Context {
-                    message: format!("pdf: {err} (xref rebuild also failed: {rebuild_err})"),
+                return Err(Error::Rebuild {
                     source: Box::new(err),
+                    rebuild: Box::new(rebuild_err),
                 });
             }
         }
         if d.trailer.is_none() {
-            d.rebuild_xref().map_err(|e| Error::Context {
-                message: format!("pdf: no trailer found: {e}"),
-                source: Box::new(e),
-            })?;
+            d.rebuild_xref()
+                .map_err(|e| Error::NoTrailer(Box::new(e)))?;
         }
         d.enc = d.setup_encryption()?;
         if let Err(err) = d.load_pages() {

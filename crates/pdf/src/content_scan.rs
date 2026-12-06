@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 use crate::lexer::{is_delimiter, is_whitespace, TokenKind};
 use crate::object::{Dict, Name, Object};
 use crate::parser::ObjParser;
@@ -71,26 +71,21 @@ impl<'a> ContentScanner<'a> {
         loop {
             let t = self.p.take()?;
             match t.kind {
-                TokenKind::Eof => return malformed("inline image: missing ID"),
+                TokenKind::Eof => return malformed(Malformed::InlineImageNoId),
                 TokenKind::Keyword if &*t.val == b"ID" => {
                     let data = self.read_inline_data()?;
                     return Ok((Arc::new(dict), data));
                 }
                 TokenKind::Keyword => {
-                    return malformed(format!(
-                        "inline image: unexpected keyword {:?} before ID",
-                        String::from_utf8_lossy(&t.val)
+                    return malformed(Malformed::InlineImageKeyword(
+                        String::from_utf8_lossy(&t.val).into_owned(),
                     ));
                 }
                 TokenKind::Name => {
                     let val = self.p.parse_object()?;
                     dict.insert(Name(t.val.into_owned()), val);
                 }
-                other => {
-                    return malformed(format!(
-                        "inline image: expected key name, got token {other:?}"
-                    ))
-                }
+                _ => return malformed(Malformed::InlineImageKey(t.pos)),
             }
         }
     }
@@ -119,7 +114,7 @@ impl<'a> ContentScanner<'a> {
             }
             pos += 1;
         }
-        malformed("inline image: missing EI")
+        malformed(Malformed::InlineImageNoEnd)
     }
 }
 
