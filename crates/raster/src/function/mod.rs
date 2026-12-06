@@ -19,7 +19,7 @@ use sampled::Sampled;
 /// A function that cannot be parsed. `kind` is the `/FunctionType`.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
-pub enum Error {
+pub(crate) enum Error {
     /// Functions nested deeper than the limit, as a `/Functions` entry that
     /// refers to its own function makes them.
     #[error("functions nested deeper than {0}")]
@@ -97,7 +97,7 @@ const MAX_FUNCTION_DEPTH: usize = 32;
 
 /// A parsed function. It is read-only and safe to share between threads.
 #[derive(Debug, Clone)]
-pub enum Function {
+pub(crate) enum Function {
     /// An array of functions; each gives one output (its first).
     Array(Vec<Function>),
     Sampled(Sampled),
@@ -109,13 +109,13 @@ pub enum Function {
 impl Function {
     /// Parses a function object: a dictionary, a stream, or an array of
     /// functions. References are resolved through `doc`.
-    pub fn parse(doc: &Document, obj: &Object) -> Result<Function, Error> {
+    pub(crate) fn parse(doc: &Document, obj: &Object) -> Result<Function, Error> {
         parse_depth(doc, obj, 0)
     }
 
     /// Evaluates the function. An input that is missing takes the low end of
     /// its domain; an extra input is ignored.
-    pub fn eval(&self, input: &[f64]) -> Vec<f64> {
+    pub(crate) fn eval(&self, input: &[f64]) -> Vec<f64> {
         match self {
             Function::Array(members) => members
                 .iter()
@@ -135,7 +135,7 @@ fn parse_depth(doc: &Document, obj: &Object, depth: usize) -> Result<Function, E
     }
     let resolved = doc.resolve(obj);
     let dict = match &resolved {
-        // An empty array is a nil slice in Go, and so is "not a function".
+        // An empty array is "missing", so it is not a function.
         Object::Array(arr) if arr.is_empty() => return Err(Error::EmptyArray),
         Object::Array(arr) => {
             let members = arr
@@ -167,8 +167,7 @@ fn parse_depth(doc: &Document, obj: &Object, depth: usize) -> Result<Function, E
 }
 
 /// Resolves to a list of numbers. `None` if the object is absent, is not an
-/// array, is an empty array (a nil slice in Go), or has an element that is
-/// not a number.
+/// array, is an empty array, or has an element that is not a number.
 pub(crate) fn float_array(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
     let arr = doc.get_array(o).filter(|a| !a.is_empty())?;
     arr.iter().map(|e| number(&doc.resolve(e))).collect()
@@ -221,7 +220,7 @@ fn first_input(input: &[f64], domain: [f64; 2]) -> f64 {
 
 /// Type 2: `C0 + x^N * (C1 - C0)`.
 #[derive(Debug, Clone)]
-pub struct Exponential {
+pub(crate) struct Exponential {
     domain: [f64; 2],
     range: Option<Vec<f64>>,
     c0: Vec<f64>,
@@ -289,7 +288,7 @@ fn pow_n(x: f64, n: f64) -> f64 {
 
 /// Type 3: sub-functions on intervals of the domain.
 #[derive(Debug, Clone)]
-pub struct Stitching {
+pub(crate) struct Stitching {
     domain: [f64; 2],
     range: Option<Vec<f64>>,
     /// k sub-functions of one input.
@@ -329,10 +328,9 @@ impl Stitching {
             })
             .collect::<Result<_, _>>()?;
 
-        // With one sub-function `/Bounds` is an empty array. Go reads an empty
-        // array as "missing" (a nil slice) and rejects the function; that is
-        // an accepted Go defect (docs/port/PARITY-CONTRACT.md, 2026-12-01), and here
-        // the function parses.
+        // With one sub-function `/Bounds` is an empty array (ISO 32000-1
+        // Table 39: k - 1 elements). An empty array is "missing" elsewhere,
+        // but here the function parses (docs/port/PARITY-CONTRACT.md).
         let empty_bounds = doc
             .get_array(dict.get("Bounds"))
             .is_some_and(|b| b.is_empty());
@@ -413,7 +411,8 @@ mod tests {
 
     const SUB: &str = "<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0.2 1] /C1 [0.8 0] >>";
 
-    // Accepted Go defect: Go rejects this function (docs/port/PARITY-CONTRACT.md).
+    // This function parses, although an empty array is "missing" elsewhere
+    // (docs/port/PARITY-CONTRACT.md).
     #[test]
     fn stitching_with_one_sub_function_and_empty_bounds() {
         let text = format!(

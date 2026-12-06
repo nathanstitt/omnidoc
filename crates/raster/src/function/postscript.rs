@@ -7,7 +7,7 @@ use super::{clamp, clamp_to_range, require_float_array, Error};
 
 /// Type 4: a PostScript calculator program.
 #[derive(Debug, Clone)]
-pub struct PostScript {
+pub(crate) struct PostScript {
     domain: Vec<f64>,
     range: Vec<f64>,
     program: Arc<[Token]>,
@@ -425,7 +425,7 @@ fn exec_op<'a>(op: &str, st: &mut Vec<Value>, procs: &mut Procs<'a>) -> Exec {
         "truncate" => rounding(st, f64::trunc)?,
         "floor" => rounding(st, f64::floor)?,
         "ceiling" => rounding(st, f64::ceil)?,
-        // Half away from zero, as Go `math.Round`.
+        // Half away from zero.
         "round" => rounding(st, f64::round)?,
 
         "dup" => {

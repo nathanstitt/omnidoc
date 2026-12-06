@@ -1,6 +1,6 @@
 //! Mesh shadings (types 4 to 7) as triangles with a colour at each vertex.
-//! Port of Go `shading_mesh.go`. A patch (types 6 and 7) is drawn from its
-//! four corners only, as a bilinear grid of 10 by 10 cells.
+//! A patch (types 6 and 7) is drawn from its four corners only, as a
+//! bilinear grid of 10 by 10 cells.
 
 use std::sync::Arc;
 
@@ -330,8 +330,8 @@ pub(crate) fn new_mesh_shader(
         function,
         bits_coord: bits_coord as u32,
         bits_comp: bits_comp as u32,
-        // A flag is 2 bits in a valid file. Go reads the count that the file
-        // gives; a value out of 0..=32 would not end, so it is limited here.
+        // A flag is 2 bits in a valid file. The count comes from the file; a
+        // value out of 0..=32 would not end, so it is limited here.
         bits_flag: bits_flag.clamp(0, 32) as u32,
         n_comps,
         decode,

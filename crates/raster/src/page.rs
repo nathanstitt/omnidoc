@@ -1,5 +1,5 @@
 //! A PDF page on a device: the page matrix, the page resources, and the
-//! bitmap entry point. Port of Go `page.go` and `pkg/internal/pageres`.
+//! bitmap entry point.
 
 use std::sync::Arc;
 
@@ -56,15 +56,15 @@ pub(crate) fn log(message: impl FnOnce() -> String) {
 /// A page with content that is missing or cannot be decoded is blank; that
 /// is not an error. A panic in the render of a page is caught and logged, and
 /// the result is then the background only: one bad page must not stop a
-/// batch. (Go gives the page as painted up to the fault; this backend paints
-/// nothing before the end.)
+/// batch. The device paints nothing before the end, so no part of the
+/// page shows.
 pub fn render_page(
     doc: &Arc<Document>,
     page: &Page,
     opts: &Options,
 ) -> Result<Pixmap, RasterError> {
-    // Go: `if dpi <= 0 { dpi = 72 }`, so a NaN DPI stays NaN and fails the
-    // size check below.
+    // A DPI of 0 or less is 72. A NaN DPI stays NaN and fails the size
+    // check below.
     let dpi = match opts.dpi {
         Some(d) if d > 0.0 || d.is_nan() => d,
         _ => 72.0,
@@ -171,7 +171,7 @@ pub struct PageResources {
     doc: Arc<Document>,
     dict: Arc<Dict>,
     provider: Option<Arc<dyn Provider>>,
-    /// The start of the font and form messages (Go `pageres` `logPrefix`).
+    /// The start of the font and form messages.
     prefix: &'static str,
 }
 

@@ -6,7 +6,7 @@ use super::{
 
 /// Type 0: a table of samples with multilinear interpolation.
 #[derive(Debug, Clone)]
-pub struct Sampled {
+pub(crate) struct Sampled {
     /// 2m values.
     domain: Vec<f64>,
     /// 2n values.
@@ -94,10 +94,8 @@ impl Sampled {
             .decoded_stream(&stream)
             .map_err(|source| Error::Stream { kind: 0, source })?;
 
-        // The sample count comes from the file. Go multiplies with wraparound
-        // and allocates the table before it reads; a count that the data
-        // cannot hold is an error there also ("too short"), or a panic for a
-        // wrapped count. Here it is an error before the allocation.
+        // The sample count comes from the file. A count that overflows, or
+        // that the data cannot hold, is an error before the allocation.
         let count = size
             .iter()
             .try_fold(n as u64, |acc, &s| acc.checked_mul(s as u64))

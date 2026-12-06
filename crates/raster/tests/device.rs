@@ -1,5 +1,5 @@
-//! Port of the Go device tests: `pkg/internal/raster/{device,group,clipmask,
-//! blend,offscreen,stroke,drawglyph}_test.go`. Test names keep the Go names.
+//! Tests of `RasterDevice`: fills, groups, clips and masks, blend modes,
+//! offscreen renders, strokes and glyphs.
 
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ fn new_test_device(w: u32, h: u32) -> RasterDevice {
     RasterDevice::new(w, h, WHITE).expect("device")
 }
 
-/// The pixel as the Go `RGBAAt` gives it (premultiplied).
+/// The premultiplied pixel at `(x, y)`.
 fn at(img: &Pixmap, x: u32, y: u32) -> Rgba8 {
     let i = (y * img.width + x) as usize * 4;
     Rgba8::new(
@@ -50,7 +50,7 @@ fn fill(color: Rgba8) -> FillPaint {
     }
 }
 
-// --- device_test.go ---
+// --- Device ---
 
 #[test]
 fn device_fill_bounded() {
@@ -165,7 +165,7 @@ fn fill_off_canvas_no_op() {
     assert!(img.data.chunks_exact(4).all(|p| p[..3] == [255, 255, 255]));
 }
 
-// --- group_test.go ---
+// --- Groups ---
 
 #[test]
 fn group_opacity_no_seam_at_overlap() {
@@ -236,8 +236,6 @@ fn unbalanced_end_group_no_panic() {
     assert!(at(&dev.finish(), 20, 20).r >= 200);
 }
 
-// The Go test also asserts `len(dev.clip) == 0`. That is internal state of the
-// Go clip stack; the pixel assertions here cover the contract.
 #[test]
 fn group_save_restore_cannot_corrupt_outer_clip() {
     let mut dev = new_test_device(100, 100);
@@ -260,7 +258,7 @@ fn group_save_restore_cannot_corrupt_outer_clip() {
     );
 }
 
-// --- clipmask_test.go ---
+// --- Clip masks ---
 
 fn circle_path(cx: f64, cy: f64, r: f64) -> Path {
     let k = r * 0.5522847498;
@@ -382,7 +380,7 @@ fn build_clip_mask_circle_antialiased_edge() {
     assert_eq!(mask.alpha_at(50, 50), 255);
 }
 
-// --- blend_test.go (TestSeparableBlendMath is in omnidoc-render) ---
+// --- Blend modes (the separable blend math is tested in omnidoc-render) ---
 
 fn fill_blend(backdrop: Rgba8, src: Rgba8, mode: &str) -> Rgba8 {
     let mut dev = new_test_device(50, 50);
@@ -443,7 +441,7 @@ fn blend_luminosity_is_gray() {
     );
 }
 
-// --- offscreen_test.go ---
+// --- Offscreen renders ---
 
 #[test]
 fn render_offscreen_returns_painted_pixels() {
@@ -477,8 +475,6 @@ fn render_offscreen_does_not_disturb_the_receiver() {
     );
 }
 
-// Go also tests a nil paint func and a negative size; the Rust types cannot
-// express them.
 #[test]
 fn render_offscreen_degenerate_input() {
     let mut dev = RasterDevice::new(10, 10, Rgba8::default()).unwrap();
@@ -503,7 +499,7 @@ fn render_offscreen_result_is_caller_owned() {
     );
 }
 
-// --- drawglyph_test.go ---
+// --- Glyphs ---
 
 struct OneGlyph(Path);
 
@@ -516,8 +512,7 @@ impl GlyphFace for OneGlyph {
     }
 }
 
-// Go uses the "A" of the bundled Helvetica. The font crate is not ported, so
-// this uses a synthetic outline in em space.
+// A synthetic outline in em space, so that the test needs no font.
 #[test]
 fn draw_glyph_matches_fill_glyph() {
     let mut outline = Path::new();
@@ -547,7 +542,7 @@ fn draw_glyph_matches_fill_glyph() {
     assert_eq!(want.data, got.data);
 }
 
-// --- stroke_test.go ---
+// --- Strokes ---
 
 fn line_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
     let mut p = Path::new();
@@ -742,7 +737,7 @@ fn stroke_empty_path_no_panic() {
     p.move_to(10.0, 10.0);
     dev.stroke(&p, &paint);
     dev.stroke(&line_path(10.0, 10.0, 10.0, 10.0), &paint);
-    // Segments with no current point (the Go stroker accepts them).
+    // Segments with no current point (the device accepts them).
     let mut q = Path::new();
     q.line_to(5.0, 5.0);
     q.cube_to(1.0, 1.0, 2.0, 2.0, 3.0, 3.0);
@@ -768,8 +763,8 @@ fn stroke_dashed() {
     );
 }
 
-// The Go stroker treats a zero width as the thinnest line and a miter limit
-// below 1 as the PDF default (10).
+// A zero width is the thinnest line, and a miter limit below 1 is the PDF
+// default (10).
 #[test]
 fn stroke_zero_width_and_default_miter() {
     let img = stroked(

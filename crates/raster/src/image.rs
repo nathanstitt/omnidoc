@@ -1,5 +1,4 @@
-//! PDF image decoding: image XObjects and inline images to RGBA. Port of Go
-//! `image.go` and the image functions of `page.go`.
+//! PDF image decoding: image XObjects and inline images to RGBA.
 
 use omnidoc_pdf::{debug, number, Dict, Document, Name, Object, Stream};
 use omnidoc_render::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, AlphaKind, Pixmap, Rgba8};
@@ -92,16 +91,15 @@ impl ImageCs {
     }
 }
 
-/// The limit on `/Alternate` chains. (Go has no limit; a cycle there
-/// overflows its stack.)
+/// The limit on `/Alternate` chains, so that a cycle does not overflow the
+/// stack.
 const MAX_CS_DEPTH: usize = 16;
 
 pub(crate) fn resolve_image_cs(doc: &Document, cs: Option<&Object>) -> Result<ImageCs, ImageError> {
     resolve_cs_depth(doc, cs, 0)
 }
 
-/// The colour space of a shading, as [`resolve_image_cs`]. (Go resolved a
-/// shading space with no logger, so its fallbacks to RGB were not logged.)
+/// The colour space of a shading, as [`resolve_image_cs`].
 pub(crate) fn resolve_shading_cs(
     doc: &Document,
     cs: Option<&Object>,
@@ -258,10 +256,9 @@ impl RgbaImage {
     }
 
     /// The straight pixels, with a fully transparent pixel set to 0. The
-    /// colours under a soft mask are straight (ISO 32000-1 11.6.5.3). (Go
-    /// divided them by the alpha as if they were premultiplied, and wrapped
-    /// above 255: rule raster-smask-straight.)
-    pub fn into_pixmap(mut self) -> Pixmap {
+    /// colours under a soft mask are straight (ISO 32000-1 11.6.5.3; rule
+    /// raster-smask-straight).
+    pub(crate) fn into_pixmap(mut self) -> Pixmap {
         for p in self.pix.chunks_exact_mut(4) {
             if p[3] == 0 {
                 p.fill(0);
@@ -293,9 +290,7 @@ impl BitReader<'_> {
                 self.byte_pos += 1;
                 byte(self.byte_pos - 1)
             }
-            // The full big-endian value. (Go read the high byte only and
-            // divided it by 65535, so a 16-bit image was almost black: rule
-            // raster-16bit.)
+            // The full big-endian value (rule raster-16bit).
             16 => {
                 self.byte_pos += 2;
                 byte(self.byte_pos - 2) << 8 | byte(self.byte_pos - 1)
@@ -412,9 +407,9 @@ fn decode_numbers(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
 /// Decodes a JPEG to RGBA. `/Decode` remaps the samples before the colour
 /// conversion (of a CMYK image) or after it (RGB).
 ///
-/// PORT-NOTE: the decoder is `zune-jpeg`, not Go `image/jpeg`; a sample can
-/// differ by 2 (docs/port/PARITY-CONTRACT.md). No fixture has a CMYK JPEG, so that path
-/// is not compared with Go.
+/// The decoder is `zune-jpeg`. Its output can differ from earlier versions
+/// within the tolerance of docs/port/PARITY-CONTRACT.md. No fixture has a
+/// CMYK JPEG, so that path has no reference output.
 fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, ImageError> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
     use zune_jpeg::zune_core::colorspace::ColorSpace;
@@ -451,7 +446,8 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, ImageEr
             if let Some(dec) = dec {
                 v = std::array::from_fn(|c| remap(v[c], c, dec));
             }
-            // Go `color.CMYKToRGB`.
+            // The naive CMYK conversion in 16 bits: each channel is
+            // `(1 - c)(1 - k)`, then the high byte.
             let w = 0xFFFF - u32::from(v[3]) * 0x101;
             let ch = |c: u8| (((0xFFFF - u32::from(c) * 0x101) * w / 0xFFFF) >> 8) as u8;
             px.copy_from_slice(&[ch(v[0]), ch(v[1]), ch(v[2]), 255]);
@@ -526,7 +522,7 @@ fn decode_jbig2(
         None => None,
     };
     // A PDF stream is in the embedded organization. Some producers put a
-    // complete JBIG2 file (with the file header) in the stream; the Go decoder
+    // complete JBIG2 file (with the file header) in the stream; this decoder
     // reads the two forms. The segments of such a file are read as an
     // embedded stream where that is possible: `hayro-jbig2` sorts the
     // segments of a file by number, and a file whose end-of-page segment has
@@ -707,7 +703,7 @@ fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
     let Ok(mask) = mask else { return };
     let matte = matte_colour(doc, s, &sm);
     for y in 0..base.h {
-        // Go reads past a mask that is smaller than its dictionary says as 0.
+        // A mask that is smaller than its dictionary says is 0 past its end.
         let my = y * mh / base.h;
         for x in 0..base.w {
             let mx = x * mw / base.w;

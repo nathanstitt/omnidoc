@@ -1,5 +1,5 @@
 //! PDF shadings as `render::Shader`: function-based (type 1), axial (type 2),
-//! radial (type 3); the mesh types are in `mesh.rs`. Port of Go `shading.go`.
+//! radial (type 3); the mesh types are in `mesh.rs`.
 
 use std::sync::{Arc, OnceLock};
 
@@ -104,8 +104,8 @@ pub struct Shading {
 
 const RAMP_SIZE: usize = 4096;
 
-/// The matrix inverse of the Go raster package: a determinant below 1e-12 is
-/// singular.
+/// The inverse of a matrix. A matrix with a determinant below 1e-12 is
+/// singular and gives `None`.
 pub(crate) fn invert(m: Matrix) -> Option<Matrix> {
     let det = m.a * m.d - m.b * m.c;
     if det.abs() < 1e-12 {
@@ -251,7 +251,7 @@ impl Shading {
             let Some(cs) = self.clamp_param(sv) else {
                 return;
             };
-            // NaN compares false in each test, as in Go.
+            // NaN compares false in each test.
             if r0 + cs * dr < 0.0 {
                 return;
             }
@@ -375,7 +375,7 @@ pub(crate) fn new_shader(
         }
     })?;
     let function = |kind: &'static str| -> Result<Option<ColorFn>, ShadingError> {
-        // An absent `/Function` is an error, as in Go.
+        // An absent `/Function` is an error.
         let obj = dict.get("Function").ok_or(ShadingError::NoFunction(kind))?;
         let f =
             Function::parse(doc, obj).map_err(|source| ShadingError::Function { kind, source })?;

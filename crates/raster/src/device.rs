@@ -57,7 +57,7 @@ impl RasterDevice {
     /// A device of `w` × `h` pixels, filled with `background`.
     ///
     /// `None` if a dimension is zero or more than `u16::MAX` (the `vello_cpu`
-    /// limit; the Go backend had no such limit).
+    /// limit).
     ///
     /// Rendering is single-threaded: pages are rendered in parallel, one
     /// device for each page.
@@ -83,8 +83,8 @@ impl RasterDevice {
 
     /// Rasterizes the recorded paint calls. The result is premultiplied.
     ///
-    /// A group that is still open is dropped (Go kept such a group out of the
-    /// page also: its scratch surface was not composited).
+    /// A group that is still open is dropped: its paint is not composited
+    /// onto the page.
     pub fn finish(mut self) -> Pixmap {
         while let Some(g) = self.groups.pop() {
             self.ctx = g.ctx;
@@ -201,10 +201,11 @@ fn blend_mode(b: BlendMode) -> peniko::BlendMode {
     mix.into()
 }
 
-/// Converts a path. A segment with no current point gets one in the way the
-/// Go stroker did it: a `LineTo` starts the subpath at its own point, a
-/// `CubeTo` starts it at the current point (the origin, or the start of the
-/// subpath that was closed last). kurbo panics on such a segment.
+/// Converts a path. A segment with no current point gets one, so that the
+/// output of earlier versions does not change: a `LineTo` starts the subpath
+/// at its own point, a `CubeTo` starts it at the current point (the origin,
+/// or the start of the subpath that was closed last). kurbo panics on such a
+/// segment.
 fn bez(path: &Path) -> BezPath {
     let mut b = BezPath::with_capacity(path.segments.len());
     let mut open = false;
@@ -481,7 +482,7 @@ impl Device for RasterDevice {
         } else if in_group {
             None // a restore must not pop past the start of the group
         } else {
-            // Go: a restore on the base level removes the clip.
+            // A restore on the base level removes the clip.
             self.levels.last_mut().map(std::mem::take)
         };
         for _ in 0..level.map_or(0, |l| l.clips) {
