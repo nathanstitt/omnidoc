@@ -1,5 +1,5 @@
 //! Gaussian blur as three box blurs for each axis (`feGaussianBlur`, as
-//! the SVG specification gives it). Port of Go `blur.go`.
+//! the SVG specification gives it).
 
 use omnidoc_render::IRect;
 
@@ -8,7 +8,7 @@ use crate::composite::crop;
 use crate::{intersect, union};
 
 /// The largest standard deviation, in pixels.
-pub const MAX_BLUR_STD_DEVIATION: f64 = 500.0;
+pub(crate) const MAX_BLUR_STD_DEVIATION: f64 = 500.0;
 
 /// One box blur: the size of the box and the pixels of it before the
 /// centre.
@@ -192,7 +192,6 @@ pub fn blur_alpha(src: &[f32], w: usize, h: usize, sdx: f64, sdy: f64) -> Option
 mod tests {
     use super::*;
 
-    // Go TestBoxSizes.
     #[test]
     fn boxes() {
         assert!(

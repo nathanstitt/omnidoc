@@ -1,5 +1,4 @@
-//! The pixel buffer and the colour spaces. Port of Go `buffer.go` and
-//! `colorspace.go`.
+//! The pixel buffer and the colour spaces.
 
 use std::sync::OnceLock;
 
