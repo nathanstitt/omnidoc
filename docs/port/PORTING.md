@@ -3175,6 +3175,26 @@ Wrong output (fix):
       `indexmap`, `nix`, `getrandom` and others to the tree. The recorded transcript test
       that the "ZIP archives" section names (`crates/zip/tests/zip.rs`) is not in the
       repository; the compare test is not kept either.
+    - The `imagesize` crate: done (2026-12-06), decision: keep `image_config.rs`.
+      `imagesize` 0.15.0 (MIT, no dependencies) gives the same size on each of the 67 PNG,
+      JPEG, GIF and WebP files under `testdata/`, and reads less of the file. But it does not
+      check the header, so the open of a damaged image changes (a test on hand-made headers):
+      - PNG: it reads the size at offset 16 with no check of the chunk type, the CRC or the
+        values. A wrong IHDR CRC and a width of 0 give a size (ours: "invalid checksum",
+        "non-positive dimension").
+      - JPEG: it takes the first SOF marker of any type. A lossless (SOF3) or 12-bit image
+        gives a size (ours: "unsupported JPEG feature").
+      - GIF: it does not check the version or the global colour table (`GIF89b` and a cut
+        table give a size; ours: an error).
+      - WebP: it reads the VP8 size with the two scale bits, and a frame that is not a key
+        frame (16x32 with scale bits gives 49168x32; ours 16x32, and 0x0 for a frame that is
+        not a key frame). The VP8L signature is not checked.
+      - The errors are three kinds with no detail (`NotSupported`, `CorruptedImage`, an I/O
+        error), so the texts of `ConfigError` in the open error are lost.
+      The image frontend would then make a page for an image that the decoder cannot draw.
+      No dependency is added. The recorded test that the frontends section names
+      (`tests/image_config.rs`) is not in the repository, and `image_config.rs` has no unit
+      tests.
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.
