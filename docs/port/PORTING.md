@@ -237,7 +237,6 @@ that `crates/pdf/src/differential.rs` compares.
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
 - PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
   out of the integer range saturates (in Go the result depends on the CPU).
-- PDF: `/DP` is read only if `/DecodeParms` is absent; a null `/DecodeParms` hides `/DP`.
 - PDF: a lexer error in the two tokens after an integer, or in the token after `>>`, fails the
   object.
 - PDF: cross-reference entries that were read before an error stay, and the rebuild adds to them.
@@ -2610,6 +2609,14 @@ Go defects that the port copied, then fixed. The tests are in
   media box is still a page (a repair for producers that omit `/Type`, as pdf.js and MuPDF
   do). Test: `an_empty_kids_array_is_a_page_tree_node` in `crates/pdf/src/page.rs`. No
   snapshot changes: no corpus file has an empty `/Kids`.
+- `pdf-null-decodeparms`: each stream read `/DP` when `/DecodeParms` was absent, and a null
+  `/DecodeParms` hid `/DP`; an inline image with both kept the null. ISO 32000-1 Table 92: `/DP`
+  is an abbreviation of inline images only; 7.3.9: a null value is the same as an absent key.
+  The stream filters and the `/JBIG2Globals` lookup now read `/DecodeParms` only, and the inline
+  image path (which writes the abbreviations out in full) drops null values first, so its `/DP`
+  is read. Tests: `dp_is_not_a_stream_key` in `crates/pdf/src/resolve.rs` and
+  `inline_image_null_decode_parms` in `crates/raster/src/image.rs`. No snapshot changes: no
+  corpus stream has `/DP`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2674,7 +2681,6 @@ Wrong output (fix):
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
-- PDF: a null `/DecodeParms` hides `/DP`.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the

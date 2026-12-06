@@ -543,7 +543,8 @@ fn jbig2_globals(doc: &Document, dict: &Dict) -> Option<Vec<u8>> {
             .filter_map(|e| doc.get_dict(Some(e)))
             .find(|d| d.contains_key("JBIG2Globals"))
     };
-    let pd = parms_dict(dict.get("DecodeParms")).or_else(|| parms_dict(dict.get("DP")))?;
+    // An inline image has its `/DP` written out as `/DecodeParms` already.
+    let pd = parms_dict(dict.get("DecodeParms"))?;
     let stream = doc.get_stream(pd.get("JBIG2Globals"))?;
     doc.decoded_stream(&stream)
         .ok()
@@ -714,7 +715,7 @@ pub(crate) fn decode_image_xobject(
 }
 
 /// Decodes an inline image. The abbreviated keys and colour space names
-/// become the full names first.
+/// (ISO 32000-1 Tables 92 and 93) become the full names first.
 pub(crate) fn decode_inline_image(
     doc: &Document,
     dict: &Dict,
@@ -733,8 +734,11 @@ pub(crate) fn decode_inline_image(
         b"I" => "Interpolate",
         _ => "",
     };
+    // A null value is an absent key (ISO 32000-1 7.3.9), so it does not
+    // hide the same key in the other form (`/DecodeParms null /DP << >>`).
     let mut norm: Dict = dict
         .iter()
+        .filter(|(_, v)| !matches!(v, Object::Null))
         .map(|(k, v)| match full_key(k) {
             "" => (k.clone(), v.clone()),
             full => (Name::from(full), v.clone()),
@@ -873,6 +877,35 @@ mod tests {
         // A colour past the range that the matte permits is cut to 0..255.
         let pix = smask_image([200, 0, 0], 64, Some([0.0; 3]));
         assert_eq!(pix.data, [255, 0, 0, 64]);
+    }
+
+    // Rule `pdf-null-decodeparms`: a null value is an absent key (ISO
+    // 32000-1 7.3.9), so a null `/DecodeParms` does not hide `/DP`.
+    #[test]
+    fn inline_image_null_decode_parms() {
+        // zlib of the PNG predictor rows `[0, 10]` and `[2, 5]` (one column).
+        let rows_zlib = [
+            0x78, 0x01, 0x01, 0x04, 0x00, 0xfb, 0xff, 0x00, 0x0a, 0x02, 0x05, 0x00, 0x2b, 0x00,
+            0x12,
+        ];
+        let parms: Dict = [(Name::from("Predictor"), Object::Integer(12))]
+            .into_iter()
+            .collect();
+        let dict: Dict = [
+            ("W", Object::Integer(1)),
+            ("H", Object::Integer(2)),
+            ("BPC", Object::Integer(8)),
+            ("CS", name("G")),
+            ("F", name("Fl")),
+            ("DecodeParms", Object::Null),
+            ("DP", Object::Dict(std::sync::Arc::new(parms))),
+        ]
+        .into_iter()
+        .map(|(k, v)| (Name::from(k), v))
+        .collect();
+        let pix =
+            decode_inline_image(&Document::empty(), &dict, &rows_zlib, Rgba8::default()).unwrap();
+        assert_eq!(pix.data, [10, 10, 10, 255, 15, 15, 15, 255]);
     }
 
     #[test]

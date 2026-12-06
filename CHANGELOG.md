@@ -202,6 +202,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   unknown word is a parse error).
 - PDF: `pdf-empty-kids` (a page tree node with an empty `/Kids` and no `/Type` was a page; it is
   now a page tree node with no pages).
+- PDF: `pdf-null-decodeparms` (each stream read the inline image key `/DP`, and a null
+  `/DecodeParms` hid it; `/DP` is now read for inline images only, where a null value is absent).
 
 ## [1.1.2] — 2026-10-29
 
