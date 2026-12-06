@@ -205,7 +205,8 @@ fn parse_block<'a>(words: &mut impl Iterator<Item = &'a Word>) -> Result<Vec<Tok
 }
 
 /// A run-time error of the program (stack underflow, an operand of the
-/// wrong type, an unknown operator), with the PostScript error name. The
+/// wrong type or out of range, a result with no value, an unknown
+/// operator), with the PostScript error name. The
 /// function then gives zeros.
 struct ExecError(&'static str);
 
@@ -214,6 +215,7 @@ type Exec<T = ()> = Result<T, ExecError>;
 const UNDERFLOW: ExecError = ExecError("stackunderflow");
 const TYPECHECK: ExecError = ExecError("typecheck");
 const RANGECHECK: ExecError = ExecError("rangecheck");
+const UNDEFINED_RESULT: ExecError = ExecError("undefinedresult");
 
 /// 2^63, the first real above the range of `i64`.
 const TWO_63: f64 = (1u64 << 63) as f64;
@@ -282,18 +284,49 @@ fn arith(
     Ok(())
 }
 
-/// An operator of one number that gives a real.
-fn real1(st: &mut Vec<Value>, f: fn(f64) -> f64) -> Exec {
+/// An operator of one number that gives a real, or an error.
+fn real1(st: &mut Vec<Value>, f: fn(f64) -> Exec<f64>) -> Exec {
     let a = num(pop(st)?)?;
-    st.push(Value::Real(f(a)));
+    st.push(Value::Real(f(a)?));
     Ok(())
 }
 
-/// An operator of two numbers that gives a real.
-fn real2(st: &mut Vec<Value>, f: fn(f64, f64) -> f64) -> Exec {
+/// An operator of two numbers that gives a real, or an error.
+fn real2(st: &mut Vec<Value>, f: fn(f64, f64) -> Exec<f64>) -> Exec {
     let (a, b) = pop2(st)?;
-    st.push(Value::Real(f(num(a)?, num(b)?)));
+    st.push(Value::Real(f(num(a)?, num(b)?)?));
     Ok(())
+}
+
+/// A real result; one that is not finite (an overflow, or a power with no
+/// real value) is `undefinedresult` (PLRM 8.2 `div`, `exp`).
+fn finite(v: f64) -> Exec<f64> {
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(UNDEFINED_RESULT)
+    }
+}
+
+/// The operand of `ln` and `log`: above 0, or `rangecheck` (PLRM 8.2).
+fn positive(v: f64) -> Exec<f64> {
+    if v > 0.0 {
+        Ok(v)
+    } else {
+        Err(RANGECHECK)
+    }
+}
+
+/// The nearest integer; a number halfway between two integers rounds to the
+/// greater (PLRM 8.2 `round`). `x + 0.5` is not exact (0.49999999999999994
+/// gives 1), so the fraction is compared with one half.
+fn round_half_up(x: f64) -> f64 {
+    let floor = x.floor();
+    if x - floor >= 0.5 {
+        floor + 1.0
+    } else {
+        floor
+    }
 }
 
 /// `floor`, `ceiling`, `round` and `truncate`: an integer stays as it is; a
@@ -350,27 +383,35 @@ fn exec_op<'a>(op: &str, st: &mut Vec<Value>, procs: &mut Procs<'a>) -> Exec {
         "add" => arith(st, i64::checked_add, |a, b| a + b)?,
         "sub" => arith(st, i64::checked_sub, |a, b| a - b)?,
         "mul" => arith(st, i64::checked_mul, |a, b| a * b)?,
-        // A division by zero gives 0.
-        "div" => real2(st, |a, b| if b == 0.0 { 0.0 } else { a / b })?,
+        // A division by zero is `undefinedresult` (PLRM 8.2 `div`, `idiv`,
+        // `mod`).
+        "div" => real2(st, |a, b| {
+            if b == 0.0 {
+                Err(UNDEFINED_RESULT)
+            } else {
+                finite(a / b)
+            }
+        })?,
         "idiv" => {
             let (a, b) = pop2(st)?;
             let (a, b) = (int(a)?, int(b)?);
-            st.push(match (b, a.checked_div(b)) {
-                (0, _) => Value::Int(0),
-                (_, Some(q)) => Value::Int(q),
+            if b == 0 {
+                return Err(UNDEFINED_RESULT);
+            }
+            st.push(match a.checked_div(b) {
+                Some(q) => Value::Int(q),
                 // i64::MIN / -1 is above the integer range.
-                (_, None) => Value::Real(-(a as f64)),
+                None => Value::Real(-(a as f64)),
             });
         }
         "mod" => {
             let (a, b) = pop2(st)?;
             let (a, b) = (int(a)?, int(b)?);
+            if b == 0 {
+                return Err(UNDEFINED_RESULT);
+            }
             // i64::MIN % -1 is 0, which `checked_rem` cannot give.
-            st.push(Value::Int(if b == 0 {
-                0
-            } else {
-                a.checked_rem(b).unwrap_or(0)
-            }));
+            st.push(Value::Int(a.checked_rem(b).unwrap_or(0)));
         }
         "neg" => {
             let v = match pop(st)? {
@@ -388,28 +429,26 @@ fn exec_op<'a>(op: &str, st: &mut Vec<Value>, procs: &mut Procs<'a>) -> Exec {
             };
             st.push(v);
         }
-        "sqrt" => real1(st, |a| if a < 0.0 { 0.0 } else { a.sqrt() })?,
+        // The root of a negative number is `rangecheck` (PLRM 8.2).
+        "sqrt" => real1(st, |a| {
+            if a < 0.0 {
+                Err(RANGECHECK)
+            } else {
+                Ok(a.sqrt())
+            }
+        })?,
         // Angles are in degrees.
-        "sin" => real1(st, |a| libm::sin(a * std::f64::consts::PI / 180.0))?,
-        "cos" => real1(st, |a| libm::cos(a * std::f64::consts::PI / 180.0))?,
+        "sin" => real1(st, |a| Ok(libm::sin(a * std::f64::consts::PI / 180.0)))?,
+        "cos" => real1(st, |a| Ok(libm::cos(a * std::f64::consts::PI / 180.0)))?,
         "atan" => real2(st, |num, den| {
             let deg = libm::atan2(num, den) * 180.0 / std::f64::consts::PI;
-            if deg < 0.0 {
-                deg + 360.0
-            } else {
-                deg
-            }
+            Ok(if deg < 0.0 { deg + 360.0 } else { deg })
         })?,
-        "exp" => real2(st, |base, e| {
-            let v = libm::pow(base, e);
-            if v.is_finite() {
-                v
-            } else {
-                0.0
-            }
-        })?,
-        "ln" => real1(st, |a| if a <= 0.0 { 0.0 } else { libm::log(a) })?,
-        "log" => real1(st, |a| if a <= 0.0 { 0.0 } else { libm::log10(a) })?,
+        // An overflow, 0 to a negative power, and a negative base with an
+        // exponent that is not an integer are `undefinedresult`.
+        "exp" => real2(st, |base, e| finite(libm::pow(base, e)))?,
+        "ln" => real1(st, |a| Ok(libm::log(positive(a)?)))?,
+        "log" => real1(st, |a| Ok(libm::log10(positive(a)?)))?,
         "cvi" => {
             let v = num(pop(st)?)?.trunc();
             // The integer range of `i64` is [-2^63, 2^63).
@@ -425,8 +464,7 @@ fn exec_op<'a>(op: &str, st: &mut Vec<Value>, procs: &mut Procs<'a>) -> Exec {
         "truncate" => rounding(st, f64::trunc)?,
         "floor" => rounding(st, f64::floor)?,
         "ceiling" => rounding(st, f64::ceil)?,
-        // Half away from zero.
-        "round" => rounding(st, f64::round)?,
+        "round" => rounding(st, round_half_up)?,
 
         "dup" => {
             let a = pop(st)?;
@@ -587,11 +625,66 @@ mod tests {
         assert_eq!(run("{ -8 -100 bitshift }", &[]), Some(vec![Int(-1)]));
         assert_eq!(run("{ 1 4 bitshift }", &[]), Some(vec![Int(16)]));
         assert_eq!(run("{ -16 -2 bitshift }", &[]), Some(vec![Int(-4)]));
-        assert_eq!(
-            run("{ 5 0 idiv 5 0 mod 5 0 div }", &[]),
-            Some(vec![Int(0), Int(0), Real(0.0)])
-        );
         assert_eq!(run("{ 99999999999999999999 cvi }", &[]), None, "rangecheck");
+    }
+
+    // Rule `postscript-plrm-errors`: the operators follow PLRM 8.2. A
+    // division by zero, the root or logarithm of a number out of the domain,
+    // and a result that is not finite are errors (`undefinedresult`,
+    // `rangecheck`); the function then gives zeros clamped to /Range.
+    #[test]
+    fn arithmetic_errors_follow_the_plrm() {
+        for program in [
+            "{ 5 0 div }",
+            "{ 5.0 0.0 div }",
+            "{ 5 0 idiv }",
+            "{ 5 0 mod }",
+            "{ -1 sqrt }",
+            "{ -0.5 sqrt }",
+            "{ 10 400 exp }",
+            "{ 0 -1 exp }",
+            "{ -8 0.5 exp }",
+            "{ 0 ln }",
+            "{ -1 ln }",
+            "{ 0 log }",
+            "{ -1 log }",
+        ] {
+            assert_eq!(run(program, &[]), None, "{program}");
+        }
+        assert_eq!(
+            run("{ 0 sqrt -8 3 exp 1 ln }", &[]),
+            Some(vec![Real(0.0), Real(-512.0), Real(0.0)])
+        );
+        let f = function("[0.25 1]", "{ pop -1 sqrt }");
+        assert_eq!(f.eval(&[0.5]), [0.25], "zeros clamped to /Range");
+    }
+
+    // Rule `postscript-round-half-up`: a number halfway between two integers
+    // rounds to the greater (PLRM 8.2 `round`).
+    #[test]
+    fn round_halves_go_up() {
+        assert_eq!(
+            run(
+                "{ 2.5 round -2.5 round -0.5 round 0.5 round -2.6 round 2.4 round }",
+                &[]
+            ),
+            Some(vec![
+                Real(3.0),
+                Real(-2.0),
+                Real(0.0),
+                Real(1.0),
+                Real(-3.0),
+                Real(2.0)
+            ])
+        );
+        // 0.49999999999999994 + 0.5 is 1.0 in `f64`; the result is still 0.
+        assert_eq!(
+            run(
+                "{ 0.49999999999999994 round 4503599627370497.0 round }",
+                &[]
+            ),
+            Some(vec![Real(0.0), Real(4503599627370497.0)])
+        );
     }
 
     fn parses(program: &str) -> bool {
