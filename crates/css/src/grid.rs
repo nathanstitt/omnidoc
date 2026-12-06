@@ -471,37 +471,55 @@ fn clamp_grid_line(n: i64) -> i64 {
     n.clamp(-MAX_GRID_TRACKS, MAX_GRID_TRACKS)
 }
 
-/// One grid line: `auto`, a number (not 0), `span n` or a name.
+/// One grid line (CSS Grid 2 §8.3): `auto`, a name, an integer that is not
+/// 0, or `span` and an integer above 0. `None` for any other value, also
+/// for tokens after these. `span` and a name spans 1: the explicit lines
+/// have no names here. The forms with a name and an integer (`2 a`,
+/// `span 2 a`) are not accepted.
 fn parse_grid_line(s: &str) -> Option<GridLine> {
-    let mut tz = Tokenizer::new(s.trim());
+    let mut tz = Tokenizer::new(s);
     let tok = tz.next_non_whitespace();
     let line = |kind, n| GridLine {
         kind,
         n,
         name: String::new(),
     };
-    match tok.kind {
-        TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => Some(line(LineKind::Auto, 0)),
+    let integer = |t: &Token| {
+        (t.kind == TokenKind::Number && !t.text.contains(['.', 'e', 'E'])).then_some(t.num as i64)
+    };
+    let parsed = match tok.kind {
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => line(LineKind::Auto, 0),
         TokenKind::Ident if tok.text.eq_ignore_ascii_case("span") => {
             let next = tz.next_non_whitespace();
-            let n = if next.kind == TokenKind::Number {
-                (next.num as i64).max(1)
-            } else {
-                1
+            let n = match next.kind {
+                TokenKind::Ident if !is_reserved_line_name(next.text) => 1,
+                _ => integer(&next).filter(|n| *n > 0)?,
             };
-            Some(line(LineKind::Span, clamp_grid_line(n)))
+            line(LineKind::Span, clamp_grid_line(n))
         }
-        TokenKind::Ident => Some(GridLine {
+        TokenKind::Ident if is_reserved_line_name(tok.text) => return None,
+        TokenKind::Ident => GridLine {
             kind: LineKind::Name,
             n: 0,
             name: tok.text.to_string(),
-        }),
+        },
         TokenKind::Number => {
-            let n = tok.num as i64;
-            (n != 0).then(|| line(LineKind::Num, clamp_grid_line(n)))
+            let n = integer(&tok).filter(|n| *n != 0)?;
+            line(LineKind::Num, clamp_grid_line(n))
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    (tz.next_non_whitespace().kind == TokenKind::Eof).then_some(parsed)
+}
+
+/// The words that cannot be a line name: `span` and `auto` (CSS Grid 2
+/// §8.3), and the CSS-wide keywords (CSS Values 4 §3.2).
+fn is_reserved_line_name(s: &str) -> bool {
+    [
+        "span", "auto", "inherit", "initial", "unset", "revert", "default",
+    ]
+    .iter()
+    .any(|k| s.eq_ignore_ascii_case(k))
 }
 
 /// `grid-column` and `grid-row`: `start` or `start / end`. A name with no
@@ -706,6 +724,31 @@ mod tests {
         assert_eq!(parse_grid_column_row("0"), None);
         assert_eq!(parse_grid_column_row("1 / 2 / 3"), None);
         assert_eq!(parse_grid_column_row("1 /"), None);
+        // Rule `css-single-token`: tokens after a line, a span that is not
+        // a positive integer, and a number that is not an integer are not
+        // valid.
+        for bad in [
+            "1 2",
+            "2 x",
+            "auto auto",
+            "span",
+            "span 0",
+            "span -1",
+            "span 2 3",
+            "1.5",
+            "span 1.5",
+            "1e1",
+            "x y",
+            "1px",
+            "span auto",
+            "1 / 2 x",
+        ] {
+            assert_eq!(parse_grid_column_row(bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_grid_column_row(" 3 / span 2 ").unwrap(),
+            (line(LineKind::Num, 3), line(LineKind::Span, 2))
+        );
 
         // CSS Grid 2 §8.4: a name sets the lines that are not given.
         let main = GridLine {

@@ -35,7 +35,9 @@ use crate::util::{
     expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level,
     split_top_level_commas, unquote,
 };
-use crate::value::{first_length, parse_length, parse_number_or_length, Length, LengthUnit};
+use crate::value::{
+    length_value, parse_length, parse_number_or_length, single_token, Length, LengthUnit,
+};
 
 const BORDER_STYLES: [&str; 10] = [
     "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset",
@@ -92,7 +94,7 @@ fn max_length(value: &str) -> Option<Length> {
     if value == "none" {
         return Some(Length::AUTO);
     }
-    first_length(value)
+    length_value(value)
 }
 
 /// `letter-spacing` and `word-spacing`: `normal` is zero.
@@ -100,12 +102,12 @@ fn spacing_length(value: &str) -> Option<Length> {
     if value.trim() == "normal" {
         return Some(Length::ZERO);
     }
-    first_length(value)
+    length_value(value)
 }
 
 /// A length that is not `auto`.
 fn length_not_auto(value: &str) -> Option<Length> {
-    first_length(value).filter(|l| l.unit != LengthUnit::Auto)
+    length_value(value).filter(|l| l.unit != LengthUnit::Auto)
 }
 
 /// A `<line-width>` (CSS Backgrounds 3 §3.3): `thin`, `medium` or `thick`
@@ -309,7 +311,7 @@ fn apply_known(
                 )?,
             }
         }
-        "text-indent" => cs.text_indent = first_length(value)?,
+        "text-indent" => cs.text_indent = length_value(value)?,
         "text-decoration" | "text-decoration-line" => {
             cs.text_decoration_line =
                 parse_text_decoration(value, property == "text-decoration")?.into()
@@ -342,22 +344,22 @@ fn apply_known(
         "counter-increment" => cs.counter_increment = parse_counter_ops(value, 1),
         "counter-set" => cs.counter_set = parse_counter_ops(value, 0),
         "content" => cs.content = parse_content(value),
-        "margin-top" => cs.margin_top = first_length(value)?,
-        "margin-right" => cs.margin_right = first_length(value)?,
-        "margin-bottom" => cs.margin_bottom = first_length(value)?,
-        "margin-left" => cs.margin_left = first_length(value)?,
+        "margin-top" => cs.margin_top = length_value(value)?,
+        "margin-right" => cs.margin_right = length_value(value)?,
+        "margin-bottom" => cs.margin_bottom = length_value(value)?,
+        "margin-left" => cs.margin_left = length_value(value)?,
         "margin" => {
             (
                 cs.margin_top,
                 cs.margin_right,
                 cs.margin_bottom,
                 cs.margin_left,
-            ) = box_lengths(value, first_length)?.into();
+            ) = box_lengths(value, length_value)?.into();
         }
-        "padding-top" => cs.padding_top = first_length(value)?,
-        "padding-right" => cs.padding_right = first_length(value)?,
-        "padding-bottom" => cs.padding_bottom = first_length(value)?,
-        "padding-left" => cs.padding_left = first_length(value)?,
+        "padding-top" => cs.padding_top = length_value(value)?,
+        "padding-right" => cs.padding_right = length_value(value)?,
+        "padding-bottom" => cs.padding_bottom = length_value(value)?,
+        "padding-left" => cs.padding_left = length_value(value)?,
         "padding" => {
             (
                 cs.padding_top,
@@ -366,11 +368,11 @@ fn apply_known(
                 cs.padding_left,
             ) = box_lengths(value, length_not_auto)?.into();
         }
-        "width" => cs.width = first_length(value)?,
-        "height" => cs.height = first_length(value)?,
-        "min-width" => cs.min_width = first_length(value)?,
+        "width" => cs.width = length_value(value)?,
+        "height" => cs.height = length_value(value)?,
+        "min-width" => cs.min_width = length_value(value)?,
         "max-width" => cs.max_width = max_length(value)?,
-        "min-height" => cs.min_height = first_length(value)?,
+        "min-height" => cs.min_height = length_value(value)?,
         "max-height" => cs.max_height = max_length(value)?,
         "box-sizing" => cs.box_sizing = keyword(value, &["content-box", "border-box"])?,
         "object-fit" => {
@@ -479,10 +481,10 @@ fn apply_known(
                 ),
             };
         }
-        "top" => cs.top = first_length(value)?,
-        "right" => cs.right = first_length(value)?,
-        "bottom" => cs.bottom = first_length(value)?,
-        "left" => cs.left = first_length(value)?,
+        "top" => cs.top = length_value(value)?,
+        "right" => cs.right = length_value(value)?,
+        "bottom" => cs.bottom = length_value(value)?,
+        "left" => cs.left = length_value(value)?,
         "z-index" => {
             if value == "auto" {
                 cs.z_index_auto = true;
@@ -1230,7 +1232,7 @@ fn is_size_component(comp: &str) -> bool {
     matches!(
         comp.to_ascii_lowercase().as_str(),
         "auto" | "cover" | "contain"
-    ) || first_length(comp).is_some()
+    ) || length_value(comp).is_some()
 }
 
 /// The components of a `background` layer: [`split_components`], with each
@@ -1317,7 +1319,7 @@ fn line_height_value(value: &str) -> Option<Length> {
     if value == "normal" {
         return Some(Length::AUTO);
     }
-    parse_number_or_length(&Tokenizer::new(value).next())
+    parse_number_or_length(&single_token(value)?)
 }
 
 /// The computed `font-weight` (CSS Fonts 4 §2.2: normal | bold | bolder |
@@ -1699,6 +1701,26 @@ mod tests {
         assert_eq!(cs.filter.as_str(), "\u{212A}");
         let cs = style(&[("position", "running(\u{212A})")]);
         assert_eq!(cs.running_name.as_str(), "\u{212A}");
+    }
+
+    // Rule `css-single-token`: a value with tokens after its grammar is not
+    // valid (CSS Values 4 §2.1), so the declaration is dropped.
+    #[test]
+    fn tokens_after_a_value_make_it_invalid() {
+        let cs = style(&[
+            ("width", "10px"),
+            ("width", "20px 30px"),
+            ("line-height", "2"),
+            ("line-height", "1.5 3"),
+            ("margin-left", "4px"),
+            ("margin-left", "5px x"),
+            ("text-indent", "6px"),
+            ("text-indent", "7px,"),
+        ]);
+        assert_eq!(cs.width, px(10.0));
+        assert_eq!(cs.line_height, Length::new(2.0, LengthUnit::Number));
+        assert_eq!(cs.margin_left, px(4.0));
+        assert_eq!(cs.text_indent, px(6.0));
     }
 
     // CSS Syntax 3 §4.3.12: a number is `[+-]? digits? (. digits)?

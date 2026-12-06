@@ -2,7 +2,7 @@
 
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{expand_box, split_components};
-use crate::value::{first_length, Length, LengthUnit};
+use crate::value::{length_value, Length, LengthUnit};
 
 /// The radii of one corner.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -20,7 +20,7 @@ impl CornerRadius {
 
 /// A radius: a length or a percentage that is not negative.
 fn parse_radius_component(s: &str) -> Option<Length> {
-    first_length(s)
+    length_value(s)
         .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content) && l.value >= 0.0)
 }
 

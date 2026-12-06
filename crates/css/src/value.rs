@@ -118,9 +118,18 @@ pub(crate) fn resolve_rem(value: &str, root_px: f64) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The first token of a value as a length.
-pub(crate) fn first_length(value: &str) -> Option<Length> {
-    parse_length(&Tokenizer::new(value).next())
+/// The one token of a value, with white space around it allowed; `None` if
+/// the value has no token or more than one (a value with tokens after its
+/// grammar is invalid: CSS Values 4 §2.1).
+pub(crate) fn single_token(value: &str) -> Option<Token<'_>> {
+    let mut tz = Tokenizer::new(value);
+    let tok = tz.next_non_whitespace();
+    (tok.kind != TokenKind::Eof && tz.next_non_whitespace().kind == TokenKind::Eof).then_some(tok)
+}
+
+/// A value that is one length.
+pub(crate) fn length_value(value: &str) -> Option<Length> {
+    parse_length(&single_token(value)?)
 }
 
 #[cfg(test)]
@@ -130,19 +139,27 @@ mod tests {
     #[test]
     fn lengths() {
         assert_eq!(
-            first_length("12px"),
+            length_value("12px"),
             Some(Length::new(12.0, LengthUnit::Px))
         );
-        assert_eq!(first_length("2rem"), None);
+        assert_eq!(length_value("2rem"), None);
         assert_eq!(resolve_rem("1rem -2.5REM", 20.0), "20px -50px");
         assert_eq!(resolve_rem("url(1rem) 1rem", 10.0), "url(1rem) 10px");
         assert!(matches!(resolve_rem("1em", 10.0), Cow::Borrowed("1em")));
-        assert_eq!(first_length("50%"), Some(Length::percent(50.0)));
-        assert_eq!(first_length("0"), Some(Length::ZERO));
-        assert_eq!(first_length("auto"), Some(Length::AUTO));
-        assert_eq!(first_length("5"), None);
-        assert_eq!(first_length("5vw"), None);
-        assert_eq!(first_length(" 5px"), None); // the first token is whitespace
+        assert_eq!(length_value("50%"), Some(Length::percent(50.0)));
+        assert_eq!(length_value("0"), Some(Length::ZERO));
+        assert_eq!(length_value("auto"), Some(Length::AUTO));
+        assert_eq!(length_value("5"), None);
+        assert_eq!(length_value("5vw"), None);
+        assert_eq!(
+            length_value(" 5px "),
+            Some(Length::new(5.0, LengthUnit::Px))
+        );
+        // Rule `css-single-token`: tokens after the length make the value
+        // invalid.
+        for bad in ["5px 6px", "5px,", "auto auto", "0 x", "5px/**/6px", ""] {
+            assert_eq!(length_value(bad), None, "{bad}");
+        }
         let tok = Tokenizer::new("1.2").next();
         assert_eq!(
             parse_number_or_length(&tok),
@@ -153,16 +170,16 @@ mod tests {
     // CSS Values 4 §2.2: units and keywords are ASCII case-insensitive.
     #[test]
     fn units_are_ascii_case_insensitive() {
-        assert_eq!(first_length("1PX"), Some(Length::new(1.0, LengthUnit::Px)));
-        assert_eq!(first_length("2Em"), Some(Length::new(2.0, LengthUnit::Em)));
-        assert_eq!(first_length("AUTO"), Some(Length::AUTO));
+        assert_eq!(length_value("1PX"), Some(Length::new(1.0, LengthUnit::Px)));
+        assert_eq!(length_value("2Em"), Some(Length::new(2.0, LengthUnit::Em)));
+        assert_eq!(length_value("AUTO"), Some(Length::AUTO));
     }
 
     // CSS Values 4 §6.2: the absolute units are fixed ratios of px, and the
     // layout reads px as its unit.
     #[test]
     fn absolute_units_are_px() {
-        let px = |s: &str| first_length(s).map(|l| (l.value, l.unit));
+        let px = |s: &str| length_value(s).map(|l| (l.value, l.unit));
         assert_eq!(px("12pt"), Some((16.0, LengthUnit::Px)));
         assert_eq!(px("1in"), Some((96.0, LengthUnit::Px)));
         assert_eq!(px("2pc"), Some((32.0, LengthUnit::Px)));

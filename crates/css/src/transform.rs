@@ -2,7 +2,7 @@
 
 use crate::color::parse_color_number;
 use crate::util::split_top_level_commas;
-use crate::value::{first_length, LengthUnit};
+use crate::value::{length_value, LengthUnit};
 use crate::varsubst::match_paren;
 
 /// A 2D transform: the matrix (a, b, c, d, e, f) and a translation in
@@ -112,7 +112,7 @@ fn parse_function(name: &str, args: &str) -> Option<Transform> {
     let num = |i: usize| parse_color_number(parts.get(i)?);
     // A length as (absolute, fraction of the box, em).
     let length = |i: usize| {
-        let l = first_length(parts.get(i)?)?;
+        let l = length_value(parts.get(i)?)?;
         match l.unit {
             LengthUnit::Percent => Some((0.0, l.value / 100.0, 0.0)),
             LengthUnit::Em => Some((0.0, 0.0, l.value)),

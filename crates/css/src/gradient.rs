@@ -7,7 +7,7 @@ use crate::background::{parse_position, BackgroundPos};
 use crate::color::parse_color;
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{has_fold_prefix, split_components, split_top_level, take_func};
-use crate::value::{first_length, Length, LengthUnit};
+use crate::value::{length_value, Length, LengthUnit};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GradientKind {
@@ -194,7 +194,7 @@ fn parse_color_stop_list(parts: &[&str]) -> Option<Vec<GradientStop>> {
             });
         }
         for pos in &comps[1..] {
-            let pos = first_length(pos)
+            let pos = length_value(pos)
                 .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content))?;
             stops.push(GradientStop {
                 color,
@@ -274,7 +274,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
             }
             (g.extent, extent_set) = (extent, true);
         } else {
-            match first_length(c) {
+            match length_value(c) {
                 Some(l)
                     if !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content)
                         && l.value >= 0.0 =>

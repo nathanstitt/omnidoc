@@ -3,7 +3,7 @@
 use crate::gradient::{parse_gradient, Gradient};
 use crate::text::{shared, Text};
 use crate::util::{has_fold_prefix, split_components, split_top_level_commas, take_func, unquote};
-use crate::value::{first_length, Length, LengthUnit};
+use crate::value::{length_value, Length, LengthUnit};
 
 /// A position in a box. A percentage is of the free space on the axis. An
 /// axis with `*_from_end` is an offset from the right or bottom edge
@@ -152,7 +152,7 @@ impl PositionPart {
             "top" => PositionPart::Top,
             "bottom" => PositionPart::Bottom,
             _ => PositionPart::Length(
-                first_length(comp)
+                length_value(comp)
                     .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content))?,
             ),
         })
@@ -341,9 +341,9 @@ pub(crate) fn parse_background_size(value: &str) -> Option<BackgroundSize> {
         w: Length::AUTO,
         h: Length::AUTO,
     };
-    size.w = first_length(&comps[0])?;
+    size.w = length_value(&comps[0])?;
     if let Some(h) = comps.get(1) {
-        size.h = first_length(h)?;
+        size.h = length_value(h)?;
     }
     Some(size)
 }
