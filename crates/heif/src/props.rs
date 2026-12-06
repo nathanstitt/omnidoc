@@ -1,5 +1,4 @@
-//! Item properties (ipco, ipma). Port of Go `props.go`.
-
+//! Item properties (ipco, ipma).
 use std::collections::BTreeMap;
 
 use crate::boxes::{find_box, full_box, scan_boxes, BoxSpan, Cursor};
@@ -56,7 +55,7 @@ pub(crate) struct Prop {
 }
 
 impl Prop {
-    pub fn recognized(&self) -> bool {
+    pub(crate) fn recognized(&self) -> bool {
         matches!(
             &self.typ,
             b"ispe"

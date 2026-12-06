@@ -1,5 +1,4 @@
-//! ISO BMFF boxes and a cursor over their fields. Port of Go `box.go`.
-
+//! ISO BMFF boxes and a cursor over their fields.
 use crate::Error;
 
 #[derive(Debug, Clone, Copy)]
@@ -80,7 +79,7 @@ pub(crate) struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    pub fn new(b: &'a [u8], context: &'static str) -> Cursor<'a> {
+    pub(crate) fn new(b: &'a [u8], context: &'static str) -> Cursor<'a> {
         Cursor {
             b,
             off: 0,
@@ -89,18 +88,18 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    pub fn err(&self) -> Result<(), Error> {
+    pub(crate) fn err(&self) -> Result<(), Error> {
         if self.failed {
             return Err(Error::Truncated(self.context));
         }
         Ok(())
     }
 
-    pub fn remaining(&self) -> usize {
+    pub(crate) fn remaining(&self) -> usize {
         self.b.len() - self.off
     }
 
-    pub fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
         if self.failed || self.remaining() < n {
             self.failed = true;
             return None;
@@ -115,20 +114,20 @@ impl<'a> Cursor<'a> {
         self.take(N)?.first_chunk::<N>().copied()
     }
 
-    pub fn u8(&mut self) -> u8 {
+    pub(crate) fn u8(&mut self) -> u8 {
         self.take(1).map_or(0, |s| s[0])
     }
 
-    pub fn u16(&mut self) -> u16 {
+    pub(crate) fn u16(&mut self) -> u16 {
         self.array().map_or(0, u16::from_be_bytes)
     }
 
-    pub fn u32(&mut self) -> u32 {
+    pub(crate) fn u32(&mut self) -> u32 {
         self.array().map_or(0, u32::from_be_bytes)
     }
 
     /// A big-endian number of `size` bytes (0 to 8).
-    pub fn uint(&mut self, size: usize) -> u64 {
+    pub(crate) fn uint(&mut self, size: usize) -> u64 {
         if size == 0 {
             return 0;
         }
@@ -140,12 +139,12 @@ impl<'a> Cursor<'a> {
             .map_or(0, |s| s.iter().fold(0u64, |v, &b| v << 8 | u64::from(b)))
     }
 
-    pub fn fourcc(&mut self) -> [u8; 4] {
+    pub(crate) fn fourcc(&mut self) -> [u8; 4] {
         self.array().unwrap_or([0; 4])
     }
 
     /// A string up to its NUL, or to the end.
-    pub fn cstring(&mut self) -> &'a [u8] {
+    pub(crate) fn cstring(&mut self) -> &'a [u8] {
         if self.failed {
             return &[];
         }

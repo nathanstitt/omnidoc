@@ -1,5 +1,4 @@
-//! YCbCr to RGB, the clean aperture and the orientation. Port of Go
-//! `color.go`.
+//! YCbCr to RGB, the clean aperture and the orientation.
 
 use omnidoc_hevc::Frame;
 
@@ -158,8 +157,8 @@ fn crop_rect(it: &Item, w: usize, h: usize) -> (usize, usize, usize, usize) {
     if cw == 0 || ch == 0 || cw > w as i64 || ch > h as i64 {
         return whole;
     }
-    // Go: `horizN % int32(horizD)`: a denominator above i32::MAX is
-    // negative there, and -1 panics on i32::MIN; both give no offset here.
+    // The denominator is read as i32, so a denominator above i32::MAX is
+    // negative. i32::MIN over -1 overflows and gives no offset.
     let offset = |n: i32, d: u32| -> i64 {
         let d = d as i32;
         if d == 0 || (n == i32::MIN && d == -1) || n % d != 0 {

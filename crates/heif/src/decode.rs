@@ -1,6 +1,5 @@
-//! The decode of coded items, grids and the alpha plane. Port of Go
-//! `decode.go` and `hvcc.go`. Go decodes the tiles of a grid on more than
-//! one thread; this port decodes them in order.
+//! The decode of coded items, grids and the alpha plane. The tiles of a grid
+//! are decoded in order, on one thread.
 
 use omnidoc_hevc::{decode_frame, split_nals, Frame, ParamSets};
 
@@ -90,7 +89,7 @@ impl Container<'_> {
         Ok(decode_frame(&cfg.ps, &nals)?)
     }
 
-    pub fn decode_planes(&self, it: &Item) -> Result<Planes, Error> {
+    pub(crate) fn decode_planes(&self, it: &Item) -> Result<Planes, Error> {
         if it.item_type != b"grid" {
             let f = self.decode_coded_item(it)?;
             // The planes from the first visible sample.
@@ -150,7 +149,7 @@ impl Container<'_> {
 
     /// The alpha plane of the primary image, and its bit depth; `None`
     /// if the image has none.
-    pub fn decode_alpha(
+    pub(crate) fn decode_alpha(
         &self,
         primary_id: u32,
         w: usize,

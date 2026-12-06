@@ -1,5 +1,5 @@
 //! The file and meta boxes: brands, items, locations, references and
-//! properties. Port of Go `meta.go` and `item.go`.
+//! properties.
 
 use std::collections::BTreeMap;
 
@@ -52,7 +52,7 @@ pub(crate) struct Container<'a> {
     pub major_brand: [u8; 4],
     pub compat: Vec<[u8; 4]>,
     pub primary_id: u32,
-    /// By id; Go has a map, iterated in random order. This is in id order.
+    /// The items by id, in id order.
     pub items: BTreeMap<u32, Item>,
     pub idat: &'a [u8],
 }
@@ -340,7 +340,7 @@ impl<'a> Container<'a> {
                     PropKind::Clap(v) => it.clap = Some(*v),
                     PropKind::Colr(v) => it.colr = Some(v.clone()),
                     PropKind::Pixi(v) => it.pixi = Some(v.clone()),
-                    // Go tests `auxC != ""`: an empty type changes nothing.
+                    // An empty auxiliary type changes nothing.
                     PropKind::AuxC(v) if !v.is_empty() => it.aux_type = v.clone(),
                     PropKind::HvcC(v) => it.hvcc = Some(v.clone()),
                     _ => {}
@@ -350,7 +350,7 @@ impl<'a> Container<'a> {
     }
 
     /// The bytes of an item.
-    pub fn payload(&self, it: &Item) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
+    pub(crate) fn payload(&self, it: &Item) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
         if it.data_ref_index != 0 {
             return Err(Error::UnsupportedItem {
                 id: it.id,
@@ -397,7 +397,7 @@ impl<'a> Container<'a> {
         Ok(std::borrow::Cow::Owned(out))
     }
 
-    pub fn primary(&self) -> Result<&Item, Error> {
+    pub(crate) fn primary(&self) -> Result<&Item, Error> {
         self.items
             .get(&self.primary_id)
             .filter(|it| !it.item_type.is_empty())
@@ -408,7 +408,7 @@ impl<'a> Container<'a> {
     }
 
     /// The alpha plane item of an image.
-    pub fn alpha_aux_for(&self, id: u32) -> Option<&Item> {
+    pub(crate) fn alpha_aux_for(&self, id: u32) -> Option<&Item> {
         self.items.values().find(|it| {
             is_alpha_aux(&it.aux_type)
                 && it
@@ -419,7 +419,7 @@ impl<'a> Container<'a> {
     }
 
     /// The grid of a grid item and its tiles, in order.
-    pub fn validate_grid(&self, it: &Item) -> Result<(GridBody, Vec<&Item>), Error> {
+    pub(crate) fn validate_grid(&self, it: &Item) -> Result<(GridBody, Vec<&Item>), Error> {
         let payload = self.payload(it)?;
         let g = parse_grid_body(&payload)?;
         let sources = it

@@ -1,6 +1,6 @@
 //! HEIF (HEIC) still images: the container, the HEVC decode of the primary
 //! item (one coded image or a grid of tiles), the alpha plane, the colour
-//! conversion and the orientation. Port of Go `pkg/heif`.
+//! conversion and the orientation.
 
 mod boxes;
 mod color;
@@ -109,7 +109,7 @@ pub(crate) fn four_cc(code: &[u8]) -> String {
 }
 
 /// A decoded image with straight alpha: 8 bits for a channel, or 16 for an
-/// image of more than 8 bits (Go `NRGBA` and `NRGBA64`).
+/// image of more than 8 bits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Image {
     Rgba8 {
@@ -124,7 +124,7 @@ pub enum Image {
     },
 }
 
-/// The display size of the primary image (Go `configDims`).
+/// The display size of the primary image.
 fn config_dims(c: &Container<'_>, primary: &Item) -> Result<(usize, usize), Error> {
     let (mut width, mut height) = match (&primary.ispe, primary.item_type.as_slice()) {
         (Some(ispe), _) => (ispe.width, ispe.height),
@@ -173,7 +173,7 @@ fn decode_inner(data: &[u8]) -> Result<Image, Error> {
     Ok(color::to_image(&planes, alpha, primary))
 }
 
-/// The size of the primary image, without a decode (Go `DecodeConfig`).
+/// The size of the primary image, without a decode.
 pub fn config(data: &[u8]) -> Result<(usize, usize), Error> {
     let inner = || {
         let c = parse_container(data)?;
