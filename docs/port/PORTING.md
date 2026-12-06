@@ -2687,6 +2687,20 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- PDF (found 2026-12-05):
+  - The TIFF predictor 2 decodes only 8-bit components; other depths pass through unchanged.
+  - PostScript `round` rounds half away from zero (PLRM: half up). `sqrt` of a negative number
+    and an `exp` overflow give 0 (PLRM: `rangecheck`, `undefinedresult`). `div`, `idiv` and
+    `mod` by zero give 0.
+  - An Indexed index past the palette is black (check ISO 32000-1 8.6.6.3: clamp to `hival`?).
+  - The filter abbreviations are accepted on all streams, not only on inline images; in an
+    inline image with a full key and its abbreviation, the `BTreeMap` order selects the key.
+  - The soft mask is one group for each shown string; this differs from a mask for each glyph
+    where glyphs overlap with partial alpha.
+- HTML (found 2026-12-05): a URL in a linked stylesheet (`url()`, `@font-face` `src`) is
+  resolved against the document, not against the stylesheet (CSS Values 4 §4.5.1), and
+  `@import` is not read.
+
 - SVG (found 2026-12-05):
   - The clip, mask and marker memos have the id as their only key: content built in one
     viewport (a symbol, a marker, bounding-box units) is used again in another viewport.
