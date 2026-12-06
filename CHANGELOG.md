@@ -468,6 +468,30 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   image from a file was not drawn).
 - Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
   again on the first page, with its absolutely positioned children).
+- XLSX: `xlsx-date-layout-no-panic` (a date layout that is not known matches no date; it does
+  not panic).
+- PPTX: `pptx-indent-level-range` (a paragraph level outside 0 to 8 is clamped to that range).
+- DOCX: `docx-layout-panic-log` (a layout panic is logged as a warning, as for HTML).
+- XLSX editor: `xlsx-edit-row-limits` (the row and style setters refuse rows outside
+  1..=1048576 and columns outside 1..=16384; `set_row_height`, `clear_row_height` and
+  `clear_row_style` return `Result`; `Error::NoSheetData` is removed).
+- XLSX editor: `xlsx-edit-xml-chars` (notes and pivot tables drop characters that XML does not
+  allow).
+- DOCX writer: `docx-note-ref-id-0` (a footnote or endnote reference of id 0 is written).
+- XML: `xml-simple-case-fold` (`equal_fold` is Unicode simple case folding: ς matches σ, and İ
+  no longer matches i).
+- HTML/SVG: `markup-keyword-ascii-case` (`rel=stylesheet`, `type=text/css` and `@import` match
+  ASCII case only).
+- XML: `xml-unmarshal-strict` (a repeated element that the schema allows once, text or a second
+  element after the root, and a DOCTYPE are errors; `kids2` returns `Result`; new `Repeated`,
+  `ShapeError`, `one()` and `XmlError` variants `TextOutsideRoot`, `AfterRoot`, `Repeated`).
+- ZIP, DOCX, CLI: `checked-arithmetic` (offsets and sizes that overflow are format errors;
+  `omnidoc_zip::dos_time` clamps each field; relationship ids, list counters and merge columns
+  do not wrap; a negative `w:hanging` is not read).
+- Text layout: `inline-table-generator` (the Unicode tables are generated from Unicode 18 data).
+- PDF fonts: `font-encoding-generator` (each Latin glyph name of Annex D.2 in `/Differences`
+  gives its character; before, accented names and quotes gave 0).
+- XLS: `xls-charmap-generator` (the DOS code page tables have a generator and a data file).
 - PDF: `tiff-predictor-depths` (TIFF predictor 2 now decodes 1, 2, 4 and 16-bit components).
 - PDF: `postscript-plrm-errors`, `postscript-round-half-up` (in PostScript functions, division
   by zero, `sqrt`/`ln`/`log` out of range and non-finite results are program errors, not 0;

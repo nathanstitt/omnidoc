@@ -3048,6 +3048,68 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- `xlsx-date-layout-no-panic`: `next_date_chunk` (`crates/xlsx/src/time.rs`) panicked on a
+  layout that is not a date layout. It returns `Option`, and `parse_date` gives no match.
+  Tests: `non_date_layouts_match_nothing`, `cache_name_layouts_are_date_layouts`.
+- `pptx-indent-level-range`: `write_bullet_run` used `level + 1` with wrapping on an `i64`
+  level, so a large level opened that many `<ul>` and a negative one wrote an `<li>` outside a
+  list. `Paragraph.level` is a `usize` in 0..=8 (`ST_TextIndentLevelType`): 0 or less, or not
+  a number, is 0; above 8 or an overflow is 8. Test: `level_is_in_the_drawingml_range`.
+- `docx-layout-panic-log`: a DOCX layout panic gave an empty page with no warning.
+  `layout_or_empty_page` (`document.rs`) logs it for DOCX and HTML. Test:
+  `layout_panic_is_logged`.
+- `xlsx-edit-row-limits`: the editor's style setters checked only `row < 1`/`col < 1`, and
+  `set_row_height`/`ensure_row` accepted 0, negative rows and rows past 1048576. `check_row`
+  and `check_cell` apply the sheet limits; `ensure_row` returns `Result` and gives the parse
+  error of a part that does not parse. Public API: `set_row_height`, `clear_row_height` and
+  `clear_row_style` return `Result`; `Error::NoSheetData` is removed. Test:
+  `row_and_style_setters_check_the_sheet_limits`.
+- `xlsx-edit-xml-chars`: the editor's `xml_escape` (notes, pivot tables) wrote characters that
+  XML 1.0 §2.2 does not allow, so Excel could not read the part. It uses
+  `omnidoc_xml::escape::attr`, which drops them. Test:
+  `notes_drop_characters_that_xml_does_not_allow`.
+- `docx-note-ref-id-0`: the writer dropped `FootnoteRef(0)` and `EndnoteRef(0)`, from a Go
+  "0 = none" sentinel. An id is `ST_DecimalNumber`, and 0 is not reserved (ECMA-376 17.11.14,
+  17.11.7; `w:type` marks the separators). Test: `note_reference_of_id_0_is_written`.
+- `xml-simple-case-fold`: `equal_fold` matched İ (U+0130) with `i` and did not match ς with
+  σ/Σ. It uses Unicode simple case folding (C+S) from `crates/xml/data/CaseFolding.txt`
+  (Unicode 16.0.0); `tests/case_fold_table.rs` checks and (with `--ignored`) regenerates
+  `src/case_fold_table.rs`. Test: `equal_fold_is_simple_case_folding`.
+- `markup-keyword-ascii-case`: `rel=stylesheet`, `type=text/css` and `@import` used
+  `equal_fold`; HTML and CSS keywords are ASCII case-insensitive only ("ſtylesheet" is not a
+  stylesheet). Tests: `sheets_and_links`, `style_type_and_import_are_ascii_case_insensitive`.
+- `xml-unmarshal-strict` (leniency rejected): `unmarshal::root` and `Part::parse` accepted
+  content after the root and a DOCTYPE, and the readers took the last copy of a repeated
+  element that the schema allows once. Now one root and only Misc after it (XML 1.0 §2.1), no
+  DTD (OPC M1.17), and `one()`/`kids2` report repetition in EPUB, PPTX, the XLSX workbook,
+  shared strings, styles, comments and pivots. Public API: `kids2` returns `Result`; new
+  `Repeated`, `ShapeError`, `one()`; new `XmlError` variants `TextOutsideRoot`, `AfterRoot`,
+  `Repeated`. Tests: `root_is_the_one_element_of_a_well_formed_document`,
+  `a_single_element_is_not_repeated`, `one_root_and_no_text_outside_it`,
+  `repeated_package_elements_are_errors`, `repeated_presentation_elements_are_errors`,
+  `repeated_single_elements_are_errors`.
+- `checked-arithmetic`: wrapping arithmetic in zip (offsets and sizes past `i64::MAX` are
+  `Error::Format`; `dos_time` clamps each field so a field cannot overflow into the next),
+  docx (relationship ids, `w:hanging`: a negative value is not a valid `ST_TwipsMeasure`),
+  `omnidoc/src/docx.rs` (list counters, merge columns) and the CLI page numbers. Kept on
+  purpose: CRC32, the SFNT checksum, RC4, the PNG/TIFF predictors (mod 256), the image LCG and
+  the HEVC arithmetic. Tests: `zip64_offset_past_the_limit_is_a_format_error`,
+  `dos_time_fields_stay_in_their_bits`, `hanging_is_a_non_negative_measure`,
+  `new_relationship_ids_do_not_wrap`, `hanging_indent_does_not_wrap`,
+  `list_counter_does_not_wrap`, `grid_span_past_the_limit_does_not_wrap`, `pages`.
+- `inline-table-generator`: `inline/src/tables.rs` had no generator. `tests/unicode_tables.rs`
+  builds it from `icu_properties` 2.4 (Unicode 18.0.0); the grapheme, Extended_Pictographic
+  and mirror tables move from about Unicode 13 to Unicode 18. Test: `tables_are_current`.
+- `font-encoding-generator`: `font/src/encoding.rs` had hand-written tables, and its glyph
+  names lacked the 63 accented letters, `quoteleft`, `quoteright` and `sfthyphen`, so
+  `/Differences` with `eacute` gave character 0. `src/encoding_tables.rs` is generated from
+  `data/glyphlist.txt` (AGL 2.0) and `data/latin-encodings.txt` (Annex D codes). Tests:
+  `tables_are_current`, `latin_names_have_their_characters`.
+- `xls-charmap-generator`: `xls/src/charmap.rs` had no generator. `data/dos-code-pages.txt`
+  (CP437/850/852/855/858/860/862/863/865) and `tests/charmap_table.rs` regenerate it; all 2304
+  values are the same. Test: `tables_are_current`.
+
+  None of these changes a snapshot.
 - `tiff-predictor-depths`: TIFF predictor 2 returned the data unchanged for each depth other
   than 8 bits. Each component is now the sum of its difference and the same component of the
   pixel to its left, modulo 2^bpc (TIFF 6.0 §14; ISO 32000-1 7.4.4.4); 16-bit samples are
@@ -3131,24 +3193,9 @@ Wrong output (fix):
   (`crates/omnidoc/tests/image_config.rs`, `detect.rs`, `epub.rs`, `crates/zip/tests/zip.rs`)
   are not in the repository; the unit tests in `image_config.rs` are new (2026-12-06).
 - Found while narrowing visibility (2026-12-06):
-  - `crates/omnidoc/src/pptx.rs` `write_bullet_run`: a large `lvl` opens that many `<ul>`
-    elements (no memory limit); a negative `lvl` writes an `<li>` outside a list. DOCX has
-    `MAX_LIST_LEVEL` for this.
-  - `document.rs` `docx_document`: a layout panic gives an empty page with no warning (the
-    HTML path logs it).
-  - XLSX editor: the style setters check only `row < 1` / `col < 1`; `set_row_height` and
-    `ensure_row` accept 0, negative rows and rows past 1048576.
-  - `crates/docx/src/write.rs` `run()` drops a footnote or endnote reference of id 0, which the
-    reader makes (check whether this is on purpose).
   - `crates/layout-css/src/inline_layout.rs` `measure_content_uncached`: glyphs of `rest` may
     be skipped when `break_next` gives an empty line.
-  - Generated tables (`xls/charmap.rs`, `font/encoding.rs`, `inline/tables.rs`) have no
-    generator in the repository.
 - Rust patterns (found 2026-12-06):
-  - `omnidoc_xml::case::equal_fold` matches İ (U+0130) with `i`, and does not match ς with σ
-    or Σ (Unicode simple case folding does).
-  - `next_date_chunk` (`crates/xlsx/src/time.rs`) panics on a layout that is not a date
-    layout; only constant layouts reach it now.
   - Four `catch_unwind` guards stay: two in `crates/heif/src/lib.rs` cover only our own code
     (`omnidoc-hevc`, `heif`: about 370 index expressions that a hostile file reaches); the one
     in `crates/omnidoc/src/extract/collect.rs` also covers `skrifa`, `zune-jpeg` and
@@ -3259,13 +3306,22 @@ Wrong output (fix):
     percentage size (CSS Images 3 §5.3, 17 WPT tests).
   - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (see that
     entry), for example `margin-left-044`: negative margins with borders.
-- Office formats and fonts (found 2026-12-05):
-  - Wrapping arithmetic is still in `crates/docx` (parse.rs, write.rs), `omnidoc/src/docx.rs`,
-    `omnidoc/src/pptx.rs` (`level + 1`) and `crates/zip` (offsets).
-  - `set_row_height` and `clear_row_height` accept a row past 1048576.
-  - The XLSX editor (`xml_escape` in `crates/xlsx/src/edit/features.rs`: notes, pivot
-    tables) writes a character that XML 1.0 does not allow; Excel then cannot read the part
-    (the writers drop it, rule `xml-chars`). Found 2026-12-06.
+- Office formats and fonts (found 2026-12-05 and 2026-12-06):
+  - `crates/heif/src/meta.rs` (about lines 378, 457, 473): file offsets and lengths use
+    `wrapping_add`; they must use checked arithmetic.
+  - The upright table of text layout uses scripts, not the UTR #50 `Vertical_Orientation`
+    U/Tu that CSS `text-orientation: mixed` needs: §, ©, ±, and the arrows U+2190–21FF turn
+    sideways.
+  - PPTX `sldId` reads the later of `id` and `r:id` by local name; it must read `r:id` by
+    namespace. PPTX bullets: when the first item is deeper, a `<ul>` is directly in a `<ul>`.
+  - The DOCX renderer note marker shows the raw id and hides an id of 0 or less
+    (`*id > 0`, `omnidoc/src/docx.rs`).
+  - The XLSX editor DOM serializer replaces characters that XML does not allow with U+FFFD;
+    notes and pivots drop them. `set_row_height` and `set_col_width` write a NaN or negative
+    size.
+  - The DOCTYPE refusal (`xml-unmarshal-strict`) also applies to EPUB. XML 1.0 allows a
+    DOCTYPE; OPC forbids it. Check EPUB 3.3 and allow it there if the spec does. EPUB
+    `has_property` uses Unicode case folding; the EPUB spec is not clear on case.
   - The paragraph that names `crates/xlsx/tests/reader.rs` (564 recorded workbooks) is stale:
     that folder does not exist.
 
@@ -3306,8 +3362,8 @@ Wrong output (fix):
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
 error or follows the specification:
 
-- `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
-  ignored, a DOCTYPE skipped.
+- Done (2026-12-06, rule `xml-unmarshal-strict`): `omnidoc_xml::unmarshal`, a repeated element
+  read again into one value, bytes after the root ignored, a DOCTYPE skipped.
 
 Kept, because real files need it (owner decision, 2026-12-05):
 

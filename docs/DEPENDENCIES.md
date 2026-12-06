@@ -71,3 +71,18 @@ satisfied by the accepted list. CI checks this with `cargo deny check` (`deny.to
 writes `THIRD-PARTY-LICENSES.html` with `cargo about` (`about.toml`, `about.hbs`), an artifact
 of the `licenses` job in `.github/workflows/ci.yml`. The release archives of `dist` do not
 hold it yet: that needs a build step in the generated `release.yml` (`dist generate`).
+
+## Data files in the repository
+
+The generators of the generated tables read these files. Each file names its source and
+licence in its header.
+
+| File | Source | Licence |
+| --- | --- | --- |
+| `crates/xml/data/CaseFolding.txt` | Unicode 16.0.0 (from the `caseless` 0.2.2 crate) | Unicode-3.0 |
+| `crates/font/data/glyphlist.txt` | Adobe Glyph List 2.0 (from `read-fonts` 0.47.0) | BSD-3-Clause |
+| `crates/font/data/latin-encodings.txt` | ISO 32000-1 Annex D codes (from `hayro-font` 0.5.0) | MIT OR Apache-2.0 |
+| `crates/xls/data/dos-code-pages.txt` | `golang.org/x/text` v0.42.0 `encoding/charmap` | BSD-3-Clause |
+
+The Unicode tables of `crates/inline` are generated from the `icu_properties` crate (a
+dev-dependency, Unicode-3.0).
