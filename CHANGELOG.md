@@ -259,6 +259,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-unit-ascii-case` (`1PX` and `2Em` were not lengths; units are ASCII
   case-insensitive).
 - CSS: `css-id-hash` (`#123` was an id selector; only a hash whose name starts an identifier is).
+- HTML: `legacy-font-size` (`<font size="++1">` was size 4, and `size="+1x"` was ignored; the
+  HTML rules for parsing a legacy font size now apply).
 
 ## [1.1.2] — 2026-10-29
 

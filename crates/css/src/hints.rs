@@ -292,15 +292,18 @@ fn legacy_list_type(v: &str, list_tag: &str) -> Option<String> {
     )
 }
 
-/// `<font size>`: 1 to 7, or a change from 3 (`+1`, `-2`), as pixels.
+/// `<font size>`: 1 to 7, or a change from 3 (`+1`, `-2`), as pixels. The
+/// HTML rules for parsing a legacy font size: white space, one optional
+/// sign, then ASCII digits; the text after the digits is ignored.
 fn legacy_font_size_px(v: &str) -> Option<i64> {
-    let s = v.trim();
-    let (relative, num) = match s.as_bytes().first()? {
+    let s = v.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
+    let (relative, rest) = match s.as_bytes().first()? {
         b'+' => (1, &s[1..]),
         b'-' => (-1, &s[1..]),
         _ => (0, s),
     };
-    let n = parse_integer(num)?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let n = parse_integer(&rest[..digits])?;
     let level = if relative != 0 {
         3i64.saturating_add(n.saturating_mul(relative))
     } else {
@@ -341,9 +344,14 @@ mod tests {
             ),
             (Some(24), Some(48), Some(10))
         );
+        // The HTML rules for parsing a legacy font size: one sign, then
+        // digits; text after the digits is ignored.
+        for bad in ["++1", "+-1", "", " ", "+", "x3", "+ 1"] {
+            assert_eq!(legacy_font_size_px(bad), None, "{bad:?}");
+        }
         assert_eq!(
-            (legacy_font_size_px("++1"), legacy_font_size_px("")),
-            (Some(18), None)
+            (legacy_font_size_px(" +1x"), legacy_font_size_px("5.5")),
+            (Some(18), Some(24))
         );
         // An integer out of range is clamped, and 3 + n does not wrap.
         assert_eq!(

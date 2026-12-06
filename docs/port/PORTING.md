@@ -2794,6 +2794,12 @@ Go defects that the port copied, then fixed. The tests are in
   ident sequence (CSS Syntax 3 §4.3.9); `#123` and `#-1` now make the selector invalid, and
   `#\31 23` is the id `123`. Test: `id_selectors_need_an_id_hash` in
   `crates/css/src/selector.rs`. No snapshot changes; no WPT test changes.
+- `legacy-font-size`: `<font size>` trimmed the value, took one sign and gave the rest to the
+  integer parser, which takes a sign too, so `++1` was `+1` (size 4); and text after the digits
+  made the value invalid. HTML "rules for parsing a legacy font size": leading ASCII white
+  space, one optional sign, then ASCII digits (at least one); the text after the digits is
+  ignored. `++1` and `+ 1` are now ignored, `+1x` is 4. Test: `legacy_values` in
+  `crates/css/src/hints.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2872,7 +2878,6 @@ Wrong output (fix):
     (`content: "}"`) breaks the rule.
   - `line-height` and `transform` resolve `em` with the font size at that point of the
     declaration order (`line-height: 2em; font-size: 20px` uses the old size).
-  - The legacy `<font size="++1">` is accepted.
   - `ua.css` has no rules for `small` and `big`.
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
