@@ -6,7 +6,9 @@ use std::collections::{BTreeMap, HashMap};
 use super::features::{
     path_base, path_clean, path_dir, path_join, rel_path, xml_escape, WORKBOOK_ORDER,
 };
-use super::{rel_id_attr, File, SheetEdit, CONTENT_TYPES, WORKBOOK, WORKBOOK_RELS};
+use super::{
+    next_free_id, next_rel_id, rel_id_attr, File, SheetEdit, CONTENT_TYPES, WORKBOOK, WORKBOOK_RELS,
+};
 use crate::dom::{Element, Part};
 use crate::parse::{on_off, on_off_default, RawCell};
 use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2};
@@ -621,15 +623,7 @@ impl File {
     fn register_pivot_cache(&mut self, cache_part: &str) -> Result<i64, Error> {
         self.root_mut(WORKBOOK)?;
         let rels = self.root_mut(WORKBOOK_RELS)?;
-        let max_rel = rels
-            .children_named("Relationship")
-            .filter_map(|ch| {
-                ch.attr_or("Id", "")
-                    .strip_prefix("rId")
-                    .and_then(omnidoc_gostd::atoi)
-            })
-            .fold(0, i64::max);
-        let rid = format!("rId{}", max_rel.wrapping_add(1));
+        let rid = next_rel_id(rels);
         let rel = rels.create_element("Relationship");
         rel.create_attr("Id", &rid);
         rel.create_attr("Type", REL_PIVOT_CACHE_DEF);
@@ -641,11 +635,12 @@ impl File {
         let wb = self.root_mut(WORKBOOK)?;
         let id_attr = rel_id_attr(wb);
         let pcs = wb.ensure_child_in_order("pivotCaches", WORKBOOK_ORDER);
-        let max_cache = pcs
-            .children_named("pivotCache")
-            .filter_map(|pc| omnidoc_gostd::atoi(pc.attr_or("cacheId", "0")))
-            .fold(0, i64::max);
-        let cache_id = max_cache.wrapping_add(1);
+        // `cacheId` is an `xsd:unsignedInt`.
+        let cache_id = next_free_id(
+            pcs.children_named("pivotCache")
+                .filter_map(|pc| omnidoc_gostd::atoi(pc.attr_or("cacheId", "0"))),
+            i64::from(u32::MAX),
+        );
         let pc = pcs.create_element("pivotCache");
         pc.create_attr("cacheId", &cache_id.to_string());
         pc.create_attr(&id_attr, &rid);
@@ -1070,5 +1065,44 @@ impl SheetEdit<'_> {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_caches(ids: &[&str]) -> File {
+        let mut f = File::new();
+        let caches: String = ids
+            .iter()
+            .map(|id| format!("<pivotCache cacheId=\"{id}\" r:id=\"rId1\"/>"))
+            .collect();
+        let wb = format!(
+            "<workbook {SPREADSHEET_MAIN_XNS} xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets><pivotCaches>{caches}</pivotCaches></workbook>"
+        );
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f
+    }
+
+    #[test]
+    fn cache_id_after_the_largest() {
+        let mut f = with_caches(&["1", "7"]);
+        assert_eq!(f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(), 8);
+    }
+
+    // `cacheId` is an `xsd:unsignedInt` (ECMA-376 Part 1, `pivotCache`). Go took
+    // the largest id plus one with `int` arithmetic, so it wrote ids past
+    // the type and wrapped past `i64::MAX`. The id after the largest valid
+    // id is the first free one.
+    #[test]
+    fn cache_id_stays_an_unsigned_int() {
+        let mut f = with_caches(&["1", "4294967295", "9223372036854775807", "-4"]);
+        assert_eq!(f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(), 2);
+        let mut f = with_caches(&["4294967294"]);
+        assert_eq!(
+            f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(),
+            4294967295
+        );
     }
 }

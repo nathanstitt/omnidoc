@@ -1177,7 +1177,7 @@ Intended divergences:
 Quirks kept: a cache name is matched to a date header with the 13 date layouts of Go
 `cacheNameLayouts` through `omnidoc_gostd::time::parse_date` (Go `time.Parse` for date fields:
 the two-digit year rule, padded and unpadded fields, month names in any ASCII case, a space that
-matches more spaces); `cacheId` and `rId` numbers wrap past `i64::MAX` as in Go; a text,
+matches more spaces); a text,
 CDATA or attribute value with a character that XML does not allow is a parse error
 (`illegal character code U+0001`), as Go `encoding/xml` gives it; a duplicate zip name keeps the first entry; a leading byte order mark of a part
 is written back (Go `etree` keeps it as text); an empty `definedNames` is removed with no
@@ -2699,6 +2699,15 @@ Go defects that the port copied, then fixed. The tests are in
   `charmap.rs` keeps only the DOS code pages that `encoding_rs` does not have. Tests:
   `encoding_rs_code_pages`, `dos_code_pages` in `crates/xls/src/codepage.rs`. No snapshot changes
   (the corpus workbooks are BIFF8, whose strings are Unicode).
+- `xlsx-pivot-ids`: the XLSX editor took the largest `cacheId` and `rId` number plus one with
+  wrapping arithmetic, as Go `int` does, so after `i64::MAX` the new id was negative, and a
+  `cacheId` past `u32::MAX` was written although `cacheId` is an `xsd:unsignedInt`. `next_free_id`
+  (`crates/xlsx/src/edit/mod.rs`) now gives the id after the largest in `1..=limit` (`i64::MAX`
+  for `rId`, `u32::MAX` for `cacheId`), or the smallest free id when that is past the limit;
+  `register_pivot_cache` uses `next_rel_id` for its relationship. Tests:
+  `next_rel_id_after_the_largest`, `next_rel_id_does_not_wrap` in `edit/mod.rs`,
+  `cache_id_after_the_largest`, `cache_id_stays_an_unsigned_int` in `edit/pivots.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2772,8 +2781,7 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
-  back as text.
+- XLSX editor: a leading byte order mark is written back as text.
 - PDF extraction: a run of list items with different markers is one list with the tag of the
   first; text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with

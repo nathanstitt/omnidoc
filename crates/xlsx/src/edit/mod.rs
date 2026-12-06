@@ -662,11 +662,32 @@ pub(crate) fn remove_children(parent: &mut Element, drop: impl Fn(&Element) -> b
 
 /// Go `nextRelID`: the first "rIdN" after each id of a rels tree.
 pub(crate) fn next_rel_id(rels: &Element) -> String {
-    let max = rels
+    let used = rels
         .children_named("Relationship")
-        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(atoi))
-        .fold(0, i64::max);
-    format!("rId{}", max.wrapping_add(1))
+        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(atoi));
+    format!("rId{}", next_free_id(used, i64::MAX))
+}
+
+/// A new id in `1..=limit`: the one after the largest of `used`, or, when
+/// that is past `limit`, the smallest id that is not used. The ids out of
+/// the range take no place.
+pub(crate) fn next_free_id(used: impl IntoIterator<Item = i64>, limit: i64) -> i64 {
+    let used: std::collections::BTreeSet<i64> = used
+        .into_iter()
+        .filter(|n| (1..=limit).contains(n))
+        .collect();
+    match used.last() {
+        None => 1,
+        Some(&max) if max < limit => max + 1,
+        // A gap is at most `used.len() + 1`, which is in the range.
+        Some(_) => {
+            let mut n = 1;
+            while used.contains(&n) {
+                n += 1;
+            }
+            n
+        }
+    }
 }
 
 /// Go `relIDAttr`: the name of a relationship-id attribute under `root`
@@ -724,5 +745,35 @@ pub(crate) fn part_error_text(e: &crate::dom::XmlError) -> String {
         e.0.clone()
     } else {
         format!("xmlpart: {}", e.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rels(ids: &[&str]) -> Part {
+        let body: String = ids
+            .iter()
+            .map(|id| format!("<Relationship Id=\"{id}\" Type=\"t\" Target=\"x\"/>"))
+            .collect();
+        Part::parse(format!("<Relationships>{body}</Relationships>").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn next_rel_id_after_the_largest() {
+        assert_eq!(next_rel_id(rels(&[]).root().unwrap()), "rId1");
+        assert_eq!(
+            next_rel_id(rels(&["rId3", "rId1", "other"]).root().unwrap()),
+            "rId4"
+        );
+    }
+
+    // Go `nextRelID` wrapped past the largest `int` to a negative id. The
+    // id after `i64::MAX` is the first free one.
+    #[test]
+    fn next_rel_id_does_not_wrap() {
+        let p = rels(&["rId1", "rId9223372036854775807", "rId3"]);
+        assert_eq!(next_rel_id(p.root().unwrap()), "rId2");
     }
 }

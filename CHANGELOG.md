@@ -227,6 +227,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   characters and the GB18030-2022 GBK pairs, and Windows code pages gave U+FFFD for unmapped
   bytes, as Go `x/text` did; the code pages that `encoding_rs` has now decode as the WHATWG
   Encoding Standard says).
+- XLSX editor: `xlsx-pivot-ids` (a new relationship id or pivot `cacheId` after the largest id
+  wrapped to a negative number past `i64::MAX`, and a `cacheId` could pass `u32::MAX`; a new id
+  is now the next free id in the range).
 
 ## [1.1.2] — 2026-10-29
 
