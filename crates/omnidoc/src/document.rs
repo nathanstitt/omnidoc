@@ -1,12 +1,10 @@
-//! An open document: its pages, their sizes, and their rasters. Port of Go
-//! `omnidoc.go`, `open.go`, the HTML part of `html_backend.go`,
-//! `reflow_backend.go` and `pdf_backend.go`.
+//! An open document: its pages, their sizes, and their rasters.
 
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 
 use omnidoc_css::Media;
-use omnidoc_gostd::{format_g, quote};
 use omnidoc_layout::Pages;
 use omnidoc_layout_css::{build, propagate_canvas_background, BoxNode, Engine, PagedConfig};
 use omnidoc_layout_font::{
@@ -18,23 +16,20 @@ use omnidoc_render::{Matrix, Pixmap, Rgba8};
 use omnidoc_resource::{DirLoader, ResourceLoader};
 
 use crate::detect::detect_format;
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, ErrorKind, Op, Repr};
 use crate::format::Format;
 use crate::frontends;
 
-/// A debug logger.
-pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
-
 /// The width of the layout viewport of a document with no size, in CSS
-/// pixels (Go `defaultViewportPt`).
+/// pixels.
 const DEFAULT_VIEWPORT_PT: f64 = 1280.0;
-/// The US Letter page in CSS pixels (Go `LetterWidthPt`, `LetterHeightPt`).
+/// The US Letter page in CSS pixels.
 pub const LETTER_WIDTH_PT: f64 = 816.0;
 pub const LETTER_HEIGHT_PT: f64 = 1056.0;
-/// The largest raster (Go `maxRasterPixels`).
+/// The largest raster, in pixels.
 const MAX_RASTER_PIXELS: f64 = (1u64 << 27) as f64;
 
-/// The options of an open (Go `OpenOption`s).
+/// The options of an open.
 #[derive(Clone)]
 pub struct OpenOptions {
     viewport_pt: f64,
@@ -48,13 +43,11 @@ pub struct OpenOptions {
     /// The directory of a document that was opened from a file: its fonts
     /// are found before the fonts of the operating system.
     doc_font_dir: Option<String>,
-    logf: Option<Logf>,
     media: Media,
-    /// Go `WithSheets`: the sheets of an XLSX input.
+    /// The sheets of an XLSX input (see [`OpenOptions::sheets`]).
     sheets: Vec<String>,
     /// The size options in the order of the calls: a frontend that puts a
-    /// size before the caller's options (Go `append([]Option{WithPageSize(…)},
-    /// opts...)`) replays them.
+    /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
 }
 
@@ -77,7 +70,6 @@ impl Default for OpenOptions {
             bundled_fonts: false,
             fallback_font_dir: None,
             doc_font_dir: None,
-            logf: None,
             media: Media::Screen,
             sheets: Vec::new(),
             size_calls: Vec::new(),
@@ -90,7 +82,7 @@ impl OpenOptions {
         OpenOptions::default()
     }
 
-    /// Go `WithViewportWidth`: the layout width of a document with no page
+    /// The layout width of a document with no page
     /// size. A value of 0 or less is ignored.
     pub fn viewport_width(mut self, px: f64) -> Self {
         self.size_calls.push(SizeCall::Viewport(px));
@@ -100,7 +92,8 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithPageSize`: pages of this size, which wins over `@page`.
+    /// Pages of this size, which wins over `@page`. A size that is not
+    /// above 0 is ignored.
     pub fn page_size(mut self, width_pt: f64, height_pt: f64) -> Self {
         self.size_calls.push(SizeCall::Page(width_pt, height_pt));
         if width_pt > 0.0 && height_pt > 0.0 {
@@ -112,7 +105,7 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithDefaultPaged`: US Letter pages unless `@page` gives a size.
+    /// US Letter pages unless `@page` gives a size.
     pub fn default_paged(mut self) -> Self {
         self.size_calls.push(SizeCall::DefaultPaged);
         self.paged = true;
@@ -146,37 +139,33 @@ impl OpenOptions {
         o
     }
 
-    /// Go `WithResourceLoader`.
+    /// The loader of linked resources (stylesheets, images, fonts).
     pub fn resource_loader(mut self, loader: Arc<dyn ResourceLoader>) -> Self {
         self.loader = Some(loader);
         self
     }
 
-    /// Go `WithSystemFontProvider`.
+    /// The provider of system fonts, in place of the fonts of the document
+    /// directory and of the operating system.
     pub fn system_font_provider(mut self, provider: Arc<dyn SystemFontProvider>) -> Self {
         self.sys = Some(provider);
         self
     }
 
-    /// Go `WithBundledFonts`: no fonts of the operating system.
+    /// Bundled fonts only: no fonts of the operating system.
     pub fn bundled_fonts(mut self) -> Self {
         self.bundled_fonts = true;
         self
     }
 
-    /// Go `WithFallbackFontDir`.
+    /// A directory of font files that are tried for a character that no
+    /// face of the family list and no bundled face has.
     pub fn fallback_font_dir(mut self, dir: impl Into<String>) -> Self {
         self.fallback_font_dir = Some(dir.into());
         self
     }
 
-    /// Go `WithLogf`.
-    pub fn logf(mut self, logf: Logf) -> Self {
-        self.logf = Some(logf);
-        self
-    }
-
-    /// Go `WithSheets`: render only these sheets of an XLSX input, in this
+    /// Renders only these sheets of an XLSX input, in this
     /// order (a hidden sheet too). A name that no sheet has fails the open
     /// with [`ErrorKind::SheetNotFound`]. An empty list changes nothing.
     pub fn sheets<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
@@ -187,39 +176,41 @@ impl OpenOptions {
         self
     }
 
-    /// Go `WithPrintMedia`.
+    /// Lays out for print media (`@media print`) in place of screen.
     pub fn print_media(mut self) -> Self {
         self.media = Media::Print;
         self
     }
 }
 
-/// The options of a raster (Go `RasterOptions`).
+/// The options of a raster.
 #[derive(Clone, Default)]
 pub struct RasterOptions {
-    /// The resolution; 150 if it is 0 or less.
-    pub dpi: f64,
+    /// The resolution; 150 if `None` (or a value that is not above 0).
+    /// With a largest raster, the resolution is a ceiling, and `None` lets
+    /// the page fill the largest raster.
+    pub dpi: Option<f64>,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
-    /// The threads of `rasterize_pages`; the number of processors if 0.
-    pub workers: usize,
-    pub logf: Option<Logf>,
+    /// The threads of `rasterize_pages`; the number of processors if
+    /// `None`.
+    pub workers: Option<NonZeroUsize>,
     /// The fonts for a PDF font that is not embedded; the fonts of the
     /// operating system if `None` (unless `bundled_fonts`).
     pub font_provider: Option<Arc<dyn omnidoc_font::Provider>>,
     pub bundled_fonts: bool,
-    /// The largest raster: the scale is lowered so that the page fits. 0
-    /// for no limit.
-    pub max_width_px: u32,
-    pub max_height_px: u32,
+    /// The largest raster: the scale is lowered so that the page fits.
+    /// `None` for no limit.
+    pub max_width_px: Option<NonZeroU32>,
+    pub max_height_px: Option<NonZeroU32>,
 }
 
 impl RasterOptions {
     fn dpi(&self) -> f64 {
-        if self.dpi <= 0.0 {
-            150.0
-        } else {
-            self.dpi
+        // A NaN resolution stays NaN, and fails the size check.
+        match self.dpi {
+            Some(d) if d > 0.0 || d.is_nan() => d,
+            _ => 150.0,
         }
     }
 
@@ -230,13 +221,7 @@ impl RasterOptions {
         if self.bundled_fonts {
             return None;
         }
-        Some(Arc::new(match &self.logf {
-            Some(logf) => {
-                let logf = logf.clone();
-                OsFontProvider::with_logf(Box::new(move |m: &str| logf(m)))
-            }
-            None => OsFontProvider::new(),
-        }))
+        Some(Arc::new(OsFontProvider::new()))
     }
 }
 
@@ -248,10 +233,9 @@ pub struct PageResult {
 
 enum Renderer {
     /// `root` is the structure of the PDF, found the first time a writer
-    /// asks for it; `logf` is the log function of the open options.
+    /// asks for it.
     Pdf {
         doc: Arc<omnidoc_pdf::Document>,
-        logf: Option<Logf>,
         root: std::sync::OnceLock<BoxNode>,
     },
     /// `root` is the box tree that the writers read; an SVG document has
@@ -271,19 +255,10 @@ pub struct Document {
 }
 
 impl OpenOptions {
-    /// Go `ConvertOptions.inputOptions`: the options of a conversion first,
-    /// then the caller's (which win): a log function that the caller did
-    /// not set, bundled fonts, and print media for a PDF output that asks
-    /// for it.
-    pub(crate) fn with_convert_defaults(
-        mut self,
-        logf: Option<Logf>,
-        bundled_fonts: bool,
-        print: bool,
-    ) -> OpenOptions {
-        if self.logf.is_none() {
-            self.logf = logf;
-        }
+    /// The options of a conversion first,
+    /// then the caller's (which win): bundled fonts, and print media for a
+    /// PDF output that asks for it.
+    pub(crate) fn with_convert_defaults(mut self, bundled_fonts: bool, print: bool) -> OpenOptions {
         self.bundled_fonts |= bundled_fonts;
         if print {
             self.media = Media::Print;
@@ -295,11 +270,6 @@ impl OpenOptions {
     pub(crate) fn is_print_media(&self) -> bool {
         self.media == Media::Print
     }
-
-    #[cfg(test)]
-    pub(crate) fn log_function(&self) -> Option<Logf> {
-        self.logf.clone()
-    }
 }
 
 impl Document {
@@ -310,8 +280,7 @@ impl Document {
 }
 
 impl Document {
-    /// Go `structureRoot`: the box tree of the document for a writer.
-    /// Go `reflowResources`: the loader of the source, if it has one.
+    /// The loader of the source, if it has one.
     pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
         match &self.renderer {
             Renderer::Reflow { loader, .. } => loader.as_deref(),
@@ -320,23 +289,19 @@ impl Document {
         }
     }
 
-    pub(crate) fn structure_root(&self, writer: &str) -> Result<&BoxNode, Error> {
+    /// The box tree of the document for a writer of `to`.
+    pub(crate) fn structure_root(&self, to: Format) -> Result<&BoxNode, Error> {
         match &self.renderer {
             Renderer::Reflow {
                 root: Some(root), ..
             } => Ok(root),
-            Renderer::Reflow { root: None, .. } => Err(Error::new(
-                ErrorKind::NoStructure,
-                format!("omnidoc: {writer}: document has no convertible structure"),
-            )),
-            Renderer::Pdf { doc, logf, root } => {
-                Ok(root.get_or_init(|| crate::extract::lower(doc, logf)))
-            }
+            Renderer::Reflow { root: None, .. } => Err(Repr::NoStructure(to).into()),
+            Renderer::Pdf { doc, root } => Ok(root.get_or_init(|| crate::extract::lower(doc))),
         }
     }
 }
 
-/// Go `dataURILoader`: loads `data:` URIs only.
+/// A loader of `data:` URIs only.
 struct DataUriLoader;
 
 impl ResourceLoader for DataUriLoader {
@@ -348,11 +313,18 @@ impl ResourceLoader for DataUriLoader {
     }
 }
 
+/// The span of an open: `path` is the file or URL (empty for bytes), and
+/// `format` is recorded when it is known (after detection if not given).
+fn open_span(path: &str, format: Option<Format>) -> tracing::Span {
+    let span = tracing::info_span!("omnidoc.open", path, format = tracing::field::Empty);
+    if let Some(format) = format {
+        span.record("format", tracing::field::display(format));
+    }
+    span
+}
+
 fn page_out_of_range(index: usize, count: usize) -> Error {
-    Error::new(
-        ErrorKind::PageOutOfRange,
-        format!("page index out of range: page index {index} out of range [0,{count})"),
-    )
+    Repr::PageOutOfRange { index, count }.into()
 }
 
 pub(crate) fn is_http_url(path: &str) -> bool {
@@ -360,11 +332,16 @@ pub(crate) fn is_http_url(path: &str) -> bool {
 }
 
 pub(crate) fn read_file(path: &str) -> Result<Vec<u8>, Error> {
-    omnidoc_gostd::os::read_file(path)
-        .map_err(|e| Error::other(format!("omnidoc: open {}: {e}", quote(path))))
+    std::fs::read(path).map_err(|source| {
+        Repr::Open {
+            path: path.to_string(),
+            source,
+        }
+        .into()
+    })
 }
 
-/// Go `filepath.Dir`.
+/// The directory of `path`, or "." when the path has none.
 pub(crate) fn dir_of(path: &str) -> String {
     match Path::new(path).parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_string_lossy().into_owned(),
@@ -373,45 +350,36 @@ pub(crate) fn dir_of(path: &str) -> String {
 }
 
 impl Document {
-    /// Go `Open`: a file, with the format from its content and its name.
+    /// Opens a file (or an HTTP(S) URL), with the format from its content and its name.
     pub fn open(path: &str, opts: OpenOptions) -> Result<Document, Error> {
         if is_http_url(path) {
             return Document::open_url(path, opts);
         }
+        let span = open_span(path, None).entered();
         let data = read_file(path)?;
         let format = detect_format(&data, path);
+        span.record("format", tracing::field::display(format));
         open_detected(format, data, &dir_of(path), opts)
     }
 
-    /// Go `OpenURL`: a web page, fetched over HTTP(S). Its stylesheets,
+    /// Opens a web page, fetched over HTTP(S). Its stylesheets,
     /// images and fonts are fetched relative to its URL, unless the options
     /// give a loader.
     pub fn open_url(raw_url: &str, opts: OpenOptions) -> Result<Document, Error> {
+        let _span = open_span(raw_url, Some(Format::Html)).entered();
         if raw_url.is_empty() {
-            return Err(Error::other("omnidoc: open url: empty URL"));
+            return Err(Repr::EmptyUrl.into());
         }
-        let context = || format!("omnidoc: open url {}", quote(raw_url));
-        let u = omnidoc_gostd::url::parse(raw_url)
-            .map_err(|e| Error::other(format!("{}: {e}", context())))?;
+        let u = omnidoc_resource::url::parse(raw_url).map_err(Repr::Url)?;
         if u.scheme != "http" && u.scheme != "https" {
-            return Err(Error::new(
-                ErrorKind::UnsupportedScheme,
-                format!(
-                    "{}: unsupported URL scheme ({})",
-                    context(),
-                    quote(&u.scheme)
-                ),
-            ));
+            return Err(Repr::Scheme {
+                url: raw_url.to_string(),
+                scheme: u.scheme,
+            }
+            .into());
         }
         let loader = Arc::new(omnidoc_resource::HttpLoader::new(u));
-        let data = loader.load("").map_err(|e| {
-            let kind = if e.is_not_found() {
-                ErrorKind::NotFound
-            } else {
-                ErrorKind::Other
-            };
-            Error::new(kind, format!("{}: {e}", context()))
-        })?;
+        let data = loader.load("").map_err(Repr::Fetch)?;
         let mut opts = opts;
         if opts.loader.is_none() {
             opts.loader = Some(loader);
@@ -419,54 +387,59 @@ impl Document {
         html_document(&data.data, opts)
     }
 
-    /// Go `OpenAs`: a file in a given format.
+    /// Opens a file in a given format. A URL is opened only as HTML.
     pub fn open_as(format: Format, path: &str, opts: OpenOptions) -> Result<Document, Error> {
         if is_http_url(path) {
             if format == Format::Html {
                 return Document::open(path, opts);
             }
-            return Err(Error::other(format!(
-                "omnidoc: open {}: an http(s) URL is fetched as a web page (HTML), not {format}",
-                quote(path)
-            )));
+            return Err(Error::from(Repr::UrlNotHtml {
+                url: path.to_string(),
+                format,
+            })
+            .with_kind(ErrorKind::Other));
         }
+        let _span = open_span(path, Some(format)).entered();
         let data = read_file(path)?;
         open_detected(format, data, &dir_of(path), opts)
     }
 
-    /// Go `OpenBytes`: the format from the content.
+    /// Opens a document from bytes, with the format from the content.
     pub fn open_bytes(data: Vec<u8>, opts: OpenOptions) -> Result<Document, Error> {
+        let span = open_span("", None).entered();
         let format = detect_format(&data, "");
+        span.record("format", tracing::field::display(format));
         open_detected(format, data, "", opts)
     }
 
-    /// Go `OpenBytesAs`.
+    /// Opens a document from bytes in a given format.
     pub fn open_bytes_as(
         format: Format,
         data: Vec<u8>,
         opts: OpenOptions,
     ) -> Result<Document, Error> {
+        let _span = open_span("", Some(format)).entered();
         open_detected(format, data, "", opts)
     }
 
-    /// Go `OpenReader`.
+    /// Reads all of `r` and opens it as [`Document::open_bytes`] does.
     pub fn open_reader(mut r: impl std::io::Read, opts: OpenOptions) -> Result<Document, Error> {
         let mut data = Vec::new();
-        r.read_to_end(&mut data)
-            .map_err(|e| Error::other(format!("omnidoc: read input: {e}")))?;
+        r.read_to_end(&mut data).map_err(Repr::ReadInput)?;
         Document::open_bytes(data, opts)
     }
 
-    /// Go `OpenHTMLFile`: linked resources and fonts come from the
+    /// Opens an HTML file. Linked resources and fonts come from the
     /// directory of the file (options can replace them).
     pub fn open_html_file(path: &str, opts: OpenOptions) -> Result<Document, Error> {
-        let data = omnidoc_gostd::os::read_file(path)
-            .map_err(|e| Error::other(format!("omnidoc: open html {}: {e}", quote(path))))?;
+        let _span = open_span(path, Some(Format::Html)).entered();
+        let data = read_file(path)?;
         html_document(&data, with_dir(opts, &dir_of(path)))
     }
 
-    /// Go `OpenHTMLBytes`.
+    /// Opens HTML from bytes.
     pub fn open_html_bytes(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
+        let _span = open_span("", Some(Format::Html)).entered();
         html_document(data, opts)
     }
 
@@ -475,7 +448,7 @@ impl Document {
         self.format
     }
 
-    /// Go `PageCount`.
+    /// The count of pages.
     pub fn page_count(&self) -> usize {
         match &self.renderer {
             Renderer::Pdf { doc, .. } => doc.page_count(),
@@ -483,15 +456,15 @@ impl Document {
         }
     }
 
-    /// Go `AllPages`.
+    /// The index of each page, in order.
     pub fn all_pages(&self) -> Vec<usize> {
         (0..self.page_count()).collect()
     }
 
-    /// Go `PageSize`: the size of a page in points, after `/Rotate`.
+    /// The size of a page in points, after `/Rotate`.
     pub fn page_size(&self, index: usize) -> Result<(f64, f64), Error> {
         self.renderer_page_size(index)
-            .map_err(|e| e.context(format_args!("omnidoc: page size {index}")))
+            .map_err(|e| e.context(Op::PageSize(index)))
     }
 
     fn renderer_page_size(&self, index: usize) -> Result<(f64, f64), Error> {
@@ -500,11 +473,12 @@ impl Document {
                 let page = pdf_page(doc, index)?;
                 let (mut w, mut h) = (page.media_box.width(), page.media_box.height());
                 if !(w > 0.0 && h > 0.0) || w == f64::INFINITY || h == f64::INFINITY {
-                    return Err(Error::other(format!(
-                        "page {index}: invalid MediaBox {}x{}",
-                        format_g(w),
-                        format_g(h)
-                    )));
+                    return Err(Repr::MediaBox {
+                        index,
+                        width: w,
+                        height: h,
+                    }
+                    .into());
                 }
                 if page.rotate == 90 || page.rotate == 270 {
                     (w, h) = (h, w);
@@ -521,71 +495,89 @@ impl Document {
         }
     }
 
-    /// Go `fitRaster`: the DPI that fits the page in the largest raster.
+    /// The options with the DPI that fits the page in the largest raster.
     fn fit_raster(&self, index: usize, opts: &RasterOptions) -> Result<RasterOptions, Error> {
         let mut opts = opts.clone();
-        if opts.max_width_px == 0 && opts.max_height_px == 0 {
+        if opts.max_width_px.is_none() && opts.max_height_px.is_none() {
             return Ok(opts);
         }
         let (w_pt, h_pt) = self.renderer_page_size(index)?;
-        let (max_w, max_h) = (f64::from(opts.max_width_px), f64::from(opts.max_height_px));
+        let max_w = opts.max_width_px.map(|n| f64::from(n.get()));
+        let max_h = opts.max_height_px.map(|n| f64::from(n.get()));
         let mut scale = f64::INFINITY;
-        if opts.max_width_px > 0 {
+        if let Some(max_w) = max_w {
             scale = max_w / w_pt;
         }
-        if opts.max_height_px > 0 {
+        if let Some(max_h) = max_h {
             scale = scale.min(max_h / h_pt);
         }
-        if opts.dpi > 0.0 && opts.dpi / 72.0 < scale {
-            scale = opts.dpi / 72.0;
+        if let Some(dpi) = opts.dpi.filter(|&d| d > 0.0 && d / 72.0 < scale) {
+            scale = dpi / 72.0;
         }
         // A product can round up past the limit; step down until it fits.
+        let over = |size: f64, max: Option<f64>, scale: f64| {
+            max.is_some_and(|max| (size * scale).ceil() > max)
+        };
         for _ in 0..4 {
-            let over_w = opts.max_width_px > 0 && (w_pt * scale).ceil() > max_w;
-            let over_h = opts.max_height_px > 0 && (h_pt * scale).ceil() > max_h;
-            if !over_w && !over_h {
+            if !over(w_pt, max_w, scale) && !over(h_pt, max_h, scale) {
                 break;
             }
             scale = scale.next_down();
         }
-        opts.dpi = scale * 72.0;
-        opts.max_width_px = 0;
-        opts.max_height_px = 0;
+        opts.dpi = Some(scale * 72.0);
+        opts.max_width_px = None;
+        opts.max_height_px = None;
         Ok(opts)
     }
 
-    /// Go `RasterizePage`: one page as a premultiplied RGBA image.
+    /// Rasterizes one page as a premultiplied RGBA image.
     pub fn rasterize_page(&self, index: usize, opts: &RasterOptions) -> Result<Pixmap, Error> {
-        let context = || format!("omnidoc: rasterize page {index}");
+        let _span = tracing::info_span!(
+            "omnidoc.rasterize",
+            format = %self.format,
+            page = index,
+            dpi = opts.dpi()
+        )
+        .entered();
         let opts = self
             .fit_raster(index, opts)
-            .map_err(|e| e.context(context()))?;
+            .map_err(|e| e.context(Op::Rasterize(index)))?;
         self.render_page(index, &opts)
-            .map_err(|e| e.context(context()))
+            .map_err(|e| e.context(Op::Rasterize(index)))
     }
 
-    /// Go `RasterizePages`: pages on `opts.workers` threads, in the order
+    /// Rasterizes pages on `opts.workers` threads, in the order
     /// of `indices`.
     pub fn rasterize_pages(&self, indices: &[usize], opts: &RasterOptions) -> Vec<PageResult> {
-        let workers = match opts.workers {
-            0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
-            n => n,
-        }
-        .min(indices.len());
+        let workers = opts
+            .workers
+            .or_else(|| std::thread::available_parallelism().ok())
+            .map_or(1, |n| n.get())
+            .min(indices.len());
         let mut results: Vec<Option<Result<Pixmap, Error>>> =
             indices.iter().map(|_| None).collect();
         if workers > 0 {
+            let _span = tracing::info_span!(
+                "omnidoc.rasterize_pages",
+                format = %self.format,
+                pages = indices.len(),
+                workers
+            )
+            .entered();
+            let trace = omnidoc_render::TraceContext::capture();
             let next = std::sync::atomic::AtomicUsize::new(0);
             let done = std::sync::Mutex::new(&mut results);
             std::thread::scope(|s| {
                 for _ in 0..workers {
-                    s.spawn(|| loop {
-                        let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&index) = indices.get(pos) else {
-                            break;
-                        };
-                        let image = self.rasterize_page(index, opts);
-                        done.lock().unwrap_or_else(|e| e.into_inner())[pos] = Some(image);
+                    s.spawn(|| {
+                        trace.run(|| loop {
+                            let pos = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&index) = indices.get(pos) else {
+                                break;
+                            };
+                            let image = self.rasterize_page(index, opts);
+                            done.lock().unwrap_or_else(|e| e.into_inner())[pos] = Some(image);
+                        });
                     });
                 }
             });
@@ -595,11 +587,7 @@ impl Document {
             .zip(results)
             .map(|(&index, image)| PageResult {
                 index,
-                image: image.unwrap_or_else(|| {
-                    Err(Error::other(format!(
-                        "omnidoc: rasterize page {index}: not run"
-                    )))
-                }),
+                image: image.unwrap_or_else(|| Err(Repr::NotRun(index).into())),
             })
             .collect()
     }
@@ -612,13 +600,12 @@ impl Document {
                     doc,
                     page,
                     &omnidoc_raster::Options {
-                        dpi: opts.dpi(),
+                        dpi: Some(opts.dpi()),
                         background: opts.background,
-                        logf: opts.logf.clone(),
                         font_provider: opts.font_provider(),
                     },
                 )
-                .map_err(|e| Error::other(e.to_string()))
+                .map_err(|e| Repr::Raster(e).into())
             }
             Renderer::Reflow { pages, .. } => {
                 let page = pages
@@ -630,41 +617,36 @@ impl Document {
                 if pages.canvas_background.a != 0 {
                     background = pages.canvas_background;
                 }
-                let mut dev = RasterDevice::new(w, h, background)
-                    .ok_or_else(|| Error::other(format!("omnidoc: page too large ({w}x{h} px)")))?;
-                let logf = opts.logf.clone();
-                let log = move |m: &str| {
-                    if let Some(f) = &logf {
-                        f(m);
-                    }
-                };
-                paint_page(&mut dev, page, Matrix::scale(scale, scale), Some(&log));
+                let mut dev = RasterDevice::new(w, h, background).ok_or(Repr::Device {
+                    width: w,
+                    height: h,
+                })?;
+                paint_page(&mut dev, page, Matrix::scale(scale, scale));
                 Ok(dev.finish())
             }
         }
     }
 }
 
-/// Go `PDFOptions`.
+/// The options of [`Document::write_pdf`].
 ///
-/// Go also has `BundledFonts`; it has no effect on `WritePDF` (the layout
-/// is made when the document opens), so it is an option of [`OpenOptions`]
-/// only.
+/// Bundled fonts are an option of [`OpenOptions`] only: the layout is made
+/// when the document opens.
 #[derive(Clone, Default)]
 pub struct PdfOptions {
-    /// The page size in points. When it is 0 or less, each page has the
-    /// size of its layout page.
-    pub page_width_pt: f64,
+    /// The page size in points. When it is `None` (or not above 0), each
+    /// page has the size of its layout page.
+    pub page_width_pt: Option<f64>,
     /// When set, a taller layout page is cut into pages of this height.
-    pub page_height_pt: f64,
-    /// The content margin when the height is set: 36 (half an inch) if 0,
-    /// none if negative.
-    pub margin_pt: f64,
-    /// The `/Title` of the document information.
-    pub title: String,
-    /// The threads that paint the pages; the number of processors if 0.
-    pub workers: usize,
-    pub logf: Option<Logf>,
+    pub page_height_pt: Option<f64>,
+    /// The content margin when the height is set: 36 (half an inch) if
+    /// `None`; a negative value is 0.
+    pub margin_pt: Option<f64>,
+    /// The `/Title` of the document information; none if `None`.
+    pub title: Option<String>,
+    /// The threads that paint the pages; the number of processors if
+    /// `None`.
+    pub workers: Option<NonZeroUsize>,
     /// Read only by a conversion ([`crate::convert`]): the input is laid
     /// out for print media (`@media print`). [`Document::write_pdf`] does
     /// not read it (the layout is made when the document opens).
@@ -672,21 +654,15 @@ pub struct PdfOptions {
 }
 
 impl Document {
-    /// Go `WritePDF`: a reflow document (anything that the CSS engine laid
+    /// Writes a reflow document (anything that the CSS engine laid
     /// out) as a PDF with selectable text. A PDF has no layout to write
     /// again, and gives [`ErrorKind::NoStructure`].
     pub fn write_pdf(&self, out: &mut dyn std::io::Write, opts: &PdfOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "pdf").entered();
         let Renderer::Reflow { pages, .. } = &self.renderer else {
-            return Err(Error::new(
-                ErrorKind::NoStructure,
-                "omnidoc: WritePDF: document has no convertible structure",
-            ));
+            return Err(Repr::NoStructure(Format::Pdf).into());
         };
-        let margin = match opts.margin_pt {
-            m if m < 0.0 => 0.0,
-            0.0 => 36.0,
-            m => m,
-        };
+        let margin = opts.margin_pt.map_or(36.0, |m| m.max(0.0));
         omnidoc_pdfwrite::write_document(
             out,
             pages,
@@ -696,69 +672,82 @@ impl Document {
                 margin_pt: margin,
                 title: opts.title.clone(),
                 workers: opts.workers,
-                logf: opts.logf.clone(),
             },
         )
-        .map_err(|e| Error::other(format!("omnidoc: write pdf: {e}")))
+        .map_err(|e| Repr::PdfWrite(e).into())
     }
 }
 
-/// Go `SVGOptions`.
+/// The options of [`Document::write_svg`].
 #[derive(Clone, Default)]
 pub struct SvgOptions {
-    /// User units for each point; 1 if it is 0 or less, or not finite. It
-    /// sets the size of the document only.
-    pub scale: f64,
+    /// User units for each point; 1 if `None` (or a value that is not above
+    /// 0, or not finite). It sets the size of the document only.
+    pub scale: Option<f64>,
     /// Fills the page before the content. `None` leaves it transparent. A
     /// background that the document propagates to the canvas takes
     /// precedence.
     pub background: Option<Rgba8>,
-    /// The root `<title>`.
-    pub title: String,
+    /// The root `<title>`; none if `None`.
+    pub title: Option<String>,
     /// The page that a conversion writes (an output holds one SVG
     /// document). [`Document::write_svg`] takes its page as a parameter.
     pub page: usize,
-    pub logf: Option<Logf>,
     /// The fonts of the glyph outlines, as in [`RasterOptions`].
     pub font_provider: Option<Arc<dyn omnidoc_font::Provider>>,
     pub bundled_fonts: bool,
 }
 
 impl Document {
-    /// Go `WriteSVG`: page `index` as an SVG document of paths, clips,
+    /// Writes page `index` as an SVG document of paths, clips,
     /// masks and gradients, with glyphs as outlines.
+    ///
+    /// The markup is written to `out` while the page is painted. After an
+    /// error of the paint, `out` holds the start of the document.
     pub fn write_svg(
         &self,
         out: &mut dyn std::io::Write,
         index: usize,
         opts: &SvgOptions,
     ) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "svg", page = index).entered();
         let (w_pt, h_pt) = self
             .renderer_page_size(index)
-            .map_err(|e| e.context("omnidoc: write svg"))?;
-        let scale = if opts.scale > 0.0 && opts.scale.is_finite() {
-            opts.scale
-        } else {
-            1.0
-        };
+            .map_err(|e| e.context(Op::WriteSvg))?;
+        let scale = opts
+            .scale
+            .filter(|s| *s > 0.0 && s.is_finite())
+            .unwrap_or(1.0);
         let (fw, fh) = ((w_pt * scale).ceil(), (h_pt * scale).ceil());
         if !(fw >= 1.0 && fh >= 1.0 && fw <= f64::from(u32::MAX) && fh <= f64::from(u32::MAX)) {
-            return Err(Error::other(format!(
-                "omnidoc: write svg: degenerate page size {}x{}",
-                format_g(fw),
-                format_g(fh)
-            )));
+            return Err(Repr::SvgPageSize {
+                width: fw,
+                height: fh,
+            }
+            .into());
         }
-        let logf = opts.logf.clone();
-        let mut dev = omnidoc_svgwrite::SvgDevice::new(fw as u32, fh as u32, logf.clone());
+        let mut background = opts.background;
+        if let Renderer::Reflow { pages, .. } = &self.renderer {
+            if pages.canvas_background.a != 0 {
+                background = Some(pages.canvas_background);
+            }
+        }
+        let header = crate::svgwrite::Options {
+            background,
+            title: opts.title.clone(),
+        };
+        let mut dev = crate::svgwrite::SvgDevice::new(out, fw as u32, fh as u32, &header);
         // One bad page must not stop a batch, and an SVG that stops part way
         // looks like a correct sparse page: report the fault as an error.
+        // The guard stays: `SvgDevice` rasterizes masks and offscreen groups
+        // with `vello_cpu`, which has no fallible paint API and asserts inside
+        // it.
         let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.paint_vector(index, &mut dev, scale, opts)
         }));
         let fault = match painted {
             Ok(Ok(())) => None,
-            Ok(Err(e)) => return Err(e.context(format!("omnidoc: write svg page {index}"))),
+            Ok(Err(e)) => return Err(e.context(Op::WriteSvgPage(index))),
             Err(p) => Some(
                 p.downcast_ref::<&str>()
                     .map(|s| (*s).to_string())
@@ -767,30 +756,23 @@ impl Document {
             ),
         };
         if let Some(msg) = fault {
-            if let Some(f) = &logf {
-                f(&format!(
-                    "svgwrite: recovered from panic painting page {index}: {msg}"
-                ));
+            tracing::warn!("svgwrite: recovered from panic painting page {index}: {msg}");
+            return Err(Repr::Panic {
+                index,
+                message: msg,
             }
-            return Err(Error::other(format!(
-                "omnidoc: write svg page {index}: panic painting page: {msg}"
-            )));
+            .into());
         }
-        let mut background = opts.background;
-        if let Renderer::Reflow { pages, .. } = &self.renderer {
-            if pages.canvas_background.a != 0 {
-                background = Some(pages.canvas_background);
+        dev.finish().map_err(|source| {
+            Repr::Output {
+                format: Format::Svg,
+                source,
             }
-        }
-        let svg = dev.finish(&omnidoc_svgwrite::Options {
-            background,
-            title: opts.title.clone(),
-        });
-        out.write_all(svg.as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write svg: svgwrite: write: {e}")))
+            .into()
+        })
     }
 
-    /// Go `paintVector`: the content of a page on any device.
+    /// Paints the content of a page on any device.
     fn paint_vector(
         &self,
         index: usize,
@@ -802,7 +784,6 @@ impl Document {
             Renderer::Pdf { doc, .. } => {
                 let page = pdf_page(doc, index)?;
                 let raster = RasterOptions {
-                    logf: opts.logf.clone(),
                     font_provider: opts.font_provider.clone(),
                     bundled_fonts: opts.bundled_fonts,
                     ..RasterOptions::default()
@@ -813,9 +794,8 @@ impl Document {
                     dev,
                     scale,
                     &omnidoc_raster::Options {
-                        dpi: scale * 72.0,
+                        dpi: Some(scale * 72.0),
                         background: None,
-                        logf: opts.logf.clone(),
                         font_provider: raster.font_provider(),
                     },
                 );
@@ -826,20 +806,14 @@ impl Document {
                     .pages
                     .get(index)
                     .ok_or_else(|| page_out_of_range(index, pages.pages.len()))?;
-                let logf = opts.logf.clone();
-                let log = move |m: &str| {
-                    if let Some(f) = &logf {
-                        f(m);
-                    }
-                };
-                paint_page(dev, page, Matrix::scale(scale, scale), Some(&log));
+                paint_page(dev, page, Matrix::scale(scale, scale));
                 Ok(())
             }
         }
     }
 }
 
-/// Go `reflowPagePixels`.
+/// The raster size in pixels of a reflow page, and the scale from points.
 fn reflow_page_pixels(
     w_pt: f64,
     h_pt: f64,
@@ -848,19 +822,21 @@ fn reflow_page_pixels(
     let scale = opts.dpi() / 72.0;
     let (fw, fh) = ((w_pt * scale).ceil(), (h_pt * scale).ceil());
     if !fw.is_finite() || !fh.is_finite() {
-        return Err(Error::other(format!(
-            "omnidoc: degenerate scaled page size {}x{}",
-            format_g(fw),
-            format_g(fh)
-        )));
+        return Err(Repr::ScaledSize {
+            width: fw,
+            height: fh,
+        }
+        .into());
     }
     if fw * fh > MAX_RASTER_PIXELS {
-        return Err(Error::other(format!(
-            "omnidoc: page too large ({fw:.0}x{fh:.0} px exceeds {}-pixel cap; lower DPI)",
-            MAX_RASTER_PIXELS as u64
-        )));
+        return Err(Repr::PageTooLarge {
+            width: fw,
+            height: fh,
+            limit: MAX_RASTER_PIXELS as u64,
+        }
+        .into());
     }
-    // Go converts to int; a value of 0 or less (or NaN) is one pixel.
+    // A side of 0 or less gives a raster of one pixel.
     let (w, h) = (fw as i64, fh as i64);
     if w <= 0 || h <= 0 {
         return Ok((1, 1, scale));
@@ -869,34 +845,22 @@ fn reflow_page_pixels(
 }
 
 fn pdf_page(doc: &omnidoc_pdf::Document, index: usize) -> Result<&omnidoc_pdf::Page, Error> {
-    doc.page(index).ok_or_else(|| {
-        Error::other(format!(
-            "page {index}: pdf: page index {index} out of range [0,{})",
-            doc.page_count()
-        ))
-    })
+    // The kind is not PageOutOfRange for a PDF.
+    doc.page(index)
+        .ok_or_else(|| page_out_of_range(index, doc.page_count()).with_kind(ErrorKind::Other))
 }
 
 /// The font provider when the caller gives none: the fonts in the
 /// directory of the document, then (unless `bundled_fonts`) the fonts of
-/// the operating system.
-///
-/// Go installs the directory provider in place of the operating system
-/// fonts, so an HTML, Markdown or DOCX file never finds an installed font
-/// (rule `os-fonts-with-dir`, `docs/port/PORTING.md`).
+/// the operating system. So an HTML, Markdown or DOCX file finds an
+/// installed font too (rule `os-fonts-with-dir`, `docs/port/PORTING.md`).
 fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvider>> {
     let mut chain: Vec<Arc<dyn SystemFontProvider>> = Vec::new();
     if let Some(dir) = &opts.doc_font_dir {
         chain.push(Arc::new(DiskFontProvider { dir: dir.into() }));
     }
     if !opts.bundled_fonts {
-        chain.push(Arc::new(match &opts.logf {
-            Some(logf) => {
-                let logf = logf.clone();
-                OsFontProvider::with_logf(Box::new(move |m: &str| logf(m)))
-            }
-            None => OsFontProvider::new(),
-        }));
+        chain.push(Arc::new(OsFontProvider::new()));
     }
     match chain.len() {
         0 => None,
@@ -906,7 +870,7 @@ fn default_font_provider(opts: &OpenOptions) -> Option<Arc<dyn SystemFontProvide
 }
 
 /// The loader and font provider of a directory, before the options of the
-/// caller (Go `openReflowFrontend`, `OpenHTMLFile`).
+/// caller: an option that the caller sets wins.
 fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
     if opts.loader.is_none() {
         opts.loader = Some(Arc::new(DirLoader { base: dir.into() }));
@@ -917,7 +881,8 @@ fn with_dir(mut opts: OpenOptions, dir: &str) -> OpenOptions {
     opts
 }
 
-/// Go `openDetected`.
+/// Opens `data` as `format`. `dir` is the directory of the source file
+/// ("" for bytes); it gives linked resources and fonts.
 pub(crate) fn open_detected(
     format: Format,
     data: Vec<u8>,
@@ -926,42 +891,56 @@ pub(crate) fn open_detected(
 ) -> Result<Document, Error> {
     match format {
         Format::Pdf => {
-            let doc = omnidoc_pdf::Document::parse(data).map_err(|e| Error::other(e.to_string()))?;
+            let doc = omnidoc_pdf::Document::parse(data).map_err(Repr::Pdf)?;
             Ok(Document {
                 renderer: Renderer::Pdf {
                     doc: Arc::new(doc),
-                    logf: opts.logf.clone(),
                     root: std::sync::OnceLock::new(),
                 },
                 format: Format::Pdf,
             })
         }
         Format::Html => {
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             html_document(&data, opts)
         }
         Format::Markdown => {
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
-            let html = crate::markdown::to_html(&data).map_err(|e| {
-                Error::new(
-                    ErrorKind::TooDeeplyNested,
-                    format!("omnidoc: document nesting too deep: {e}"),
-                )
-            })?;
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
+            let html = crate::markdown::to_html(&data).map_err(Repr::Markdown)?;
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Text => {
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             html_document(&frontends::text_to_html(&data), opts).map(|d| d.with_format(format))
         }
         Format::Csv | Format::Tsv => {
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             let comma = if format == Format::Csv { b',' } else { b'\t' };
             let rows = frontends::parse_separated_values(&data, comma);
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }
         Format::Xlsx | Format::Xls => {
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             let html = if format == Format::Xlsx {
                 crate::xlsx::workbook_html(&data, &opts.sheets)?
             } else {
@@ -970,40 +949,34 @@ pub(crate) fn open_detected(
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Rtf => {
-            let logf = opts.logf.clone();
-            let html = crate::rtf::to_html(&data, &mut |m| {
-                if let Some(f) = &logf {
-                    f(&m);
-                }
-            })
-            .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let html = crate::rtf::to_html(&data).map_err(Repr::Rtf)?;
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Docx => {
-            let doc = omnidoc_docx::Document::open_bytes(&data).map_err(|e| {
-                let kind = match e.kind {
-                    omnidoc_docx::ErrorKind::TooDeeplyNested => ErrorKind::TooDeeplyNested,
-                    _ => ErrorKind::Other,
-                };
-                Error::new(kind, e.to_string())
-            })?;
+            let doc = omnidoc_docx::Document::open_bytes(&data).map_err(Repr::Docx)?;
             Ok(docx_document(&doc))
         }
         Format::Pptx => {
-            let pres = crate::pptx::Presentation::open_bytes(&data)
-                .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+            let pres = crate::pptx::Presentation::open_bytes(&data).map_err(Repr::Pptx)?;
             let html = crate::pptx::presentation_to_html(&pres);
             // The slide size is the page size; a size of the caller wins.
-            let opts = if dir.is_empty() { opts } else { with_dir(opts, dir) };
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
             let opts = opts.with_page_size_first(pres.slide_w_pt, pres.slide_h_pt);
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Epub => {
             // The resources of a book are in its container, so the loader
             // of the directory is not used; a loader of the caller wins.
-            let book = crate::epub::Book::open_bytes(&data)
-                .map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+            let book = crate::epub::Book::open_bytes(&data).map_err(Repr::Epub)?;
             let html = crate::epub::book_to_html(&book);
             let opts = if opts.loader.is_none() {
                 opts.resource_loader(Arc::new(crate::epub::EpubLoader(Arc::new(book))))
@@ -1019,20 +992,17 @@ pub(crate) fn open_detected(
         }
         Format::Svg => Ok(Document {
             renderer: Renderer::Reflow {
-                pages: frontends::svg_pages(&data, opts.logf.clone())?,
+                pages: frontends::svg_pages(&data)?,
                 root: None,
                 loader: None,
             },
             format: Format::Svg,
         }),
-        Format::Unknown => Err(Error::new(
-            ErrorKind::UnknownFormat,
-            "omnidoc: cannot detect the document format (open with an explicit format via OpenAs or OpenReaderAs, or use a recognizable file extension): unknown document format",
-        )),
+        Format::Unknown => Err(Repr::Undetected.into()),
     }
 }
 
-/// Go `docxDocument`: the boxes of the document, laid out on the pages of
+/// A DOCX document: the boxes of the document, laid out on the pages of
 /// its section with the bundled fonts only.
 fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     let resolver = crate::docx::Resolver::new(doc);
@@ -1053,9 +1023,11 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         ),
         running: Some(&running),
     };
-    // Go recovers a panic of the layout as one empty page.
+    // A panic of the layout becomes one empty page. The guard is needed:
+    // the line layout calls `unicode_bidi`, whose reordering asserts
+    // its line range, and `harfrust`, whose lookups unwrap inside `shape`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        Engine::new(Arc::new(FaceCache::new()), Some(&*loader), None).layout_paged_doc(&root, &cfg)
+        Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
     }));
     let pages = laid.unwrap_or_else(|_| Pages {
         pages: vec![omnidoc_layout::Page {
@@ -1075,37 +1047,17 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     }
 }
 
-/// Go `htmlDocument`: parse, boxes, fonts, layout.
+/// An HTML document: parse, boxes, fonts, layout.
 fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
-    let doc = omnidoc_html::Document::parse(data).map_err(|e| {
-        let kind = match e {
-            omnidoc_html::ParseError::TooDeeplyNested { .. } => ErrorKind::TooDeeplyNested,
-            _ => ErrorKind::Other,
-        };
-        let text = match kind {
-            ErrorKind::TooDeeplyNested => format!("document nesting too deep: {e}"),
-            _ => e.to_string(),
-        };
-        Error::new(kind, format!("omnidoc: parse html: {text}"))
-    })?;
+    let doc = omnidoc_html::Document::parse(data).map_err(Repr::Html)?;
     let loader = opts.loader.clone();
-    let layout_logf: Option<omnidoc_layout_css::Logf> = opts.logf.clone();
-    let mut tree = build(&doc, loader.as_deref(), opts.media, layout_logf.clone());
+    let mut tree = build(&doc, loader.as_deref(), opts.media);
     let canvas = propagate_canvas_background(&mut tree.root);
     let sys = match &opts.sys {
         Some(s) => Some(s.clone()),
         None => default_font_provider(&opts),
     };
-    let font_logf = opts
-        .logf
-        .clone()
-        .map(|logf| Box::new(move |m: &str| logf(m)) as omnidoc_layout_font::Logf);
-    let faces = Arc::new(FaceCache::with_fonts(
-        &tree.faces,
-        loader.clone(),
-        sys,
-        font_logf,
-    ));
+    let faces = Arc::new(FaceCache::with_fonts(&tree.faces, loader.clone(), sys));
     if let Some(dir) = &opts.fallback_font_dir {
         faces.set_fallback_dir(dir.as_str());
     }
@@ -1117,21 +1069,20 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         pages: tree.pages.clone(),
         running: Some(&tree.running),
     };
-    // Go recovers a panic of the layout as one empty page and logs it.
+    // A panic of the layout becomes one empty page and a log event, for the
+    // reason given in `docx_document`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut engine = Engine::new(faces.clone(), loader.as_deref(), layout_logf.clone());
+        let mut engine = Engine::new(faces.clone(), loader.as_deref());
         engine.set_author_sheets(tree.author_sheets.clone());
         engine.layout_paged_doc(&tree.root, &cfg)
     }));
     let mut pages = laid.unwrap_or_else(|p| {
-        if let Some(logf) = &opts.logf {
-            let what = p
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_default();
-            logf(&format!("css layout: recovered from panic: {what}"));
-        }
+        let what = p
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        tracing::warn!("css layout: recovered from panic: {what}");
         let h = if opts.paged { opts.page_height_pt } else { 0.0 };
         Pages {
             pages: vec![omnidoc_layout::Page {

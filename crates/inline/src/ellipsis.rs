@@ -1,4 +1,4 @@
-//! `text-overflow: ellipsis` and `line-clamp`. Port of Go `ellipsis.go`.
+//! `text-overflow: ellipsis` and `line-clamp`.
 
 use omnidoc_font::Style;
 use omnidoc_layout_font::FaceCache;
@@ -7,7 +7,7 @@ use omnidoc_render::Rgba8;
 use crate::breaking::visible_width;
 use crate::Glyph;
 
-pub const ELLIPSIS: char = '\u{2026}';
+pub(crate) const ELLIPSIS: char = '\u{2026}';
 
 /// Cuts a line to `width_pt` with an ellipsis at its end, if the line is
 /// wider. `None` if the line fits.
@@ -101,7 +101,6 @@ mod tests {
         g.iter().flat_map(|g| g.runes.as_slice().to_vec()).collect()
     }
 
-    // Go TestTruncateWithEllipsis*, TestAppendEllipsis.
     #[test]
     fn truncation() {
         let ell = Glyph {

@@ -1,5 +1,4 @@
-//! Paints the items of a laid out page on a [`Device`]. Port of Go
-//! `pkg/internal/layout/paint`.
+//! Paints the items of a laid out page on a [`Device`].
 //!
 //! Coordinates of the items are in points, y down; `mat` maps them to
 //! device pixels.
@@ -15,47 +14,36 @@ use omnidoc_layout::{
 };
 use omnidoc_render::{BlendMode, Device, FillPaint, FillRule, GlyphRef, Matrix, Path, Rgba8};
 
-/// A debug logger.
-pub type Logf<'a> = Option<&'a dyn Fn(&str)>;
-
 /// The limit of CSS filters in filters. A filter below it is not applied.
 const MAX_FILTER_NESTING_DEPTH: usize = 4;
 
 const EPSILON: f64 = 1e-6;
 
-/// The state of one paint: the logger, and what was logged.
-pub(crate) struct Painter<'a> {
-    logf: Logf<'a>,
+/// The state of one paint: what was logged.
+pub(crate) struct Painter {
     warned_region: bool,
     warned_nesting: bool,
 }
 
-impl Painter<'_> {
+impl Painter {
     fn log_filter_region_once(&mut self, reason: &str) {
-        if let Some(logf) = self
-            .logf
-            .filter(|_| !std::mem::replace(&mut self.warned_region, true))
-        {
-            logf(&format!("paint: CSS filter surface unavailable ({reason}); the element was painted unfiltered"));
+        if !std::mem::replace(&mut self.warned_region, true) {
+            tracing::warn!("paint: CSS filter surface unavailable ({reason}); the element was painted unfiltered");
         }
     }
 
     fn log_filter_nesting_once(&mut self) {
-        if let Some(logf) = self
-            .logf
-            .filter(|_| !std::mem::replace(&mut self.warned_nesting, true))
-        {
-            logf(&format!(
+        if !std::mem::replace(&mut self.warned_nesting, true) {
+            tracing::warn!(
                 "paint: CSS filter nesting exceeded {MAX_FILTER_NESTING_DEPTH} levels; the element was painted unfiltered"
-            ));
+            );
         }
     }
 }
 
-/// Paints the items of a page. A degradation is logged to `logf` one time.
-pub fn paint_page(dev: &mut dyn Device, page: &Page, mat: Matrix, logf: Logf<'_>) {
+/// Paints the items of a page. A degradation is logged one time.
+pub fn paint_page(dev: &mut dyn Device, page: &Page, mat: Matrix) {
     let mut painter = Painter {
-        logf,
         warned_region: false,
         warned_nesting: false,
     };
@@ -84,7 +72,7 @@ fn matching_pop(
     items.len()
 }
 
-impl Painter<'_> {
+impl Painter {
     pub(crate) fn paint_items(
         &mut self,
         dev: &mut dyn Device,
@@ -316,7 +304,7 @@ fn rounded_rect_path(mat: Matrix, x: f64, y: f64, w: f64, h: f64, r: CornerRadii
     (!p.is_empty()).then_some(p)
 }
 
-fn clip_rounded_rect(
+pub(crate) fn clip_rounded_rect(
     dev: &mut dyn Device,
     mat: Matrix,
     x: f64,
@@ -463,19 +451,21 @@ fn paint_border(dev: &mut dyn Device, b: &BorderItem, mat: Matrix) {
 }
 
 /// Where an image goes in its content box for an `object-fit` value:
-/// `(x, y, w, h)`.
+/// `(x, y, w, h)`. `pos` is the `object-position` of each axis, as a
+/// fraction of the free space and a length (CSS Images 3 §5.6); a length
+/// moves a filled image too.
 fn fit_dest(
     fit: ObjectFit,
     c: (f64, f64, f64, f64),
     iw: f64,
     ih: f64,
-    pos_x: f64,
-    pos_y: f64,
+    pos: [(f64, f64); 2],
 ) -> (f64, f64, f64, f64) {
     let (cx, cy, cw, ch) = c;
-    let positioned = |w: f64, h: f64| (cx + (cw - w) * pos_x, cy + (ch - h) * pos_y, w, h);
+    let [(fx, px), (fy, py)] = pos;
+    let positioned = |w: f64, h: f64| (cx + (cw - w) * fx + px, cy + (ch - h) * fy + py, w, h);
     // The scale that fits inside the box, and the scale that covers it.
-    // (An `if`, as in Go: with a NaN ratio the second value wins.)
+    // (An `if`, not `f64::min`: with a NaN ratio the second value wins.)
     let (rx, ry) = (cw / iw, ch / ih);
     let inside = if rx < ry { rx } else { ry };
     let cover = if rx > ry { rx } else { ry };
@@ -485,7 +475,7 @@ fn fit_dest(
         ObjectFit::None => positioned(iw, ih),
         ObjectFit::ScaleDown if inside >= 1.0 => positioned(iw, ih),
         ObjectFit::ScaleDown => positioned(iw * inside, ih * inside),
-        ObjectFit::Fill => (cx, cy, cw, ch),
+        ObjectFit::Fill => positioned(cw, ch),
     }
 }
 
@@ -499,8 +489,7 @@ fn paint_image(dev: &mut dyn Device, it: &ImageItem, mat: Matrix) {
         (it.x_pt, it.y_pt, it.w_pt, it.h_pt),
         iw,
         ih,
-        it.pos_x,
-        it.pos_y,
+        [(it.pos_x, it.pos_x_px), (it.pos_y, it.pos_y_px)],
     );
     if w <= 0.0 || h <= 0.0 {
         return;
@@ -540,33 +529,48 @@ fn paint_vector(dev: &mut dyn Device, v: &VectorItem, mat: Matrix) {
 mod tests {
     use super::*;
 
-    // Go TestFitDest.
     #[test]
     fn object_fit() {
         let c = (10.0, 20.0, 100.0, 50.0);
+        let pos = |x: f64, y: f64| [(x, 0.0), (y, 0.0)];
         assert_eq!(
-            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, pos(0.5, 0.5)),
             (10.0, 20.0, 100.0, 50.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::Contain, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Contain, c, 40.0, 40.0, pos(0.5, 0.5)),
             (35.0, 20.0, 50.0, 50.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::Cover, c, 40.0, 40.0, 0.5, 0.5),
+            fit_dest(ObjectFit::Cover, c, 40.0, 40.0, pos(0.5, 0.5)),
             (10.0, -5.0, 100.0, 100.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::None, c, 40.0, 40.0, 0.0, 1.0),
+            fit_dest(ObjectFit::None, c, 40.0, 40.0, pos(0.0, 1.0)),
             (10.0, 30.0, 40.0, 40.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::ScaleDown, c, 40.0, 40.0, 0.0, 0.0),
+            fit_dest(ObjectFit::ScaleDown, c, 40.0, 40.0, pos(0.0, 0.0)),
             (10.0, 20.0, 40.0, 40.0)
         );
         assert_eq!(
-            fit_dest(ObjectFit::ScaleDown, c, 200.0, 200.0, 0.0, 0.0),
+            fit_dest(ObjectFit::ScaleDown, c, 200.0, 200.0, pos(0.0, 0.0)),
             (10.0, 20.0, 50.0, 50.0)
+        );
+    }
+
+    // CSS Images 3 §5.6: `object-position` takes lengths; `right 5px` is
+    // the whole free space less 5px. A length moves a filled image too.
+    #[test]
+    fn object_position_lengths() {
+        let c = (10.0, 20.0, 100.0, 50.0);
+        assert_eq!(
+            fit_dest(ObjectFit::None, c, 40.0, 40.0, [(0.0, 7.0), (1.0, -5.0)]),
+            (17.0, 25.0, 40.0, 40.0)
+        );
+        assert_eq!(
+            fit_dest(ObjectFit::Fill, c, 40.0, 40.0, [(0.5, 3.0), (0.5, 0.0)]),
+            (13.0, 20.0, 100.0, 50.0)
         );
     }
 

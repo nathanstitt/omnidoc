@@ -1,4 +1,4 @@
-//! The workbook, styles, shared strings and sheets. Port of Go `parse.go`.
+//! The workbook, styles, shared strings and sheets.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use crate::unmarshal::{
     attr_float, attr_int, attr_last, attr_str, chardata, kids, kids2, NumError,
 };
 use crate::{
-    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, Protection, Sheet,
-    Style, Visibility, Workbook,
+    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
+    Protection, Sheet, Style, Visibility, Workbook,
 };
 
 const REL_OFFICE_DOCUMENT: &str =
@@ -29,6 +29,20 @@ pub(crate) fn on_off(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
+/// A decimal integer, or the value the reader keeps for text that is not
+/// one: 0 for other text, and the nearest limit of `i64` for a value out
+/// of range.
+pub(crate) fn int_or_limit(s: &str) -> i64 {
+    match s.parse::<i64>() {
+        Ok(n) => n,
+        Err(e) => match e.kind() {
+            std::num::IntErrorKind::PosOverflow => i64::MAX,
+            std::num::IntErrorKind::NegOverflow => i64::MIN,
+            _ => 0,
+        },
+    }
+}
+
 /// An OOXML boolean with a default for "" and other values.
 pub(crate) fn on_off_default(v: &str, default: bool) -> bool {
     match v {
@@ -38,16 +52,6 @@ pub(crate) fn on_off_default(v: &str, default: bool) -> bool {
     }
 }
 
-/// The root element of a part as Go `xml.Unmarshal` reads it, or the
-/// error text.
-fn unmarshal_root(data: &[u8]) -> Result<Part, String> {
-    let part = Part::parse(data).map_err(|e| e.to_string())?;
-    if part.root().is_none() {
-        return Err("EOF".into());
-    }
-    Ok(part)
-}
-
 pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
     let mut wb_part = "xl/workbook.xml".to_string();
     if let Some(rel) = pkg.first_rel_of_type("/", REL_OFFICE_DOCUMENT) {
@@ -55,11 +59,11 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
             wb_part = rel.target;
         }
     }
-    let wb_data = pkg
-        .read(&wb_part)
-        .ok_or_else(|| Error::NotXlsx("missing workbook part".into()))?;
-    let part = unmarshal_root(&wb_data).map_err(|e| Error::NotXlsx(format!("workbook: {e}")))?;
-    let root = part.root().expect("checked");
+    let wb_data = pkg.read(&wb_part).ok_or(NotXlsx::NoWorkbook)?;
+    let part = Part::parse(&wb_data).map_err(NotXlsx::Workbook)?;
+    let Some(root) = part.root() else {
+        return Err(NotXlsx::WorkbookEmpty.into());
+    };
 
     let date1904 = {
         let mut v = String::new();
@@ -72,8 +76,7 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
     };
     let mut defined_names = Vec::new();
     for dn in kids2(root, "definedNames", "definedName") {
-        let local_sheet = attr_int(dn, "localSheetId")
-            .map_err(|NumError(e)| Error::NotXlsx(format!("workbook: {e}")))?;
+        let local_sheet = attr_int(dn, "localSheetId").map_err(NotXlsx::WorkbookNumber)?;
         defined_names.push(DefinedName {
             name: attr_str(dn, "name"),
             refers_to: chardata(dn).trim().to_string(),
@@ -161,10 +164,12 @@ pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
     let Some(data) = data else {
         return Vec::new();
     };
-    let Ok(part) = unmarshal_root(data) else {
+    let Ok(part) = Part::parse(data) else {
         return Vec::new();
     };
-    let root = part.root().expect("checked");
+    let Some(root) = part.root() else {
+        return Vec::new();
+    };
     kids(root, "si")
         .map(|si| match kids(si, "t").last() {
             Some(t) => chardata(t),
@@ -190,7 +195,7 @@ pub(crate) struct StyleTable {
 impl StyleTable {
     /// The resolved style of an `xf`; the zero style when it is out of
     /// range.
-    pub fn style_for(&self, xf: i64) -> Arc<Style> {
+    pub(crate) fn style_for(&self, xf: i64) -> Arc<Style> {
         usize::try_from(xf)
             .ok()
             .and_then(|i| self.resolved.get(i))
@@ -199,7 +204,7 @@ impl StyleTable {
     }
 
     /// The number-format id of an `xf` (0: General).
-    pub fn num_fmt_id(&self, xf: i64) -> i64 {
+    pub(crate) fn num_fmt_id(&self, xf: i64) -> i64 {
         usize::try_from(xf)
             .ok()
             .and_then(|i| self.num_fmt_by_xf.get(i))
@@ -208,7 +213,7 @@ impl StyleTable {
     }
 
     /// The code that the display text uses for a format id.
-    pub fn format_code(&self, id: i64) -> String {
+    pub(crate) fn format_code(&self, id: i64) -> String {
         if let Some(code) = self.custom_fmt.get(&id) {
             return code.clone();
         }
@@ -218,7 +223,7 @@ impl StyleTable {
     }
 }
 
-/// A `color` element (Go `xmlColor`).
+/// A `color` element.
 #[derive(Clone, Default)]
 struct ColorDef {
     rgb: String,
@@ -255,7 +260,7 @@ fn merge_colors(def: &mut Option<ColorDef>, parent: &Element, local: &str) -> Re
     Ok(())
 }
 
-/// Go `toColor`.
+/// The colour of a `color` element; the default colour when it is absent.
 fn to_color(def: &Option<ColorDef>) -> Color {
     let Some(d) = def else {
         return Color::default();
@@ -269,7 +274,7 @@ fn to_color(def: &Option<ColorDef>) -> Color {
     }
 }
 
-/// A `font` record (Go `xmlFontDef`).
+/// A `font` record.
 #[derive(Clone, Default)]
 struct FontDef {
     b: bool,
@@ -306,7 +311,7 @@ fn merge_font(d: &mut FontDef, el: &Element) -> Result<(), NumError> {
     merge_colors(&mut d.color, el, "color")
 }
 
-/// Go `fontFromXML`.
+/// The font of a `font` record. A `u` with no value is a single underline.
 fn font_from(d: &FontDef) -> Font {
     Font {
         bold: d.b,
@@ -323,7 +328,7 @@ fn font_from(d: &FontDef) -> Font {
     }
 }
 
-/// A `fill` record (Go `xmlFillDef`).
+/// A `fill` record.
 #[derive(Clone, Default)]
 struct FillDef {
     pattern: String,
@@ -350,14 +355,14 @@ fn fill_from(d: &FillDef) -> Fill {
     }
 }
 
-/// A border edge (Go `xmlEdge`).
+/// A border edge.
 #[derive(Clone, Default)]
 struct EdgeDef {
     style: String,
     color: Option<ColorDef>,
 }
 
-/// A `border` record (Go `xmlBorderDef`).
+/// A `border` record.
 #[derive(Clone, Default)]
 struct BorderDef {
     diagonal_up: String,
@@ -462,7 +467,8 @@ fn xf_def(el: &Element) -> Result<XfDef, NumError> {
     Ok(d)
 }
 
-/// The styles part as Go reads it; `None` when it does not unmarshal.
+/// The records of the styles part that the reader uses. [`styles_doc`]
+/// gives an error when a number in the part does not parse.
 struct StylesDoc {
     num_fmts: Vec<(i64, String)>,
     fonts: Vec<FontDef>,
@@ -546,17 +552,17 @@ fn index<T>(table: &[T], i: i64) -> Option<&T> {
     usize::try_from(i).ok().and_then(|i| table.get(i))
 }
 
-/// Go `parseStyles`. An absent part, or one that does not unmarshal,
-/// gives an empty table.
+/// The style table of the styles part. An absent part, or one that does
+/// not parse, gives an empty table.
 pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     let mut st = StyleTable::default();
     let Some(data) = data else {
         return st;
     };
-    let Ok(part) = unmarshal_root(data) else {
+    let Ok(part) = Part::parse(data) else {
         return st;
     };
-    let Ok(doc) = styles_doc(part.root().expect("checked")) else {
+    let Some(Ok(doc)) = part.root().map(styles_doc) else {
         return st;
     };
     for (id, code) in doc.num_fmts {
@@ -633,36 +639,36 @@ pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
     st
 }
 
-/// An `ARGB` or `RGB` hex as `RRGGBB` (upper case), or "".
+/// An `ARGB` or `RGB` hex as `RRGGBB` (upper case), or "" when the value is
+/// not 6 or 8 hex digits (ECMA-376 `ST_UnsignedIntHex`).
 pub(crate) fn normalize_rgb(v: &str) -> String {
-    let v = omnidoc_gostd::to_upper(v.trim());
-    let v = if v.len() == 8 {
-        v.get(2..).unwrap_or_default().to_string()
-    } else {
-        v
-    };
-    if v.len() == 6 {
-        v
-    } else {
-        String::new()
+    let v = v.trim();
+    if !v.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return String::new();
+    }
+    match v.len() {
+        8 => v[2..].to_ascii_uppercase(),
+        6 => v.to_ascii_uppercase(),
+        _ => String::new(),
     }
 }
 
 /// One `c` element before its value is resolved.
 #[derive(Clone, Debug)]
 pub(crate) struct RawCell {
-    pub row: i64,
-    pub col: i64,
+    /// The zero-based (row, column) of `r`; `None` when it is not a cell
+    /// of the sheet.
+    pub pos: Option<(usize, usize)>,
     /// "" (a number), `s`, `str`, `inlineStr`, `b` or `e`.
     pub typ: String,
     pub value: String,
     pub style_idx: i64,
     pub formula: String,
-    /// The `si` of a shared formula, else -1.
-    pub shared_si: i64,
+    /// The `si` of a shared formula.
+    pub shared_si: Option<i64>,
 }
 
-/// Go `parseSheet`: one worksheet into a dense grid, with the sheet facts.
+/// One worksheet into a dense grid, with the sheet facts.
 /// A part that is not well-formed gives what was read before the error.
 pub(crate) fn parse_sheet(
     data: &[u8],
@@ -671,9 +677,10 @@ pub(crate) fn parse_sheet(
     date1904: bool,
 ) -> Sheet {
     let mut sheet = Sheet::default();
-    let mut cells: Vec<RawCell> = Vec::new();
-    let (mut max_row, mut max_col) = (-1i64, -1i64);
-    let mut shared_masters: HashMap<i64, (i64, i64, String)> = HashMap::new();
+    let mut cells: Vec<(usize, usize, RawCell)> = Vec::new();
+    // The last row and column of a cell, when there is one.
+    let mut extent: Option<(usize, usize)> = None;
+    let mut shared_masters: HashMap<i64, (usize, usize, String)> = HashMap::new();
     let mut seen_view = false;
     let mut col_styles: HashMap<usize, i64> = HashMap::new();
     let mut row_xfs: HashMap<usize, i64> = HashMap::new();
@@ -689,19 +696,18 @@ pub(crate) fn parse_sheet(
             Token::Start { local, attrs, .. } => match local.as_str() {
                 "c" => {
                     let mut c = RawCell {
-                        row: -1,
-                        col: -1,
+                        pos: None,
                         typ: String::new(),
                         value: String::new(),
                         style_idx: 0,
                         formula: String::new(),
-                        shared_si: -1,
+                        shared_si: None,
                     };
                     for a in &attrs {
                         match a.key.as_str() {
-                            "r" => (c.row, c.col) = parse_ref(&a.value),
+                            "r" => c.pos = parse_ref(&a.value),
                             "t" => c.typ = a.value.clone(),
-                            "s" => c.style_idx = omnidoc_gostd::atoi_go(&a.value).0,
+                            "s" => c.style_idx = int_or_limit(&a.value),
                             _ => {}
                         }
                     }
@@ -713,8 +719,8 @@ pub(crate) fn parse_sheet(
                     if let Some(c) = cur.as_mut() {
                         in_f = true;
                         for a in attrs.iter().filter(|a| a.key == "si") {
-                            if let (si, true) = omnidoc_gostd::atoi_go(&a.value) {
-                                c.shared_si = si;
+                            if let Ok(si) = a.value.parse::<i64>() {
+                                c.shared_si = Some(si).filter(|&si| si >= 0);
                             }
                         }
                     }
@@ -735,17 +741,18 @@ pub(crate) fn parse_sheet(
                         match a.key.as_str() {
                             "defaultRowHeight" => {
                                 sheet.default_row_height =
-                                    omnidoc_gostd::parse_float_lossy(&a.value).unwrap_or(0.0);
+                                    omnidoc_xml::number::parse_float_or_inf(&a.value)
+                                        .unwrap_or(0.0);
                             }
                             "defaultColWidth" => {
-                                if let Some(w) = omnidoc_gostd::parse_float(&a.value) {
+                                if let Some(w) = omnidoc_xml::number::parse_float(&a.value) {
                                     if w > 0.0 {
                                         sheet.default_col_width = w;
                                     }
                                 }
                             }
                             "baseColWidth" => {
-                                if let (n @ 0..=255, true) = omnidoc_gostd::atoi_go(&a.value) {
+                                if let Ok(n @ 0..=255) = a.value.parse::<i64>() {
                                     base_col_width = n;
                                 }
                             }
@@ -782,15 +789,15 @@ pub(crate) fn parse_sheet(
                 "f" => in_f = false,
                 "c" => {
                     if let Some(c) = cur.take() {
-                        if c.row >= 0 && c.col >= 0 {
-                            if c.shared_si >= 0 && !c.formula.is_empty() {
+                        if let Some((row, col)) = c.pos {
+                            if let Some(si) = c.shared_si.filter(|_| !c.formula.is_empty()) {
                                 shared_masters
-                                    .entry(c.shared_si)
-                                    .or_insert_with(|| (c.row, c.col, c.formula.clone()));
+                                    .entry(si)
+                                    .or_insert_with(|| (row, col, c.formula.clone()));
                             }
-                            max_row = max_row.max(c.row);
-                            max_col = max_col.max(c.col);
-                            cells.push(c);
+                            extent =
+                                Some(extent.map_or((row, col), |(r, k)| (r.max(row), k.max(col))));
+                            cells.push((row, col, c));
                         }
                     }
                 }
@@ -804,12 +811,12 @@ pub(crate) fn parse_sheet(
         sheet.default_col_width =
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
-    if max_row < 0 || max_col < 0 {
+    let Some((max_row, max_col)) = extent else {
         return sheet;
-    }
+    };
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
-    let (rows, cols) = (max_row as usize + 1, max_col as usize + 1);
+    let (rows, cols) = (max_row + 1, max_col + 1);
     let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(rows);
     for i in 0..rows {
         let row_xf = row_xfs.get(&i).copied();
@@ -826,13 +833,14 @@ pub(crate) fn parse_sheet(
                 .collect(),
         );
     }
-    for mut c in cells {
-        if c.formula.is_empty() && c.shared_si >= 0 {
-            if let Some((row, col, src)) = shared_masters.get(&c.shared_si) {
-                c.formula = crate::formula::shift_formula(src, c.row - row, c.col - col);
-            }
+    for (row, col, mut c) in cells {
+        let master = c.shared_si.and_then(|si| shared_masters.get(&si));
+        if let Some((m_row, m_col, src)) = master.filter(|_| c.formula.is_empty()) {
+            // Rows and columns are at most 1048576 and 16384.
+            let (dr, dc) = (row as i64 - *m_row as i64, col as i64 - *m_col as i64);
+            c.formula = crate::formula::shift_formula(src, dr, dc);
         }
-        grid[c.row as usize][c.col as usize] = Cell {
+        grid[row][col] = Cell {
             text: crate::value::display_value(&c, shared, styles, date1904),
             value: crate::value::typed_value(&c, shared, styles, date1904),
             style_id: c.style_idx,
@@ -844,13 +852,13 @@ pub(crate) fn parse_sheet(
     sheet
 }
 
-/// A one-based number of the file as a zero-based index (Go `n - 1`, which
-/// wraps).
-fn zero_based(v: &str) -> Option<i64> {
-    match omnidoc_gostd::atoi_go(v) {
-        (n, true) => Some(n.wrapping_sub(1)),
-        _ => None,
-    }
+/// A one-based number of the file, 1 to `max`, as a zero-based index;
+/// `None` for other text.
+fn zero_based(v: &str, max: i64) -> Option<usize> {
+    v.parse::<i64>()
+        .ok()
+        .filter(|n| (1..=max).contains(n))
+        .and_then(|n| usize::try_from(n - 1).ok())
 }
 
 fn parse_row_element(
@@ -859,30 +867,30 @@ fn parse_row_element(
     styles: &StyleTable,
     row_xfs: &mut HashMap<usize, i64>,
 ) {
-    let mut row_num = -1i64;
+    let mut row_num = None;
     let mut ht = None;
     let mut hidden = false;
-    let mut style_idx = -1i64;
+    let mut style_idx = None;
     let mut custom_format = false;
     for a in attrs {
         match a.key.as_str() {
             "r" => {
-                if let Some(n) = zero_based(&a.value) {
-                    row_num = n;
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_ROWS) {
+                    row_num = Some(n);
                 }
             }
             "ht" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     ht = Some(f);
                 }
             }
-            "s" => style_idx = omnidoc_gostd::atoi_go(&a.value).0,
+            "s" => style_idx = Some(int_or_limit(&a.value)),
             "customFormat" => custom_format = on_off(&a.value),
             "hidden" => hidden = on_off(&a.value),
             _ => {}
         }
     }
-    let Ok(row) = usize::try_from(row_num) else {
+    let Some(row) = row_num else {
         return;
     };
     if hidden {
@@ -891,7 +899,7 @@ fn parse_row_element(
     if let Some(ht) = ht {
         sheet.row_heights.insert(row, ht);
     }
-    if custom_format && style_idx >= 0 {
+    if let Some(style_idx) = style_idx.filter(|&s| custom_format && s >= 0) {
         row_xfs.insert(row, style_idx);
         sheet.row_styles.insert(row, styles.style_for(style_idx));
     }
@@ -902,29 +910,29 @@ fn parse_col_element(
     sheet: &mut Sheet,
     col_styles: &mut HashMap<usize, i64>,
 ) {
-    let (mut min_col, mut max_col) = (-1i64, -1i64);
+    let (mut min_col, mut max_col) = (None, None);
     let mut width = None;
     let mut hidden = false;
     let mut style = None;
     for a in attrs {
         match a.key.as_str() {
             "min" => {
-                if let Some(n) = zero_based(&a.value) {
-                    min_col = n;
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
+                    min_col = Some(n);
                 }
             }
             "max" => {
-                if let Some(n) = zero_based(&a.value) {
-                    max_col = n;
+                if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
+                    max_col = Some(n);
                 }
             }
             "width" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     width = Some(f);
                 }
             }
             "style" => {
-                if let (n, true) = omnidoc_gostd::atoi_go(&a.value) {
+                if let Ok(n) = a.value.parse::<i64>() {
                     if n > 0 {
                         style = Some(n);
                     }
@@ -934,15 +942,13 @@ fn parse_col_element(
             _ => {}
         }
     }
-    if min_col < 0
-        || max_col < min_col
-        || min_col >= MAX_SHEET_COLS
-        || (width.is_none() && style.is_none() && !hidden)
-    {
+    let Some((min_col, max_col)) = min_col.zip(max_col).filter(|(lo, hi)| hi >= lo) else {
+        return;
+    };
+    if width.is_none() && style.is_none() && !hidden {
         return;
     }
-    let max_col = max_col.min(MAX_SHEET_COLS - 1);
-    for c in min_col as usize..=max_col as usize {
+    for c in min_col..=max_col {
         if let Some(w) = width {
             sheet.col_widths.insert(c, w);
         }
@@ -961,12 +967,12 @@ fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
     for a in attrs {
         match a.key.as_str() {
             "xSplit" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     x = f as i64;
                 }
             }
             "ySplit" => {
-                if let Some(f) = omnidoc_gostd::parse_float(&a.value) {
+                if let Some(f) = omnidoc_xml::number::parse_float(&a.value) {
                     y = f as i64;
                 }
             }
@@ -979,40 +985,138 @@ fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
     }
 }
 
-/// Go `parseRef`: an A1 reference (upper-case letters) as a zero-based
-/// (row, col); (-1, -1) when it is not valid or is outside the sheet.
-pub fn parse_ref(r: &str) -> (i64, i64) {
+/// An A1 reference (upper-case letters) as a zero-based
+/// (row, col); `None` when it is not valid or is outside the sheet.
+pub(crate) fn parse_ref(r: &str) -> Option<(usize, usize)> {
     let b = r.as_bytes();
-    let mut col = 0i64;
+    let mut col = 0usize;
     let mut i = 0;
     while i < b.len() && b[i].is_ascii_uppercase() {
-        col = col * 26 + i64::from(b[i] - b'A' + 1);
-        if col > MAX_SHEET_COLS {
-            return (-1, -1);
+        col = col * 26 + usize::from(b[i] - b'A' + 1);
+        if col > MAX_SHEET_COLS as usize {
+            return None;
         }
         i += 1;
     }
     if i == 0 || i == b.len() {
-        return (-1, -1);
+        return None;
     }
-    match omnidoc_gostd::atoi_go(&r[i..]) {
-        (n, true) if (1..=MAX_SHEET_ROWS).contains(&n) => (n - 1, col - 1),
-        _ => (-1, -1),
-    }
+    let row = r[i..].parse::<usize>().ok()?;
+    (1..=MAX_SHEET_ROWS as usize)
+        .contains(&row)
+        .then(|| (row - 1, col - 1))
 }
 
-/// Go `parseMergeRef`: `A1:B2` as a merge.
+/// `A1:B2` as a merge; `None` when a corner is bad or the range is
+/// reversed.
 fn parse_merge_ref(r: &str) -> Option<Merge> {
     let (a, b) = r.split_once(':')?;
-    let (r1, c1) = parse_ref(a);
-    let (r2, c2) = parse_ref(b);
-    if r1 < 0 || r2 < r1 || c1 < 0 || c2 < c1 {
+    let (r1, c1) = parse_ref(a)?;
+    let (r2, c2) = parse_ref(b)?;
+    if r2 < r1 || c2 < c1 {
         return None;
     }
     Some(Merge {
-        row: r1 as usize,
-        col: c1 as usize,
-        row_span: (r2 - r1 + 1) as usize,
-        col_span: (c2 - c1 + 1) as usize,
+        row: r1,
+        col: c1,
+        row_span: r2 - r1 + 1,
+        col_span: c2 - c1 + 1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb_is_hex_only() {
+        assert_eq!(normalize_rgb("FFff0000"), "FF0000");
+        assert_eq!(normalize_rgb(" 00ff00 "), "00FF00");
+        for bad in [
+            "", "FFF", "F0000", "\"><b>x", "FF\"><b>", "ГГ0000", "GG0000",
+        ] {
+            assert_eq!(normalize_rgb(bad), "", "{bad}");
+        }
+    }
+
+    #[test]
+    fn refs_out_of_the_sheet_are_none() {
+        assert_eq!(parse_ref("A1"), Some((0, 0)));
+        assert_eq!(parse_ref("XFD1048576"), Some((1_048_575, 16_383)));
+        for bad in ["", "A", "1", "A0", "XFE1", "A1048577", "a1", "A-1"] {
+            assert_eq!(parse_ref(bad), None, "{bad}");
+        }
+        assert!(parse_merge_ref("B2:A1").is_none());
+        let m = parse_merge_ref("A1:B3").map(|m| (m.row, m.col, m.row_span, m.col_span));
+        assert_eq!(m, Some((0, 0, 3, 2)));
+    }
+
+    #[test]
+    fn int_or_limit_keeps_the_limit_of_a_value_out_of_range() {
+        for (s, want) in [
+            ("42", 42),
+            ("+7", 7),
+            ("-7", -7),
+            ("", 0),
+            ("+", 0),
+            (" 1", 0),
+            ("1_0", 0),
+            ("9223372036854775808", i64::MAX),
+            ("-9223372036854775809", i64::MIN),
+        ] {
+            assert_eq!(int_or_limit(s), want, "{s}");
+        }
+    }
+
+    fn attrs(list: &[(&str, &str)]) -> Vec<crate::dom::Attr> {
+        list.iter()
+            .map(|(k, v)| crate::dom::Attr {
+                space: String::new(),
+                key: (*k).into(),
+                value: (*v).into(),
+            })
+            .collect()
+    }
+
+    // A row number is 1 to 1048576 and a column number 1 to 16384
+    // (ECMA-376 Part 1 18.3.1.73, 18.3.1.13). A number out of that range,
+    // also `r="-9223372036854775808"`, is ignored and does not wrap.
+    #[test]
+    fn row_and_column_numbers_out_of_the_sheet_are_ignored() {
+        let mut sheet = Sheet::default();
+        let styles = StyleTable::default();
+        let mut row_xfs = HashMap::new();
+        for r in ["-9223372036854775808", "0", "1048577"] {
+            parse_row_element(
+                &attrs(&[("r", r), ("hidden", "1")]),
+                &mut sheet,
+                &styles,
+                &mut row_xfs,
+            );
+        }
+        assert!(sheet.hidden_rows.is_empty());
+        parse_row_element(
+            &attrs(&[("r", "1048576"), ("hidden", "1")]),
+            &mut sheet,
+            &styles,
+            &mut row_xfs,
+        );
+        assert_eq!(sheet.hidden_rows.iter().collect::<Vec<_>>(), [&1_048_575]);
+
+        let mut col_styles = HashMap::new();
+        for (min, max) in [("-9223372036854775808", "1"), ("1", "16385"), ("0", "2")] {
+            parse_col_element(
+                &attrs(&[("min", min), ("max", max), ("width", "5")]),
+                &mut sheet,
+                &mut col_styles,
+            );
+        }
+        assert!(sheet.col_widths.is_empty());
+        parse_col_element(
+            &attrs(&[("min", "16384"), ("max", "16384"), ("width", "5")]),
+            &mut sheet,
+            &mut col_styles,
+        );
+        assert_eq!(sheet.col_widths.keys().collect::<Vec<_>>(), [&16_383]);
+    }
 }

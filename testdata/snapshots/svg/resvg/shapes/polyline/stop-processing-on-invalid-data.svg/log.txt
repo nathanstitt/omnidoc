@@ -1,0 +1,1 @@
+svg: bad coordinate "text" in points list, rendering valid prefix

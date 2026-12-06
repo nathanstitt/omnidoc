@@ -61,31 +61,22 @@ impl Path {
     }
 
     pub fn cube_to(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) {
-        self.push_cubic(x0, y0, x1, y1, x2, y2, false);
+        self.segments.push(Segment::CubeTo {
+            c1: Point::new(x0, y0),
+            c2: Point::new(x1, y1),
+            to: Point::new(x2, y2),
+            continuation: false,
+        });
     }
 
     /// As [`Path::cube_to`], but marks the segment as a continuation of the
     /// source command that the previous segment started.
     pub fn cube_to_continuation(&mut self, x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64) {
-        self.push_cubic(x0, y0, x1, y1, x2, y2, true);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn push_cubic(
-        &mut self,
-        x0: f64,
-        y0: f64,
-        x1: f64,
-        y1: f64,
-        x2: f64,
-        y2: f64,
-        continuation: bool,
-    ) {
         self.segments.push(Segment::CubeTo {
             c1: Point::new(x0, y0),
             c2: Point::new(x1, y1),
             to: Point::new(x2, y2),
-            continuation,
+            continuation: true,
         });
     }
 

@@ -1,9 +1,8 @@
-//! Markers at the vertices of a shape. Port of Go `marker.go`.
-
+//! Markers at the vertices of a shape.
 use omnidoc_render::{bisector, vertices, Device, FillRule, Matrix, Path, Point, Vertex};
 use omnidoc_svg::scene::{Marker, Shape};
 
-use crate::{Renderer, Warn, MAX_DRAW_CALLS};
+use crate::{PaintCtx, Renderer, Warn, MAX_DRAW_CALLS};
 
 impl Renderer {
     pub(crate) fn paint_markers(
@@ -38,11 +37,15 @@ impl Renderer {
                 return;
             }
             let angle = marker_angle(marker, v, i == 0, i == last);
-            self.paint_one_marker(dev, marker, v.pos, angle, stroke_width, sm, alpha, warned);
+            let ctx = PaintCtx {
+                m: sm,
+                alpha,
+                warned,
+            };
+            self.paint_one_marker(dev, marker, v.pos, angle, stroke_width, ctx);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_one_marker(
         &self,
         dev: &mut dyn Device,
@@ -50,10 +53,13 @@ impl Renderer {
         pos: Point,
         angle: f64,
         stroke_width: f64,
-        sm: Matrix,
-        alpha: f64,
-        warned: &Warn,
+        ctx: PaintCtx<'_>,
     ) {
+        let PaintCtx {
+            m: sm,
+            alpha,
+            warned,
+        } = ctx;
         let scale = if m.units_stroke_width {
             stroke_width
         } else {

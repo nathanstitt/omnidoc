@@ -1,7 +1,9 @@
-//! Port of Go `pkg/internal/filter/filter_test.go`. Test names keep the Go
-//! names.
+//! Tests of the stream filters, the predictors, the error kinds and the
+//! size limit.
 
-use omnidoc_filter::{decode, decode_with_limit, is_image_filter, ErrorKind, Params, Stage};
+use omnidoc_filter::{
+    decode, decode_with_limit, is_image_filter, ErrorKind, Params, Stage, StageError,
+};
 
 fn stage(name: &str, params: Params) -> Stage {
     Stage {
@@ -27,6 +29,31 @@ const ROWS_ZLIB: &[u8] = &[
 fn flate_decode() {
     let got = decode(FOX_ZLIB, &[Stage::new("FlateDecode")]).unwrap();
     assert_eq!(&*got, b"the quick brown fox jumps over the lazy dog");
+}
+
+// --- Rule `zlib-ignore-checksum`: the Adler-32 is not checked, and data
+// that fails to inflate is not decoded again as raw deflate. ---
+
+#[test]
+fn zlib_bad_checksum_is_ignored() {
+    let mut data = FOX_ZLIB.to_vec();
+    let n = data.len();
+    data[n - 1] ^= 0xFF;
+    let got = decode(&data, &[Stage::new("FlateDecode")]).unwrap();
+    assert_eq!(&*got, b"the quick brown fox jumps over the lazy dog");
+}
+
+#[test]
+fn zlib_corrupt_data_is_not_read_again_as_raw_deflate() {
+    // After the zlib header 78 01, the stored block length FFFE has a bad
+    // complement, so the zlib data is corrupt. Read from the first byte as
+    // raw deflate, the same bytes are a stored block of "A" and an empty
+    // last block.
+    let data = [
+        0x78, 0x01, 0x00, 0xFE, 0xFF, 0x41, 0x01, 0x00, 0x00, 0xFF, 0xFF,
+    ];
+    let err = decode(&data, &[Stage::new("FlateDecode")]).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Malformed);
 }
 
 #[test]
@@ -57,6 +84,31 @@ fn ascii85_zero_shortcut() {
     );
 }
 
+// --- Rule `ascii85-overflow-error`: a group above `s8W-!` is an error. ---
+
+#[test]
+fn ascii85_largest_group() {
+    assert_eq!(
+        &*decode(b"s8W-!~>", &[Stage::new("ASCII85Decode")]).unwrap(),
+        &[0xFF; 4]
+    );
+}
+
+#[test]
+fn ascii85_overflow_is_an_error() {
+    // "s8W-\"" is 2^32; "uuuuu" is far above. A short last group is padded
+    // with `u`, so "uu" overflows also.
+    for input in [&b"s8W-\"~>"[..], b"uuuuu~>", b"uu~>"] {
+        let err = decode(input, &[Stage::new("ASCII85Decode")]).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Malformed,
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
+}
+
 #[test]
 fn run_length_decode() {
     let input = [2, b'A', b'B', b'C', 254, b'Z', 128];
@@ -69,14 +121,73 @@ fn run_length_decode() {
 #[test]
 fn filter_chain() {
     let params = Params {
-        predictor: 12,
-        columns: 1,
-        colors: 1,
-        bits_per_component: 8,
+        predictor: Some(12),
+        columns: Some(1),
+        colors: Some(1),
+        bits_per_component: Some(8),
         ..Default::default()
     };
     let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
     assert_eq!(&*got, &[10, 15], "row 1 is Up of row 0");
+}
+
+// --- Rule `predictor-params-error`: predictor parameters out of the range of
+// ISO 32000-1 Table 8, or a row size that overflows, are an error. ---
+
+#[test]
+fn predictor_defaults() {
+    let params = Params {
+        predictor: Some(12),
+        ..Default::default()
+    };
+    let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
+    assert_eq!(&*got, &[10, 15]);
+}
+
+#[test]
+fn predictor_params_out_of_range_are_errors() {
+    let bad = [
+        ("Colors 0", Some(12), Some(0), None, None),
+        ("Colors -1", Some(12), Some(-1), None, None),
+        ("BitsPerComponent 3", Some(12), None, Some(3), None),
+        ("BitsPerComponent 0", Some(12), None, Some(0), None),
+        ("BitsPerComponent -8", Some(2), None, Some(-8), None),
+        ("Columns 0", Some(12), None, None, Some(0)),
+        ("Columns -5", Some(2), None, None, Some(-5)),
+        (
+            "Columns overflow",
+            Some(12),
+            Some(4),
+            Some(16),
+            Some(i64::MAX / 8),
+        ),
+        ("Predictor 0", Some(0), None, None, None),
+        ("Predictor 5", Some(5), None, None, None),
+        ("Predictor 16", Some(16), None, None, None),
+    ];
+    for (label, predictor, colors, bits_per_component, columns) in bad {
+        let params = Params {
+            predictor,
+            colors,
+            bits_per_component,
+            columns,
+            ..Default::default()
+        };
+        let err = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Malformed, "{label}");
+    }
+}
+
+#[test]
+fn predictor_params_are_not_read_with_no_predictor() {
+    let params = Params {
+        predictor: Some(1),
+        colors: Some(0),
+        columns: Some(-1),
+        ..Default::default()
+    };
+    let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
+    assert_eq!(&*got, &[0, 10, 2, 5]);
 }
 
 #[test]
@@ -145,13 +256,30 @@ fn lzw_early_change_distinct() {
     }
 }
 
-// --- Not in the Go file: the contract of the error kinds and the limit. ---
+// Rule `no-go-int-wrap-pdf`: `EarlyChange` other than 0 or 1 is an error
+// (ISO 32000-1 Table 8).
+#[test]
+fn lzw_early_change_out_of_range_is_an_error() {
+    for early_change in [2, -1, i64::MAX, i64::MIN] {
+        let params = Params {
+            early_change: Some(early_change),
+            ..Default::default()
+        };
+        let err = decode(&lzw_clear_a_b_eod(), &[stage("LZWDecode", params)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Malformed, "{early_change}");
+    }
+}
+
+// --- The contract of the error kinds and the limit. ---
 
 #[test]
 fn error_names_the_stage() {
     let err = decode(b"zz>", &[Stage::new("RL"), Stage::new("AHx")]).unwrap_err();
     assert_eq!((err.stage(), err.kind()), (1, ErrorKind::Malformed));
-    assert!(err.to_string().starts_with("filter 1 (AHx): "), "{err}");
+    assert_eq!(err.to_string(), "filter 1 (AHx)");
+    assert_eq!(err.cause(), &StageError::HexDigit('z'));
+    let source = std::error::Error::source(&err).map(ToString::to_string);
+    assert_eq!(source.as_deref(), Some("invalid hex digit 'z'"));
 }
 
 #[test]

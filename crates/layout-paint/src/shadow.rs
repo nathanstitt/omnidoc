@@ -1,10 +1,10 @@
-//! `box-shadow`. Port of Go `boxshadow.go`.
+//! Paints `box-shadow`.
 
-use omnidoc_layout::{shadow_sigma, ShadowItem};
+use omnidoc_layout::{append_rounded_rect, shadow_sigma, CornerRadii, ShadowItem};
 use omnidoc_render::{AlphaKind, BlendMode, Device, FillPaint, FillRule, Matrix, Path, Pixmap};
 
 use crate::cssfilter::{surface_for, FilterSurface};
-use crate::{append_rect, clip_rect};
+use crate::{append_rect, clip_rect, clip_rounded_rect};
 
 /// The limit of the pixels of the surface of one shadow.
 const MAX_SHADOW_PIXELS: u64 = 4 << 20;
@@ -21,6 +21,11 @@ pub(crate) fn paint_shadow(dev: &mut dyn Device, s: &ShadowItem, mat: Matrix) {
     // With no blur, or with no surface for the blur: a sharp shadow.
     if s.blur > 0.0 && paint_blurred_shadow(dev, s, mat) {
         return;
+    }
+    match s.radii.as_deref() {
+        Some(radii) if s.inset => return paint_rounded_inset(dev, s, *radii, mat),
+        Some(_) => return paint_rounded_outer(dev, s, mat),
+        None => {}
     }
     if let Some(p) = shadow_ring_path(s, mat) {
         dev.fill(
@@ -50,6 +55,73 @@ fn raw_shape(s: &ShadowItem) -> (f64, f64, f64, f64) {
         s.x_pt + s.w_pt + s.offset_x + spread,
         s.y_pt + s.h_pt + s.offset_y + spread,
     )
+}
+
+/// Appends the shadow shape (x0, y0)–(x1, y1) to a path: for a rounded
+/// box, with the radii of the box grown by the spread (an inset shadow:
+/// less the spread), CSS Backgrounds 3 §7.1.1; else a rectangle.
+fn append_shape(p: &mut Path, s: &ShadowItem, mat: Matrix, (x0, y0, x1, y1): (f64, f64, f64, f64)) {
+    match s.radii.as_deref() {
+        Some(r) => {
+            let spread = if s.inset { -s.spread } else { s.spread };
+            let (w, h) = (x1 - x0, y1 - y0);
+            let r = r.spread(spread).correct(w, h);
+            append_rounded_rect(p, x0, y0, w, h, r, |x, y| mat.apply(x, y));
+        }
+        None => append_rect(p, mat, x0, y0, x1, y1),
+    }
+}
+
+/// A sharp outer shadow of a rounded box: the shadow shape, outside the
+/// rounded border box (rule outer-shadow-rounded).
+fn paint_rounded_outer(dev: &mut dyn Device, s: &ShadowItem, mat: Matrix) {
+    let Some(shape) = shadow_shape(s) else {
+        return;
+    };
+    let mut p = Path::new();
+    append_shape(&mut p, s, mat, shape);
+    dev.save();
+    shadow_clip(dev, s, mat);
+    dev.fill(
+        &p,
+        &FillPaint {
+            color: s.color,
+            rule: FillRule::NonZero,
+            blend: BlendMode::Normal,
+        },
+    );
+    dev.restore();
+}
+
+/// A sharp inset shadow of a rounded box: in the padding box with its
+/// radii, all but the shadow shape (rule inset-shadow-rounded).
+fn paint_rounded_inset(dev: &mut dyn Device, s: &ShadowItem, radii: CornerRadii, mat: Matrix) {
+    let (bx0, by0, bx1, by1) = (s.x_pt, s.y_pt, s.x_pt + s.w_pt, s.y_pt + s.h_pt);
+    let mut p = Path::new();
+    // A rectangle that holds the box and the shape, less the shape.
+    let (sx0, sy0, sx1, sy1) = raw_shape(s);
+    append_rect(
+        &mut p,
+        mat,
+        bx0.min(sx0),
+        by0.min(sy0),
+        bx1.max(sx1),
+        by1.max(sy1),
+    );
+    if let Some(shape) = shadow_shape(s) {
+        append_shape(&mut p, s, mat, shape);
+    }
+    dev.save();
+    clip_rounded_rect(dev, mat, s.x_pt, s.y_pt, s.w_pt, s.h_pt, radii);
+    dev.fill(
+        &p,
+        &FillPaint {
+            color: s.color,
+            rule: FillRule::EvenOdd,
+            blend: BlendMode::Normal,
+        },
+    );
+    dev.restore();
 }
 
 /// The area of a sharp shadow, for an even-odd fill: an outer shadow is
@@ -98,9 +170,9 @@ fn paint_blurred_shadow(dev: &mut dyn Device, s: &ShadowItem, mat: Matrix) -> bo
         -f64::from(surface.origin.1),
     ));
     let silhouette = dev.render_offscreen(surface.size, &mut |scratch: &mut dyn Device| {
-        if let Some((x0, y0, x1, y1)) = shadow_shape(s) {
+        if let Some(shape) = shadow_shape(s) {
             let mut p = Path::new();
-            append_rect(&mut p, shifted, x0, y0, x1, y1);
+            append_shape(&mut p, s, shifted, shape);
             scratch.fill(
                 &p,
                 &FillPaint {
@@ -188,12 +260,15 @@ fn blur_shadow_surface(silhouette: &Pixmap, sigma: f64, inset: bool) -> Option<P
     Some(out)
 }
 
-/// The clip of a blurred shadow: an inset shadow is in the box; an outer
-/// shadow is outside the box.
+/// The clip of a shadow: an inset shadow is in the box; an outer shadow
+/// is outside the box. A rounded box has its radii.
 fn shadow_clip(dev: &mut dyn Device, s: &ShadowItem, mat: Matrix) {
     let (bx0, by0, bx1, by1) = (s.x_pt, s.y_pt, s.x_pt + s.w_pt, s.y_pt + s.h_pt);
     if s.inset {
-        clip_rect(dev, mat, bx0, by0, bx1, by1);
+        match s.radii.as_deref() {
+            Some(r) => clip_rounded_rect(dev, mat, s.x_pt, s.y_pt, s.w_pt, s.h_pt, *r),
+            None => clip_rect(dev, mat, bx0, by0, bx1, by1),
+        }
         return;
     }
     let Some((x0, y0, x1, y1)) = shadow_shape(s) else {
@@ -209,7 +284,12 @@ fn shadow_clip(dev: &mut dyn Device, s: &ShadowItem, mat: Matrix) {
         x1.max(bx1) + reach,
         y1.max(by1) + reach,
     );
-    append_rect(&mut p, mat, bx0, by0, bx1, by1);
+    match s.radii.as_deref() {
+        Some(r) => {
+            append_rounded_rect(&mut p, bx0, by0, s.w_pt, s.h_pt, *r, |x, y| mat.apply(x, y))
+        }
+        None => append_rect(&mut p, mat, bx0, by0, bx1, by1),
+    }
     dev.push_clip(&p, FillRule::EvenOdd);
 }
 
@@ -248,10 +328,10 @@ mod tests {
             spread,
             color: Rgba8::new(0, 0, 0, 255),
             inset,
+            radii: None,
         }
     }
 
-    // Go TestShadowRingPath*.
     #[test]
     fn ring_paths() {
         // An outer shadow: its shape and the part of the box in it.

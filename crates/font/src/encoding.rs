@@ -1,5 +1,5 @@
-//! Simple-font encodings and the standard Latin glyph names. Port of Go
-//! `encoding.go`; the tables are generated from its maps.
+//! Simple-font encodings and the standard Latin glyph names. The tables are
+//! generated data.
 
 /// A base encoding of a simple font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,7 +11,7 @@ pub(crate) enum BaseEncoding {
 
 impl BaseEncoding {
     /// An unknown name is WinAnsi.
-    pub fn by_name(name: &[u8]) -> Self {
+    pub(crate) fn by_name(name: &[u8]) -> Self {
         match name {
             b"MacRomanEncoding" => BaseEncoding::MacRoman,
             b"StandardEncoding" => BaseEncoding::Standard,
@@ -20,7 +20,7 @@ impl BaseEncoding {
     }
 
     /// The character of a code; 0 if the code has none.
-    pub fn code_to_rune(self, code: u8) -> u32 {
+    pub(crate) fn code_to_rune(self, code: u8) -> u32 {
         let find = |table: &[(u8, u32)]| {
             table
                 .binary_search_by_key(&code, |e| e.0)
@@ -55,7 +55,7 @@ pub(crate) fn glyph_name_to_rune(name: &str) -> u32 {
     if let Ok(i) = GLYPH_NAMES.binary_search_by(|e| e.0.as_bytes().cmp(name.as_bytes())) {
         return GLYPH_NAMES[i].1;
     }
-    // Go `strconv.ParseUint` takes no sign; `from_str_radix` takes a plus.
+    // Only hex digits: `from_str_radix` alone also takes a plus sign.
     let hex = |s: &str| {
         s.bytes()
             .all(|c| c.is_ascii_hexdigit())

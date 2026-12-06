@@ -1,5 +1,5 @@
-//! Lengths, box edges and the sizes that come from them. Port of the
-//! helper functions of Go `block.go` and `positioning.go`.
+//! Lengths, box edges and the sizes that come from them, for block layout
+//! and positioning.
 
 use omnidoc_css::{ComputedStyle, Length, LengthUnit};
 use omnidoc_layout::{BorderStyle, CornerRadii};
@@ -33,12 +33,12 @@ pub(crate) struct Edges {
 
 impl Edges {
     /// Padding and border, left and right.
-    pub fn insets_x(&self) -> f64 {
+    pub(crate) fn insets_x(&self) -> f64 {
         self.pl + self.pr + self.bl + self.br
     }
 
     /// Padding and border, top and bottom.
-    pub fn insets_y(&self) -> f64 {
+    pub(crate) fn insets_y(&self) -> f64 {
         self.pt + self.pb + self.bt + self.bb
     }
 }
@@ -132,11 +132,9 @@ pub(crate) fn clips(b: &BoxNode) -> bool {
     !b.style.overflow.is_empty() && b.style.overflow != "visible"
 }
 
-/// Reports whether a box has a transform. An anonymous box has the zero
-/// style: its transform is all zeros, and that is no transform.
+/// Reports whether a box has a transform.
 pub(crate) fn transformed(b: &BoxNode) -> bool {
-    let t = b.style.transform;
-    t != omnidoc_css::Transform::default() && !t.is_identity()
+    !b.style.transform.is_identity()
 }
 
 pub(crate) fn filtered(b: &BoxNode) -> bool {
@@ -150,6 +148,7 @@ pub(crate) fn establishes_new_bfc(b: &BoxNode) -> bool {
         || matches!(
             b.display,
             D::TableCell
+                | D::TableCaption
                 | D::Table
                 | D::Flex
                 | D::InlineFlex
@@ -214,12 +213,26 @@ pub(crate) fn child_width_for(b: &BoxNode, cb_width: f64) -> f64 {
     resolve_content_width(b, cb_width, &ed) + ed.insets_x()
 }
 
-pub(crate) fn is_height_auto(b: &BoxNode) -> bool {
-    is_anonymous(b) || is_auto(b.style.height)
+/// A vertical length (`height`, `min-height`, `max-height`) in points.
+/// A percentage is of `cb_h`, the height of the containing block (CSS 2.1
+/// §10.5, §10.7); `None` for `auto` and for a percentage of a height that
+/// is not definite (`cb_h` is `None`).
+pub(crate) fn resolve_height_len(l: Length, font_size_pt: f64, cb_h: Option<f64>) -> Option<f64> {
+    match (l.unit, cb_h) {
+        (LengthUnit::Percent, None) => None,
+        _ => resolve_len(l, font_size_pt, cb_h.unwrap_or(0.0)),
+    }
 }
 
-/// An `auto` content height in the limits of min-height and max-height.
-pub(crate) fn clamp_auto_height(b: &BoxNode, mut content_h: f64, cb_width: f64, ed: &Edges) -> f64 {
+/// Reports whether the `height` of a box is `auto`, or a percentage that is
+/// `auto` because the height of the containing block is not definite.
+pub(crate) fn is_height_auto(b: &BoxNode, cb_h: Option<f64>) -> bool {
+    is_anonymous(b) || resolve_height_len(b.style.height, b.style.font_size_pt, cb_h).is_none()
+}
+
+/// A content height in the limits of `min-height` and `max-height`. A
+/// percentage limit with no definite `cb_h` is `none` (max) or 0 (min).
+fn clamp_height(b: &BoxNode, mut h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
     let s = &*b.style;
     let fs = s.font_size_pt;
     let insets = if s.box_sizing == "border-box" {
@@ -227,55 +240,51 @@ pub(crate) fn clamp_auto_height(b: &BoxNode, mut content_h: f64, cb_width: f64, 
     } else {
         0.0
     };
-    if !is_auto(s.max_height) {
-        let max_h = (len_or_zero(s.max_height, fs, cb_width) - insets).max(0.0);
-        if content_h > max_h {
-            content_h = max_h;
-        }
+    if let Some(max_h) = resolve_height_len(s.max_height, fs, cb_h) {
+        h = h.min(max_h - insets);
     }
-    if !is_auto(s.min_height) {
-        let min_h = len_or_zero(s.min_height, fs, cb_width) - insets;
-        if content_h < min_h {
-            content_h = min_h;
-        }
-    }
-    content_h.max(0.0)
-}
-
-/// The content height of a box with a `height` that is not `auto`. A
-/// percentage is of `cb_width`, as in Go.
-pub(crate) fn resolve_fixed_height(b: &BoxNode, height: Length, cb_width: f64, ed: &Edges) -> f64 {
-    let s = &*b.style;
-    let fs = s.font_size_pt;
-    let insets = if s.box_sizing == "border-box" {
-        ed.insets_y()
-    } else {
-        0.0
-    };
-    let mut h = len_or_zero(height, fs, cb_width) - insets;
-    if !is_auto(s.max_height) {
-        let max_h = len_or_zero(s.max_height, fs, cb_width) - insets;
-        if h > max_h {
-            h = max_h;
-        }
-    }
-    let min_h = len_or_zero(s.min_height, fs, cb_width) - insets;
-    if h < min_h {
-        h = min_h;
+    if let Some(min_h) = resolve_height_len(s.min_height, fs, cb_h) {
+        h = h.max(min_h - insets);
     }
     h.max(0.0)
 }
 
+/// An `auto` content height in the limits of min-height and max-height.
+pub(crate) fn clamp_auto_height(b: &BoxNode, content_h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
+    clamp_height(b, content_h, cb_h, ed)
+}
+
+/// The content height that the `height` of a box gives, in the limits of
+/// min-height and max-height; `None` if the height is `auto` (or a
+/// percentage of a height that is not definite).
+pub(crate) fn resolve_fixed_height(
+    b: &BoxNode,
+    height: Length,
+    cb_h: Option<f64>,
+    ed: &Edges,
+) -> Option<f64> {
+    let s = &*b.style;
+    let insets = if s.box_sizing == "border-box" {
+        ed.insets_y()
+    } else {
+        0.0
+    };
+    let h = resolve_height_len(height, s.font_size_pt, cb_h)? - insets;
+    Some(clamp_height(b, h, cb_h, ed))
+}
+
 /// The height of the band that a new block formatting context needs beside
-/// floats, before its layout.
-pub(crate) fn bfc_child_band_height(b: &BoxNode, cb_width: f64) -> f64 {
-    if !is_height_auto(b) {
-        let h = resolve_fixed_height(b, b.style.height, cb_width, &used_edges(b, cb_width));
-        if h > 0.0 {
-            return h;
-        }
+/// floats, before its layout. `cb_h` is the height of its containing block,
+/// if definite.
+pub(crate) fn bfc_child_band_height(b: &BoxNode, cb_width: f64, cb_h: Option<f64>) -> f64 {
+    if is_anonymous(b) {
+        return 1.0;
     }
-    1.0
+    let ed = used_edges(b, cb_width);
+    match resolve_fixed_height(b, b.style.height, cb_h, &ed) {
+        Some(h) if h > 0.0 => h,
+        _ => 1.0,
+    }
 }
 
 /// Adjoining margins collapse to the largest positive plus the most
@@ -316,30 +325,37 @@ pub(crate) fn debug_tag(b: &BoxNode) -> &'static str {
     }
 }
 
-fn axis_relative(start: Length, end: Length, fs: f64, basis: f64) -> f64 {
-    if let Some(v) = resolve_len(start, fs, basis) {
+/// One axis of a relative offset. A percentage with no definite basis is
+/// `auto` (CSS 2.1 §9.3.2).
+fn axis_relative(start: Length, end: Length, fs: f64, basis: Option<f64>) -> f64 {
+    let resolve = |l: Length| match basis {
+        Some(basis) => resolve_len(l, fs, basis),
+        None if l.unit == LengthUnit::Percent => None,
+        None => resolve_len(l, fs, 0.0),
+    };
+    if let Some(v) = resolve(start) {
         return v;
     }
-    resolve_len(end, fs, basis).map_or(0.0, |v| -v)
+    resolve(end).map_or(0.0, |v| -v)
 }
 
-/// The offset of a relatively positioned box.
-pub(crate) fn relative_offset(b: &BoxNode, cb_w: f64, cb_h: f64) -> (f64, f64) {
+/// The offset of a relatively positioned box. `cb_h` is the containing
+/// block height if it is definite.
+pub(crate) fn relative_offset(b: &BoxNode, cb_w: f64, cb_h: Option<f64>) -> (f64, f64) {
     let s = &*b.style;
     (
-        axis_relative(s.left, s.right, s.font_size_pt, cb_w),
+        axis_relative(s.left, s.right, s.font_size_pt, Some(cb_w)),
         axis_relative(s.top, s.bottom, s.font_size_pt, cb_h),
     )
 }
 
 /// One axis of an absolutely positioned box (CSS 2.1 §10.3.7 and §10.6.4):
-/// the start of its border box and its content size.
-#[allow(clippy::too_many_arguments)]
+/// the start of its border box and its content size. `cb` is the start and
+/// the extent of the containing block; `offsets` are the start and end
+/// offsets (`left`/`right` or `top`/`bottom`).
 fn axis_abs(
-    cb_start: f64,
-    cb_extent: f64,
-    start: Option<f64>,
-    end: Option<f64>,
+    (cb_start, cb_extent): (f64, f64),
+    (start, end): (Option<f64>, Option<f64>),
     margins: (f64, f64),
     margins_auto: (bool, bool),
     insets: f64,
@@ -390,10 +406,8 @@ pub(crate) fn abs_rect(b: &BoxNode, ed: &Edges, cb: Rect, auto_fill_w: f64) -> (
         resolve_len(s.bottom, fs, cb.h),
     );
     let (bx, cw) = axis_abs(
-        cb.x,
-        cb.w,
-        left,
-        right,
+        (cb.x, cb.w),
+        (left, right),
         (ed.ml, ed.mr),
         (is_auto(s.margin_left), is_auto(s.margin_right)),
         insets_x,
@@ -402,10 +416,8 @@ pub(crate) fn abs_rect(b: &BoxNode, ed: &Edges, cb: Rect, auto_fill_w: f64) -> (
     );
     let h_val = h.unwrap_or(0.0);
     let (by, _) = axis_abs(
-        cb.y,
-        cb.h,
-        top,
-        bottom,
+        (cb.y, cb.h),
+        (top, bottom),
         (ed.mt, ed.mb),
         (is_auto(s.margin_top), is_auto(s.margin_bottom)),
         insets_y,
@@ -460,7 +472,6 @@ pub(crate) fn specified_fixed_width(b: &BoxNode) -> Option<f64> {
 mod tests {
     use super::*;
 
-    // Go TestCollapseMargins.
     #[test]
     fn margins_collapse() {
         assert_eq!(collapse_margins(10.0, 20.0), 20.0);
@@ -468,16 +479,13 @@ mod tests {
         assert_eq!(collapse_margins(-10.0, -4.0), -10.0);
     }
 
-    // Go TestAxisAbs*.
     #[test]
     fn absolute_axis() {
         let none = (false, false);
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                Some(10.0),
-                Some(20.0),
+                (0.0, 100.0),
+                (Some(10.0), Some(20.0)),
                 (0.0, 0.0),
                 none,
                 4.0,
@@ -488,10 +496,8 @@ mod tests {
         );
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                Some(10.0),
-                Some(20.0),
+                (0.0, 100.0),
+                (Some(10.0), Some(20.0)),
                 (0.0, 0.0),
                 (true, true),
                 0.0,
@@ -502,10 +508,8 @@ mod tests {
         );
         assert_eq!(
             axis_abs(
-                0.0,
-                100.0,
-                None,
-                Some(20.0),
+                (0.0, 100.0),
+                (None, Some(20.0)),
                 (0.0, 5.0),
                 none,
                 4.0,
@@ -515,7 +519,15 @@ mod tests {
             (41.0, 30.0)
         );
         assert_eq!(
-            axis_abs(7.0, 100.0, None, None, (3.0, 0.0), none, 0.0, None, 50.0),
+            axis_abs(
+                (7.0, 100.0),
+                (None, None),
+                (3.0, 0.0),
+                none,
+                0.0,
+                None,
+                50.0
+            ),
             (10.0, 50.0)
         );
     }

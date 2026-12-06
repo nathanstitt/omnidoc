@@ -1,10 +1,9 @@
 //! The bundled substitute fonts for the PDF standard fonts and the CSS
-//! generic families, and the script fallbacks. Port of Go
-//! `standard/standard.go`.
+//! generic families, and the script fallbacks.
 //!
-//! The font files are in `assets/standard/`. The Go fonts (the Greek and
-//! Cyrillic fallback) come from the Go module `golang.org/x/image`; their
-//! files are in `assets/gofont/`.
+//! The font files are in `assets/standard/`. The Go font family of Bigelow
+//! & Holmes (the Greek and Cyrillic fallback) is in `assets/gofont/`, with
+//! its licence in the `README` there.
 
 use crate::ProgramKind;
 
@@ -86,7 +85,7 @@ fn pick(family: &Family, bold: bool, italic: bool) -> Substitute {
 }
 
 /// The bundled font for a script that the Latin substitutes do not have.
-pub fn script_fallback(r: u32, bold: bool, italic: bool) -> Option<Substitute> {
+pub(crate) fn script_fallback(r: u32, bold: bool, italic: bool) -> Option<Substitute> {
     match r {
         0x0590..=0x05FF | 0xFB1D..=0xFB4F => Some(HEBREW),
         0x0600..=0x06FF | 0x0750..=0x077F | 0x08A0..=0x08FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
@@ -140,7 +139,7 @@ pub(crate) fn canonical(base_font: &str) -> String {
         Some(6) => &base_font[7..],
         _ => base_font,
     };
-    // Go `strings.ToLower` is Unicode lower case.
+    // Unicode lower case, not only ASCII.
     s.replace(' ', "").to_lowercase()
 }
 

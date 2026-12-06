@@ -1,15 +1,12 @@
-//! The display text and the typed value of a cell. Port of Go `value.go`.
+//! The display text and the typed value of a cell.
 
 use crate::numfmt;
 use crate::parse::{RawCell, StyleTable};
 use crate::Value;
 
-/// Go `strconv.Atoi(strings.TrimSpace(v))` as an index of `shared`.
+/// The trimmed value as a decimal index of `shared`.
 fn shared_string<'a>(c: &RawCell, shared: &'a [String]) -> Option<&'a str> {
-    let (idx, ok) = omnidoc_gostd::atoi_go(c.value.trim());
-    if !ok || idx < 0 {
-        return None;
-    }
+    let idx: i64 = c.value.trim().parse().ok()?;
     shared.get(usize::try_from(idx).ok()?).map(String::as_str)
 }
 
@@ -54,15 +51,12 @@ pub(crate) fn typed_value(
             if raw.is_empty() {
                 return Value::Empty;
             }
-            let Some(f) = omnidoc_gostd::parse_float(raw) else {
+            let Some(f) = omnidoc_xml::number::parse_float(raw) else {
                 return Value::String(c.value.clone());
             };
             let code = resolve_num_fmt(styles.num_fmt_id(c.style_idx), &styles.custom_fmt);
             if numfmt::is_date(&code) {
-                Value::Date {
-                    serial: f,
-                    time: numfmt::serial_to_time(f, date1904),
-                }
+                numfmt::date_value(f, date1904)
             } else {
                 Value::Number(f)
             }

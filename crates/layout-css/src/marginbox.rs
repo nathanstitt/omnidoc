@@ -1,9 +1,10 @@
-//! Page margin boxes and running elements. Port of Go `marginbox.go` and
-//! `runningelement.go`.
+//! Page margin boxes and running elements.
 
 use std::collections::{BTreeMap, HashMap};
 
-use omnidoc_css::{compute_margin_box, format_counter, ComputedStyle, Declaration, MarginBoxSlot};
+use omnidoc_css::{
+    compute_margin_box, format_counter, unquote, ComputedStyle, Declaration, MarginBoxSlot,
+};
 use omnidoc_inline::{self as inline, Align, Run};
 use omnidoc_layout::{GlyphItem, Item};
 use omnidoc_render::Rgba8;
@@ -13,20 +14,21 @@ use crate::engine::Engine;
 use crate::geom::Rect;
 use crate::paginate::{PageGeom, PageStrings};
 
-/// The name of `element(name)`, lowercase; `None` for other content.
+/// The name of `element(name)`, as written (a custom ident is
+/// case-sensitive); `None` for other content.
 fn margin_element_name(content: &str) -> Option<String> {
     let name = content
         .trim()
         .strip_prefix("element(")?
         .strip_suffix(')')?
         .trim();
-    (!name.is_empty()).then(|| omnidoc_gostd::to_lower(name))
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// The components of a `content` value: strings and functions.
 fn split_content_components(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let (mut start, mut depth, mut quote) = (0usize, 0i32, 0u8);
+    let (mut start, mut depth, mut quote, mut escaped) = (0usize, 0i32, 0u8, false);
     let mut flush = |from: &mut usize, to: usize| {
         if to > *from {
             out.push(&s[*from..to]);
@@ -35,7 +37,12 @@ fn split_content_components(s: &str) -> Vec<&str> {
     };
     for (i, c) in s.bytes().enumerate() {
         if quote != 0 {
-            if c == quote {
+            // A backslash escapes the next character, also a quote.
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == quote {
                 quote = 0;
                 flush(&mut start, i + 1);
             }
@@ -82,14 +89,8 @@ pub(crate) fn resolve_margin_content(
     };
     let mut out = String::new();
     for comp in split_content_components(content) {
-        let bytes = comp.as_bytes();
-        if bytes.len() >= 2 && matches!(bytes[0], b'"' | b'\'') {
-            let quoted = bytes[bytes.len() - 1] == bytes[0];
-            out.push_str(if quoted {
-                &comp[1..comp.len() - 1]
-            } else {
-                comp
-            });
+        if comp.starts_with(['"', '\'']) {
+            out.push_str(&unquote(comp));
         } else if comp.starts_with("counter(") {
             let (name, style) = args(comp, "counter(");
             let style = style.filter(|s| !s.is_empty()).unwrap_or("decimal".into());
@@ -100,10 +101,8 @@ pub(crate) fn resolve_margin_content(
             }
         } else if comp.starts_with("string(") {
             let (name, keyword) = args(comp, "string(");
-            let keyword = keyword
-                .map(|k| omnidoc_gostd::to_lower(&k))
-                .unwrap_or_default();
-            out.push_str(strings.value(&omnidoc_gostd::to_lower(&name), &keyword));
+            let keyword = keyword.map(|k| k.to_ascii_lowercase()).unwrap_or_default();
+            out.push_str(strings.value(&name, &keyword));
         }
     }
     out
@@ -192,7 +191,7 @@ impl<'a> Engine<'a> {
         if s.font_size_pt > 0.0 {
             base.font_size_pt = s.font_size_pt;
         }
-        (base.bold, base.italic) = (s.bold, s.italic);
+        (base.font_weight, base.italic) = (s.font_weight, s.italic);
         if s.color.a != 0 {
             base.color = s.color;
         }
@@ -208,7 +207,7 @@ impl<'a> Engine<'a> {
         let run = Run {
             text: text.to_string(),
             family: cs.font_family.to_string(),
-            bold: cs.bold,
+            bold: cs.bold(),
             italic: cs.italic,
             size_pt: cs.font_size_pt,
             color: cs.color,
@@ -218,8 +217,7 @@ impl<'a> Engine<'a> {
     }
 
     fn shape_one(&self, run: Run) -> Vec<inline::Glyph> {
-        let log = |m: &str| self.log(m);
-        inline::shape(&self.faces, &[run], Some(&log))
+        inline::shape(&self.faces, &[run])
     }
 
     /// Appends the margin boxes of a page: text, or a running element.
@@ -345,7 +343,10 @@ impl<'a> Engine<'a> {
     /// Lays out a running element at the width of a rectangle and paints
     /// it at the middle of the rectangle.
     fn place_running_element(&mut self, items: &mut Vec<Item>, node: &'a BoxNode, r: Rect) {
+        // The margin box is the containing block of the running element.
+        let icb = self.icb_height.replace(r.h);
         let frag = self.layout_tree(node, r.w);
+        self.icb_height = icb;
         let f = self.fr(frag);
         let x = if f.w < r.w {
             r.x + (r.w - f.w) / 2.0
@@ -379,7 +380,6 @@ fn default_margin_style() -> ComputedStyle {
 mod tests {
     use super::*;
 
-    // Go TestResolveMarginContent and TestSplitContentComponents.
     #[test]
     fn margin_content() {
         let strings = PageStrings::default();
@@ -390,6 +390,8 @@ mod tests {
         );
         assert_eq!(text("counter(page, lower-roman)"), "iii");
         assert_eq!(text("'a b'\"c\""), "a bc");
+        // Escapes in strings (CSS Syntax 3 §4.3.5).
+        assert_eq!(text("'a\\'b' \"c\\\\\" \"\\201C\""), "a'bc\\\u{201C}");
         assert_eq!(text("normal"), "");
         assert_eq!(text("counter(other) string(title)"), "");
         assert_eq!(
@@ -398,7 +400,14 @@ mod tests {
         );
         assert_eq!(
             margin_element_name(" element( Header ) "),
-            Some("header".into())
+            Some("Header".into())
+        );
+        // A string name is a custom ident: case-sensitive.
+        let strings = PageStrings::with_last(&[("Title", "x")]);
+        let text = |c: &str| resolve_margin_content(c, 1, 1, &strings);
+        assert_eq!(
+            (text("string(Title)"), text("string(title)")),
+            ("x".to_string(), String::new())
         );
         assert_eq!(margin_element_name("element()"), None);
     }

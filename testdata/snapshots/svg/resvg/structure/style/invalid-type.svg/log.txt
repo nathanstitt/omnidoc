@@ -1,0 +1,1 @@
+svg: <style type="no-a-css"> is not text/css (skipped)

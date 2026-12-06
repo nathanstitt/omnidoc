@@ -1,9 +1,7 @@
 //! A reader of Compound File Binary (CFB, OLE2) containers, as in legacy
-//! Office files. Port of Go `pkg/internal/cfb`.
+//! Office files.
 
 use std::collections::HashSet;
-
-use omnidoc_gostd::quote;
 
 /// The first 8 bytes of a compound file.
 pub const SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
@@ -22,36 +20,104 @@ const TYPE_STORAGE: u8 = 1;
 const TYPE_STREAM: u8 = 2;
 const TYPE_ROOT: u8 = 5;
 
-/// The errors of Go `cfb` (`ErrNotCFB`, `ErrCorrupt`, `ErrNotFound`). The
-/// text is the Go error text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An error of the compound file reader.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
+    /// The data does not start with the compound file signature, or is
+    /// shorter than the header.
+    #[error("not a compound file")]
     NotCfb,
-    Corrupt(String),
-    NotFound(String),
+    /// The structure of the file is corrupt.
+    #[error("corrupt compound file")]
+    Corrupt(#[from] Corrupt),
+    /// No entry has this path.
+    #[error("entry {path:?} not found")]
+    NotFound { path: String },
+    /// A path goes through a stream, or lists a stream.
+    #[error("entry {path:?} is a stream")]
+    IsStream { path: String },
+    /// A path to read names a storage.
+    #[error("entry {path:?} is a storage")]
+    IsStorage { path: String },
 }
 
-impl Error {
-    /// Go `fmt.Errorf("<what>: %w", err)`.
-    fn within(self, what: &str) -> Error {
-        match self {
-            Error::Corrupt(m) => Error::Corrupt(format!("{what}: {m}")),
-            Error::NotFound(m) => not_found(format!("{what}: {m}")),
-            Error::NotCfb => Error::NotCfb,
-        }
-    }
+/// Why a compound file is corrupt.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Corrupt {
+    /// The header has a byte order mark other than 0xFFFE.
+    #[error("byte order mark {0:#x}")]
+    ByteOrderMark(u16),
+    /// The header has a sector shift other than 9 or 12.
+    #[error("sector shift {0}")]
+    SectorShift(u16),
+    /// The header has a mini sector shift other than 6.
+    #[error("mini sector shift {0}")]
+    MiniSectorShift(u16),
+    /// The header has a mini stream cutoff other than 4096.
+    #[error("mini stream cutoff {0}")]
+    MiniStreamCutoff(u64),
+    /// The file ends after the header.
+    #[error("no sectors after the header")]
+    NoSectors,
+    /// A sector number of a table is past the end of the file.
+    #[error("{table} sector {sector} out of range ({count} sectors)")]
+    SectorRange {
+        table: &'static str,
+        sector: u32,
+        count: u32,
+    },
+    /// The header declares more FAT sectors than the file has.
+    #[error("{fat} FAT sectors in a {sectors}-sector file")]
+    FatCount { fat: u32, sectors: u32 },
+    /// The DIFAT chain visits a sector two times.
+    #[error("DIFAT chain cycles at sector {0}")]
+    DifatCycle(u32),
+    /// A DIFAT sector is shorter than a sector.
+    #[error("DIFAT sector {0} truncated")]
+    DifatTruncated(u32),
+    /// The DIFAT has fewer FAT sectors than the header declares.
+    #[error("found {found} of {declared} FAT sectors")]
+    FatMissing { found: usize, declared: u32 },
+    /// A chain names a sector that is not in its table.
+    #[error("{chain} chain names sector {sector:#x} (limit {limit})")]
+    ChainSector {
+        chain: String,
+        sector: u32,
+        limit: u32,
+    },
+    /// A chain visits a sector two times.
+    #[error("{chain} chain cycles at sector {sector}")]
+    ChainCycle { chain: String, sector: u32 },
+    /// The directory has no entries.
+    #[error("empty directory")]
+    EmptyDirectory,
+    /// The first directory entry is not the root storage.
+    #[error("first directory entry is not the root")]
+    NoRoot,
+    /// The root entry declares a mini stream larger than the file.
+    #[error("mini stream size {0} exceeds the file")]
+    MiniStreamSize(u64),
+    /// A stream (or the mini stream, with no name) is shorter than its
+    /// directory entry says.
+    #[error("stream {name:?} is {actual} bytes, entry says {declared}")]
+    StreamShort {
+        name: String,
+        actual: usize,
+        declared: u64,
+    },
+    /// A stream declares more bytes than [`MAX_STREAM_SIZE`].
+    #[error("stream {name:?} declares {size} bytes, above the limit")]
+    StreamTooLarge { name: String, size: u64 },
+    /// A stream declares more bytes than the file has.
+    #[error("stream {name:?} declares {size} bytes in a {file_size}-byte file")]
+    StreamSize {
+        name: String,
+        size: u64,
+        file_size: usize,
+    },
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotCfb => write!(f, "cfb: not a compound file"),
-            Error::Corrupt(m) | Error::NotFound(m) => f.write_str(m),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
 
 #[derive(Debug, Clone, Default)]
 struct DirEntry {
@@ -97,15 +163,7 @@ fn le16(b: &[u8], at: usize) -> u16 {
 }
 
 fn le32(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
-}
-
-fn corrupt(what: String) -> Error {
-    Error::Corrupt(format!("cfb: corrupt compound file: {what}"))
-}
-
-fn not_found(what: String) -> Error {
-    Error::NotFound(format!("cfb: entry not found: {what}"))
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
 /// The sectors of a chain from `start`.
@@ -115,12 +173,19 @@ fn chain(table: &[u32], start: u32, limit: u32, what: &str) -> Result<Vec<u32>, 
     let mut s = start;
     while s != END_OF_CHAIN {
         if s > MAX_REG_SECT || s >= limit || s as usize >= table.len() {
-            return Err(corrupt(format!(
-                "{what} chain names sector {s:#x} (limit {limit})"
-            )));
+            return Err(Corrupt::ChainSector {
+                chain: what.to_string(),
+                sector: s,
+                limit,
+            }
+            .into());
         }
         if !seen.insert(s) {
-            return Err(corrupt(format!("{what} chain cycles at sector {s}")));
+            return Err(Corrupt::ChainCycle {
+                chain: what.to_string(),
+                sector: s,
+            }
+            .into());
         }
         out.push(s);
         s = table[s as usize];
@@ -136,23 +201,23 @@ impl<'a> File<'a> {
         let major_version = le16(data, 26);
         let bom = le16(data, 28);
         if bom != 0xFFFE {
-            return Err(corrupt(format!("byte order mark {bom:#x}")));
+            return Err(Corrupt::ByteOrderMark(bom).into());
         }
         let shift = le16(data, 30);
         if shift != 9 && shift != 12 {
-            return Err(corrupt(format!("sector shift {shift}")));
+            return Err(Corrupt::SectorShift(shift).into());
         }
         let sector_size = 1usize << shift;
         let mini_shift = le16(data, 32);
         if mini_shift != 6 {
-            return Err(corrupt(format!("mini sector shift {mini_shift}")));
+            return Err(Corrupt::MiniSectorShift(mini_shift).into());
         }
         let mini_cutoff = u64::from(le32(data, 56));
         if mini_cutoff != 4096 {
-            return Err(corrupt(format!("mini stream cutoff {mini_cutoff}")));
+            return Err(Corrupt::MiniStreamCutoff(mini_cutoff).into());
         }
         if data.len() <= sector_size {
-            return Err(corrupt("no sectors after the header".into()));
+            return Err(Corrupt::NoSectors.into());
         }
         let body = data.len() - sector_size;
         let num_sectors = (body.div_ceil(sector_size) as u64).min(u64::from(MAX_REG_SECT)) as u32;
@@ -174,12 +239,16 @@ impl<'a> File<'a> {
         Ok(f)
     }
 
-    fn sector(&self, n: u32) -> Result<&'a [u8], Error> {
+    /// Sector `n`; `table` names the table that gives the number, for the
+    /// error.
+    fn sector(&self, n: u32, table: &'static str) -> Result<&'a [u8], Error> {
         if n >= self.num_sectors {
-            return Err(corrupt(format!(
-                "sector {n} out of range ({} sectors)",
-                self.num_sectors
-            )));
+            return Err(Corrupt::SectorRange {
+                table,
+                sector: n,
+                count: self.num_sectors,
+            }
+            .into());
         }
         let off = (n as usize + 1) * self.sector_size;
         let end = (off + self.sector_size).min(self.data.len());
@@ -190,10 +259,11 @@ impl<'a> File<'a> {
         let data = self.data;
         let num_fat = le32(data, 44);
         if num_fat > self.num_sectors {
-            return Err(corrupt(format!(
-                "{num_fat} FAT sectors in a {}-sector file",
-                self.num_sectors
-            )));
+            return Err(Corrupt::FatCount {
+                fat: num_fat,
+                sectors: self.num_sectors,
+            }
+            .into());
         }
         let mut fat_sectors: Vec<u32> = Vec::with_capacity(num_fat as usize);
         let add = |s: u32, fat_sectors: &mut Vec<u32>| {
@@ -214,11 +284,11 @@ impl<'a> File<'a> {
             }
             walked += 1;
             if !seen.insert(next) {
-                return Err(corrupt(format!("DIFAT chain cycles at sector {next}")));
+                return Err(Corrupt::DifatCycle(next).into());
             }
-            let sec = self.sector(next).map_err(|e| e.within("DIFAT"))?;
+            let sec = self.sector(next, "DIFAT")?;
             if sec.len() < self.sector_size {
-                return Err(corrupt(format!("DIFAT sector {next} truncated")));
+                return Err(Corrupt::DifatTruncated(next).into());
             }
             for i in 0..per_difat {
                 add(le32(sec, 4 * i), &mut fat_sectors);
@@ -226,14 +296,15 @@ impl<'a> File<'a> {
             next = le32(sec, 4 * per_difat);
         }
         if (fat_sectors.len() as u32) < num_fat {
-            return Err(corrupt(format!(
-                "found {} of {num_fat} FAT sectors",
-                fat_sectors.len()
-            )));
+            return Err(Corrupt::FatMissing {
+                found: fat_sectors.len(),
+                declared: num_fat,
+            }
+            .into());
         }
         let mut fat = Vec::with_capacity(fat_sectors.len() * (self.sector_size / 4));
         for s in fat_sectors {
-            let sec = self.sector(s).map_err(|e| e.within("FAT"))?;
+            let sec = self.sector(s, "FAT")?;
             fat.extend(sec.chunks_exact(4).map(|c| le32(c, 0)));
         }
         self.fat = fat;
@@ -244,7 +315,7 @@ impl<'a> File<'a> {
         let secs = chain(&self.fat, start, self.num_sectors, what)?;
         let mut buf = Vec::with_capacity(secs.len() * self.sector_size);
         for s in secs {
-            buf.extend_from_slice(self.sector(s)?);
+            buf.extend_from_slice(self.sector(s, "chain")?);
         }
         Ok(buf)
     }
@@ -253,7 +324,7 @@ impl<'a> File<'a> {
         let raw = self.read_chain(start, "directory")?;
         let count = raw.len() / DIR_ENTRY_SIZE;
         if count == 0 {
-            return Err(corrupt("empty directory".into()));
+            return Err(Corrupt::EmptyDirectory.into());
         }
         self.dir = (0..count)
             .map(|i| {
@@ -270,7 +341,7 @@ impl<'a> File<'a> {
                     .map(|j| le16(e, 2 * j))
                     .take_while(|&u| u != 0)
                     .collect();
-                let mut size = u64::from_le_bytes(e[120..128].try_into().unwrap());
+                let mut size = u64::from(le32(e, 120)) | u64::from(le32(e, 124)) << 32;
                 if self.major_version == 3 {
                     size &= 0xFFFF_FFFF;
                 }
@@ -287,7 +358,7 @@ impl<'a> File<'a> {
             })
             .collect();
         if !self.dir[0].present || self.dir[0].typ != TYPE_ROOT {
-            return Err(corrupt("first directory entry is not the root".into()));
+            return Err(Corrupt::NoRoot.into());
         }
         Ok(())
     }
@@ -298,14 +369,16 @@ impl<'a> File<'a> {
             return Ok(());
         }
         if size > self.data.len() as u64 {
-            return Err(corrupt(format!("mini stream size {size} exceeds the file")));
+            return Err(Corrupt::MiniStreamSize(size).into());
         }
         let ms = self.read_chain(start, "mini stream")?;
         if (ms.len() as u64) < size {
-            return Err(corrupt(format!(
-                "mini stream is {} bytes, entry says {size}",
-                ms.len()
-            )));
+            return Err(Corrupt::StreamShort {
+                name: String::new(),
+                actual: ms.len(),
+                declared: size,
+            }
+            .into());
         }
         self.mini_stream = ms[..size as usize].to_vec();
         if mini_fat_start == END_OF_CHAIN || mini_fat_start == FREE_SECT {
@@ -316,8 +389,9 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    /// The entries of a storage, from its red-black tree (in the order of
-    /// the Go walk).
+    /// The entries of a storage, from its red-black tree, in pre-order (an
+    /// entry, then its left subtree, then its right subtree). An entry that
+    /// shows a second time is skipped.
     fn children(&self, parent: u32) -> Vec<u32> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
@@ -341,18 +415,21 @@ impl<'a> File<'a> {
         let mut cur = 0u32;
         for (i, name) in path.iter().enumerate() {
             if self.dir[cur as usize].typ == TYPE_STREAM {
-                return Err(not_found(format!(
-                    "{} is a stream",
-                    quote(&path[..i].join("/"))
-                )));
+                return Err(Error::IsStream {
+                    path: path[..i].join("/"),
+                });
             }
             match self
                 .children(cur)
                 .into_iter()
-                .find(|&id| omnidoc_gostd::equal_fold(&self.dir[id as usize].name, name))
+                .find(|&id| omnidoc_xml::case::equal_fold(&self.dir[id as usize].name, name))
             {
                 Some(id) => cur = id,
-                None => return Err(not_found(quote(&path[..=i].join("/")))),
+                None => {
+                    return Err(Error::NotFound {
+                        path: path[..=i].join("/"),
+                    })
+                }
             }
         }
         Ok(cur)
@@ -370,7 +447,9 @@ impl<'a> File<'a> {
     pub fn list(&self, path: &[&str]) -> Result<Vec<Entry>, Error> {
         let id = self.lookup(path)?;
         if self.dir[id as usize].typ == TYPE_STREAM {
-            return Err(not_found(format!("{} is a stream", quote(&path.join("/")))));
+            return Err(Error::IsStream {
+                path: path.join("/"),
+            });
         }
         Ok(self
             .children(id)
@@ -391,17 +470,16 @@ impl<'a> File<'a> {
         let id = self.lookup(path)?;
         let d = &self.dir[id as usize];
         if d.typ != TYPE_STREAM {
-            return Err(not_found(format!(
-                "{} is a storage",
-                quote(&path.join("/"))
-            )));
+            return Err(Error::IsStorage {
+                path: path.join("/"),
+            });
         }
         if d.size > MAX_STREAM_SIZE {
-            return Err(corrupt(format!(
-                "stream {} declares {} bytes (cap {MAX_STREAM_SIZE})",
-                quote(&d.name),
-                d.size
-            )));
+            return Err(Corrupt::StreamTooLarge {
+                name: d.name.clone(),
+                size: d.size,
+            }
+            .into());
         }
         if d.size == 0 {
             return Ok(Vec::new());
@@ -410,21 +488,21 @@ impl<'a> File<'a> {
             return self.read_mini_stream(d);
         }
         if d.size > self.data.len() as u64 {
-            return Err(corrupt(format!(
-                "stream {} declares {} bytes in a {}-byte file",
-                quote(&d.name),
-                d.size,
-                self.data.len()
-            )));
+            return Err(Corrupt::StreamSize {
+                name: d.name.clone(),
+                size: d.size,
+                file_size: self.data.len(),
+            }
+            .into());
         }
         let mut buf = self.read_chain(d.start, &format!("stream {}", d.name))?;
         if (buf.len() as u64) < d.size {
-            return Err(corrupt(format!(
-                "stream {} is {} bytes, entry says {}",
-                quote(&d.name),
-                buf.len(),
-                d.size
-            )));
+            return Err(Corrupt::StreamShort {
+                name: d.name.clone(),
+                actual: buf.len(),
+                declared: d.size,
+            }
+            .into());
         }
         buf.truncate(d.size as usize);
         Ok(buf)
@@ -445,12 +523,12 @@ impl<'a> File<'a> {
             buf.extend_from_slice(&self.mini_stream[off..end]);
         }
         if (buf.len() as u64) < d.size {
-            return Err(corrupt(format!(
-                "stream {} is {} bytes, entry says {}",
-                quote(&d.name),
-                buf.len(),
-                d.size
-            )));
+            return Err(Corrupt::StreamShort {
+                name: d.name.clone(),
+                actual: buf.len(),
+                declared: d.size,
+            }
+            .into());
         }
         buf.truncate(d.size as usize);
         Ok(buf)

@@ -1,5 +1,4 @@
-//! Replaced elements: images, inline SVG and form controls. Port of Go
-//! `replaced.go`.
+//! Replaced elements: images, inline SVG and form controls.
 
 use std::sync::Arc;
 
@@ -9,6 +8,7 @@ use omnidoc_render::Pixmap;
 use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
 
+use crate::background::pos_axis;
 use crate::boxtree::{BoxNode, ControlKind, INLINE_SVG_ATTR};
 use crate::control::{control_intrinsic_size, ControlContent};
 use crate::engine::{border_edges, BlockResult, Engine};
@@ -26,12 +26,15 @@ fn attr_px(s: &str) -> f64 {
     }
 }
 
-/// The width or height that the style or the attribute gives.
+/// The width or height that the style gives, or for `auto` the attribute
+/// (a presentational hint, which a value of the style wins over). `None`
+/// for `auto` with no attribute, and for a percentage with no definite
+/// basis, which behaves as `auto` (CSS 2.1 §10.5).
 fn specified_len(b: &BoxNode, l: Length, attr: &str, fs: f64, basis: Option<f64>) -> Option<f64> {
-    if l.unit != LengthUnit::Percent || basis.is_some() {
-        if let Some(v) = resolve_len(l, fs, basis.unwrap_or(0.0)) {
-            return Some(v.max(0.0));
-        }
+    match (l.unit, basis) {
+        (LengthUnit::Auto, _) => {}
+        (LengthUnit::Percent, None) => return None,
+        (_, basis) => return resolve_len(l, fs, basis.unwrap_or(0.0)).map(|v| v.max(0.0)),
     }
     let s = b.replaced.as_ref()?.attrs.get(attr)?;
     let v = attr_px(s);
@@ -79,12 +82,7 @@ fn constrain_ratio(
 
 impl<'a> Engine<'a> {
     pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
-        let logf = self.logf.clone();
-        self.images.get(reference, &|m| {
-            if let Some(logf) = &logf {
-                logf(&m);
-            }
-        })
+        self.images.get(reference)
     }
 
     /// The values of the host document that an inline `<svg>` gets: the
@@ -109,12 +107,6 @@ impl<'a> Engine<'a> {
         let Some(c) = b.replaced.as_deref() else {
             return (None, false);
         };
-        let logf = self.logf.clone();
-        let log = |m: &str| {
-            if let Some(logf) = &logf {
-                logf(m);
-            }
-        };
         if let Some(markup) = c.attrs.get(INLINE_SVG_ATTR) {
             let host = self.svg_host_context(b);
             // The parse depends on the host: its values are in the key.
@@ -126,7 +118,7 @@ impl<'a> Engine<'a> {
                 host.font_family
             );
             let host = (!host.is_empty()).then_some(&host);
-            return (self.svgs.get_inline(markup, host, key, &log).scene, true);
+            return (self.svgs.get_inline(markup, host, key).scene, true);
         }
         let Some(src) = c
             .attrs
@@ -135,13 +127,13 @@ impl<'a> Engine<'a> {
         else {
             return (None, false);
         };
-        let parsed = self.svgs.get(src, &log);
+        let parsed = self.svgs.get(src);
         (parsed.scene, parsed.was_svg)
     }
 
     fn control_face(&self, b: &BoxNode) -> Option<Arc<omnidoc_font::Face>> {
         let style = omnidoc_font::Style {
-            bold: b.style.bold,
+            bold: b.style.bold(),
             italic: b.style.italic,
         };
         self.faces.resolve(&b.style.font_family, style)
@@ -163,18 +155,13 @@ impl<'a> Engine<'a> {
     }
 
     /// The used content size of a replaced box (CSS 2.1 §10.3.2, §10.6.2).
-    /// A percentage width is of `pct_basis`.
+    /// A percentage width is of `pct_basis`; a percentage height is of the
+    /// height of the containing block, if it is definite.
     pub(crate) fn replaced_used_size(&mut self, b: &BoxNode, pct_basis: f64) -> (f64, f64) {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let spec_w = specified_len(b, s.width, "width", fs, Some(pct_basis));
-        let height = self.height_of(b);
-        let spec_h = specified_len(b, height, "height", fs, None);
-        if spec_h.is_none() && height.unit == LengthUnit::Percent {
-            self.log(
-                "css layout: percentage height on replaced element has no basis; treating as auto",
-            );
-        }
+        let spec_h = specified_len(b, self.height_of(b), "height", fs, self.cb_height);
         let is_control = b
             .replaced
             .as_ref()
@@ -194,11 +181,11 @@ impl<'a> Engine<'a> {
         };
         let (max_w, max_h) = (
             max_len(s.max_width, fs, Some(pct_basis)),
-            max_len(s.max_height, fs, None),
+            max_len(s.max_height, fs, self.cb_height),
         );
         let (min_w, min_h) = (
             min_len(s.min_width, fs, Some(pct_basis)),
-            min_len(s.min_height, fs, None),
+            min_len(s.min_height, fs, self.cb_height),
         );
         if intrinsic.is_some() && (spec_w.is_none() || spec_h.is_none()) && w > 0.0 && h > 0.0 {
             return constrain_ratio(w, h, min_w, max_w, min_h, max_h);
@@ -275,7 +262,7 @@ impl<'a> Engine<'a> {
             )));
         } else if let (scene, true) = self.replaced_svg(b) {
             frag.vector = Some(VectorContent {
-                scene: scene.map(|scene| fit_scene_to(&scene, w, h, &self.logf)),
+                scene: scene.map(|scene| fit_scene_to(&scene, w, h)),
                 cx,
                 cy,
                 cw: w,
@@ -287,6 +274,12 @@ impl<'a> Engine<'a> {
                 .as_ref()
                 .and_then(|c| c.attrs.get("src"))
                 .map_or("", String::as_str);
+            let p = s.object_position;
+            let fs = s.font_size_pt;
+            let ((pos_x, pos_x_px), (pos_y, pos_y_px)) = (
+                pos_axis(p.x, p.x_from_end, fs),
+                pos_axis(p.y, p.y_from_end, fs),
+            );
             frag.image = Some(ImageContent {
                 img: self.image(src),
                 cx,
@@ -300,8 +293,10 @@ impl<'a> Engine<'a> {
                     "scale-down" => ObjectFit::ScaleDown,
                     _ => ObjectFit::Fill,
                 },
-                pos_x: s.object_position_x,
-                pos_y: s.object_position_y,
+                pos_x,
+                pos_y,
+                pos_x_px,
+                pos_y_px,
             });
         }
         self.log_rounded_border_degradation(&frag);
@@ -313,7 +308,6 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    // Go TestConstrainRatio.
     #[test]
     fn ratio_constraints() {
         assert_eq!(

@@ -1,5 +1,4 @@
-//! The walk of the element tree that makes the scene. Port of the scene
-//! builder of Go `svg.go`.
+//! The walk of the element tree that makes the scene.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -25,15 +24,18 @@ pub(super) struct Viewport {
 impl Viewport {
     /// The reference of a percentage that is not along one axis (SVG 2,
     /// "Units").
-    pub fn diag(self) -> f64 {
+    pub(super) fn diag(self) -> f64 {
         libm::sqrt(self.w * self.w + self.h * self.h) / std::f64::consts::SQRT_2
     }
 }
 
+/// The viewport of content in `objectBoundingBox` units: a percentage there
+/// is of the bounding box, which is 1 by 1 in those units.
+pub(super) const BBOX_VIEWPORT: Viewport = Viewport { w: 1.0, h: 1.0 };
+
 pub(super) struct SceneBuilder<'a> {
     pub doc: &'a Document,
     pub idx: &'a DocIndex,
-    pub logf: &'a dyn Fn(&str),
     warned: HashSet<String>,
     pub servers: Servers<'a>,
     pub vp: Viewport,
@@ -45,7 +47,10 @@ pub(super) struct SceneBuilder<'a> {
     pub filter_memo: HashMap<String, Arc<Filter>>,
     pub building_filter: HashSet<String>,
     pub building_pattern: HashSet<String>,
+    /// The open `use` elements of a clip path, by id and by target id.
     pub building_use: HashSet<String>,
+    /// For each element: a `use` on a circular reference.
+    pub cyclic_uses: Vec<bool>,
     pub use_depth: usize,
     /// The number of `use` instances in the document: a limit against a
     /// document that multiplies its content.
@@ -103,19 +108,17 @@ fn is_unsupported(local: &str) -> bool {
 }
 
 impl<'a> SceneBuilder<'a> {
-    pub fn new(
+    pub(super) fn new(
         doc: &'a Document,
         idx: &'a DocIndex,
-        logf: &'a dyn Fn(&str),
         warned: HashSet<String>,
         vp: (f64, f64),
     ) -> SceneBuilder<'a> {
         SceneBuilder {
             doc,
             idx,
-            logf,
             warned,
-            servers: Servers::new(doc, idx, logf),
+            servers: Servers::new(doc, idx),
             vp: Viewport { w: vp.0, h: vp.1 },
             clip_memo: HashMap::new(),
             building_clip: HashSet::new(),
@@ -125,6 +128,7 @@ impl<'a> SceneBuilder<'a> {
             building_filter: HashSet::new(),
             building_pattern: HashSet::new(),
             building_use: HashSet::new(),
+            cyclic_uses: super::usage::cyclic_uses(doc, idx),
             use_depth: 0,
             use_nodes: 0,
             marker_memo: HashMap::new(),
@@ -135,32 +139,31 @@ impl<'a> SceneBuilder<'a> {
 
     /// A cascade with the sheets of the document and no host: for content
     /// that is referenced (clip paths, masks, markers, patterns, filters).
-    pub fn plain_ctx(&self) -> CascadeCtx<'a> {
+    pub(super) fn plain_ctx(&self) -> CascadeCtx<'a> {
         CascadeCtx {
             doc: self.doc,
             idx: Some(self.idx),
             host: None,
-            logf: self.logf,
         }
     }
 
-    pub fn el(&self, id: ElId) -> &'a Element {
+    pub(super) fn el(&self, id: ElId) -> &'a Element {
         self.doc.el(id)
     }
 
     /// The SVG element with this id.
-    pub fn svg_element(&self, id: &str) -> Option<(ElId, &'a Element)> {
+    pub(super) fn svg_element(&self, id: &str) -> Option<(ElId, &'a Element)> {
         let el_id = *self.idx.ids.get(id)?;
         let el = self.doc.el(el_id);
         el.is_svg().then_some((el_id, el))
     }
 
-    pub fn build_group(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Group {
+    pub(super) fn build_group(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Group {
         let kids = &self.el(id).kids;
         self.build_kids_group(kids, parent, ctx)
     }
 
-    pub fn build_kids_group(
+    pub(super) fn build_kids_group(
         &mut self,
         kids: &[ElId],
         parent: &Style,
@@ -175,7 +178,12 @@ impl<'a> SceneBuilder<'a> {
         }
     }
 
-    pub fn build_node(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Option<Node> {
+    pub(super) fn build_node(
+        &mut self,
+        id: ElId,
+        parent: &Style,
+        ctx: &CascadeCtx<'a>,
+    ) -> Option<Node> {
         let el = self.el(id);
         if !el.is_svg() {
             return None;
@@ -273,15 +281,14 @@ impl<'a> SceneBuilder<'a> {
     }
 
     /// The outline of a shape element.
-    pub fn shape_path(&self, id: ElId) -> Option<Path> {
+    pub(super) fn shape_path(&self, id: ElId) -> Option<Path> {
         let el = self.el(id);
-        let logf = self.logf;
-        shape_path(&el.local, &|name| el.attr(name), &|msg| logf(&msg))
+        shape_path(&el.local, &|name| el.attr(name), (self.vp.w, self.vp.h))
     }
 
     /// The gradient or the pattern with this id, for a shape with this
     /// outline.
-    pub fn resolve_paint(
+    pub(super) fn resolve_paint(
         &mut self,
         id: &str,
         path: &Path,
@@ -292,39 +299,39 @@ impl<'a> SceneBuilder<'a> {
         if server.is_pattern() {
             return (None, self.resolve_pattern(id, &server, path).map(Arc::new));
         }
-        let gradient = super::paint::resolve_gradient(id, &server, path, self.vp, self.logf);
+        let gradient = super::paint::resolve_gradient(id, &server, path, self.vp);
         (gradient.map(Arc::new), None)
     }
 
     /// The `transform` of an element; the identity if it does not parse.
-    pub fn element_transform(&self, id: ElId) -> Matrix {
+    pub(super) fn element_transform(&self, id: ElId) -> Matrix {
         let el = self.el(id);
         let Some(s) = el.attr("transform").filter(|s| !s.is_empty()) else {
             return Matrix::IDENTITY;
         };
         parse_transform(s).unwrap_or_else(|| {
-            (self.logf)(&format!(
+            tracing::warn!(
                 "svg: ignoring transform={s:?} on <{}>: unparseable",
                 el.local
-            ));
+            );
             Matrix::IDENTITY
         })
     }
 
-    pub fn warn_once(&mut self, name: &str) {
+    pub(super) fn warn_once(&mut self, name: &str) {
         self.warn_once_msg(name, &format!("svg: <{name}> not yet supported (skipped)"));
     }
 
     /// Logs a message the first time that its key occurs.
-    pub fn warn_once_msg(&mut self, key: &str, msg: &str) {
+    pub(super) fn warn_once_msg(&mut self, key: &str, msg: &str) {
         if self.warned.insert(key.to_string()) {
-            (self.logf)(msg);
+            crate::warn(msg);
         }
     }
 
     /// The style that an element inherits where it is in the document: for
     /// an element that is referenced, not drawn in place.
-    pub fn inherited_style_for(&self, id: ElId, ctx: &CascadeCtx<'a>) -> Style {
+    pub(super) fn inherited_style_for(&self, id: ElId, ctx: &CascadeCtx<'a>) -> Style {
         let mut chain = Vec::new();
         let mut cur = self.el(id).parent;
         while let Some(a) = cur {
@@ -342,14 +349,14 @@ impl<'a> SceneBuilder<'a> {
 /// a `symbol`.
 pub(super) fn element_opacity(id: ElId, ctx: &CascadeCtx<'_>) -> f64 {
     let attr = ctx.resolve(id);
-    opacity_value(&attr, "opacity", ctx.logf).unwrap_or(1.0)
+    opacity_value(&attr, "opacity").unwrap_or(1.0)
 }
 
 /// A number or a percentage, limited to 0..1. `None` if the property is
 /// absent, is `inherit`, or does not parse.
-pub(super) fn opacity_value(attr: &Resolved, name: &str, logf: &dyn Fn(&str)) -> Option<f64> {
+pub(super) fn opacity_value(attr: &Resolved, name: &str) -> Option<f64> {
     let mut v = 1.0;
-    crate::style::apply_opacity(name, &mut v, attr, logf).then_some(v)
+    crate::style::apply_opacity(name, &mut v, attr).then_some(v)
 }
 
 /// The id of a same-document reference `#id`.

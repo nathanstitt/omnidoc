@@ -1,4 +1,4 @@
-//! Pictures (Go `images.go`): each image a page paints, cropped to its clip
+//! Pictures: each image a page paints, cropped to its clip
 //! and turned upright, as an `<img>` with a `data:` URI, placed in the flow
 //! of the blocks.
 
@@ -6,18 +6,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, ReplacedContent};
-use omnidoc_render::{AlphaKind, Matrix, Path, Pixmap};
+use omnidoc_render::{nan_max, nan_min, AlphaKind, Matrix, Path, Pixmap};
 
 use super::blocks::Block;
+use super::log;
 use super::lower::{block_box, initial_style};
-use super::{log, Logf};
 
 /// A smaller image (in points, on either side) is a mark, not a picture.
 pub(crate) const MIN_IMAGE_PT: f64 = 2.0;
-/// The most pixels of an image made upright. (Go allows 8192×8192, which is
-/// 256 MB of pixels.)
+/// The most pixels of an image made upright (64 MiB of RGBA pixels).
 const MAX_UPRIGHT_PIXELS: f64 = 4096.0 * 4096.0;
-/// A wider or taller upright image is cut down to this (Go `clampDim`).
+/// A wider or taller upright image is cut down to this (`clamp_dim`).
 const MAX_UPRIGHT_DIM: f64 = 8192.0;
 /// Where the snap distance of the tables puts an image before a block.
 const SNAP_TOL: f64 = 3.0;
@@ -43,7 +42,7 @@ impl ClipBox {
         }
     }
 
-    /// Go `boundsOf`: a path with no area clips all.
+    /// The box of the clip path; a path with no area clips all.
     pub(crate) fn of_path(p: &Path) -> ClipBox {
         match p.bounds() {
             Some(r) => ClipBox::new(r.min_x, r.min_y, r.max_x, r.max_y),
@@ -81,7 +80,8 @@ pub(crate) struct ImageRef {
 }
 
 impl ImageRef {
-    /// Go `collector.image`: `None` if the box is not finite.
+    /// An image painted with `ctm` under `clip`; `None` if its box is not
+    /// finite.
     pub(crate) fn new(img: &Pixmap, ctm: Matrix, clip: ClipBox) -> Option<ImageRef> {
         let (x0, y0, x1, y1) = unit_quad_box(ctm);
         if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
@@ -98,7 +98,7 @@ impl ImageRef {
         })
     }
 
-    /// Go `cropped`: the part of the image that its clip shows, upright.
+    /// The part of the image that its clip shows, upright.
     /// `None` if the clip hides it all.
     pub(crate) fn cropped(self) -> Option<ImageRef> {
         if !self.clip.set {
@@ -143,12 +143,12 @@ impl ImageRef {
         })
     }
 
-    /// Go `keepImage`: 2 points or more on each side.
+    /// The image is a picture: 2 points or more on each side.
     pub(crate) fn keep(&self) -> bool {
         self.x1 - self.x0 >= MIN_IMAGE_PT && self.y1 - self.y0 >= MIN_IMAGE_PT
     }
 
-    /// Go `upright`: the image as it shows on the page, sampled from the
+    /// The image as it shows on the page, sampled from the
     /// source at its own density. An upright, not flipped image is not
     /// changed.
     pub(crate) fn upright(&self) -> Arc<Pixmap> {
@@ -192,7 +192,7 @@ impl ImageRef {
     }
 }
 
-/// The image with straight alpha (Go `color.NRGBAModel`).
+/// The image with straight alpha.
 fn straight(img: &Pixmap) -> Pixmap {
     match img.alpha {
         AlphaKind::Straight => img.clone(),
@@ -205,7 +205,8 @@ fn straight(img: &Pixmap) -> Pixmap {
     }
 }
 
-/// Go `color.NRGBAModel` of a premultiplied pixel (16-bit arithmetic).
+/// The straight-alpha form of a premultiplied pixel. Each channel is
+/// widened to 16 bits, divided by the alpha, and cut back to its high byte.
 fn unpremultiply(p: &[u8]) -> [u8; 4] {
     let a = u32::from(p[3]) * 0x101;
     let ch = |c: u8| -> u8 {
@@ -233,7 +234,7 @@ fn sub_image(img: &Pixmap, x0: u32, y0: u32, x1: u32, y1: u32) -> Pixmap {
     }
 }
 
-/// Go `unitQuadBox`: the box of the unit square through `m`.
+/// The box of the unit square through `m`.
 fn unit_quad_box(m: Matrix) -> (f64, f64, f64, f64) {
     let (mut x0, mut y0, mut x1, mut y1) = (
         f64::INFINITY,
@@ -243,37 +244,22 @@ fn unit_quad_box(m: Matrix) -> (f64, f64, f64, f64) {
     );
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let (x, y) = m.apply(u, v);
-        // Go `math.Min` and `math.Max`: a NaN makes the result NaN.
-        x0 = go_min(x0, x);
-        x1 = go_max(x1, x);
-        y0 = go_min(y0, y);
-        y1 = go_max(y1, y);
+        // A NaN makes the result NaN.
+        x0 = nan_min(x0, x);
+        x1 = nan_max(x1, x);
+        y0 = nan_min(y0, y);
+        y1 = nan_max(y1, y);
     }
     (x0, y0, x1, y1)
 }
 
-fn go_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.min(b)
-    }
-}
-
-fn go_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.max(b)
-    }
-}
-
-/// Go `clampDim`: 1 to 8192.
+/// A size in pixels, rounded, from 1 to `MAX_UPRIGHT_DIM`.
 fn clamp_dim(v: f64) -> f64 {
     v.round().clamp(1.0, MAX_UPRIGHT_DIM)
 }
 
-/// Go `invertMatrix`, with its arithmetic.
+/// The inverse of `m`, each term divided by the determinant; `None` when
+/// the determinant is 0 or not finite.
 fn invert(m: Matrix) -> Option<Matrix> {
     let det = m.a * m.d - m.b * m.c;
     if det == 0.0 || !det.is_finite() {
@@ -289,7 +275,7 @@ fn invert(m: Matrix) -> Option<Matrix> {
     })
 }
 
-/// Go `dataURI`: a PNG, or a JPEG of quality 90 for an opaque image if it
+/// The `data:` URI of the image: a PNG, or a JPEG of quality 90 for an opaque image if it
 /// is less than half the size of the PNG.
 fn data_uri(img: &Pixmap) -> Option<String> {
     let opaque = img.data.chunks_exact(4).all(|p| p[3] == 255);
@@ -317,7 +303,7 @@ fn data_uri(img: &Pixmap) -> Option<String> {
     ))
 }
 
-/// Go `dataURI`: the JPEG is used only when it is less than half the
+/// The JPEG is used only when it is less than half the
 /// size of the PNG.
 fn prefers_jpeg(jpeg: usize, png: usize) -> bool {
     jpeg < png / 2
@@ -345,11 +331,11 @@ fn encode_jpeg(w: u32, h: u32, rgb: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Go `lowerImage`: a paragraph that holds an `<img>` of the upright image,
+/// A paragraph that holds an `<img>` of the upright image,
 /// at the size it has on the page (96 pixels for each 72 points).
-pub(crate) fn lower_image(r: &ImageRef, logf: &Logf) -> Option<BoxNode> {
+pub(crate) fn lower_image(r: &ImageRef) -> Option<BoxNode> {
     let Some(src) = data_uri(&r.upright()) else {
-        log(logf, || {
+        log(|| {
             format!(
                 "extract: image at ({:.0},{:.0}) could not be encoded; skipped",
                 r.x0, r.y0
@@ -384,7 +370,7 @@ pub(crate) fn lower_image(r: &ImageRef, logf: &Logf) -> Option<BoxNode> {
     Some(p)
 }
 
-/// Go `placeImages`: for each image, the index of the block it goes before
+/// For each image, the index of the block it goes before
 /// (`blocks.len()` for after all). In order of the top and then the left of
 /// the images, an image goes before the first block at or below its top
 /// whose lines it overlaps across; or before the first block at or below
@@ -411,7 +397,7 @@ pub(crate) fn place_images(
     slots
 }
 
-/// Go `blockTop`: the smallest baseline of the block.
+/// The top of a block: the smallest baseline of the block.
 pub(crate) fn block_top(b: &Block) -> f64 {
     b.lines.iter().map(|l| l.y).reduce(f64::min).unwrap_or(0.0)
 }

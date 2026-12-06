@@ -1,5 +1,5 @@
 //! Colour glyphs as layers: the COLR table (version 0 and the supported part
-//! of version 1) and the CPAL palette. Port of Go `colr.go` and `colrv1.go`.
+//! of version 1) and the CPAL palette.
 
 use omnidoc_render::Rgba8;
 
@@ -50,7 +50,7 @@ pub enum Extend {
 }
 
 impl Extend {
-    /// The name that Go uses: `pad`, `repeat` or `reflect`.
+    /// The name of the mode: `pad`, `repeat` or `reflect`.
     pub fn as_str(self) -> &'static str {
         match self {
             Extend::Pad => "pad",
@@ -82,7 +82,7 @@ impl ColorLayer {
     }
 }
 
-/// A read out of range gives 0, as in Go.
+/// A read out of range gives 0.
 fn be16(b: &[u8], o: usize) -> u16 {
     b.get(o..o + 2)
         .map_or(0, |w| u16::from_be_bytes([w[0], w[1]]))
@@ -194,8 +194,7 @@ impl ColrTable {
     }
 
     /// `glyph_depth` counts PaintColrGlyph references, so that a glyph that
-    /// refers to itself stops. (Go has no such limit and overflows its
-    /// stack.)
+    /// refers to itself stops.
     fn layers_at(&self, gid: u16, pal: &CpalTable, glyph_depth: usize) -> Option<Vec<ColorLayer>> {
         if let Some(layers) = self.v0_layers(gid, pal) {
             return Some(layers);
@@ -280,9 +279,9 @@ impl ColrTable {
             match be16(b, rec).cmp(&gid) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
-                // Go adds the two as uint32 (it can wrap).
+                // An offset past the end of memory is out of the table.
                 std::cmp::Ordering::Equal => {
-                    return Some((base as u32).wrapping_add(be32(b, rec + 2)) as usize)
+                    return base.checked_add(be32(b, rec + 2) as usize);
                 }
             }
         }
@@ -350,9 +349,9 @@ struct Walk<'a> {
     out: Vec<ColorLayer>,
     nodes: usize,
     glyph_depth: usize,
-    // The fill that the paint subtree gives to the PaintGlyph above it. The
-    // four fields are set and kept exactly as in Go: a paint sets some of
-    // them and leaves the others.
+    // The fill that the paint subtree gives to the PaintGlyph above it. A
+    // paint sets some of the four fields and leaves the others, so that the
+    // layers of earlier versions do not change.
     fill: Rgba8,
     grad: Option<ColorGradient>,
     have_fill: bool,
@@ -389,8 +388,8 @@ impl Walk<'_> {
         (v >= 0 && (v as usize) < b.len()).then_some(v as usize)
     }
 
-    /// Like [`Walk::offset`]; a 24-bit value that cannot be read is 0, as in
-    /// Go, so the offset is the paint itself.
+    /// Like [`Walk::offset`]; a 24-bit value that cannot be read is 0, so
+    /// the offset is the paint itself.
     fn child(&self, off: usize, at: usize) -> Option<usize> {
         if at + 3 > self.t.raw.len() {
             return Some(off);
@@ -578,7 +577,9 @@ impl Walk<'_> {
             if rec + 4 > b.len() {
                 return false;
             }
-            let paint = (list as u32).wrapping_add(be32(b, rec)) as usize;
+            let Some(paint) = list.checked_add(be32(b, rec) as usize) else {
+                return false;
+            };
             if !self.paint(paint, depth + 1) {
                 return false;
             }
@@ -618,7 +619,6 @@ impl Walk<'_> {
 mod tests {
     use super::*;
 
-    // Go TestColorLayerIdentityDefault.
     #[test]
     fn identity_default() {
         let l = ColorLayer::default();
@@ -632,7 +632,7 @@ mod tests {
         assert_eq!(moved.transform(), [1.0, 0.0, 0.0, 1.0, 3.0, 0.0]);
     }
 
-    // Go TestMalformedColorTablesDegrade and TestMalformedCPALDegrades.
+    // Malformed COLR and CPAL tables give no table.
     #[test]
     fn malformed_tables() {
         assert!(ColrTable::parse(&[0; 13]).is_none());

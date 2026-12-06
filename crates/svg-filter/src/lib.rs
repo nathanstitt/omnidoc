@@ -1,21 +1,20 @@
-//! Filter primitives on float pixel buffers. Port of Go
-//! `pkg/internal/svg/filter`: the SVG filter effects, which the CSS
-//! `filter` property and `box-shadow` use too.
+//! Filter primitives on float pixel buffers: the SVG filter effects, which
+//! the CSS `filter` property and `box-shadow` use too.
 //!
 //! A [`Buffer`] has straight (not premultiplied) RGBA as `f32`, in linear
 //! RGB or in sRGB, for a rectangle of device pixels. A pixel outside the
 //! rectangle is transparent black.
 //!
-//! Go accepts a nil buffer as an input. Here the caller gives an empty
-//! buffer ([`Buffer::new`] with an empty rectangle) with the colour space
-//! that it wants for the result.
+//! For an input that has no pixels, the caller gives an empty buffer
+//! ([`Buffer::new`] with an empty rectangle) with the colour space that it
+//! wants for the result.
 
 mod blur;
 mod buffer;
 mod colormatrix;
 mod composite;
 
-pub use blur::{blur_alpha, gaussian_blur, MAX_BLUR_STD_DEVIATION};
+pub use blur::{blur_alpha, gaussian_blur};
 pub use buffer::{srgb_to_linear8, Buffer, ColorSpace};
 pub use colormatrix::{
     apply_color_matrix, hue_rotate_matrix, saturate_matrix, ColorMatrix, IDENTITY_COLOR_MATRIX,
@@ -44,7 +43,7 @@ pub(crate) fn intersect(a: IRect, b: IRect) -> IRect {
 }
 
 /// The smallest rectangle that has both rectangles. An empty rectangle
-/// adds nothing (Go `image.Rectangle.Union`).
+/// adds nothing.
 pub(crate) fn union(a: IRect, b: IRect) -> IRect {
     if a.is_empty() {
         return b;

@@ -1,11 +1,12 @@
-//! The images of a document: load, decode and cache. Port of Go
-//! `image.go`.
+//! The images of a document: load, decode and cache.
 //!
 //! PNG, JPEG, GIF, WebP and HEIF are decoded.
 
-use crate::decode_errors;
+use crate::decode_errors::{self, ImageError};
 use std::collections::HashMap;
 use std::sync::Arc;
+
+use omnidoc_render::ErrorChain;
 
 use omnidoc_render::{AlphaKind, Pixmap};
 use omnidoc_resource::{load_data_url, ResourceLoader};
@@ -16,7 +17,7 @@ pub(crate) struct ImageCache<'a> {
 }
 
 impl<'a> ImageCache<'a> {
-    pub fn new(loader: Option<&'a dyn ResourceLoader>) -> ImageCache<'a> {
+    pub(crate) fn new(loader: Option<&'a dyn ResourceLoader>) -> ImageCache<'a> {
         ImageCache {
             loader,
             by_ref: HashMap::new(),
@@ -25,41 +26,40 @@ impl<'a> ImageCache<'a> {
 
     /// The image of a reference; `None` if it does not load or decode. The
     /// failure is logged one time.
-    pub fn get(&mut self, reference: &str, log: &dyn Fn(String)) -> Option<Arc<Pixmap>> {
+    pub(crate) fn get(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
         if reference.is_empty() {
             return None;
         }
         if let Some(found) = self.by_ref.get(reference) {
             return found.clone();
         }
-        let image = self.decode(reference, log);
+        let image = self.decode(reference);
         self.by_ref.insert(reference.to_string(), image.clone());
         image
     }
 
     /// The bytes and the content type of a reference. `None` is logged.
-    pub fn load(
-        &self,
-        reference: &str,
-        log: &dyn Fn(String),
-    ) -> Option<omnidoc_resource::Resource> {
+    pub(crate) fn load(&self, reference: &str) -> Option<omnidoc_resource::Resource> {
         let loaded = if reference.starts_with("data:") {
             load_data_url(reference)
         } else if let Some(loader) = self.loader {
             loader.load(reference)
         } else {
-            log(format!(
-                "css layout: no resource loader; cannot decode image {reference:?}"
-            ));
+            tracing::warn!("css layout: no resource loader; cannot decode image {reference:?}");
             return None;
         };
         loaded
-            .map_err(|e| log(format!("css layout: load image {reference:?} failed: {e}")))
+            .map_err(|e| {
+                tracing::warn!(
+                    "css layout: load image {reference:?} failed: {}",
+                    ErrorChain(&e)
+                )
+            })
             .ok()
     }
 
-    fn decode(&self, reference: &str, log: &dyn Fn(String)) -> Option<Arc<Pixmap>> {
-        let resource = self.load(reference, log)?;
+    fn decode(&self, reference: &str) -> Option<Arc<Pixmap>> {
+        let resource = self.load(reference)?;
         let content_type = resource
             .content_type
             .split(';')
@@ -70,10 +70,11 @@ impl<'a> ImageCache<'a> {
         match decode_image_bytes(&resource.data, &content_type) {
             Ok(image) => Some(Arc::new(image)),
             Err(e) => {
-                log(format!(
-                    "css layout: decode image {reference:?} ({}) failed: {e}",
-                    resource.content_type
-                ));
+                tracing::warn!(
+                    "css layout: decode image {reference:?} ({}) failed: {}",
+                    resource.content_type,
+                    ErrorChain(&e)
+                );
                 None
             }
         }
@@ -82,18 +83,19 @@ impl<'a> ImageCache<'a> {
 
 /// Decodes an image by its content type, or by its first bytes for a type
 /// that is not known.
-pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, String> {
+pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, ImageError> {
     let format = match content_type {
         "image/png" | "image/jpeg" | "image/gif" | "image/heic" | "image/heif" | "image/webp" => {
             content_type
         }
-        // The magic strings of the Go decoders (`image.RegisterFormat`).
+        // With no known content type, the format comes from the magic
+        // string at the start of the data.
         _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
         _ if data.starts_with(b"\xff\xd8") => "image/jpeg",
         _ if data.starts_with(b"GIF8") && data.get(5) == Some(&b'a') => "image/gif",
         _ if data.starts_with(b"RIFF") && data.get(8..15) == Some(b"WEBPVP8") => "image/webp",
         _ if data.get(4..8) == Some(b"ftyp") => "image/heif",
-        _ => return Err("image: unknown format".into()),
+        _ => return Err(ImageError::UnknownFormat),
     };
     match format {
         "image/png" => decode_png(data),
@@ -101,36 +103,36 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Str
         "image/gif" => decode_gif(data),
         "image/heic" | "image/heif" => decode_heif(data),
         "image/webp" => decode_webp(data),
-        _ => Err("image: unknown format".into()),
+        _ => Err(ImageError::UnknownFormat),
     }
 }
 
-/// The Go `image/png` text of an error that a cut or wrong file gives (the
-/// signature check and a short read); the text of the `png` crate for the
-/// others.
-fn png_error(e: png::DecodingError) -> String {
+/// A `png` error: a short read is [`ImageError::Truncated`].
+fn png_error(e: png::DecodingError) -> ImageError {
     match e {
         png::DecodingError::IoError(io) if io.kind() == std::io::ErrorKind::UnexpectedEof => {
-            "unexpected EOF".into()
+            ImageError::Truncated
         }
-        e => e.to_string(),
+        e => ImageError::Png(e),
     }
 }
 
-fn decode_png(data: &[u8]) -> Result<Pixmap, String> {
-    // Go `checkHeader`: `io.ReadFull` of the 8 bytes of the signature.
+fn decode_png(data: &[u8]) -> Result<Pixmap, ImageError> {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
     match data.len() {
-        n if n < SIGNATURE.len() => return Err(decode_errors::UNEXPECTED_EOF.into()),
-        _ if !data.starts_with(SIGNATURE) => {
-            return Err("png: invalid format: not a PNG file".into())
-        }
+        n if n < SIGNATURE.len() => return Err(ImageError::Truncated),
+        _ if !data.starts_with(SIGNATURE) => return Err(ImageError::PngSignature),
         _ => {}
     }
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(png_error)?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or("png: too large")?];
+    let mut buf = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or(ImageError::TooLarge("PNG"))?
+    ];
     let info = reader.next_frame(&mut buf).map_err(png_error)?;
     buf.truncate(info.buffer_size());
     let data: Vec<u8> = match info.color_type {
@@ -144,7 +146,7 @@ fn decode_png(data: &[u8]) -> Result<Pixmap, String> {
             .chunks_exact(2)
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
-        png::ColorType::Indexed => return Err("png: palette was not expanded".into()),
+        png::ColorType::Indexed => return Err(ImageError::PngPalette),
     };
     Ok(Pixmap {
         width: info.width,
@@ -154,18 +156,16 @@ fn decode_png(data: &[u8]) -> Result<Pixmap, String> {
     })
 }
 
-fn decode_jpeg(data: &[u8]) -> Result<Pixmap, String> {
+fn decode_jpeg(data: &[u8]) -> Result<Pixmap, ImageError> {
     use zune_jpeg::zune_core::bytestream::ZCursor;
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
     decode_errors::jpeg_header(data)?;
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
-    let pixels = decoder
-        .decode()
-        .map_err(|e| decode_errors::jpeg_error(&e))?;
+    let pixels = decoder.decode().map_err(decode_errors::jpeg_error)?;
     decode_errors::jpeg_has_end(data)?;
-    let (width, height) = decoder.dimensions().ok_or("jpeg: no size")?;
+    let (width, height) = decoder.dimensions().ok_or(ImageError::JpegSize)?;
     Ok(Pixmap {
         width: width as u32,
         height: height as u32,
@@ -174,11 +174,11 @@ fn decode_jpeg(data: &[u8]) -> Result<Pixmap, String> {
     })
 }
 
-/// A HEIF image. A 16-bit image is converted to 8 bits as the Go recorder
-/// of the Device calls reads a Go `NRGBA64`: premultiplied with 16 bits,
-/// then divided again.
-fn decode_heif(data: &[u8]) -> Result<Pixmap, String> {
-    let (width, height, pixels) = match omnidoc_heif::decode(data).map_err(|e| e.to_string())? {
+/// A HEIF image. A 16-bit image is converted to 8 bits: premultiplied with
+/// 16 bits, then divided again, so that the pixels do not change from
+/// earlier versions.
+fn decode_heif(data: &[u8]) -> Result<Pixmap, ImageError> {
+    let (width, height, pixels) = match omnidoc_heif::decode(data).map_err(ImageError::Heif)? {
         omnidoc_heif::Image::Rgba8 {
             width,
             height,
@@ -211,19 +211,19 @@ fn decode_heif(data: &[u8]) -> Result<Pixmap, String> {
     })
 }
 
-/// The first frame of a GIF, in the rectangle of the frame (as Go
-/// `gif.Decode`). A transparent pixel is (0, 0, 0, 0).
-fn decode_gif(data: &[u8]) -> Result<Pixmap, String> {
+/// The first frame of a GIF, in the rectangle of the frame. A transparent
+/// pixel is (0, 0, 0, 0).
+fn decode_gif(data: &[u8]) -> Result<Pixmap, ImageError> {
     decode_errors::gif_header(data)?;
     let mut options = gif::DecodeOptions::new();
     options.set_color_output(gif::ColorOutput::RGBA);
     let mut decoder = options
         .read_info(std::io::Cursor::new(data))
-        .map_err(|e| format!("gif: {e}"))?;
+        .map_err(ImageError::Gif)?;
     let frame = decoder
         .read_next_frame()
-        .map_err(|e| format!("gif: {e}"))?
-        .ok_or("gif: no frame")?;
+        .map_err(ImageError::Gif)?
+        .ok_or(ImageError::GifNoFrame)?;
     let mut pixels = frame.buffer.to_vec();
     for p in pixels.chunks_exact_mut(4) {
         if p[3] == 0 {
@@ -238,7 +238,8 @@ fn decode_gif(data: &[u8]) -> Result<Pixmap, String> {
     })
 }
 
-/// Go `color.YCbCr.RGBA`, as 8 bits.
+/// A full-range YCbCr colour (JFIF) as 8-bit RGB, in 16.16 fixed point:
+/// the high byte of each clipped 16-bit channel.
 fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
     let yy1 = i32::from(y) * 0x10101;
     let (cb1, cr1) = (i32::from(cb) - 128, i32::from(cr) - 128);
@@ -272,7 +273,8 @@ fn riff_chunk<'d>(data: &'d [u8], name: &[u8; 4]) -> Option<&'d [u8]> {
 }
 
 /// A WebP file of one image chunk. For a lossless chunk with `alpha`, the
-/// `alpha_is_used` bit of its header is set (Go ignores the bit).
+/// `alpha_is_used` bit of its header is set, so that the alpha of the data
+/// is kept whatever the bit was.
 fn simple_webp(id: &[u8; 4], payload: &[u8], alpha: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 21);
     out.extend_from_slice(b"RIFF");
@@ -293,22 +295,23 @@ fn simple_webp(id: &[u8; 4], payload: &[u8], alpha: bool) -> Vec<u8> {
     out
 }
 
-/// A still WebP image. An animated one is an error, as in Go.
+/// A still WebP image. An animated one is an error.
 ///
-/// A lossy image is `YCbCr` in Go: its colours are converted here with the
-/// Go formula and the nearest chroma sample, from the planes of the VP8
-/// decoder. The alpha plane and a lossless image are exact in both.
-fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
+/// The colours of a lossy image are converted from the planes of the VP8
+/// decoder with `ycbcr_to_rgb` and the nearest chroma sample, so that the
+/// pixels do not change from earlier versions. The alpha plane and a
+/// lossless image are exact.
+fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
     const VP8X_ANIMATION: u8 = 1 << 1;
     if data.get(12..16) == Some(b"VP8X") && data.get(20).is_some_and(|f| f & VP8X_ANIMATION != 0) {
-        return Err("webp: animated images are not supported".into());
+        return Err(ImageError::WebpAnimated);
     }
     let image = decode_errors::webp_container(data)?;
     let cut = image.cut;
-    let webp_error = |e: image_webp::DecodingError| decode_errors::webp_error(&e, cut);
-    // Go decodes the image chunk that it finds, after any other chunks, and
-    // keeps the alpha of a lossless image. The decoder is given a file of
-    // that chunk only, with the alpha flag of a lossless header set.
+    let webp_error = |e: image_webp::DecodingError| decode_errors::webp_error(e, cut);
+    // The image chunk is decoded also after other chunks, and a lossless
+    // image keeps its alpha. The decoder is given a file of that chunk
+    // only, with the alpha flag of a lossless header set.
     let simple = match (image.lossless, image.alpha) {
         (true, _) => Some(simple_webp(b"VP8L", image.payload, true)),
         (false, false) => Some(simple_webp(b"VP8 ", image.payload, false)),
@@ -321,7 +324,12 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
     let has_alpha = decoder.has_alpha();
     let lossy = decoder.is_lossy();
     decoder.set_lossy_upsampling(image_webp::UpsamplingMethod::Simple);
-    let mut buf = vec![0; decoder.output_buffer_size().ok_or("webp: too large")?];
+    let mut buf = vec![
+        0;
+        decoder
+            .output_buffer_size()
+            .ok_or(ImageError::TooLarge("WebP"))?
+    ];
     decoder.read_image(&mut buf).map_err(webp_error)?;
     let bpp = if has_alpha { 4 } else { 3 };
     let mut pixels: Vec<u8> = buf
@@ -329,12 +337,12 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
         .flat_map(|p| [p[0], p[1], p[2], if has_alpha { p[3] } else { 255 }])
         .collect();
     if lossy {
-        let chunk = riff_chunk(source, b"VP8 ").ok_or("webp: no VP8 chunk")?;
+        let chunk = riff_chunk(source, b"VP8 ").ok_or(ImageError::WebpNoVp8)?;
         let frame = image_webp::vp8::Vp8Decoder::decode_frame(std::io::Cursor::new(chunk))
             .map_err(webp_error)?;
         let (w, h) = (usize::from(frame.width), usize::from(frame.height));
         if (w, h) != (width as usize, height as usize) {
-            return Err("webp: frame size differs from the image size".into());
+            return Err(ImageError::WebpFrameSize);
         }
         let stride = w.div_ceil(16) * 16;
         let chroma_stride = stride / 2;
@@ -358,10 +366,10 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, String> {
 mod tests {
     use super::*;
 
-    // Values of Go `color.YCbCr.RGBA` (the high byte of each channel),
-    // with values that clip.
+    // Known conversions (the high byte of each channel), with values that
+    // clip.
     #[test]
-    fn ycbcr_like_go() {
+    fn ycbcr_known_values() {
         assert_eq!(ycbcr_to_rgb(0, 128, 128), [0, 0, 0]);
         assert_eq!(ycbcr_to_rgb(255, 128, 128), [255, 255, 255]);
         assert_eq!(ycbcr_to_rgb(81, 90, 240), [238, 14, 13]);
@@ -372,19 +380,19 @@ mod tests {
         assert_eq!(ycbcr_to_rgb(200, 10, 250), [255, 154, 0]);
     }
 
-    // The Go `image/png` text of a cut or wrong file.
+    // A cut or wrong PNG file.
     #[test]
-    fn png_errors_like_go() {
+    fn png_errors() {
         let png = |d: &[u8]| decode_png(d).err();
-        assert_eq!(png(b""), Some("unexpected EOF".into()));
-        assert_eq!(png(b"\x89PN"), Some("unexpected EOF".into()));
-        assert_eq!(
+        assert!(matches!(png(b""), Some(ImageError::Truncated)));
+        assert!(matches!(png(b"\x89PN"), Some(ImageError::Truncated)));
+        assert!(matches!(
             png(b"GIF89a-not-png"),
-            Some("png: invalid format: not a PNG file".into())
-        );
-        assert_eq!(
+            Some(ImageError::PngSignature)
+        ));
+        assert!(matches!(
             png(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHD"),
-            Some("unexpected EOF".into())
-        );
+            Some(ImageError::Truncated)
+        ));
     }
 }

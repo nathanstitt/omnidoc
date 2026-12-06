@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 use crate::lexer::{is_delimiter, is_whitespace, TokenKind};
 use crate::object::{Dict, Name, Object};
 use crate::parser::ObjParser;
@@ -31,8 +31,7 @@ impl<'a> ContentScanner<'a> {
     /// The next item, or `None` at the end of the stream.
     ///
     /// A delimiter that is not expected (`]`, `>>`) is skipped.
-    #[allow(clippy::should_implement_trait)]
-    pub fn next(&mut self) -> Result<Option<ContentItem>, Error> {
+    pub fn next_item(&mut self) -> Result<Option<ContentItem>, Error> {
         loop {
             let t = self.p.take()?;
             let operand = match t.kind {
@@ -61,7 +60,7 @@ impl<'a> ContentScanner<'a> {
         }
     }
 
-    /// Parses an inline image after `next` gave the `BI` operator: the
+    /// Parses an inline image after `next_item` gave the `BI` operator: the
     /// key/value pairs to the `ID` keyword, then the raw sample bytes to the
     /// `EI` delimiter. The scanner continues after `EI`.
     ///
@@ -72,26 +71,21 @@ impl<'a> ContentScanner<'a> {
         loop {
             let t = self.p.take()?;
             match t.kind {
-                TokenKind::Eof => return malformed("inline image: missing ID"),
+                TokenKind::Eof => return malformed(Malformed::InlineImageNoId),
                 TokenKind::Keyword if &*t.val == b"ID" => {
                     let data = self.read_inline_data()?;
                     return Ok((Arc::new(dict), data));
                 }
                 TokenKind::Keyword => {
-                    return malformed(format!(
-                        "inline image: unexpected keyword {:?} before ID",
-                        String::from_utf8_lossy(&t.val)
+                    return malformed(Malformed::InlineImageKeyword(
+                        String::from_utf8_lossy(&t.val).into_owned(),
                     ));
                 }
                 TokenKind::Name => {
                     let val = self.p.parse_object()?;
                     dict.insert(Name(t.val.into_owned()), val);
                 }
-                other => {
-                    return malformed(format!(
-                        "inline image: expected key name, got token {other:?}"
-                    ))
-                }
+                _ => return malformed(Malformed::InlineImageKey(t.pos)),
             }
         }
     }
@@ -120,7 +114,16 @@ impl<'a> ContentScanner<'a> {
             }
             pos += 1;
         }
-        malformed("inline image: missing EI")
+        malformed(Malformed::InlineImageNoEnd)
+    }
+}
+
+/// The items of the stream, as [`ContentScanner::next_item`] gives them.
+impl Iterator for ContentScanner<'_> {
+    type Item = Result<ContentItem, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_item().transpose()
     }
 }
 
@@ -130,7 +133,7 @@ mod tests {
 
     fn items(src: &[u8]) -> Vec<ContentItem> {
         let mut s = ContentScanner::new(src);
-        std::iter::from_fn(|| s.next().unwrap()).collect()
+        std::iter::from_fn(|| s.next_item().unwrap()).collect()
     }
 
     #[test]
@@ -155,14 +158,20 @@ mod tests {
     #[test]
     fn inline_image() {
         let mut s = ContentScanner::new(b"BI /W 2 /H 1 ID \x00EI\xFF EI Q");
-        assert_eq!(s.next().unwrap(), Some(ContentItem::Operator("BI".into())));
+        assert_eq!(
+            s.next_item().unwrap(),
+            Some(ContentItem::Operator("BI".into()))
+        );
         let (dict, data) = s.read_inline_image().unwrap();
         assert_eq!(dict.get("W"), Some(&Object::Integer(2)));
         assert_eq!(
             data, b"\x00EI\xFF",
             "an EI in the samples does not end the image"
         );
-        assert_eq!(s.next().unwrap(), Some(ContentItem::Operator("Q".into())));
+        assert_eq!(
+            s.next_item().unwrap(),
+            Some(ContentItem::Operator("Q".into()))
+        );
         assert!(ContentScanner::new(b"/W 2 ID abc")
             .read_inline_image()
             .is_err());

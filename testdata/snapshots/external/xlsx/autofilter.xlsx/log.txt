@@ -1,0 +1,1 @@
+markdown table: no header row; promoting first row to GFM header

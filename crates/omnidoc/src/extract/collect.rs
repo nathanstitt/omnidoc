@@ -1,4 +1,4 @@
-//! The glyphs, ruling lines and images of a page (Go `collect.go`).
+//! The glyphs, ruling lines and images of a page.
 
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use omnidoc_render::{
 };
 
 use super::images::{ClipBox, ImageRef};
-use super::{log, Glyph, Logf, Rule};
+use super::{log, Glyph, Rule};
 
 /// A stroke wider than this, or a filled bar thicker than this, is content,
 /// not a ruling line.
@@ -36,9 +36,8 @@ pub(crate) struct PageContent {
 }
 
 /// The budget, in bytes of RGBA pixels, of the images that the extraction of
-/// one document keeps. Go keeps each image that a page paints, with no
-/// limit, so a small file that paints a large image many times takes much
-/// memory.
+/// one document keeps. Without a limit, a small file that paints a large
+/// image many times takes much memory.
 pub(crate) const MAX_IMAGE_BYTES: usize = 512 << 20;
 
 /// The image budget left for a document.
@@ -56,11 +55,11 @@ impl Default for ImageBudget {
     }
 }
 
-/// Go `isWhitespaceGlyph`: a glyph of code 32 is a space only if it has no
+/// A glyph of code 32 is a space only if it has no
 /// character or a space character. A subset font can give code 32 a visible
 /// glyph.
 fn is_whitespace_glyph(g: &TextGlyph) -> bool {
-    // Go `unicode.IsSpace`: the Latin-1 spaces and the White_Space property.
+    // A space character has the Unicode White_Space property.
     g.is_space && (g.rune == 0 || char::from_u32(g.rune).is_some_and(char::is_whitespace))
 }
 
@@ -72,10 +71,14 @@ fn glyph(g: &TextGlyph) -> Glyph {
         x1: g.x + g.advance,
         size: g.size_pt,
         is_space: is_whitespace_glyph(g),
+        style: omnidoc_content::FontStyle {
+            bold: g.bold,
+            italic: g.italic,
+        },
     }
 }
 
-/// Go `collector.vector`: the rules of a painted path.
+/// The rules of a painted path.
 fn vector_rules(op: &VectorOp, rules: &mut Vec<Rule>) {
     match op.kind {
         VectorKind::Stroke if op.stroke_width <= MAX_RULE_THICKNESS => {
@@ -86,7 +89,7 @@ fn vector_rules(op: &VectorOp, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `rulesFromStrokedSegments`: each straight segment that is near
+/// The rules of a stroked path: each straight segment that is near
 /// horizontal or vertical.
 fn stroked_rules(p: &Path, rules: &mut Vec<Rule>) {
     let mut pen = None;
@@ -100,8 +103,8 @@ fn stroked_rules(p: &Path, rules: &mut Vec<Rule>) {
                 pen = Some(pt);
             }
             Segment::CubeTo { to, .. } => pen = Some(to),
-            // The closing segment is not a rule (Go does not keep the start
-            // of the subpath).
+            // The closing segment is not a rule: the start of the subpath
+            // is not kept.
             Segment::Close => pen = None,
         }
     }
@@ -126,7 +129,7 @@ fn record_segment(x0: f64, y0: f64, x1: f64, y1: f64, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `rulesFromFilledBars`: each thin filled subpath of 3 points or more.
+/// The rules of a filled path: each thin filled subpath of 3 points or more.
 fn filled_bar_rules(p: &Path, rules: &mut Vec<Rule>) {
     for (min_x, min_y, max_x, max_y) in subpath_bounds(p) {
         let (w, h) = (max_x - min_x, max_y - min_y);
@@ -148,7 +151,7 @@ fn filled_bar_rules(p: &Path, rules: &mut Vec<Rule>) {
     }
 }
 
-/// Go `subpathBounds`: the box of the points of each subpath that has 3
+/// The box of the points of each subpath that has 3
 /// points or more. The control points of a curve count.
 fn subpath_bounds(p: &Path) -> Vec<(f64, f64, f64, f64)> {
     let mut out = Vec::new();
@@ -185,7 +188,7 @@ fn subpath_bounds(p: &Path) -> Vec<(f64, f64, f64, f64)> {
     out
 }
 
-/// Go `nullDevice`: paints nothing. It keeps the images, and the box of the
+/// A device that paints nothing. It keeps the images, and the box of the
 /// clip, to crop them.
 struct NullDevice<'b> {
     w: u32,
@@ -194,7 +197,6 @@ struct NullDevice<'b> {
     clip: ClipBox,
     clip_stack: Vec<ClipBox>,
     budget: &'b mut ImageBudget,
-    logf: Logf,
 }
 
 impl Device for NullDevice<'_> {
@@ -205,7 +207,7 @@ impl Device for NullDevice<'_> {
     fn stroke(&mut self, _: &Path, _: &StrokePaint) {}
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, _: BlendMode) {
-        // Go `collector.image`: an image with no alpha, or with a box that
+        // An image with no alpha, or with a box that
         // is not finite, is not kept.
         if alpha.is_nan() || alpha <= 0.0 {
             return;
@@ -216,7 +218,7 @@ impl Device for NullDevice<'_> {
         let bytes = img.data.len();
         if bytes > self.budget.left {
             if !self.budget.logged {
-                log(&self.logf, || {
+                log(|| {
                     format!("extract: images over the {MAX_IMAGE_BYTES}-byte limit are dropped")
                 });
                 self.budget.logged = true;
@@ -272,7 +274,7 @@ impl Device for NullDevice<'_> {
     }
 }
 
-/// Go `pageResources`: fonts, forms and images. Shadings, patterns,
+/// The resources of a page for extraction: fonts, forms and images. Shadings, patterns,
 /// graphics states and color spaces do not change the structure, so they
 /// are not resolved.
 struct ExtractResources(Arc<dyn Resources>);
@@ -308,7 +310,7 @@ impl Resources for ExtractResources {
     }
 }
 
-/// Go `pageExtractMatrix`: PDF space to a y-down space at scale 1, with
+/// PDF space to a y-down space at scale 1, with
 /// the `/Rotate` of the page. Glyphs sorted by y are then in reading order.
 fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
     let m = |a, b, c, d, e, f| Matrix { a, b, c, d, e, f };
@@ -320,14 +322,9 @@ fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
     }
 }
 
-/// Go `Collect`: the content of the page at `index`. A panic in the
+/// The content of the page at `index`. A panic in the
 /// interpreter is caught, and the content collected before it is kept.
-pub(crate) fn collect(
-    doc: &Arc<Document>,
-    index: usize,
-    logf: &Logf,
-    budget: &mut ImageBudget,
-) -> PageContent {
+pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudget) -> PageContent {
     let Some(pg) = doc.page(index) else {
         return PageContent::default();
     };
@@ -339,17 +336,19 @@ pub(crate) fn collect(
     let content = match pg.content_bytes(doc) {
         Ok(c) => c,
         Err(e) => {
-            log(logf, || {
-                format!("extract: page {index} content unavailable: {e}")
+            log(|| {
+                format!(
+                    "extract: page {index} content unavailable: {}",
+                    omnidoc_render::ErrorChain(&e)
+                )
             });
             return pc;
         }
     };
-    let res = PageResources::new(doc.clone(), pg.resources.clone(), logf.clone(), None)
-        .with_log_prefix("extract");
+    let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract");
     let res: Arc<dyn Resources> = Arc::new(ExtractResources(Arc::new(res)));
-    // Go converts the page size with `int(math.Ceil(...))`; the device size
-    // is not read.
+    // The page size is rounded up to whole pixels; the device size is not
+    // read.
     let dim = |v: f64| v.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
     let mut dev = NullDevice {
         w: dim(wpt),
@@ -358,16 +357,13 @@ pub(crate) fn collect(
         clip: ClipBox::default(),
         clip_stack: Vec::new(),
         budget,
-        logf: logf.clone(),
     };
     let (mut glyphs, mut rules) = (Vec::new(), Vec::new());
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut text = |g: TextGlyph| glyphs.push(glyph(&g));
         let mut vector = |op: VectorOp| vector_rules(&op, &mut rules);
-        let interp_log = logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
         let opts = omnidoc_content::Options {
-            logf: interp_log,
-            max_ops: MAX_OPS,
+            max_ops: Some(MAX_OPS),
             text_sink: Some(&mut text),
             graphics_sink: Some(&mut vector),
         };
@@ -385,9 +381,7 @@ pub(crate) fn collect(
             .map(|s| s.to_string())
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        log(logf, || {
-            format!("extract: recovered from panic collecting page {index}: {what}")
-        });
+        log(|| format!("extract: recovered from panic collecting page {index}: {what}"));
     }
     pc.glyphs = glyphs;
     pc.rules = rules;
@@ -522,6 +516,8 @@ mod tests {
             size_pt: 10.0,
             advance: 5.0,
             font_id: 0,
+            bold: false,
+            italic: false,
         };
         assert!(is_whitespace_glyph(&g(0, true)));
         assert!(is_whitespace_glyph(&g(' ' as u32, true)));
@@ -549,7 +545,6 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
-            logf: None,
         };
         dev.save();
         dev.push_clip(&rect(0.0, 0.0, 50.0, 50.0), FillRule::NonZero);
@@ -579,8 +574,6 @@ mod tests {
 
     #[test]
     fn images_over_the_budget_are_dropped_and_logged_once() {
-        let logged = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let l2 = logged.clone();
         let mut budget = ImageBudget {
             left: 8,
             logged: false,
@@ -592,9 +585,6 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
-            logf: Some(Arc::new(move |s: &str| {
-                l2.lock().unwrap().push(s.to_string())
-            })),
         };
         let img = Pixmap::new(1, 1, omnidoc_render::AlphaKind::Straight);
         let ctm = Matrix {
@@ -605,11 +595,13 @@ mod tests {
             e: 0.0,
             f: 10.0,
         };
-        for _ in 0..4 {
-            dev.draw_image(&img, ctm, 1.0, BlendMode::Normal);
-        }
-        dev.draw_image(&img, ctm, 0.0, BlendMode::Normal);
+        let logged = omnidoc_testlog::lines(|| {
+            for _ in 0..4 {
+                dev.draw_image(&img, ctm, 1.0, BlendMode::Normal);
+            }
+            dev.draw_image(&img, ctm, 0.0, BlendMode::Normal);
+        });
         assert_eq!(dev.images.len(), 2);
-        assert_eq!(logged.lock().unwrap().len(), 1);
+        assert_eq!(logged.len(), 1);
     }
 }

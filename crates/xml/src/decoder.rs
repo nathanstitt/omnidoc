@@ -1,8 +1,8 @@
-//! The tokens as Go `xml.Decoder.Token` gives them, for the readers that
-//! stream a part: a clean end of the input at depth 0 is `None` (Go
-//! `io.EOF`), the end of the input in an element is the error
-//! `unexpected EOF`, an `<?xml?>` declaration of another version than 1.0
-//! or another encoding than UTF-8 is an error, and an error stays.
+//! A checked token stream, for the readers that stream a part: a clean end
+//! of the input at depth 0 is `None`, the end of the input in an element is
+//! the error [`XmlError::UnexpectedEof`], an `<?xml?>` declaration of
+//! another version than 1.0 or another encoding than UTF-8 is an error, and
+//! an error stays.
 
 use crate::dom::{Token, Tokenizer, XmlError};
 
@@ -36,7 +36,7 @@ impl<'a> Decoder<'a> {
     fn next_checked(&mut self) -> Result<Option<Token>, XmlError> {
         let Some(token) = self.tokens.next() else {
             if self.depth > 0 {
-                return Err(XmlError("unexpected EOF".into()));
+                return Err(XmlError::UnexpectedEof);
             }
             return Ok(None);
         };
@@ -45,7 +45,7 @@ impl<'a> Decoder<'a> {
             Token::Start { .. } => self.depth += 1,
             Token::End { local, .. } => {
                 if self.depth == 0 {
-                    return Err(XmlError(format!("unexpected end element </{local}>")));
+                    return Err(XmlError::UnexpectedEnd(local.clone()));
                 }
                 self.depth -= 1;
             }
@@ -56,8 +56,8 @@ impl<'a> Decoder<'a> {
     }
 }
 
-/// Go `procInst`: the value of `param="…"` (or `'…'`) in the content of
-/// an `<?xml …?>` declaration, or "".
+/// The value of `param="…"` (or `'…'`) in the content of an `<?xml …?>`
+/// declaration, or "".
 fn proc_inst<'a>(param: &str, s: &'a str) -> &'a str {
     let param = format!("{param}=");
     let lenp = param.len();
@@ -90,20 +90,16 @@ fn proc_inst<'a>(param: &str, s: &'a str) -> &'a str {
     }
 }
 
-/// The checks of Go `rawToken` on an `<?xml?>` declaration (a decoder with
-/// no `CharsetReader`).
+/// Checks the content of an `<?xml?>` declaration: a version other than 1.0
+/// and an encoding other than UTF-8 (in any case) are errors.
 pub(crate) fn check_xml_decl(inst: &str) -> Result<(), XmlError> {
     let ver = proc_inst("version", inst);
     if !ver.is_empty() && ver != "1.0" {
-        return Err(XmlError(format!(
-            "xml: unsupported version {ver:?}; only version 1.0 is supported"
-        )));
+        return Err(XmlError::Version(ver.to_string()));
     }
     let enc = proc_inst("encoding", inst);
     if !enc.is_empty() && !enc.eq_ignore_ascii_case("utf-8") {
-        return Err(XmlError(format!(
-            "xml: encoding {enc:?} declared but Decoder.CharsetReader is nil"
-        )));
+        return Err(XmlError::Encoding(enc.to_string()));
     }
     Ok(())
 }

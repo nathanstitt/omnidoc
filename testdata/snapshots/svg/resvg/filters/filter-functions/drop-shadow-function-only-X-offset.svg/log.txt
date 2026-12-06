@@ -1,0 +1,1 @@
+svg: ignoring an invalid filter function list; the element was rendered unfiltered

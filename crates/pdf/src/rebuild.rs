@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::document::{Document, XrefEntry};
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 use crate::lexer::is_whitespace;
 use crate::object::{Dict, Name, Object, Reference};
 use crate::parser::{find, rfind, ObjParser};
@@ -30,7 +30,7 @@ impl Document {
 
         self.find_trailer_for_rebuild()?;
         if self.xref.is_empty() {
-            return malformed("rebuild found no objects");
+            return malformed(Malformed::RebuildNoObjects);
         }
         Ok(())
     }
@@ -48,8 +48,8 @@ impl Document {
                 }
             }
         }
-        // Go ranges over a map here, so with two catalogs its choice is
-        // random. This takes the catalog with the lowest object number.
+        // With two catalogs, this takes the catalog with the lowest object
+        // number, so the choice does not change from run to run.
         let mut numbers: Vec<i64> = self.xref.keys().copied().collect();
         numbers.sort_unstable();
         for num in numbers {
@@ -66,7 +66,7 @@ impl Document {
                 return Ok(());
             }
         }
-        malformed("no trailer or catalog found during rebuild")
+        malformed(Malformed::RebuildNoTrailer)
     }
 }
 
@@ -87,8 +87,8 @@ fn read_obj_header_backward(data: &[u8], obj_pos: usize) -> Option<(i64, usize)>
     if gen_start == gen_end || num_start == num_end {
         return None;
     }
-    // The slices are ASCII digits, so a parse error is overflow. Go rejects
-    // the header if the number or the generation overflows.
+    // The slices are ASCII digits, so a parse error is overflow. The header
+    // is rejected if the number or the generation overflows.
     let parse = |s: &[u8]| std::str::from_utf8(s).ok()?.parse::<i64>().ok();
     parse(&data[gen_start..gen_end])?;
     Some((parse(&data[num_start..num_end])?, num_start))

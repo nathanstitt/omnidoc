@@ -1,5 +1,4 @@
-//! Anonymous boxes and whitespace (CSS 2.1 §9.2 and §16.6.1). Port of Go
-//! `anon.go`.
+//! Anonymous boxes and whitespace (CSS 2.1 §9.2 and §16.6.1).
 
 use omnidoc_css::white_space_flags;
 
@@ -164,7 +163,6 @@ fn collapse_whitespace(s: &str, keep_newlines: bool) -> String {
 mod tests {
     use super::*;
 
-    // Go TestCollapseWS*.
     #[test]
     fn whitespace() {
         assert_eq!(collapse_whitespace("  a \n\t b  ", false), " a b ");

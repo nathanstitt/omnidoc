@@ -1,5 +1,4 @@
-//! Grapheme cluster boundaries (UAX #29), on the glyphs of a line. Port of
-//! Go `grapheme.go` and the cluster code of `wordbreak.go`.
+//! Grapheme cluster boundaries (UAX #29), on the glyphs of a line.
 
 use crate::orientation::in_ranges;
 use crate::tables::{EXTENDED_PICTOGRAPHIC, GRAPHEME_CLASS};
@@ -92,7 +91,7 @@ fn contributes_state(g: &Glyph) -> bool {
 /// Reports whether a line can break before glyph `i`: glyph `i` is the
 /// start of a grapheme cluster. A glyph with no characters, a break and an
 /// atomic box are boundaries.
-pub fn cluster_start(glyphs: &[Glyph], i: usize) -> bool {
+pub(crate) fn cluster_start(glyphs: &[Glyph], i: usize) -> bool {
     if i == 0 || i >= glyphs.len() {
         return false;
     }
@@ -142,7 +141,6 @@ mod tests {
             .collect()
     }
 
-    // Go TestClusterStart*.
     #[test]
     fn clusters() {
         assert_eq!(starts("abc"), ".||");

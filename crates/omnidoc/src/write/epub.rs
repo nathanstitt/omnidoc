@@ -1,5 +1,4 @@
-//! The structure of the box tree as an EPUB 3 book. Port of Go
-//! `pkg/internal/epubwrite` and `epubwrite_backend.go`.
+//! The structure of the box tree as an EPUB 3 book.
 //!
 //! The document is cut into chapters at each `h1` (the content before the
 //! first is an untitled chapter), with a `nav.xhtml` table of contents. Each
@@ -14,38 +13,32 @@ use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_resource::ResourceLoader;
+use omnidoc_xml::escape::{self, is_xml_char};
 
-use super::boxwalk::{
-    collapse_spaces, collect_runs, has_inline_content, is_block_container, is_list_container,
-    InlineState,
-};
+use super::boxwalk::{collapse_spaces, collect_runs, is_list_container, is_paragraph, InlineState};
 use super::html;
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_render::ErrorChain;
 
-/// Go `EPUBOptions`.
+/// The settings of the EPUB writer.
 #[derive(Clone, Default)]
 pub struct EpubOptions {
-    /// The `dc:title` of the book; when empty, the text of the first `h1`
-    /// that has text, else "Document".
-    pub title: String,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
+    /// The `dc:title` of the book; when `None` (or empty), the text of the
+    /// first `h1` that has text, else "Document".
+    pub title: Option<String>,
 }
 
 impl Document {
-    /// Go `WriteEPUB`: the structure of the document as an EPUB 3 book, a
+    /// Writes the structure of the document as an EPUB 3 book, a
     /// chapter for each `h1`.
     pub fn write_epub(&self, out: &mut dyn Write, opts: &EpubOptions) -> Result<(), Error> {
-        let root = self.structure_root("WriteEPUB")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
+        let _span = tracing::info_span!("omnidoc.write", to = "epub").entered();
+        let format = Format::Epub;
+        let root = self.structure_root(format)?;
         let w = Writer {
             loader: self.source_loader(),
-            log: &log,
             media: RefCell::default(),
         };
         let mut blocks = Vec::new();
@@ -54,26 +47,24 @@ impl Document {
         if chapters.is_empty() {
             chapters.push(Chapter::default());
         }
-        let mut title = opts.title.clone();
+        // The dc:title of a book is not empty.
+        let mut title = opts.title.clone().filter(|t| !t.is_empty());
         for (i, ch) in chapters.iter_mut().enumerate() {
             let t = ch.heading.map(heading_text).unwrap_or_default();
             if t.is_empty() {
                 ch.title = format!("Chapter {}", i + 1);
             } else {
-                if title.is_empty() {
-                    title.clone_from(&t);
-                }
+                title.get_or_insert_with(|| t.clone());
                 ch.title = t;
             }
         }
-        if title.is_empty() {
-            title = "Document".into();
-        }
+        let title = title.unwrap_or_else(|| "Document".into());
         let image_src = |src: &str| w.image_src(src);
         let bodies: Vec<String> = chapters
             .iter()
             .map(|ch| {
-                // A container of the blocks of the chapter, as Go makes.
+                // The HTML writer writes the chapter from a new container
+                // that holds the blocks of the chapter.
                 let container = BoxNode {
                     children: ch.blocks.iter().map(|b| (*b).clone()).collect(),
                     ..BoxNode::default()
@@ -84,7 +75,6 @@ impl Document {
                         fragment: true,
                         xhtml: true,
                         image_src: &image_src,
-                        log: &log,
                     },
                 );
                 // XML has no form for some characters (rule xml-chars).
@@ -94,13 +84,15 @@ impl Document {
                     .collect()
             })
             .collect();
-        let err = |e: String| Error::other(format!("omnidoc: write epub: epubwrite: {e}"));
-        let data = w.assemble(&title, &chapters, &bodies).map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = w
+            .assemble(&title, &chapters, &bodies)
+            .map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
-/// Go `chapter`: the heading (none for the untitled first chapter) and
+/// A chapter: the heading (none for the untitled first chapter) and
 /// the blocks.
 #[derive(Default)]
 struct Chapter<'a> {
@@ -109,15 +101,15 @@ struct Chapter<'a> {
     blocks: Vec<&'a BoxNode>,
 }
 
-/// Go `collectBlocks`: the blocks of the tree in order, through the
+/// The blocks of the tree in order, through the
 /// wrappers, as the structure writers walk them.
 fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
-    let whole = (1..=6).contains(&b.heading_lvl)
+    let whole = b.heading_level().is_some()
         || matches!(b.sem_tag, "blockquote" | "pre" | "hr")
         || b.display == DisplayKind::Table
         || is_list_container(b)
         || b.display == DisplayKind::ListItem
-        || (is_block_container(b) && has_inline_content(b));
+        || is_paragraph(b);
     if whole {
         out.push(b);
         return;
@@ -127,12 +119,12 @@ fn collect_blocks<'a>(b: &'a BoxNode, out: &mut Vec<&'a BoxNode>) {
     }
 }
 
-/// Go `splitChapters`: a chapter starts at each `h1`; the blocks before
+/// The chapters of the blocks: a chapter starts at each `h1`; the blocks before
 /// the first are an untitled chapter.
 fn split_chapters<'a>(blocks: &[&'a BoxNode]) -> Vec<Chapter<'a>> {
     let mut out: Vec<Chapter> = Vec::new();
     for &b in blocks {
-        if b.heading_lvl == 1 {
+        if b.heading_lvl == Some(1) {
             out.push(Chapter {
                 heading: Some(b),
                 title: String::new(),
@@ -148,33 +140,12 @@ fn split_chapters<'a>(blocks: &[&'a BoxNode]) -> Vec<Chapter<'a>> {
     out
 }
 
-/// Go `headingText`: the plain text of a heading.
+/// The plain text of a heading.
 fn heading_text(h: &BoxNode) -> String {
     let mut runs = Vec::new();
     collect_runs(h, InlineState::default(), &|_| String::new(), &mut runs);
     let text: String = runs.iter().map(|r| r.text.as_str()).collect();
     collapse_spaces(&text)
-}
-
-/// A character that XML 1.0 allows. Go writes the others, and a reader
-/// cannot read the part (rule xml-chars).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-/// Go `escXML`.
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// The images of the book: the `href` of each fetched `src`, and the
@@ -187,14 +158,13 @@ struct Media {
 
 struct Writer<'a> {
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     media: RefCell<Media>,
 }
 
 const XML_DECL: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 
 impl Writer<'_> {
-    /// Go `imageSrc`: a `data:` URL stays inline; another reference is
+    /// The `src` of an image in the book: a `data:` URL stays inline; another reference is
     /// fetched and embedded once, and the result is its `href`. A reference
     /// that cannot be embedded is kept (logged).
     fn image_src(&self, src: &str) -> String {
@@ -204,23 +174,22 @@ impl Writer<'_> {
         if let Some(href) = self.media.borrow().by_src.get(src) {
             return href.clone();
         }
-        let q = omnidoc_gostd::quote;
         let keep = |msg: String| {
-            (self.log)(&format!(
+            crate::warn(&format!(
                 "epubwrite: {msg}; keeping the reference (it will not resolve inside the container)"
             ));
             src.to_string()
         };
         let Some(loader) = self.loader else {
-            return keep(format!("no resource loader to fetch image {}", q(src)));
+            return keep(format!("no resource loader to fetch image {src:?}"));
         };
         let data = match loader.load(src) {
             Ok(r) => r.data,
-            Err(e) => return keep(format!("fetching image {}: {e}", q(src))),
+            Err(e) => return keep(format!("fetching image {src:?}: {}", ErrorChain(&e))),
         };
         let cfg = match decode_config(&data) {
             Ok(cfg) => cfg,
-            Err(e) => return keep(format!("decoding image {}: {e}", q(src))),
+            Err(e) => return keep(format!("decoding image {src:?}: {}", ErrorChain(&e))),
         };
         let (ext, mt, data) = match cfg.format {
             "png" => ("png", "image/png", data),
@@ -228,13 +197,7 @@ impl Writer<'_> {
             "gif" => ("gif", "image/gif", data),
             format => match transcode_to_png(&data) {
                 Ok((png, _)) => ("png", "image/png", png),
-                Err(_) => {
-                    return keep(format!(
-                        "image {} has unsupported format {}",
-                        q(src),
-                        q(format)
-                    ))
-                }
+                Err(_) => return keep(format!("image {src:?} has unsupported format {format:?}")),
             },
         };
         let mut m = self.media.borrow_mut();
@@ -244,14 +207,14 @@ impl Writer<'_> {
         href
     }
 
-    /// Go `assemble`: the `mimetype` entry first and stored, then the parts
-    /// in a fixed order with fixed times.
+    /// The package of the book: the `mimetype` entry first and stored (as
+    /// EPUB OCF requires), then the parts in a fixed order with fixed times.
     fn assemble(
         &self,
         title: &str,
         chapters: &[Chapter],
         bodies: &[String],
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let media = self.media.borrow();
         let mut parts: Vec<(String, String)> = vec![(
             "META-INF/container.xml".into(),
@@ -259,7 +222,7 @@ impl Writer<'_> {
         )];
         let mut opf = format!(
             "{XML_DECL}<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\">\n<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<dc:identifier id=\"pub-id\">urn:omnidoc:generated</dc:identifier>\n<dc:title>{}</dc:title>\n<dc:language>en</dc:language>\n<meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta>\n</metadata>\n<manifest>\n<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n",
-            esc(title)
+            escape::attr(title)
         );
         for i in 1..=chapters.len() {
             let _ = writeln!(opf, "<item id=\"chap{i}\" href=\"chap{i}.xhtml\" media-type=\"application/xhtml+xml\"/>");
@@ -280,14 +243,14 @@ impl Writer<'_> {
 
         let mut nav = format!(
             "{XML_DECL}<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n<head><title>{}</title></head>\n<body><nav epub:type=\"toc\"><ol>\n",
-            esc(title)
+            escape::attr(title)
         );
         for (i, ch) in chapters.iter().enumerate() {
             let _ = writeln!(
                 nav,
                 "<li><a href=\"chap{}.xhtml\">{}</a></li>",
                 i + 1,
-                esc(&ch.title)
+                escape::attr(&ch.title)
             );
         }
         nav.push_str("</ol></nav></body>\n</html>\n");
@@ -296,7 +259,7 @@ impl Writer<'_> {
         for (i, (ch, body)) in chapters.iter().zip(bodies).enumerate() {
             let mut doc = format!(
                 "{XML_DECL}<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>{}</title></head>\n<body>\n",
-                esc(&ch.title)
+                escape::attr(&ch.title)
             );
             if !body.is_empty() {
                 doc.push_str(body);
@@ -308,17 +271,13 @@ impl Writer<'_> {
 
         let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
         let mut zw = omnidoc_zip::Writer::new();
-        let e = |e: omnidoc_zip::Error| e.to_string();
-        zw.add_stored(b"mimetype", b"application/epub+zip", time, date)
-            .map_err(e)?;
+        zw.add_stored(b"mimetype", b"application/epub+zip", time, date)?;
         for (name, data) in &parts {
-            zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
-                .map_err(e)?;
+            zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)?;
         }
         for (href, _, data) in &media.parts {
-            zw.add_deflated(format!("OEBPS/{href}").as_bytes(), data, time, date)
-                .map_err(e)?;
+            zw.add_deflated(format!("OEBPS/{href}").as_bytes(), data, time, date)?;
         }
-        zw.finish().map_err(e)
+        zw.finish()
     }
 }

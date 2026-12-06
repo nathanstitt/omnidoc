@@ -1,73 +1,67 @@
 //! Gradients: `linear-gradient()`, `radial-gradient()` and the repeating
-//! forms, and their geometry. Port of Go `gradient.go`.
+//! forms, and their geometry.
 
-use omnidoc_gostd::{equal_fold, to_lower};
 use omnidoc_render::Rgba8;
 
-use crate::background::{parse_background_position, BackgroundPos};
+use crate::background::{parse_position, BackgroundPos};
 use crate::color::parse_color;
-use crate::port::{go_enum, go_struct};
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{has_fold_prefix, split_components, split_top_level, take_func};
 use crate::value::{first_length, Length, LengthUnit};
 
-go_enum! {
-    pub enum GradientKind {
-        Linear,
-        Radial,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GradientKind {
+    #[default]
+    Linear,
+    Radial,
 }
 
-go_enum! {
-    pub enum RadialShape {
-        Ellipse,
-        Circle,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RadialShape {
+    #[default]
+    Ellipse,
+    Circle,
 }
 
-go_enum! {
-    /// The size of a radial gradient.
-    pub enum RadialExtent {
-        FarthestCorner,
-        ClosestSide,
-        FarthestSide,
-        ClosestCorner,
-        /// `explicit_r1` and `explicit_r2` are set.
-        Explicit,
-    }
+/// The size of a radial gradient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RadialExtent {
+    #[default]
+    FarthestCorner,
+    ClosestSide,
+    FarthestSide,
+    ClosestCorner,
+    /// `explicit_r1` and `explicit_r2` are set.
+    Explicit,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct GradientStop {
-        pub color: Rgba8 = "Color",
-        pub pos: Length = "Pos",
-        /// The stop has a position; if not, it is placed between its
-        /// neighbours.
-        pub has_pos: bool = "HasPos",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GradientStop {
+    pub color: Rgba8,
+    pub pos: Length,
+    /// The stop has a position; if not, it is placed between its
+    /// neighbours.
+    pub has_pos: bool,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct Gradient {
-        pub kind: GradientKind = "Kind",
-        pub repeating: bool = "Repeating",
-        /// Linear: the direction in degrees, clockwise from "to top".
-        pub angle_deg: f64 = "AngleDeg",
-        /// Linear, to a corner (`to top left`): the signs of the corner.
-        /// The angle then depends on the box.
-        pub corner_x: f64 = "CornerX",
-        pub corner_y: f64 = "CornerY",
-        pub has_corner: bool = "HasCorner",
-        pub shape: RadialShape = "Shape",
-        pub extent: RadialExtent = "Extent",
-        pub explicit_r1: Length = "ExplicitR1",
-        pub explicit_r2: Length = "ExplicitR2",
-        /// Radial: the centre.
-        pub center: BackgroundPos = "Center",
-        pub stops: Vec<GradientStop> = "Stops",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Gradient {
+    pub kind: GradientKind,
+    pub repeating: bool,
+    /// Linear: the direction in degrees, clockwise from "to top".
+    pub angle_deg: f64,
+    /// Linear, to a corner (`to top left`): the signs of the corner.
+    /// The angle then depends on the box.
+    pub corner_x: f64,
+    pub corner_y: f64,
+    pub has_corner: bool,
+    pub shape: RadialShape,
+    pub extent: RadialExtent,
+    pub explicit_r1: Length,
+    pub explicit_r2: Length,
+    /// Radial: the centre.
+    pub center: BackgroundPos,
+    pub stops: Vec<GradientStop>,
 }
 
 /// Parses a gradient function. `None` for other text and for a gradient
@@ -98,7 +92,7 @@ pub(crate) fn parse_gradient(value: &str) -> Option<Gradient> {
 }
 
 fn parse_linear_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
-    let parts = split_top_level(arg, b',');
+    let parts = split_top_level(arg);
     if parts.len() < 2 {
         return None;
     }
@@ -137,7 +131,7 @@ enum Direction {
 fn parse_linear_direction(s: &str) -> Option<Direction> {
     let comps = split_components(s.trim());
     let first = comps.first()?;
-    if !equal_fold(first, "to") {
+    if !first.eq_ignore_ascii_case("to") {
         let [angle] = comps.as_slice() else {
             return None;
         };
@@ -148,7 +142,7 @@ fn parse_linear_direction(s: &str) -> Option<Direction> {
     }
     let (mut x, mut y) = (None, None);
     for c in &comps[1..] {
-        let (axis, sign) = match to_lower(c).as_str() {
+        let (axis, sign) = match c.to_ascii_lowercase().as_str() {
             "left" => (&mut x, -1.0),
             "right" => (&mut x, 1.0),
             "top" => (&mut y, -1.0),
@@ -168,12 +162,12 @@ fn parse_linear_direction(s: &str) -> Option<Direction> {
 }
 
 /// An angle in degrees: `deg`, `grad`, `rad` or `turn`.
-fn parse_angle_deg(s: &str) -> Option<f64> {
+pub(crate) fn parse_angle_deg(s: &str) -> Option<f64> {
     let tok = Tokenizer::new(s.trim()).next();
     if tok.kind != TokenKind::Dimension {
         return None;
     }
-    match to_lower(tok.unit).as_str() {
+    match tok.unit.to_ascii_lowercase().as_str() {
         "deg" => Some(tok.num),
         "grad" => Some(tok.num * 360.0 / 400.0),
         "rad" => Some(tok.num * 180.0 / std::f64::consts::PI),
@@ -213,7 +207,7 @@ fn parse_color_stop_list(parts: &[&str]) -> Option<Vec<GradientStop>> {
 }
 
 fn parse_radial_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
-    let parts = split_top_level(arg, b',');
+    let parts = split_top_level(arg);
     if parts.len() < 2 {
         return None;
     }
@@ -223,12 +217,12 @@ fn parse_radial_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
         center: BackgroundPos {
             x: Length::percent(50.0),
             y: Length::percent(50.0),
+            ..Default::default()
         },
         ..Default::default()
     };
-    // The first part is the shape, size and position, or it is a stop. Go
-    // keeps the fields that a prelude set before it was found invalid; that
-    // is reproduced.
+    // The first part is the shape, size and position, or it is a stop. The
+    // fields that a prelude set before it was found invalid stay set.
     let stop_parts = if parse_radial_prelude(parts[0], &mut g) {
         &parts[1..]
     } else {
@@ -248,7 +242,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     if comps.is_empty() {
         return false;
     }
-    let (geom, pos_comps) = match comps.iter().position(|c| equal_fold(c, "at")) {
+    let (geom, pos_comps) = match comps.iter().position(|c| c.eq_ignore_ascii_case("at")) {
         Some(i) if i + 1 == comps.len() => return false, // `at` with no position
         Some(i) => (&comps[..i], &comps[i + 1..]),
         None => (&comps[..], &comps[..0]),
@@ -256,7 +250,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     let (mut shape_set, mut extent_set) = (false, false);
     let mut sizes: Vec<Length> = Vec::new();
     for c in geom {
-        let lower = to_lower(c);
+        let lower = c.to_ascii_lowercase();
         let shape = match lower.as_str() {
             "circle" => Some(RadialShape::Circle),
             "ellipse" => Some(RadialShape::Ellipse),
@@ -313,7 +307,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
         _ => return false,
     }
     if !pos_comps.is_empty() {
-        match parse_background_position(&pos_comps.join(" ")) {
+        match parse_position(&pos_comps.join(" ")) {
             Some(p) => g.center = p,
             None => return false,
         }
@@ -321,13 +315,11 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
     shape_set || extent_set || !sizes.is_empty() || !pos_comps.is_empty()
 }
 
-go_struct! {
-    /// A stop with its position as a fraction of the gradient line.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct ResolvedStop {
-        pub pos: f64 = "Pos",
-        pub color: Rgba8 = "Color",
-    }
+/// A stop with its position as a fraction of the gradient line.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ResolvedStop {
+    pub pos: f64,
+    pub color: Rgba8,
 }
 
 /// The stops with positions as fractions of a gradient line of length
@@ -485,7 +477,6 @@ fn resolve_radius(l: Length, axis: f64, font_size_pt: f64) -> f64 {
 mod tests {
     use super::*;
 
-    // Go TestParseLinearGradient*.
     #[test]
     fn linear() {
         let g = parse_gradient("Linear-Gradient(to right, red, blue 50%, #0f0)").unwrap();
@@ -529,7 +520,6 @@ mod tests {
         }
     }
 
-    // Go TestParseRadialGradient*.
     #[test]
     fn radial() {
         let g = parse_gradient("radial-gradient(circle 10px at left top, red, blue)").unwrap();
@@ -538,6 +528,18 @@ mod tests {
             (RadialShape::Circle, RadialExtent::Explicit, 10.0)
         );
         assert_eq!(g.center.x, Length::percent(0.0));
+        // CSS Values 4 §9.1: four components are edges with offsets; three
+        // are not a `<position>`.
+        let g = parse_gradient("radial-gradient(at right 10px bottom 20%, red, blue)").unwrap();
+        assert_eq!(
+            (g.center.x, g.center.x_from_end, g.center.y),
+            (
+                Length::new(10.0, LengthUnit::Px),
+                true,
+                Length::percent(80.0)
+            )
+        );
+        assert!(parse_gradient("radial-gradient(at left 10px top, red, blue)").is_none());
         let g = parse_gradient("radial-gradient(closest-side, red, blue)").unwrap();
         assert_eq!(
             (g.shape, g.extent),
@@ -566,7 +568,6 @@ mod tests {
         }
     }
 
-    // Go TestNormalizeStops*, TestGradientLine*, TestRadialRadii*.
     #[test]
     fn geometry() {
         let g = parse_gradient("linear-gradient(red, lime 30%, green 20%, blue, white, black)")

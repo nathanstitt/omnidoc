@@ -1,5 +1,5 @@
-//! The RTF converter (Go `pkg/internal/rtf`) and the RTF frontend (Go
-//! `rtf_frontend.go`): RTF to the HTML of the reflow pipeline. The
+//! The RTF converter and the RTF frontend: RTF to the HTML of the reflow
+//! pipeline. The
 //! converter reads paragraphs and character formats, alignment and
 //! indents, the font, colour and style tables, hyperlink fields, lists,
 //! tables, PNG and JPEG pictures, the page geometry, and the cp1252 and
@@ -9,33 +9,25 @@
 //! Text is bytes: the bytes of a document go to the HTML as they are (a
 //! document in UTF-8 reads correctly; `\ansicpg` is not read).
 //!
-//! Go defects that the port does not copy (each has a rule in
-//! `docs/port/PORTING.md`): a parameter saturates (Go wraps); `\u` out of the
-//! range of a character is U+FFFD (Go truncates to 32 bits); `\binN` data
-//! is skipped (Go reads it as RTF); the `\u` alternative characters are
-//! skipped in each destination (Go: only in the body); a font name is
-//! escaped in the `style` attribute; `HYPERLINK \l` (a bookmark) is plain
-//! text (Go links to the bookmark name); `HYPERLINK` is found without
-//! `ToUpper` offsets (which can panic in Go); text in a picture group after
-//! its picture is ignored (a nil dereference in Go).
+//! Edge cases (each has a rule in `docs/port/PORTING.md`): a parameter
+//! saturates at the bounds of its type; `\u` out of the range of a
+//! character is U+FFFD; `\binN` data is skipped; the `\u` alternative
+//! characters are skipped in each destination; a font name is escaped in
+//! the `style` attribute; `HYPERLINK \l` (a bookmark) is plain text; text in
+//! a picture group after its picture is ignored.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use omnidoc_xml::escape::Escape;
+
 use crate::frontends::base64;
 
-/// Go `ErrNotRTF`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotRtf;
-
-impl std::fmt::Display for NotRtf {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("rtf: not an RTF document")
-    }
-}
-
-impl std::error::Error for NotRtf {}
+/// The data does not start with `{\rtf`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("not an RTF document")]
+pub(crate) struct NotRtf;
 
 /// The cap on `\ilvl`: the HTML opens one list for each level, so an
 /// unbounded level is an unbounded output. Word has nine levels.
@@ -196,9 +188,9 @@ fn cp1252(b: u8) -> char {
 
 // ---------------------------------------------------------- byte strings
 
-/// The characters of bytes as Go `range` decodes them: each byte that is
-/// not UTF-8 is one U+FFFD.
-fn go_chars(s: &[u8]) -> Vec<char> {
+/// The characters of UTF-8 bytes, with one U+FFFD for each byte that is
+/// not valid UTF-8.
+fn decode_chars_lossy(s: &[u8]) -> Vec<char> {
     let mut out = Vec::new();
     for chunk in s.utf8_chunks() {
         out.extend(chunk.valid().chars());
@@ -211,8 +203,8 @@ fn char_bytes(c: char) -> Vec<u8> {
     c.to_string().into_bytes()
 }
 
-/// Go `strings.TrimSpace` on bytes: Unicode white space at each end; a byte
-/// that is not UTF-8 is not white space.
+/// `s` without the Unicode white space at each end; a byte that is not
+/// UTF-8 is not white space.
 fn trim_space(s: &[u8]) -> &[u8] {
     let mut start = 0;
     while start < s.len() {
@@ -246,7 +238,8 @@ fn trailing_char(s: &[u8]) -> Option<(char, usize)> {
     })
 }
 
-/// Go `strings.Fields` joined by one space (for matching names).
+/// The words of `s` (split at Unicode white space) joined by one space, for
+/// matching names.
 fn fields_joined(s: &[u8]) -> String {
     String::from_utf8_lossy(s)
         .split_whitespace()
@@ -254,24 +247,7 @@ fn fields_joined(s: &[u8]) -> String {
         .join(" ")
 }
 
-/// Go `html.EscapeString`.
-fn escape_html(s: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(s.len());
-    for &b in s {
-        match b {
-            b'&' => out.extend_from_slice(b"&amp;"),
-            b'\'' => out.extend_from_slice(b"&#39;"),
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            b'"' => out.extend_from_slice(b"&#34;"),
-            _ => out.push(b),
-        }
-    }
-    out
-}
-
-/// Go `strings.Map` that drops spaces and tabs: a byte that is not UTF-8
-/// becomes U+FFFD.
+/// `s` without spaces and tabs. A byte that is not UTF-8 becomes U+FFFD.
 fn drop_space(s: &[u8]) -> Vec<u8> {
     if s.is_ascii() || std::str::from_utf8(s).is_ok() {
         return s
@@ -281,7 +257,7 @@ fn drop_space(s: &[u8]) -> Vec<u8> {
             .collect();
     }
     let mut out = Vec::with_capacity(s.len());
-    for c in go_chars(s) {
+    for c in decode_chars_lossy(s) {
         if c != ' ' && c != '\t' {
             out.extend_from_slice(&char_bytes(c));
         }
@@ -289,32 +265,32 @@ fn drop_space(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Go `hex.DecodeString`: the bytes, or the Go error text.
-fn hex_decode(s: &[u8]) -> Result<Vec<u8>, String> {
-    let bad = |b: u8| {
-        let c = char::from(b);
-        let printable = matches!(b, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0xFF);
-        if printable {
-            format!("encoding/hex: invalid byte: U+{:04X} '{c}'", b)
-        } else {
-            format!("encoding/hex: invalid byte: U+{:04X}", b)
-        }
-    };
+/// Picture data that is not hexadecimal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum HexError {
+    #[error("byte 0x{0:02X} is not a hex digit")]
+    Byte(u8),
+    #[error("odd number of hex digits")]
+    OddLength,
+}
+
+/// The bytes of a string of hexadecimal digit pairs (either case).
+fn hex_decode(s: &[u8]) -> Result<Vec<u8>, HexError> {
     let mut out = Vec::with_capacity(s.len() / 2);
     for pair in s.chunks(2) {
-        let hi = hex_val(pair[0]).ok_or_else(|| bad(pair[0]))?;
+        let hi = hex_val(pair[0]).ok_or(HexError::Byte(pair[0]))?;
         let Some(&q) = pair.get(1) else {
-            return Err("encoding/hex: odd length hex string".into());
+            return Err(HexError::OddLength);
         };
-        let lo = hex_val(q).ok_or_else(|| bad(q))?;
+        let lo = hex_val(q).ok_or(HexError::Byte(q))?;
         out.push(hi << 4 | lo);
     }
     Ok(out)
 }
 
-/// Go `trimPt`.
+/// A number of points with the shortest digits and no exponent.
 fn pt(v: f64) -> String {
-    omnidoc_gostd::format_f(v)
+    v.to_string()
 }
 
 fn twips_pt(tw: i64) -> String {
@@ -344,9 +320,11 @@ struct CharState {
     underline: bool,
     strike: bool,
     size_pt: f64,
-    color_idx: i64,
-    highlight_idx: i64,
-    font_idx: i64,
+    /// `\cf`, `\highlight` and `\f`: an index in the colour or font table;
+    /// `None` when not set.
+    color_idx: Option<usize>,
+    highlight_idx: Option<usize>,
+    font_idx: Option<i64>,
     href: Vec<u8>,
 }
 
@@ -358,9 +336,9 @@ impl CharState {
             underline: false,
             strike: false,
             size_pt: 0.0,
-            color_idx: -1,
-            highlight_idx: -1,
-            font_idx: -1,
+            color_idx: None,
+            highlight_idx: None,
+            font_idx: None,
             href,
         }
     }
@@ -378,8 +356,8 @@ struct ParaState {
     /// The `\s` style; its stylesheet name gives the block (a heading, a
     /// quote, a code block, a rule).
     style_num: i64,
-    /// `\outlinelevelN` + 1 (0 when not set): a heading without a style.
-    outline: i64,
+    /// `\outlinelevelN`: a heading without a style.
+    outline: Option<i64>,
     list_id: i64,
     list_level: i64,
 }
@@ -392,7 +370,7 @@ struct GroupState {
     char: CharState,
     para: ParaState,
     dest: Dest,
-    uc_skip: i64,
+    uc_skip: usize,
     field: Option<Field>,
 }
 
@@ -417,7 +395,7 @@ struct ListItem {
     html: Vec<u8>,
 }
 
-struct Converter<'a, 'l> {
+struct Converter<'a> {
     tz: Tokenizer<'a>,
     stack: Vec<GroupState>,
     fonts: HashMap<i64, Vec<u8>>,
@@ -430,7 +408,6 @@ struct Converter<'a, 'l> {
     style_cur: i64,
     /// The stylesheet entry is not a paragraph style (`\cs`, `\ds`, `\ts`).
     style_skip: bool,
-    log: &'l mut dyn FnMut(String),
     blocks: Vec<Vec<u8>>,
     runs: Vec<Run>,
     pn_marker: Vec<u8>,
@@ -442,7 +419,7 @@ struct Converter<'a, 'l> {
     row_header: bool,
     pict: Option<Pict>,
     /// The `\u` alternative characters still to skip.
-    pending_skip: i64,
+    pending_skip: usize,
     /// A `\*` waits for its destination word.
     pending_star: bool,
     paper_w: i64,
@@ -453,10 +430,9 @@ struct Converter<'a, 'l> {
     marg_b: i64,
 }
 
-/// Go `ToHTML`: an RTF document as a standalone HTML document. `log` takes
-/// the messages of the parts that are left out (a picture format, bad
-/// picture data).
-pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotRtf> {
+/// An RTF document as a standalone HTML document. The parts
+/// that are left out (a picture format, bad picture data) are logged.
+pub(crate) fn to_html(data: &[u8]) -> Result<Vec<u8>, NotRtf> {
     let head = String::from_utf8_lossy(&data[..data.len().min(16)]);
     if !head
         .trim_start_matches(['\u{FEFF}', ' ', '\t', '\r', '\n'])
@@ -482,7 +458,6 @@ pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotR
         style_name: Vec::new(),
         style_cur: 0,
         style_skip: false,
-        log,
         blocks: Vec::new(),
         runs: Vec::new(),
         pn_marker: Vec::new(),
@@ -506,7 +481,7 @@ pub fn to_html(data: &[u8], log: &mut dyn FnMut(String)) -> Result<Vec<u8>, NotR
     Ok(c.document())
 }
 
-impl Converter<'_, '_> {
+impl Converter<'_> {
     fn top(&self) -> &GroupState {
         self.stack.last().expect("the root group")
     }
@@ -594,7 +569,7 @@ impl Converter<'_, '_> {
         let t = self.stack.last_mut().expect("the root group");
         match word {
             b"*" => self.pending_star = true,
-            b"uc" => t.uc_skip = p,
+            b"uc" => t.uc_skip = usize::try_from(p).unwrap_or(0),
             b"u" => {
                 if self.swallow_fallback() {
                     // A `\u` in the alternative of another `\u`.
@@ -661,7 +636,7 @@ impl Converter<'_, '_> {
                 self.flush_font_name();
                 self.font_cur = p;
             }
-            b"f" => t.char.font_idx = p,
+            b"f" => t.char.font_idx = Some(p).filter(|&p| p >= 0),
             b"s" if dest == Dest::StyleSheet => {
                 self.flush_style_name();
                 self.style_cur = p;
@@ -703,7 +678,7 @@ impl Converter<'_, '_> {
             b"fi" => t.para.first_tw = p,
             b"sb" => t.para.space_before_tw = p,
             b"sa" => t.para.after_tw = p,
-            b"outlinelevel" => t.para.outline = p.saturating_add(1),
+            b"outlinelevel" => t.para.outline = Some(p),
             b"ls" => t.para.list_id = p,
             b"ilvl" => t.para.list_level = p.clamp(0, MAX_LIST_LEVEL),
             b"plain" => t.char = CharState::plain(std::mem::take(&mut t.char.href)),
@@ -713,8 +688,8 @@ impl Converter<'_, '_> {
             b"ulnone" => t.char.underline = false,
             b"strike" => t.char.strike = on,
             b"fs" => t.char.size_pt = p as f64 / 2.0,
-            b"cf" => t.char.color_idx = p,
-            b"highlight" | b"cb" | b"chcbpat" => t.char.highlight_idx = p,
+            b"cf" => t.char.color_idx = usize::try_from(p).ok(),
+            b"highlight" | b"cb" | b"chcbpat" => t.char.highlight_idx = usize::try_from(p).ok(),
             b"intbl" => t.para.in_table = true,
             b"trowd" => self.row_header = false,
             b"trhdr" => self.row_header = true,
@@ -751,11 +726,9 @@ impl Converter<'_, '_> {
         let mut s = s;
         if self.pending_skip > 0 {
             // The alternative characters of a `\u`.
-            let chars = go_chars(s);
-            let n = chars
-                .len()
-                .min(usize::try_from(self.pending_skip).unwrap_or(usize::MAX));
-            self.pending_skip -= n as i64;
+            let chars = decode_chars_lossy(s);
+            let n = chars.len().min(self.pending_skip);
+            self.pending_skip -= n;
             swallowed = chars[n..].iter().collect::<String>().into_bytes();
             if swallowed.is_empty() {
                 return;
@@ -827,7 +800,7 @@ impl Converter<'_, '_> {
             self.pn_marker.extend_from_slice(s);
             return;
         }
-        self.append_raw(&escape_html(s));
+        self.append_raw(&Escape::HTML.escape_bytes(s));
     }
 
     /// HTML in the current run; a change of format starts a run.
@@ -850,7 +823,7 @@ impl Converter<'_, '_> {
             .extend_from_slice(s);
     }
 
-    /// Go `flushParagraph`: the paragraph as a block, a table cell, or a
+    /// Writes the paragraph as a block, a table cell, or a
     /// list item. The stylesheet name gives the block: "heading N" (or
     /// `\outlinelevel`), Quote, CodeBlock and HorizontalRule.
     fn flush_paragraph(&mut self) {
@@ -871,7 +844,7 @@ impl Converter<'_, '_> {
             return;
         }
 
-        let style = omnidoc_gostd::to_lower(&fields_joined(
+        let style = omnidoc_xml::case::to_lower(&fields_joined(
             self.styles
                 .get(&para.style_num)
                 .map_or(&[][..], Vec::as_slice),
@@ -893,8 +866,8 @@ impl Converter<'_, '_> {
             .concat(),
             _ => {
                 let tag = match heading_of(&style, para.outline) {
-                    0 => "p".to_string(),
-                    n => format!("h{n}"),
+                    None => "p".to_string(),
+                    Some(n) => format!("h{n}"),
                 };
                 [
                     format!("<{tag}{attr}>").as_bytes(),
@@ -913,7 +886,7 @@ impl Converter<'_, '_> {
         self.blocks.push(block);
     }
 
-    /// Go `flushList`: the list items as nested lists. A deeper item opens
+    /// Writes the list items as nested lists. A deeper item opens
     /// a list in the open item; a top-level item of another `\ls` starts a
     /// new list.
     fn flush_list(&mut self) {
@@ -984,13 +957,11 @@ impl Converter<'_, '_> {
         if st.size_pt > 0.0 {
             styles.push(format!("font-size:{}pt", pt(st.size_pt)));
         }
-        if st.font_idx >= 0 {
-            if let Some(name) = self.fonts.get(&st.font_idx) {
-                if is_mono_family(name) {
-                    code = true;
-                } else {
-                    styles.push(format!("font-family:{}", quote_font_family(name)));
-                }
+        if let Some(name) = st.font_idx.and_then(|i| self.fonts.get(&i)) {
+            if is_mono_family(name) {
+                code = true;
+            } else {
+                styles.push(format!("font-family:{}", quote_font_family(name)));
             }
         }
         if let Some(rgb) = self.color_at(st.color_idx) {
@@ -1003,7 +974,9 @@ impl Converter<'_, '_> {
         let mut close = String::new();
         if !st.href.is_empty() {
             open.push_str("<a href=\"");
-            open.push_str(&String::from_utf8_lossy(&escape_html(&st.href)));
+            open.push_str(&String::from_utf8_lossy(
+                &Escape::HTML.escape_bytes(&st.href),
+            ));
             open.push_str("\">");
         }
         if !styles.is_empty() {
@@ -1035,12 +1008,10 @@ impl Converter<'_, '_> {
         (open, close)
     }
 
-    /// A colour of the table; `None` for "auto", 0, and an index out of
-    /// the table.
-    fn color_at(&self, idx: i64) -> Option<&str> {
-        usize::try_from(idx)
-            .ok()
-            .filter(|&i| i > 0)
+    /// A colour of the table; `None` for no index, "auto" (0), and an index
+    /// out of the table.
+    fn color_at(&self, idx: Option<usize>) -> Option<&str> {
+        idx.filter(|&i| i > 0)
             .and_then(|i| self.colors.get(i))
             .map(String::as_str)
             .filter(|c| !c.is_empty())
@@ -1104,16 +1075,17 @@ impl Converter<'_, '_> {
             return;
         };
         if p.kind.is_empty() {
-            (self.log)(
-                "rtf: skipping picture in an unsupported format (only png/jpeg embed)".into(),
-            );
+            tracing::warn!("rtf: skipping picture in an unsupported format (only png/jpeg embed)");
             return;
         }
         let raw = match hex_decode(&p.hex) {
             Ok(raw) if !raw.is_empty() => raw,
-            other => {
-                let err = other.err().unwrap_or_else(|| "<nil>".into());
-                (self.log)(format!("rtf: skipping malformed picture data: {err}"));
+            Ok(_) => {
+                tracing::warn!("rtf: skipping malformed picture data: no data");
+                return;
+            }
+            Err(err) => {
+                tracing::warn!("rtf: skipping malformed picture data: {err}");
                 return;
             }
         };
@@ -1186,20 +1158,27 @@ fn hyperlink_url(inst: &[u8]) -> Option<Vec<u8>> {
     (end > 0).then(|| s[..end].to_vec())
 }
 
-/// Go `headingOf`: a "heading N" style, then `\outlinelevel`; 0 is not a
+/// The level of a "heading N" style, else of
+/// `\outlinelevelN` (level N + 1); `None` for a paragraph that is not a
 /// heading.
-fn heading_of(style: &str, outline: i64) -> i64 {
-    if let Some(lvl) = style
+fn heading_of(style: &str, outline: Option<i64>) -> Option<i64> {
+    let styled = style
         .strip_prefix("heading ")
-        .and_then(omnidoc_gostd::atoi)
-        .filter(|&l| l >= 1)
-    {
-        return lvl.min(6);
-    }
-    if outline >= 1 {
-        return outline.min(6);
-    }
-    0
+        .and_then(|n| n.parse::<i64>().ok())
+        .filter(|&l| l >= 1);
+    let outlined = || outline.filter(|&n| n >= 0).map(|n| n.saturating_add(1));
+    styled.or_else(outlined).map(|l| l.min(6))
+}
+
+#[cfg(test)]
+#[test]
+fn heading_levels() {
+    assert_eq!(heading_of("heading 2", Some(5)), Some(2));
+    assert_eq!(heading_of("heading 9", None), Some(6));
+    assert_eq!(heading_of("heading 0", Some(0)), Some(1));
+    assert_eq!(heading_of("Normal", Some(7)), Some(6));
+    assert_eq!(heading_of("Normal", Some(-1)), None);
+    assert_eq!(heading_of("Normal", None), None);
 }
 
 /// A `\pntext` marker of a numbered item ("1.", "iv)", "a.") and not a
@@ -1217,11 +1196,14 @@ fn marker_is_ordered(m: &[u8]) -> bool {
 /// A family name as a CSS string in an HTML attribute.
 fn quote_font_family(name: &[u8]) -> String {
     let name: Vec<u8> = name.iter().copied().filter(|&b| b != b'\'').collect();
-    format!("'{}'", String::from_utf8_lossy(&escape_html(&name)))
+    format!(
+        "'{}'",
+        String::from_utf8_lossy(&Escape::HTML.escape_bytes(&name))
+    )
 }
 
 fn is_mono_family(name: &[u8]) -> bool {
-    let l = omnidoc_gostd::to_lower(&String::from_utf8_lossy(name));
+    let l = omnidoc_xml::case::to_lower(&String::from_utf8_lossy(name));
     ["courier", "consolas", "menlo", "monaco", "mono"]
         .iter()
         .any(|m| l.contains(m))

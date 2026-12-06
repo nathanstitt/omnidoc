@@ -1,12 +1,10 @@
 //! Font providers: a directory of font files, and the fonts of the
-//! operating system. Port of Go `system.go` and `osfont.go`.
+//! operating system.
 
 use std::path::PathBuf;
 
 use omnidoc_font::{Face, Provider};
-use omnidoc_gostd::to_lower;
-
-use crate::Logf;
+use omnidoc_xml::case::to_lower;
 
 /// Gives font files for the `local()` sources of `@font-face` rules. A
 /// provider that can also find a family by name and style gives itself in
@@ -117,23 +115,15 @@ impl SystemFontProvider for ChainFontProvider {
 /// The fonts that are installed on the system. The font list is made at
 /// the first lookup, one time for each process.
 #[derive(Default)]
-pub struct OsFontProvider {
-    logf: Option<Logf>,
-}
+pub struct OsFontProvider;
 
 impl OsFontProvider {
     pub fn new() -> OsFontProvider {
-        OsFontProvider::default()
-    }
-
-    pub fn with_logf(logf: Logf) -> OsFontProvider {
-        OsFontProvider { logf: Some(logf) }
+        OsFontProvider
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
-        if let Some(logf) = &self.logf {
-            logf(&message());
-        }
+        tracing::warn!("{}", message());
     }
 
     /// Reports whether a font file is the family that was requested. A
@@ -299,7 +289,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Go TestFamilyMatches, TestNormalizeFamilyName.
     #[test]
     fn family_names() {
         assert_eq!(
@@ -317,7 +306,6 @@ mod tests {
         assert!(!family_matches("", "Arial") && !family_matches("Arial", ""));
     }
 
-    // Go TestDiskFontProvider*.
     #[test]
     fn disk_provider() {
         assert_eq!(
@@ -341,7 +329,35 @@ mod tests {
         assert_eq!(extension("A.TTF"), ".ttf");
     }
 
-    // Go TestOSFontProviderMissReturnsFalse.
+    // A request for `Arial` does not give "Arial Unicode MS". The lookup is
+    // by the exact family name, so each installed style of Arial is found.
+    // Which families are installed depends on the system.
+    #[test]
+    fn arial_is_not_arial_unicode() {
+        let os = OsFontProvider::new();
+        let db = crate::scan::system_fonts();
+        let installed = |family: &str| {
+            db.faces()
+                .flat_map(|f| &f.families)
+                .any(|(n, _)| n == family)
+        };
+        if !installed("Arial") {
+            eprintln!("Arial is not installed; skipped");
+            return;
+        }
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let data = os
+                .load_styled("Arial", bold, italic)
+                .unwrap_or_else(|| panic!("Arial bold={bold} italic={italic}"));
+            let declared = Face::load_sfnt(&data).ok().and_then(|f| f.family_name());
+            assert_eq!(
+                declared.as_deref(),
+                Some("Arial"),
+                "bold={bold} italic={italic}"
+            );
+        }
+    }
+
     #[test]
     fn os_provider_miss() {
         let os = OsFontProvider::new();
@@ -349,8 +365,7 @@ mod tests {
             .load_styled("No Such Family 4f1c9", false, false)
             .is_none());
         assert!(os.load_local("Arial").is_none());
-        // Go TestOSFontProviderResolvesInstalledFont: a family that is
-        // installed gives a file that declares that family. Which families
+        // A family that is installed gives a file that declares that family. Which families
         // are installed depends on the system.
         for family in ["Helvetica", "DejaVu Sans", "Arial", "Liberation Sans"] {
             if let Some(data) = os.load_styled(&family.to_uppercase(), false, false) {

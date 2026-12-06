@@ -1,4 +1,4 @@
-//! Box generation: an HTML document to a box tree. Port of Go `build.go`.
+//! Box generation: an HTML document to a box tree.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,9 +15,7 @@ use crate::boxtree::{
 use crate::control::{classify_control, control_text};
 use crate::counters::resolve_counters;
 use crate::fixup::{fixup_flex_grid, fixup_tables};
-
-/// A debug logger.
-pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
+use crate::sheets::add_author_sheet;
 
 /// The boxes of a document, and what the layout needs with them.
 #[derive(Debug, Clone, Default)]
@@ -43,34 +41,44 @@ pub(crate) const MAX_ROW_SPAN: i64 = 65534;
 
 /// Builds the box tree of a document for a media type. `loader` reads the
 /// linked stylesheets; with `None` they are not used.
-pub fn build(
-    doc: &Document,
-    loader: Option<&dyn ResourceLoader>,
-    media: Media,
-    logf: Option<Logf>,
-) -> BoxTree {
-    let log = |message: String| {
-        if let Some(logf) = &logf {
-            logf(&message);
-        }
-    };
+pub fn build(doc: &Document, loader: Option<&dyn ResourceLoader>, media: Media) -> BoxTree {
     // The sheets in cascade order: the user agent, each <style>, each link.
     let mut sheets = vec![OriginSheet {
         sheet: ua_stylesheet().clone(),
         origin: Origin::UserAgent,
     }];
-    let author = |sheet: Stylesheet| OriginSheet {
-        sheet,
-        origin: Origin::Author,
-    };
-    sheets.extend(doc.style_sheets.iter().cloned().map(author));
+    // Each sheet comes after the sheets that it imports.
+    let mut chain = Vec::new();
+    for sheet in &doc.style_sheets {
+        add_author_sheet(
+            &mut sheets,
+            sheet.clone(),
+            None,
+            Media::All,
+            loader,
+            &mut chain,
+        );
+    }
     if let Some(loader) = loader {
         for reference in &doc.link_refs {
             match loader.load(reference) {
-                Ok(resource) => sheets.push(author(Stylesheet::parse(&String::from_utf8_lossy(
-                    &resource.data,
-                )))),
-                Err(e) => log(format!("link stylesheet {reference:?}: {e} (skipped)")),
+                Ok(resource) => {
+                    let sheet = Stylesheet::parse(&String::from_utf8_lossy(&resource.data));
+                    chain.push(reference.clone());
+                    add_author_sheet(
+                        &mut sheets,
+                        sheet,
+                        Some(reference),
+                        Media::All,
+                        Some(loader),
+                        &mut chain,
+                    );
+                    chain.pop();
+                }
+                Err(e) => tracing::warn!(
+                    "link stylesheet {reference:?}: {} (skipped)",
+                    omnidoc_render::ErrorChain(&e)
+                ),
             }
         }
     }
@@ -83,16 +91,12 @@ pub fn build(
         }
     }
 
-    let resolver_logf = logf
-        .clone()
-        .map(|l| Box::new(move |m: &str| l(m)) as omnidoc_css::Logf);
-    let mut resolver = Resolver::new(sheets, resolver_logf);
+    let mut resolver = Resolver::new(sheets);
     resolver.set_media(media);
     let mut gen = Generator {
         resolver: &resolver,
         running: BTreeMap::new(),
         depth_warned: false,
-        log: &log,
     };
     let root_style = Arc::new(resolver.compute_root(doc.root()));
     let root = gen.generate(doc.root(), root_style, 0);
@@ -126,7 +130,6 @@ struct Generator<'a> {
     resolver: &'a Resolver,
     running: BTreeMap<String, BoxNode>,
     depth_warned: bool,
-    log: &'a dyn Fn(String),
 }
 
 impl Generator<'_> {
@@ -143,9 +146,9 @@ impl Generator<'_> {
         }
         if depth >= MAX_BOX_TREE_DEPTH {
             if !std::mem::replace(&mut self.depth_warned, true) {
-                (self.log)(format!(
+                tracing::warn!(
                     "html: element nesting exceeds {MAX_BOX_TREE_DEPTH}, truncating (rendering parsed prefix)"
-                ));
+                );
             }
             return None;
         }
@@ -316,7 +319,7 @@ fn text_box(text: &str, style: Arc<ComputedStyle>) -> BoxNode {
 /// text.
 fn attr_span(e: ElementRef, name: &str, max: i64) -> i64 {
     e.attr(name)
-        .and_then(|v| omnidoc_gostd::atoi(v.trim()))
+        .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|&n| n >= 1)
         .map_or(1, |n| n.min(max))
 }
@@ -330,9 +333,10 @@ fn attr_snapshot(e: ElementRef, keys: &[&str]) -> BTreeMap<String, String> {
 /// The role of an element for a text or Markdown conversion.
 fn apply_semantics(b: &mut BoxNode, e: ElementRef) {
     let tag = e.tag();
+    b.is_body = tag == "body";
     const HEADINGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
     if let Some(level) = HEADINGS.iter().position(|h| *h == tag) {
-        (b.sem_tag, b.heading_lvl) = (HEADINGS[level], level as i64 + 1);
+        (b.sem_tag, b.heading_lvl) = (HEADINGS[level], u8::try_from(level + 1).ok());
         return;
     }
     b.sem_tag = match tag {

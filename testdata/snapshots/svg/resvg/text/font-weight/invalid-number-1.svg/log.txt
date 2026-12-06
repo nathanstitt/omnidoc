@@ -1,0 +1,1 @@
+svg: ignoring font-weight="1500": unparseable

@@ -1,36 +1,30 @@
-//! Grid values: track lists, template areas and line placement. Port of Go
-//! `grid_value.go`.
+//! Grid values: track lists, template areas and line placement.
 
 use std::collections::BTreeMap;
 
-use omnidoc_gostd::{equal_fold, to_lower};
-
-use crate::port::{go_enum, go_struct, Perturb};
 use crate::token::{Token, TokenKind, Tokenizer};
 use crate::util::split_slash_parts;
 use crate::value::{parse_length, Length, LengthUnit};
 
-go_enum! {
-    pub enum TrackKind {
-        Length,
-        /// An `fr` value.
-        Flex,
-        Auto,
-        MinContent,
-        MaxContent,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TrackKind {
+    #[default]
+    Length,
+    /// An `fr` value.
+    Flex,
+    Auto,
+    MinContent,
+    MaxContent,
 }
 
-go_struct! {
-    /// One sizing function of a track.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct SizingFn {
-        pub kind: TrackKind = "Kind",
-        /// For [`TrackKind::Length`].
-        pub len: Length = "Len",
-        /// For [`TrackKind::Flex`].
-        pub fr: f64 = "Fr",
-    }
+/// One sizing function of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SizingFn {
+    pub kind: TrackKind,
+    /// For [`TrackKind::Length`].
+    pub len: Length,
+    /// For [`TrackKind::Flex`].
+    pub fr: f64,
 }
 
 impl SizingFn {
@@ -49,43 +43,37 @@ impl SizingFn {
     }
 }
 
-go_struct! {
-    /// The size of one track: a minimum and a maximum.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct TrackSize {
-        pub min: SizingFn = "Min",
-        pub max: SizingFn = "Max",
-    }
+/// The size of one track: a minimum and a maximum.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TrackSize {
+    pub min: SizingFn,
+    pub max: SizingFn,
 }
 
 /// The limit of tracks from one `repeat()` and of a line number.
 const MAX_GRID_TRACKS: i64 = 100_000;
 
-go_enum! {
-    enum RepeatKind {
-        Fixed,
-        AutoFill,
-        AutoFit,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+enum RepeatKind {
+    #[default]
+    Fixed,
+    AutoFill,
+    AutoFit,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    struct RepeatRun {
-        kind: RepeatKind = "kind",
-        /// For [`RepeatKind::Fixed`].
-        count: i64 = "count",
-        inner: Vec<TrackSize> = "inner",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+struct RepeatRun {
+    kind: RepeatKind,
+    /// For [`RepeatKind::Fixed`].
+    count: i64,
+    inner: Vec<TrackSize>,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Default)]
-    struct TrackEntry {
-        is_repeat: bool = "isRepeat",
-        single: TrackSize = "single",
-        rep: RepeatRun = "rep",
-    }
+#[derive(Debug, Clone, PartialEq, Default)]
+struct TrackEntry {
+    is_repeat: bool,
+    single: TrackSize,
+    rep: RepeatRun,
 }
 
 /// A track list as written: tracks and `repeat()` runs. An automatic repeat
@@ -93,11 +81,6 @@ go_struct! {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrackList {
     entries: Vec<TrackEntry>,
-}
-
-/// Go does not change the list (its field is private).
-impl Perturb for TrackList {
-    fn perturb(&mut self, _: bool) {}
 }
 
 impl TrackList {
@@ -216,14 +199,24 @@ fn auto_repeat_count(inner: &[TrackSize], container_size: f64, gap: f64) -> i64 
     if sum <= 0.0 {
         return 1;
     }
-    let mut n: i64 = 0;
-    loop {
-        let tracks = (n + 1) * inner.len() as i64;
-        let used = (n + 1) as f64 * sum + (tracks - 1) as f64 * gap;
-        if used > container_size + 0.001 {
-            break;
-        }
+    // n repetitions use n × sum + (n × len − 1) × gap, so the largest n
+    // that fits is ⌊(size + gap) / (sum + len × gap)⌋. The limit is that of
+    // one `repeat()`.
+    let len = inner.len() as f64;
+    let limit = (MAX_GRID_TRACKS / inner.len() as i64).max(1);
+    let fits = |n: i64| n as f64 * sum + (n as f64 * len - 1.0) * gap <= container_size + 0.001;
+    let estimate = ((container_size + 0.001 + gap) / (sum + len * gap)).floor();
+    let mut n = if estimate >= limit as f64 {
+        limit
+    } else {
+        estimate.max(0.0) as i64
+    };
+    // The division can be one off by rounding.
+    if n < limit && fits(n + 1) {
         n += 1;
+    }
+    if n > 0 && !fits(n) {
+        n -= 1;
     }
     n.max(1)
 }
@@ -259,7 +252,7 @@ pub(crate) fn parse_track_list(s: &str) -> Option<TrackList> {
 }
 
 fn is_ident(t: &Token, name: &str) -> bool {
-    t.kind == TokenKind::Ident && equal_fold(t.text, name)
+    t.kind == TokenKind::Ident && t.text.eq_ignore_ascii_case(name)
 }
 
 fn parse_track_size(tz: &mut Tokenizer, first: &Token) -> Option<TrackSize> {
@@ -280,15 +273,17 @@ fn parse_track_size(tz: &mut Tokenizer, first: &Token) -> Option<TrackSize> {
 
 fn parse_sizing_fn(t: &Token) -> Option<SizingFn> {
     match t.kind {
-        TokenKind::Dimension if equal_fold(t.unit, "fr") => (t.num >= 0.0).then_some(SizingFn {
-            kind: TrackKind::Flex,
-            fr: t.num,
-            ..Default::default()
-        }),
+        TokenKind::Dimension if t.unit.eq_ignore_ascii_case("fr") => {
+            (t.num >= 0.0).then_some(SizingFn {
+                kind: TrackKind::Flex,
+                fr: t.num,
+                ..Default::default()
+            })
+        }
         TokenKind::Dimension => parse_length(t).map(SizingFn::length),
         TokenKind::Percent => Some(SizingFn::length(Length::percent(t.num))),
         TokenKind::Number if t.num == 0.0 => Some(SizingFn::length(Length::ZERO)),
-        TokenKind::Ident => match to_lower(t.text).as_str() {
+        TokenKind::Ident => match t.text.to_ascii_lowercase().as_str() {
             "auto" => Some(SizingFn::AUTO),
             "min-content" => Some(SizingFn {
                 kind: TrackKind::MinContent,
@@ -360,60 +355,50 @@ fn parse_repeat(tz: &mut Tokenizer) -> Option<RepeatRun> {
     Some(RepeatRun { kind, count, inner })
 }
 
-go_struct! {
-    /// The named areas of `grid-template-areas`, as line numbers from 1
-    /// (ends are the last row and column of the area).
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridAreas {
-        pub named: BTreeMap<String, GridRect> = "Named",
-        pub rows: i64 = "Rows",
-        pub cols: i64 = "Cols",
-    }
+/// The named areas of `grid-template-areas`, as line numbers from 1
+/// (ends are the last row and column of the area).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridAreas {
+    pub named: BTreeMap<String, GridRect>,
+    pub rows: i64,
+    pub cols: i64,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-    pub struct GridRect {
-        pub row_start: i64 = "RowStart",
-        pub row_end: i64 = "RowEnd",
-        pub col_start: i64 = "ColStart",
-        pub col_end: i64 = "ColEnd",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GridRect {
+    pub row_start: i64,
+    pub row_end: i64,
+    pub col_start: i64,
+    pub col_end: i64,
 }
 
-go_enum! {
-    pub enum LineKind {
-        Auto,
-        /// A line number.
-        Num,
-        /// `span n`.
-        Span,
-        /// An area name or a line name.
-        Name,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LineKind {
+    #[default]
+    Auto,
+    /// A line number.
+    Num,
+    /// `span n`.
+    Span,
+    /// An area name or a line name.
+    Name,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridLine {
-        pub kind: LineKind = "Kind",
-        /// The line number or the span count.
-        pub n: i64 = "N",
-        pub name: String = "Name",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridLine {
+    pub kind: LineKind,
+    /// The line number or the span count.
+    pub n: i64,
+    pub name: String,
 }
 
-go_struct! {
-    /// Where a grid item is placed.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct GridPlacement {
-        pub col_start: GridLine = "ColStart",
-        pub col_end: GridLine = "ColEnd",
-        pub row_start: GridLine = "RowStart",
-        pub row_end: GridLine = "RowEnd",
-        /// `grid-area: name`.
-        pub area_name: String = "AreaName",
-    }
+/// Where a grid item is placed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GridPlacement {
+    pub col_start: GridLine,
+    pub col_end: GridLine,
+    pub row_start: GridLine,
+    pub row_end: GridLine,
 }
 
 /// `grid-template-areas`: one string for each row. Each row must have the
@@ -425,12 +410,14 @@ pub(crate) fn parse_template_areas(s: &str) -> Option<GridAreas> {
         return None;
     }
     let mut tz = Tokenizer::new(s);
-    let mut rows: Vec<Vec<&str>> = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
     loop {
         let tok = tz.next_non_whitespace();
         match tok.kind {
             TokenKind::Eof => break,
-            TokenKind::String => rows.push(tok.text.split_whitespace().collect()),
+            TokenKind::String => {
+                rows.push(tok.value.split_whitespace().map(String::from).collect())
+            }
             _ => return None,
         }
     }
@@ -441,7 +428,7 @@ pub(crate) fn parse_template_areas(s: &str) -> Option<GridAreas> {
     // The bounding box of each name, and its count of cells.
     let mut info: BTreeMap<&str, (GridRect, i64)> = BTreeMap::new();
     for (r, row) in rows.iter().enumerate() {
-        for (c, &name) in row.iter().enumerate() {
+        for (c, name) in row.iter().map(String::as_str).enumerate() {
             if name.bytes().all(|b| b == b'.') {
                 continue;
             }
@@ -494,8 +481,8 @@ fn parse_grid_line(s: &str) -> Option<GridLine> {
         name: String::new(),
     };
     match tok.kind {
-        TokenKind::Ident if equal_fold(tok.text, "auto") => Some(line(LineKind::Auto, 0)),
-        TokenKind::Ident if equal_fold(tok.text, "span") => {
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => Some(line(LineKind::Auto, 0)),
+        TokenKind::Ident if tok.text.eq_ignore_ascii_case("span") => {
             let next = tz.next_non_whitespace();
             let n = if next.kind == TokenKind::Number {
                 (next.num as i64).max(1)
@@ -536,27 +523,14 @@ pub(crate) fn parse_grid_column_row(s: &str) -> Option<(GridLine, GridLine)> {
     Some((parse_grid_line(start)?, parse_grid_line(end)?))
 }
 
-/// `grid-area`: an area name, or one to four lines (row start, column
-/// start, row end, column end).
+/// `grid-area`: one to four lines (row start, column start, row end,
+/// column end). CSS Grid 2 §8.4: a line that is not given is a copy of the
+/// line it follows (the column start of the row start, each end of its
+/// start) if that line is a name, else `auto`; so `grid-area: main` sets
+/// the four lines to `main`, which the layout resolves with the area.
 pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
     let s = s.trim();
-    let Some(parts) = split_slash_parts(s) else {
-        let mut tz = Tokenizer::new(s);
-        let tok = tz.next_non_whitespace();
-        if tok.kind == TokenKind::Ident
-            && !equal_fold(tok.text, "auto")
-            && tz.next_non_whitespace().kind == TokenKind::Eof
-        {
-            return Some(GridPlacement {
-                area_name: tok.text.to_string(),
-                ..Default::default()
-            });
-        }
-        return Some(GridPlacement {
-            row_start: parse_grid_line(s)?,
-            ..Default::default()
-        });
-    };
+    let parts = split_slash_parts(s).unwrap_or_else(|| vec![s]);
     if parts.len() > 4 {
         return None;
     }
@@ -565,27 +539,27 @@ pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
         .map(|p| parse_grid_line(p))
         .collect::<Option<_>>()?;
     let mut lines = lines.into_iter();
-    let mut p = GridPlacement {
-        row_start: lines.next()?,
-        ..Default::default()
-    };
-    p.col_start = lines.next().unwrap_or_default();
-    // An end that is not given is the name of its start, if that is a name.
-    let or_name = |end: Option<GridLine>, start: &GridLine| match end {
-        Some(end) => end,
-        None if start.kind == LineKind::Name => start.clone(),
+    let or_name = |line: Option<GridLine>, copied: &GridLine| match line {
+        Some(line) => line,
+        None if copied.kind == LineKind::Name => copied.clone(),
         None => GridLine::default(),
     };
-    p.row_end = or_name(lines.next(), &p.row_start);
-    p.col_end = or_name(lines.next(), &p.col_start);
-    Some(p)
+    let row_start = lines.next()?;
+    let col_start = or_name(lines.next(), &row_start);
+    let row_end = or_name(lines.next(), &row_start);
+    let col_end = or_name(lines.next(), &col_start);
+    Some(GridPlacement {
+        col_start,
+        col_end,
+        row_start,
+        row_end,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Go TestParseTrackList*.
     #[test]
     fn track_lists() {
         let tl =
@@ -630,7 +604,6 @@ mod tests {
         );
     }
 
-    // Go TestAutoRepeat*.
     #[test]
     fn auto_repeat() {
         let tl = parse_track_list("repeat(auto-fill, 100px)").unwrap();
@@ -650,7 +623,29 @@ mod tests {
         assert!(TrackList::default().is_empty() && !TrackList::of_auto(1).is_empty());
     }
 
-    // Go TestParseTemplateAreas*.
+    // The count of an automatic repeat is computed, not counted one by one,
+    // and has the limit of one `repeat()`.
+    #[test]
+    fn auto_repeat_count_is_arithmetic() {
+        let tl = parse_track_list("repeat(auto-fill, 0.000000001px)").unwrap();
+        assert_eq!(tl.expand(1e6).len(), MAX_GRID_TRACKS as usize);
+        let tl = parse_track_list("repeat(auto-fill, 1px 0.000000001px)").unwrap();
+        assert_eq!(tl.expand(1e12).len(), MAX_GRID_TRACKS as usize);
+        // The edges: the tracks and gaps fill the container exactly, or one
+        // track is just too many.
+        let tl = parse_track_list("repeat(auto-fill, 10px 20px)").unwrap();
+        assert_eq!(tl.expand_gap(100.0, 5.0).len(), 4); // 3 × 30 + 5 × 5 > 100
+        assert_eq!(tl.expand_gap(85.0, 5.0).len(), 4); // 2 × 30 + 3 × 5 = 75
+        assert_eq!(tl.expand_gap(115.0, 5.0).len(), 6); // 3 × 30 + 5 × 5 = 115
+        assert_eq!(tl.expand_gap(114.9, 5.0).len(), 4);
+        for c in [1.0, 29.0, 30.0, 64.999, 65.0, 1000.0, 1e9] {
+            let n = auto_repeat_count(&tl.entries[0].rep.inner, c, 5.0);
+            let used = |n: i64| n as f64 * 30.0 + (2 * n - 1) as f64 * 5.0;
+            assert!(n == 1 || used(n) <= c + 0.001, "{c}");
+            assert!(n == MAX_GRID_TRACKS / 2 || used(n + 1) > c + 0.001, "{c}");
+        }
+    }
+
     #[test]
     fn template_areas() {
         let ga = parse_template_areas("\"head head\" 'nav main' \"nav ...\"").unwrap();
@@ -686,7 +681,6 @@ mod tests {
         }
     }
 
-    // Go TestParseGridLine*, TestParseGridArea*.
     #[test]
     fn placement() {
         let line = |kind, n| GridLine {
@@ -713,7 +707,19 @@ mod tests {
         assert_eq!(parse_grid_column_row("1 / 2 / 3"), None);
         assert_eq!(parse_grid_column_row("1 /"), None);
 
-        assert_eq!(parse_grid_area("main").unwrap().area_name, "main");
+        // CSS Grid 2 §8.4: a name sets the lines that are not given.
+        let main = GridLine {
+            kind: LineKind::Name,
+            n: 0,
+            name: "main".into(),
+        };
+        let p = parse_grid_area("main").unwrap();
+        assert_eq!(
+            [&p.row_start, &p.col_start, &p.row_end, &p.col_end],
+            [&main; 4]
+        );
+        let p = parse_grid_area("main / 2").unwrap();
+        assert_eq!((&p.row_end, p.col_end.kind), (&main, LineKind::Auto));
         let p = parse_grid_area("1 / a / 3").unwrap();
         assert_eq!(
             (

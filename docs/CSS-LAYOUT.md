@@ -10,18 +10,14 @@ gracefully.
 ## Selectors
 
 8. **CSS selector coverage** (`crates/css/src/selector.rs`) — the engine supports type, class, id,
-  universal, descendant, grouping, and the structural pseudo-classes, but has NO child (`>`),
-  adjacent-sibling (`+`), general-sibling (`~`), attribute (`[foo]`, `[foo=bar]`), `:not()`/`:is()`/
-  `:where()`, or namespace (`svg|rect`) selectors. `parse_one_selector` splits on whitespace
-  (`split_whitespace`), so `>` and `[attr]` cannot be represented. These **fail safe** (a rule with an
-  unsupported selector is dropped, never mis-matched). The **silent** half is now CLOSED: a dropped
-  selector is recorded on `Stylesheet::unsupported` and reported warn-once per construct by
-  `Resolver::new` (HTML/DOCX) and the index of `crates/svg` (`src/index.rs`, SVG-internal `<style>`) — see FEATURES.md. This
-  affects **HTML as much as SVG**, since `crates/css` is shared. Two resvg fixtures were excluded from
-  the SVG corpus for this reason (the corpus was in `testdata/`, which was deleted at cut-over). Still wanted, roughly in
-  value order: `>` (common in hand-authored SVG and real stylesheets), attribute selectors, then the
-  sibling combinators. Related and unfixed: the whitespace split of `parse_one_selector` also drops the
-  valid spaced `An+B` form (`:nth-last-child(2n + 1)`), which the same parser rework would fix.
+  universal, grouping, the structural pseudo-classes, and the four combinators (descendant, child
+  `>`, adjacent-sibling `+`, general-sibling `~`), but has NO attribute (`[foo]`, `[foo=bar]`),
+  `:not()`/`:is()`/`:where()`, or namespace (`svg|rect`) selectors. These **fail safe** (a rule with
+  an unsupported selector is dropped, never mis-matched). A dropped selector is recorded on
+  `Stylesheet::unsupported` and reported warn-once per construct by `Resolver::new` (HTML/DOCX) and
+  the index of `crates/svg` (`src/index.rs`, SVG-internal `<style>`) — see FEATURES.md. This
+  affects **HTML as much as SVG**, since `crates/css` is shared. Still wanted, roughly in value
+  order: attribute selectors, then `:not()`/`:is()`/`:where()`.
 
 
 ## Layout
@@ -111,9 +107,9 @@ gracefully.
   (needs the backdrop, not the element's own pixels — a different mechanism); native PDF filter
   emulation via soft masks (PDF output currently paints filtered content **unfiltered**, keeping it
   vector rather than rasterizing a page region). The over-cap/off-device region and the 4-deep
-  nesting cap now report through the `logf` of `paint_page` (`crates/layout-paint`) — see FEATURES.md.
-  Still open: the surface caps stay UNREPORTED on the PDF path, deliberately, because
-  `crates/pdfwrite` already says once per document that every filter paints unfiltered there.
+  nesting cap now report as `tracing` warnings of `paint_page` (`crates/layout-paint`) — see
+  FEATURES.md. They are reported on the PDF path too, in addition to the note of `crates/pdfwrite`
+  (once per document) that every filter paints unfiltered there.
   Also: two colour-matrix helpers are DUPLICATED between
   `crates/layout-paint/src/cssfilter.rs` and `crates/svg/src/scene/filter.rs`: `sepia_matrix` in
   each, and the scale-and-offset matrix (`scale_matrix` and `scale_offset_matrix`). They agree

@@ -1,12 +1,11 @@
-//! The OPC package: the parts of the archive and their relationships. Port
-//! of Go `pkgReader`, `relsOf`, `firstRelOfType`, `joinPart`, `cleanPart`.
+//! The OPC package: the parts of the archive and their relationships.
 
 use std::collections::HashMap;
 
 use crate::dom::Part;
 use crate::unmarshal;
 
-/// The limit of one decompressed part (Go `maxPartSize`).
+/// The limit of one decompressed part.
 pub(crate) const MAX_PART_SIZE: u64 = 256 << 20;
 
 pub(crate) const NS_RELATIONSHIPS: &str =
@@ -29,7 +28,7 @@ pub(crate) struct Relationship {
 }
 
 impl Relationship {
-    pub fn external(&self) -> bool {
+    pub(crate) fn external(&self) -> bool {
         self.target_mode == "External"
     }
 }
@@ -37,12 +36,12 @@ impl Relationship {
 pub(crate) struct Package<'a> {
     archive: omnidoc_zip::Archive<'a>,
     /// The cleaned part name and the index of its file. A later file with
-    /// the same name replaces an earlier one, as in the Go map.
+    /// the same name replaces an earlier one.
     parts: HashMap<Vec<u8>, usize>,
 }
 
 impl<'a> Package<'a> {
-    pub fn new(archive: omnidoc_zip::Archive<'a>) -> Self {
+    pub(crate) fn new(archive: omnidoc_zip::Archive<'a>) -> Self {
         let mut parts = HashMap::new();
         for (i, f) in archive.files.iter().enumerate() {
             parts.insert(clean_part(&f.name), i);
@@ -50,13 +49,13 @@ impl<'a> Package<'a> {
         Package { archive, parts }
     }
 
-    pub fn has(&self, name: &str) -> bool {
+    pub(crate) fn has(&self, name: &str) -> bool {
         self.parts.contains_key(name.as_bytes())
     }
 
     /// The bytes of a part; `None` when it is absent, cannot be read, or is
     /// over the size limit.
-    pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn read(&self, name: &str) -> Option<Vec<u8>> {
         let &i = self.parts.get(&clean_part(name.as_bytes()))?;
         let data = self
             .archive
@@ -85,10 +84,10 @@ impl<'a> Package<'a> {
         Some((dir.to_string(), rels))
     }
 
-    /// Go `relsOf`: the relationships of a part by id. An internal target
+    /// The relationships of a part by id. An internal target
     /// that is not a hyperlink is resolved against the directory of the
     /// part.
-    pub fn rels_of(&self, part_name: &str) -> HashMap<String, Relationship> {
+    pub(crate) fn rels_of(&self, part_name: &str) -> HashMap<String, Relationship> {
         let Some((dir, rels)) = self.rels_list(part_name) else {
             return HashMap::new();
         };
@@ -102,9 +101,13 @@ impl<'a> Package<'a> {
         out
     }
 
-    /// Go `firstRelOfType`: the first relationship of the type, its target
+    /// The first relationship of the type, its target
     /// resolved against the directory of the part.
-    pub fn first_rel_of_type(&self, part_name: &str, rel_type: &str) -> Option<Relationship> {
+    pub(crate) fn first_rel_of_type(
+        &self,
+        part_name: &str,
+        rel_type: &str,
+    ) -> Option<Relationship> {
         let (dir, rels) = self.rels_list(part_name)?;
         let mut r = rels.into_iter().find(|r| r.rel_type == rel_type)?;
         r.target = join_part(&dir, &r.target);
@@ -112,7 +115,8 @@ impl<'a> Package<'a> {
     }
 }
 
-/// Go `path.Split`: the directory with its slash, and the last element.
+/// A slash path split after its last slash: the directory with its slash,
+/// and the last element.
 fn split_path(p: &str) -> (&str, &str) {
     match p.rfind('/') {
         Some(i) => (&p[..=i], &p[i + 1..]),
@@ -120,7 +124,7 @@ fn split_path(p: &str) -> (&str, &str) {
     }
 }
 
-/// Go `joinPart`: a target relative to the directory of the source part.
+/// The part name of a target relative to the directory of the source part.
 pub(crate) fn join_part(dir: &str, target: &str) -> String {
     let target = target.replace('\\', "/");
     let joined = if target.starts_with('/') || dir.is_empty() {
@@ -131,7 +135,8 @@ pub(crate) fn join_part(dir: &str, target: &str) -> String {
     String::from_utf8_lossy(&clean_part(joined.as_bytes())).into_owned()
 }
 
-/// Go `cleanPart`: forward slashes, `path.Clean`, no leading slash.
+/// A part name: forward slashes, the lexical clean of [`path_clean`], no
+/// leading slash.
 pub(crate) fn clean_part(name: &[u8]) -> Vec<u8> {
     let slashed: Vec<u8> = name
         .iter()
@@ -144,9 +149,10 @@ pub(crate) fn clean_part(name: &[u8]) -> Vec<u8> {
     clean
 }
 
-/// Go `path.Clean` on bytes.
+/// The shortest lexical form of a slash path, on bytes: no repeated slash,
+/// no `.` element, no `name/..` pair, and "." for an empty result.
 pub(crate) fn path_clean(p: &[u8]) -> Vec<u8> {
-    omnidoc_gostd::path::clean_bytes(p)
+    omnidoc_zip::path::clean_bytes(p)
 }
 
 #[cfg(test)]

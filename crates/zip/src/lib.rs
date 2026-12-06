@@ -1,57 +1,50 @@
-//! A reader of ZIP archives. Port of the reading part of Go `archive/zip`
-//! that omnidoc uses: `NewReader`, the file list, and `File.Open` read to
-//! the end (Go `io.ReadAll(io.LimitReader(rc, n))`). Stored and deflated
-//! entries; ZIP64; data descriptors; a prefix before the archive.
+//! A reader of ZIP archives: the file list, and the content of an entry up
+//! to a limit. Stored and deflated entries; ZIP64; data descriptors; a
+//! prefix before the archive. Also the slash-separated paths of entry names
+//! ([`path`]).
 
 pub mod crc32;
 pub mod inflate;
+pub mod path;
 mod writer;
 
 pub use writer::{dos_time, Writer};
 
 use inflate::End;
 
-/// The errors that Go gives on this path, with the Go text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// An error of the ZIP reader or writer.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// `zip.ErrFormat`.
+    /// The data is not a ZIP archive, or its directory is malformed.
+    #[error("not a valid zip archive")]
     Format,
-    /// `zip.ErrAlgorithm`.
+    /// An entry uses a compression method other than stored or deflate.
+    #[error("unsupported compression method")]
     Algorithm,
-    /// `zip.ErrChecksum`.
+    /// The CRC-32 or the size of an entry does not match its data.
+    #[error("checksum mismatch")]
     Checksum,
-    /// `io.ErrUnexpectedEOF`.
+    /// The data ends inside a header or an entry.
+    #[error("unexpected end of data")]
     UnexpectedEof,
-    /// `io.EOF`.
+    /// A read starts at the end of the data.
+    #[error("end of data")]
     Eof,
-    /// "zip: invalid comment length".
+    /// The comment length of the end record overruns the data.
+    #[error("invalid comment length")]
     InvalidComment,
     /// A read at a negative offset.
+    #[error("negative offset")]
     NegativeOffset,
-    /// A corrupt deflate stream (Go `flate.CorruptInputError`).
+    /// A deflate stream is corrupt.
+    #[error("corrupt deflate stream")]
     Corrupt,
     /// An archive to write that needs ZIP64 (an offset or a size over 4
-    /// GiB, or more than 65535 entries).
+    /// GiB, or more than 65535 entries), which the writer does not write.
+    #[error("archive needs zip64")]
     TooLarge,
 }
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Error::Format => "zip: not a valid zip file",
-            Error::Algorithm => "zip: unsupported compression algorithm",
-            Error::Checksum => "zip: checksum error",
-            Error::UnexpectedEof => "unexpected EOF",
-            Error::Eof => "EOF",
-            Error::InvalidComment => "zip: invalid comment length",
-            Error::NegativeOffset => "bytes.Reader.ReadAt: negative offset",
-            Error::Corrupt => "flate: corrupt input",
-            Error::TooLarge => "zip: the archive needs ZIP64, which the writer does not write",
-        })
-    }
-}
-
-impl std::error::Error for Error {}
 
 const FILE_HEADER_SIGNATURE: u32 = 0x0403_4b50;
 const DIRECTORY_HEADER_SIGNATURE: u32 = 0x0201_4b50;
@@ -69,7 +62,7 @@ const ZIP64_EXTRA_ID: u16 = 0x0001;
 /// One entry of the central directory.
 #[derive(Debug, Clone)]
 pub struct File {
-    /// The name: bytes, as in Go, because a name need not be UTF-8.
+    /// The name, as bytes, because a name need not be UTF-8.
     pub name: Vec<u8>,
     pub method: u16,
     pub flags: u16,
@@ -89,7 +82,7 @@ pub struct Archive<'a> {
     pub comment: Vec<u8>,
 }
 
-/// A little-endian reader of a slice (Go `readBuf`).
+/// A little-endian reader of a slice.
 struct Buf<'b>(&'b [u8]);
 
 impl<'b> Buf<'b> {
@@ -98,18 +91,28 @@ impl<'b> Buf<'b> {
         self.0 = tail;
         head
     }
+    /// The next `N` bytes. The callers check the length of the buffer
+    /// first; a short buffer panics, as `take` does.
+    fn array<const N: usize>(&mut self) -> [u8; N] {
+        let (head, tail) = self
+            .0
+            .split_first_chunk::<N>()
+            .expect("the length of the buffer is checked");
+        self.0 = tail;
+        *head
+    }
     fn u16(&mut self) -> u16 {
-        u16::from_le_bytes(self.take(2).try_into().unwrap())
+        u16::from_le_bytes(self.array())
     }
     fn u32(&mut self) -> u32 {
-        u32::from_le_bytes(self.take(4).try_into().unwrap())
+        u32::from_le_bytes(self.array())
     }
     fn u64(&mut self) -> u64 {
-        u64::from_le_bytes(self.take(8).try_into().unwrap())
+        u64::from_le_bytes(self.array())
     }
 }
 
-/// Go `ReaderAt.ReadAt` on a `bytes.Reader`: a full read, or `EOF`.
+/// The `n` bytes at `off`: all of them, or `Eof`.
 fn read_at(data: &[u8], off: i64, n: usize) -> Result<&[u8], Error> {
     if off < 0 {
         return Err(Error::NegativeOffset);
@@ -121,7 +124,8 @@ fn read_at(data: &[u8], off: i64, n: usize) -> Result<&[u8], Error> {
     }
 }
 
-/// Go `io.ReadFull` from a sequential reader.
+/// A sequential reader of full reads: `Eof` at the end of the data,
+/// `UnexpectedEof` when the data ends inside a read.
 struct Seq<'b> {
     data: &'b [u8],
     pos: usize,
@@ -215,7 +219,7 @@ fn read_directory_header(r: &mut Seq) -> Result<File, Error> {
     Ok(f)
 }
 
-/// Go `findSignatureInBlock`.
+/// The position of the last end-of-central-directory record in `b`.
 fn find_signature_in_block(b: &[u8]) -> Option<usize> {
     let last = b.len().checked_sub(DIRECTORY_END_LEN)?;
     (0..=last).rev().find_map(|i| {
@@ -224,7 +228,7 @@ fn find_signature_in_block(b: &[u8]) -> Option<usize> {
         }
         let n = usize::from(b[i + DIRECTORY_END_LEN - 2])
             | usize::from(b[i + DIRECTORY_END_LEN - 1]) << 8;
-        // A comment that runs past the block ends the search (Go returns -1).
+        // A comment that runs past the block ends the search with no result.
         Some((n + DIRECTORY_END_LEN + i <= b.len()).then_some(i))
     })?
 }
@@ -320,7 +324,7 @@ fn read_directory64_end(data: &[u8], offset: i64, d: &mut DirectoryEnd) -> Resul
 }
 
 impl<'a> Archive<'a> {
-    /// Go `zip.NewReader`.
+    /// Opens an archive: reads the end record and the central directory.
     pub fn new(data: &'a [u8]) -> Result<Archive<'a>, Error> {
         let (end, base) = read_directory_end(data)?;
         let start = (base + end.directory_offset as i64) as usize;
@@ -336,7 +340,8 @@ impl<'a> Archive<'a> {
                 Err(e) => return Err(e),
             }
         };
-        // Go compares only 16 bits of the count.
+        // Only the low 16 bits of the count are compared, so an archive of
+        // more than 65535 entries without ZIP64 opens.
         if files.len() as u16 != end.directory_records as u16 {
             return Err(err);
         }
@@ -347,18 +352,18 @@ impl<'a> Archive<'a> {
         })
     }
 
-    /// Go `File.Open` then `io.ReadAll(io.LimitReader(rc, limit))`.
+    /// The content of an entry, at most `limit` bytes. A read that stops
+    /// at the limit does not check the CRC.
     pub fn read(&self, f: &File, limit: u64) -> Result<Vec<u8>, Error> {
         read_partial(self.data, f, limit).map_err(|(_, e)| e)
     }
 
-    /// As `read`, and on an error the bytes read before it. (Go gives the
-    /// bytes of each completed `Read`; the bytes here can be more.)
+    /// As `read`, and on an error the bytes read before it.
     pub fn read_partial(&self, f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, Error)> {
         read_partial(self.data, f, limit)
     }
 
-    /// Go `File.OpenRaw`: the stored bytes of an entry, not decompressed.
+    /// The stored bytes of an entry, not decompressed.
     pub fn raw(&self, f: &File) -> Result<&'a [u8], Error> {
         raw(self.data, f)
     }
@@ -371,7 +376,7 @@ pub struct OwnedArchive {
 }
 
 impl OwnedArchive {
-    /// Go `zip.NewReader` over bytes that the archive keeps.
+    /// Opens an archive over bytes that the archive keeps.
     pub fn new(data: Vec<u8>) -> Result<OwnedArchive, Error> {
         let files = Archive::new(&data)?.files;
         Ok(OwnedArchive { data, files })
@@ -411,7 +416,8 @@ fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, 
     let size = f.compressed_size as i64;
     let body_data = section(data, start, size).map_err(|e| (Vec::new(), e))?;
     let u = f.uncompressed_size;
-    // Go stops reading at the limit, or one byte past the declared size.
+    // Stop at the limit, or one byte past the declared size, so that a body
+    // longer than its declared size is found.
     let want = limit.min(u.saturating_add(1));
     let (out, end) = if f.method == 0 {
         let n = (body_data.len() as u64).min(want) as usize;
@@ -459,7 +465,7 @@ fn find_body_offset(data: &[u8], f: &File) -> Result<i64, Error> {
     Ok(FILE_HEADER_LEN as i64 + name_len + extra_len)
 }
 
-/// Go `io.NewSectionReader(r, off, n)` read to the end. A size that
+/// The `n` bytes at `off`, cut at the end of the data. A size that
 /// overflows the end offset makes the section run to the end of the data.
 fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
     let limit = if off <= i64::MAX.wrapping_sub(n) {
@@ -478,17 +484,17 @@ fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
     Ok(&data[start..clamp(limit).max(start)])
 }
 
-/// Go `readDataDescriptor`: the CRC of the descriptor must be the CRC of the
-/// central directory.
+/// Reads a data descriptor, with or without its signature. The CRC of the
+/// descriptor must be the CRC of the central directory.
 fn read_data_descriptor(desc: &[u8], f: &File) -> Result<(), Error> {
     let mut r = Seq { data: desc, pos: 0 };
-    let first = r.read_full(4).map_err(eof_unexpected)?;
-    let crc = if u32::from_le_bytes(first.try_into().unwrap()) == DATA_DESCRIPTOR_SIGNATURE {
+    let first = Buf(r.read_full(4).map_err(eof_unexpected)?).u32();
+    let crc = if first == DATA_DESCRIPTOR_SIGNATURE {
         Buf(r.read_full(4).map_err(eof_unexpected)?).u32()
     } else {
         // No signature: the first 4 bytes are the CRC.
         r.read_full(8).map_err(eof_unexpected)?;
-        u32::from_le_bytes(first.try_into().unwrap())
+        first
     };
     if crc != f.crc32 {
         return Err(Error::Checksum);

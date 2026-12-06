@@ -1,5 +1,5 @@
 //! Outlines that are made, not read from a font: list-marker bullets and the
-//! `.notdef` box. Port of Go `bullet.go` and the box of `notdef.go`.
+//! `.notdef` box.
 //! Coordinates are in em, y up, baseline at 0.
 
 use omnidoc_render::Path;
@@ -100,7 +100,7 @@ pub(crate) fn notdef_box_path() -> Path {
 mod tests {
     use super::*;
 
-    // Go TestSyntheticBullet*: three shapes, and no shape for other text.
+    // Three shapes, and no shape for other text.
     #[test]
     fn bullets() {
         assert_eq!(synthetic_bullet(0x2022).unwrap().segments.len(), 6);
@@ -111,7 +111,7 @@ mod tests {
         assert!((b.max_x - b.min_x - BULLET_DIAMETER).abs() < 1e-12);
     }
 
-    // Go TestNotdefBoxIsHollowAndOnTheBaseline.
+    // The box is hollow and stands on the baseline.
     #[test]
     fn notdef_box() {
         let p = notdef_box_path();

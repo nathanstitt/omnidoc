@@ -1,6 +1,5 @@
 //! Filters: the `filter` element with its primitives, and CSS filter
-//! function lists. Port of Go `filter.go`, `filterprims.go`,
-//! `filterfunc.go` and `dropshadow.go`.
+//! function lists.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -719,7 +718,7 @@ fn drop_shadow_function_color(raw: &str, el: ElId, ctx: &CascadeCtx<'_>) -> Rgba
         .and_then(|v| parse_color_value(v.trim()))
         .unwrap_or(BLACK);
     let raw = raw.trim();
-    if raw.is_empty() || omnidoc_gostd::equal_fold(raw, "currentcolor") {
+    if raw.is_empty() || raw.eq_ignore_ascii_case("currentcolor") {
         return cur;
     }
     parse_color_value(raw).unwrap_or(cur)
@@ -756,7 +755,7 @@ fn filter_length(token: &str, font_size_pt: f64) -> Option<f64> {
     if token.is_empty() || token.ends_with('%') {
         return None;
     }
-    let lower = omnidoc_gostd::to_lower(token);
+    let lower = omnidoc_xml::case::to_lower(token);
     if let Some(number) = lower.strip_suffix("em") {
         return Some(parse_number(number)? * font_size_pt);
     }

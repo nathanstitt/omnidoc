@@ -1,4 +1,4 @@
-//! Reading order and blocks (Go `blocks.go`). Reading order comes from the
+//! Reading order and blocks. Reading order comes from the
 //! XY-cut algorithm (Nagy and Seth, 1984): a region is cut at its widest
 //! whitespace valley, by turns between columns (left before right) and
 //! stacked blocks, until no valley is wide enough. The lines of a region are
@@ -6,6 +6,7 @@
 //! paragraph.
 
 use finl_unicode::categories::CharacterCategories;
+use omnidoc_content::FontStyle;
 
 use super::words::{line_left, line_right, median, Line, Word};
 
@@ -40,7 +41,7 @@ fn col_threshold(width: f64) -> f64 {
     MIN_COL_GAP_ABS.max(MIN_COL_GAP_FRAC * width)
 }
 
-/// Go `orderBlocks`: the blocks of the lines, in reading order. `body_size`
+/// The blocks of the lines, in reading order. `body_size`
 /// is the size of the body text, for the headings.
 pub(crate) fn order_blocks(lines: &[Line], width: f64, body_size: f64) -> Vec<Block> {
     if lines.is_empty() {
@@ -59,7 +60,7 @@ pub(crate) fn order_blocks(lines: &[Line], width: f64, body_size: f64) -> Vec<Bl
     out
 }
 
-/// Go `splitAtGutters`: one line for each run of words between gaps of
+/// One line for each run of words between gaps of
 /// gutter width. A line with no such gap is not changed.
 pub(crate) fn split_at_gutters(l: &Line, width: f64) -> Vec<Line> {
     if l.words.len() < 2 {
@@ -95,7 +96,7 @@ pub(crate) fn split_at_gutters(l: &Line, width: f64) -> Vec<Line> {
         .collect()
 }
 
-/// Go `xyCut`: the leaf regions in reading order. `vertical` selects the
+/// The XY-cut: the leaf regions in reading order. `vertical` selects the
 /// axis to try first.
 fn xy_cut(region: Vec<Line>, width: f64, vertical: bool, emit: &mut dyn FnMut(Vec<Line>)) {
     if region.len() <= 1 {
@@ -120,7 +121,7 @@ fn xy_cut(region: Vec<Line>, width: f64, vertical: bool, emit: &mut dyn FnMut(Ve
     }
 }
 
-/// Go `cutVertical`: the lines left and right of the widest vertical
+/// The lines left and right of the widest vertical
 /// valley, if it is as wide as a gutter.
 fn cut_vertical(region: &[Line], width: f64) -> Option<(Vec<Line>, Vec<Line>)> {
     let mut ivs: Vec<(f64, f64)> = region
@@ -152,7 +153,7 @@ fn cut_vertical(region: &[Line], width: f64) -> Option<(Vec<Line>, Vec<Line>)> {
     Some((left, right))
 }
 
-/// Go `cutHorizontal`: the lines above and below the largest gap between
+/// The lines above and below the largest gap between
 /// baselines, if the gap is a paragraph gap and clearly larger than the
 /// usual line spacing.
 fn cut_horizontal(region: &[Line]) -> Option<(Vec<Line>, Vec<Line>)> {
@@ -182,7 +183,7 @@ fn cut_horizontal(region: &[Line]) -> Option<(Vec<Line>, Vec<Line>)> {
     Some((ls, bot))
 }
 
-/// Go `groupRegion`: the blocks of a leaf region. A large gap, a line that
+/// The blocks of a leaf region. A large gap, a line that
 /// starts with a list marker, or a change between heading and body size
 /// starts a block.
 fn group_region(mut ls: Vec<Line>, body_size: f64) -> Vec<Block> {
@@ -208,7 +209,8 @@ fn group_region(mut ls: Vec<Line>, body_size: f64) -> Vec<Block> {
     blocks
 }
 
-/// Go `classify`.
+/// The kind of a block: a heading if its largest line is of heading size,
+/// else a list item if its first line has a list marker, else a paragraph.
 fn classify(lines: Vec<Line>, body_size: f64) -> Block {
     let max_size = lines.iter().map(|l| l.size).fold(0.0, f64::max);
     if is_heading_size(max_size, body_size) {
@@ -240,7 +242,7 @@ pub(crate) fn is_heading_size(size: f64, body_size: f64) -> bool {
     body_size > 0.0 && size > 0.0 && size >= body_size * 1.15
 }
 
-/// Go `headingLevel`: the larger the text, the lower the level.
+/// The level of a heading: the larger the text, the lower the level.
 pub(crate) fn heading_level(size: f64, body_size: f64) -> u8 {
     if body_size <= 0.0 {
         return 2;
@@ -255,7 +257,7 @@ pub(crate) fn heading_level(size: f64, body_size: f64) -> u8 {
     }
 }
 
-/// Go `listMarker`: the Markdown marker of a line that starts with a bullet
+/// The Markdown marker of a line that starts with a bullet
 /// or an ordered marker.
 pub(crate) fn list_marker(l: &Line) -> Option<String> {
     let first = &l.words.first()?.text;
@@ -270,7 +272,7 @@ fn is_bullet(r: char) -> bool {
     matches!(r, '•' | '‣' | '·' | '◦' | '▪' | '●' | '–' | '—' | '*' | '-')
 }
 
-/// Go `splitOrdered`: the number or letter and the separator of a marker
+/// The number or letter and the separator of a marker
 /// such as "1.", "12)", "a." or "iv)". A run of letters that is not one
 /// letter or a Roman numeral ("etc.", "Fig.") is not a marker.
 fn split_ordered(tok: &str) -> Option<(&str, char)> {
@@ -279,7 +281,7 @@ fn split_ordered(tok: &str) -> Option<(&str, char)> {
         return None;
     }
     let sep = if tok.ends_with('.') { '.' } else { ')' };
-    // Go `unicode.IsDigit`: a decimal digit of any script.
+    // A decimal digit of any script (Unicode category Nd).
     if body.chars().all(|r| r.is_number_decimal()) || is_alpha_marker(body) {
         return Some((body, sep));
     }
@@ -297,7 +299,7 @@ fn is_alpha_marker(body: &str) -> bool {
 }
 
 impl Block {
-    /// Go `blockText`: the lines joined by spaces. The marker of a list item
+    /// The lines joined by spaces. The marker of a list item
     /// is not in the text.
     pub(crate) fn text(&self) -> String {
         let mut parts = Vec::new();
@@ -312,9 +314,57 @@ impl Block {
         }
         parts.join(" ")
     }
+
+    /// [`Block::text`] in runs of one font style. The space between two
+    /// words is bold or italic when both words are, so that a run of bold
+    /// words is one run.
+    pub(crate) fn runs(&self) -> Vec<(String, FontStyle)> {
+        let mut words: Vec<(&str, FontStyle)> = self
+            .lines
+            .iter()
+            .flat_map(|l| &l.words)
+            .map(|w| (w.text.as_str(), w.style))
+            .collect();
+        if self.kind == BlockKind::ListItem {
+            // The marker is a prefix of the text of the first line (the
+            // words joined by one space): drop as many bytes of the words.
+            let first = self.lines[0].text();
+            let mut cut = first.len() - strip_leading_marker(&first).len();
+            while cut > 0 && !words.is_empty() {
+                let n = words[0].0.len();
+                if n <= cut {
+                    words.remove(0);
+                    // The word and the space after it.
+                    cut = cut.saturating_sub(n + 1);
+                } else {
+                    words[0].0 = &words[0].0[cut..];
+                    cut = 0;
+                }
+            }
+        }
+        let mut runs: Vec<(String, FontStyle)> = Vec::new();
+        let mut push = |s: &str, style: FontStyle| match runs.last_mut() {
+            Some((text, last)) if *last == style => text.push_str(s),
+            _ => runs.push((s.to_string(), style)),
+        };
+        let mut prev: Option<FontStyle> = None;
+        for (text, style) in words {
+            if let Some(p) = prev {
+                let space = FontStyle {
+                    bold: p.bold && style.bold,
+                    italic: p.italic && style.italic,
+                };
+                push(" ", space);
+            }
+            push(text, style);
+            prev = Some(style);
+        }
+        runs
+    }
 }
 
-/// Go `stripLeadingMarker`.
+/// The text without its leading list marker: a lone bullet or an ordered
+/// marker as the first word, or a bullet joined to the first word.
 fn strip_leading_marker(s: &str) -> String {
     let (first, rest) = match s.split_once(' ') {
         Some((f, r)) => (f, Some(r)),
@@ -348,6 +398,7 @@ mod tests {
                 x1,
                 y,
                 size,
+                ..Word::default()
             }],
         }
     }
@@ -377,6 +428,7 @@ mod tests {
             x1: 520.0,
             y: 100.0,
             size: 10.0,
+            ..Word::default()
         });
         l.x1 = 520.0;
         let parts = split_at_gutters(&l, 612.0);
@@ -390,6 +442,7 @@ mod tests {
             x1: 70.0,
             y: 100.0,
             size: 10.0,
+            ..Word::default()
         });
         assert_eq!(split_at_gutters(&p, 612.0).len(), 1);
     }
@@ -442,5 +495,67 @@ mod tests {
         assert_eq!(strip_leading_marker("•item"), "item");
         assert_eq!(strip_leading_marker("-"), "");
         assert_eq!(strip_leading_marker("plain"), "plain");
+    }
+
+    #[test]
+    fn runs_of_one_style() {
+        const B: FontStyle = FontStyle {
+            bold: true,
+            italic: false,
+        };
+        const I: FontStyle = FontStyle {
+            bold: false,
+            italic: true,
+        };
+        const N: FontStyle = FontStyle {
+            bold: false,
+            italic: false,
+        };
+        let styled = |words: &[(&str, FontStyle)]| {
+            let mut l = line("", 0.0, 1.0, 0.0, 10.0);
+            l.words = words
+                .iter()
+                .map(|&(t, style)| Word {
+                    text: t.into(),
+                    style,
+                    ..Word::default()
+                })
+                .collect();
+            l
+        };
+        let block = |kind, lines| Block {
+            kind,
+            lines,
+            level: 0,
+            marker: String::new(),
+        };
+        let b = block(
+            BlockKind::Paragraph,
+            vec![
+                styled(&[("one", N), ("two", B)]),
+                styled(&[("three", B), ("four", I)]),
+            ],
+        );
+        assert_eq!(
+            b.runs(),
+            [
+                ("one ".to_string(), N),
+                ("two three".to_string(), B),
+                (" ".to_string(), N),
+                ("four".to_string(), I),
+            ]
+        );
+        // The marker of a list item is not in the runs: a marker word, or
+        // a bullet joined to the word.
+        for (words, want) in [
+            (vec![("1.", N), ("x", B)], "x"),
+            (vec![("•x", B), ("y", B)], "x y"),
+            (vec![("-", N)], ""),
+        ] {
+            let b = block(BlockKind::ListItem, vec![styled(&words), styled(&[])]);
+            let text: String = b.runs().iter().map(|(t, _)| t.as_str()).collect();
+            assert_eq!(text, want);
+            assert_eq!(text, b.text());
+        }
     }
 }

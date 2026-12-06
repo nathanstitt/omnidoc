@@ -1,4 +1,4 @@
-//! Table layout (CSS 2.1 §17). Port of Go `table.go` and `tableborder.go`.
+//! Table layout (CSS 2.1 §17), with the collapsing border model.
 
 use omnidoc_css::LengthUnit;
 use omnidoc_layout::{BorderItem, BorderStyle, EdgeSide};
@@ -6,7 +6,7 @@ use omnidoc_render::Rgba8;
 
 use crate::boxtree::{BoxNode, DisplayKind};
 use crate::build::{MAX_COL_SPAN, MAX_ROW_SPAN};
-use crate::engine::{consume_pending_positioned, Engine, Interior, PosCbOwner, PositionedContext};
+use crate::engine::{consume_pending_positioned, Engine, FlowCtx, Interior, PositionedContext};
 use crate::floats::FloatContext;
 use crate::fragment::{BorderEdge, FragId, Fragment, Frags};
 use crate::geom::{horizontal_edges, len_or_zero, specified_fixed_width, Rect};
@@ -24,8 +24,8 @@ struct GridRow<'a> {
 struct GridCol<'a> {
     has_width: bool,
     width: f64,
-    /// A percentage width, or below 0 for none.
-    pct: f64,
+    /// A percentage width that is not below 0.
+    pct: Option<f64>,
     x: f64,
     min: f64,
     max: f64,
@@ -37,7 +37,7 @@ impl GridCol<'_> {
     const IMPLICIT: GridCol<'static> = GridCol {
         has_width: false,
         width: 0.0,
-        pct: -1.0,
+        pct: None,
         x: 0.0,
         min: 0.0,
         max: 0.0,
@@ -80,8 +80,9 @@ struct TableGrid<'a> {
 
 /// The largest grid of a table, in slots (rows × columns): the grid keeps
 /// one slot for each column of each row, and a document is user input. A
-/// cell that does not fit is dropped; a column past `MAX_GRID_COLS` is
-/// not made. Go has no limit (docs/port/PORTING.md, the DOCX section).
+/// cell that does not fit is dropped, with one log line for the table (rule
+/// table-grid-budget-log); a column past `MAX_GRID_COLS` is not made
+/// (docs/port/PORTING.md, the DOCX section).
 const MAX_GRID_SLOTS: usize = 1 << 22;
 const MAX_GRID_COLS: usize = 1 << 16;
 
@@ -96,8 +97,15 @@ fn pct_width_of(b: &BoxNode) -> Option<f64> {
     (b.style.width.unit == LengthUnit::Percent).then_some(b.style.width.value)
 }
 
+/// The percentage width of a column or cell; a percentage below 0 is none.
+fn col_pct(b: &BoxNode) -> Option<f64> {
+    pct_width_of(b).filter(|&p| p >= 0.0)
+}
+
 impl<'a> TableGrid<'a> {
-    fn add_column_hint(&mut self, node: &'a BoxNode, n: usize) {
+    /// Adds `n` columns of a column box; gives the number of columns that
+    /// are past `MAX_GRID_COLS`, which are not made.
+    fn add_column_hint(&mut self, node: &'a BoxNode, n: usize) -> usize {
         let mut col = GridCol {
             node: Some(node),
             ..GridCol::IMPLICIT
@@ -105,11 +113,10 @@ impl<'a> TableGrid<'a> {
         if let Some(w) = specified_fixed_width(node) {
             (col.has_width, col.width) = (true, w);
         }
-        if let Some(pct) = pct_width_of(node) {
-            col.pct = pct;
-        }
-        let n = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
-        self.cols.extend(std::iter::repeat_n(col, n));
+        col.pct = col_pct(node);
+        let made = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
+        self.cols.extend(std::iter::repeat_n(col, made));
+        n - made
     }
 
     /// Reports whether slot (r, c) is in the budget of the grid.
@@ -161,10 +168,11 @@ impl<'a> TableGrid<'a> {
                 .filter(|c| c.display == DisplayKind::TableRow)
                 .map(move |c| (c, Some(group)))
         };
+        let mut dropped_cols = 0;
         for c in &table.children {
             match c.display {
                 DisplayKind::TableCaption => g.caption = g.caption.or(Some(c)),
-                DisplayKind::TableColumn => g.add_column_hint(c, span_of(c)),
+                DisplayKind::TableColumn => dropped_cols += g.add_column_hint(c, span_of(c)),
                 DisplayKind::TableColumnGroup => {
                     let start = g.cols.len();
                     let cols: Vec<&BoxNode> = c
@@ -173,10 +181,10 @@ impl<'a> TableGrid<'a> {
                         .filter(|cc| cc.display == DisplayKind::TableColumn)
                         .collect();
                     for cc in &cols {
-                        g.add_column_hint(cc, span_of(cc));
+                        dropped_cols += g.add_column_hint(cc, span_of(cc));
                     }
                     if cols.is_empty() {
-                        g.add_column_hint(c, span_of(c));
+                        dropped_cols += g.add_column_hint(c, span_of(c));
                     }
                     if g.cols.len() > start {
                         g.col_groups.push(GridSpan {
@@ -192,6 +200,11 @@ impl<'a> TableGrid<'a> {
                 DisplayKind::TableRow => body.push((c, None)),
                 _ => {}
             }
+        }
+        if dropped_cols > 0 {
+            tracing::warn!(
+                "css layout: table: {dropped_cols} columns of column boxes are past the limit of {MAX_GRID_COLS} columns; dropped"
+            );
         }
         g.header_rows = head.len();
         let visual: Rows = head.into_iter().chain(body).chain(foot).collect();
@@ -217,6 +230,7 @@ impl<'a> TableGrid<'a> {
             i = j;
         }
 
+        let mut dropped = 0usize;
         for (ri, (row, _)) in visual.iter().enumerate() {
             let mut grid_row = GridRow {
                 node: row,
@@ -239,6 +253,7 @@ impl<'a> TableGrid<'a> {
                 let row_span =
                     (cell.row_span.clamp(1, MAX_ROW_SPAN) as usize).min(visual.len() - ri);
                 if !g.fits(ri + row_span - 1, col + col_span - 1) {
+                    dropped += 1;
                     continue;
                 }
                 let index = g.cells.len();
@@ -260,6 +275,16 @@ impl<'a> TableGrid<'a> {
                 col += col_span;
             }
             g.rows.push(grid_row);
+        }
+        if dropped > 0 {
+            let cells = if dropped == 1 {
+                "cell makes"
+            } else {
+                "cells make"
+            };
+            tracing::warn!(
+                "css layout: table: {dropped} {cells} the grid larger than {MAX_GRID_SLOTS} slots or {MAX_GRID_COLS} columns; dropped"
+            );
         }
         let (n_cols, n_rows) = (g.cols.len(), g.rows.len());
         for cell in &mut g.cells {
@@ -307,19 +332,17 @@ impl<'a> TableGrid<'a> {
                         (col.has_width, col.width) = (true, per);
                     }
                 }
-                if let Some(pct) = pct_width_of(cell.node) {
+                if let Some(pct) = col_pct(cell.node) {
                     cols.iter_mut()
-                        .filter(|c| c.pct < 0.0)
-                        .for_each(|c| c.pct = pct);
+                        .filter(|c| c.pct.is_none())
+                        .for_each(|c| c.pct = Some(pct));
                 }
             }
         }
-        for col in self
-            .cols
-            .iter_mut()
-            .filter(|c| c.pct >= 0.0 && !c.has_width)
-        {
-            (col.has_width, col.width) = (true, used * col.pct / 100.0);
+        for col in self.cols.iter_mut().filter(|c| !c.has_width) {
+            if let Some(pct) = col.pct {
+                (col.has_width, col.width) = (true, used * pct / 100.0);
+            }
         }
         let fixed_sum: f64 = self
             .cols
@@ -623,8 +646,15 @@ fn cell_edge(b: &BoxNode, side: EdgeSide, owner: Owner) -> CollapsedBorder<'_> {
     } else {
         style.as_str()
     };
+    // A side with no style has no width (CSS Backgrounds 3 §3.3); a style
+    // that is not from the cascade (DOCX) can keep the initial width.
+    let width = if matches!(style, "none" | "hidden") {
+        0.0
+    } else {
+        len_or_zero(w, s.font_size_pt, 0.0)
+    };
     CollapsedBorder {
-        width: len_or_zero(w, s.font_size_pt, 0.0),
+        width,
         style,
         color,
         owner,
@@ -662,8 +692,8 @@ impl<'a> Engine<'a> {
                 col.min = col.width;
                 col.max = col.max.max(col.min);
             }
-            if let Some(pct) = pct_width_of(node).filter(|p| *p > col.pct) {
-                col.pct = pct;
+            if let Some(pct) = col_pct(node).filter(|p| col.pct.is_none_or(|c| *p > c)) {
+                col.pct = Some(pct);
             }
         }
         // A cell with a column span makes its columns wider.
@@ -678,6 +708,12 @@ impl<'a> Engine<'a> {
             let max = (max - inner_spacing).max(min);
             distribute_excess(&mut g.cols[c..c + span], min, false);
             distribute_excess(&mut g.cols[c..c + span], max, true);
+        }
+        // The width of a column box is the least width of its column, also
+        // of a column with no cell (CSS Tables 3 §3.9.2: the min-content
+        // width of a column is at least its width).
+        for col in g.cols.iter_mut().filter(|c| c.has_width) {
+            col.min = col.min.max(col.width);
         }
         for col in &mut g.cols {
             col.max = col.max.max(col.min);
@@ -695,11 +731,15 @@ impl<'a> Engine<'a> {
         };
         let used = used.max(sum_min);
         let mut pct_reserved = 0.0;
-        for col in g.cols.iter_mut().filter(|c| c.pct >= 0.0) {
-            col.width = (used * col.pct / 100.0).max(col.min);
-            pct_reserved += col.width;
+        for col in &mut g.cols {
+            if let Some(pct) = col.pct {
+                col.width = (used * pct / 100.0).max(col.min);
+                pct_reserved += col.width;
+            }
         }
-        let auto: Vec<usize> = (0..g.cols.len()).filter(|&i| g.cols[i].pct < 0.0).collect();
+        let auto: Vec<usize> = (0..g.cols.len())
+            .filter(|&i| g.cols[i].pct.is_none())
+            .collect();
         if auto.len() < g.cols.len() {
             distribute_auto(&mut g.cols, &auto, (used - pct_reserved).max(0.0));
         } else {
@@ -749,17 +789,14 @@ impl<'a> Engine<'a> {
         let caption = g.caption.map(|node| {
             let mut pos = PositionedContext::default();
             let mut fc = FloatContext::new(content_x, content_x + table_content_w);
-            let res = self.layout_block(
-                node,
-                table_content_w,
-                content_x,
-                0.0,
-                0.0,
-                &mut fc,
-                &mut pos,
-                PosCbOwner::PAGE,
-            );
-            let h = self.frags.0[res.frag].h;
+            let flow = FlowCtx::page(&mut fc, &mut pos);
+            let res = self.layout_block(node, table_content_w, content_x, 0.0, 0.0, flow);
+            // The relatively positioned descendants are painted by the
+            // caption, as those of a cell by the cell (rule
+            // caption-positioned).
+            let f = &mut self.frags.0[res.frag];
+            consume_pending_positioned(f, res.pending_positioned);
+            let h = f.h;
             self.resolve_absolute(&mut pos, res.frag, table_content_w, h);
             (res.frag, h, node.style.caption_side == "bottom")
         });
@@ -771,16 +808,8 @@ impl<'a> Engine<'a> {
             let w = g.cell_width(&g.cells[i]);
             let mut pos = PositionedContext::default();
             let mut fc = FloatContext::new(0.0, w);
-            let res = self.layout_block(
-                g.cells[i].node,
-                w,
-                0.0,
-                0.0,
-                0.0,
-                &mut fc,
-                &mut pos,
-                PosCbOwner::PAGE,
-            );
+            let flow = FlowCtx::page(&mut fc, &mut pos);
+            let res = self.layout_block(g.cells[i].node, w, 0.0, 0.0, 0.0, flow);
             g.cells[i].frag = res.frag;
             let f = &mut self.frags.0[res.frag];
             natural_h.push(f.h);
@@ -933,7 +962,6 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    // Go TestResolveCollapsedEdge.
     #[test]
     fn collapsed_edges() {
         let b = |width, style, owner| CollapsedBorder {
@@ -1004,7 +1032,14 @@ mod tests {
         let mut rows = vec![vec![1000; 1000]];
         rows.extend(std::iter::repeat_n(vec![1], 5000));
         let t = table(rows);
-        let g = TableGrid::build(&t);
+        let (g, log) = omnidoc_testlog::messages(|| TableGrid::build(&t));
+        let dropped = 1000 - 65 + 5000 - (MAX_GRID_SLOTS / 65_000 - 1);
+        assert_eq!(
+            log,
+            [format!(
+                "css layout: table: {dropped} cells make the grid larger than 4194304 slots or 65536 columns; dropped"
+            )]
+        );
         let cols = g.cols.len();
         assert!(cols <= MAX_GRID_COLS);
         assert!(g.cell_map.len() * cols <= MAX_GRID_SLOTS);
@@ -1023,7 +1058,14 @@ mod tests {
         };
         let mut t = table(vec![vec![1]]);
         t.children.splice(0..0, std::iter::repeat_n(col, 200));
-        let g = TableGrid::build(&t);
+        let (g, log) = omnidoc_testlog::messages(|| TableGrid::build(&t));
+        assert_eq!(
+            log,
+            [format!(
+                "css layout: table: {} columns of column boxes are past the limit of 65536 columns; dropped",
+                200_000 - MAX_GRID_COLS
+            )]
+        );
         assert_eq!(g.cols.len(), MAX_GRID_COLS);
         assert_eq!(g.cells.len(), 1);
     }

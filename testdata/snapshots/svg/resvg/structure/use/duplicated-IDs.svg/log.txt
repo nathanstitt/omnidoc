@@ -1,0 +1,1 @@
+svg: duplicate id "rect1", using first occurrence

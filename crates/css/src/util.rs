@@ -1,46 +1,37 @@
-//! Text helpers that several value grammars use. Ports of small Go functions
-//! from `fontface.go`, `colormix.go`, `shorthand.go` and `counter_format.go`.
-//! Each works on bytes, as Go does; a cut is always at an ASCII delimiter.
+//! Text helpers that several value grammars use. Each works on bytes; a cut
+//! is always at an ASCII delimiter.
+
+use std::borrow::Cow;
 
 use crate::token::{TokenKind, Tokenizer};
 
-/// Splits at each `sep` that is not in parentheses and not in quotes.
-pub(crate) fn split_top_level(s: &str, sep: u8) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let (mut depth, mut quote, mut start) = (0u32, 0u8, 0);
-    for (i, c) in s.bytes().enumerate() {
-        if quote != 0 {
-            if c == quote {
-                quote = 0;
-            }
-        } else if c == b'"' || c == b'\'' {
-            quote = c;
-        } else if c == b'(' {
-            depth += 1;
-        } else if c == b')' {
-            depth = depth.saturating_sub(1);
-        } else if c == sep && depth == 0 {
-            parts.push(&s[start..i]);
-            start = i + 1;
-        }
-    }
-    parts.push(&s[start..]);
-    parts
+/// Splits at each comma that is not in parentheses, a string or a URL.
+pub(crate) fn split_top_level(s: &str) -> Vec<&str> {
+    split_commas(s, |depth| *depth = depth.saturating_sub(1).max(0))
 }
 
-/// Splits at each comma that is not in parentheses. Quotes are not examined,
-/// and a `)` with no `(` makes the depth negative, so that later commas do
-/// not split (as in Go).
+/// Splits at each comma that is not in parentheses, a string or a URL. A
+/// `)` with no `(` makes the depth negative, so that later commas do not
+/// split.
 pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
+    split_commas(s, |depth| *depth -= 1)
+}
+
+/// Splits at the comma tokens of depth 0; `close` changes the depth at a
+/// `)`. The cuts are at the source positions of the tokens.
+fn split_commas(s: &str, close: impl Fn(&mut i64)) -> Vec<&str> {
+    let mut tz = Tokenizer::new(s);
     let mut out = Vec::new();
     let (mut depth, mut start) = (0i64, 0);
-    for (i, c) in s.bytes().enumerate() {
-        match c {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b',' if depth == 0 => {
-                out.push(&s[start..i]);
-                start = i + 1;
+    loop {
+        let tok = tz.next();
+        match tok.kind {
+            TokenKind::Eof => break,
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => close(&mut depth),
+            TokenKind::Comma if depth == 0 => {
+                out.push(&s[start..tz.start]);
+                start = tz.pos;
             }
             _ => {}
         }
@@ -50,27 +41,30 @@ pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
 }
 
 /// The argument of `name(...)` at the start of `s`, and the text after the
-/// closing parenthesis. The name must be equal with its case.
+/// closing parenthesis. The name must be equal with its case. A
+/// parenthesis in a string does not count.
 pub(crate) fn take_func<'a>(s: &'a str, name: &str) -> Option<(&'a str, &'a str)> {
     let open = name.len();
     if !s.starts_with(name) || s.as_bytes().get(open) != Some(&b'(') {
         return None;
     }
+    let mut tz = Tokenizer::new(&s[open..]);
     let mut depth = 0u32;
-    for (i, c) in s.bytes().enumerate().skip(open) {
-        match c {
-            b'(' => depth += 1,
-            b')' => {
-                // `depth` is 1 or more here: the first byte is the `(`.
+    loop {
+        match tz.next().kind {
+            TokenKind::Eof => return None,
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => {
+                // `depth` is 1 or more here: the first token is the `(`.
                 depth -= 1;
                 if depth == 0 {
-                    return Some((&s[open + 1..i], &s[i + 1..]));
+                    let close = open + tz.start;
+                    return Some((&s[open + 1..close], &s[close + 1..]));
                 }
             }
             _ => {}
         }
     }
-    None
 }
 
 /// The inner text of `name(...)`, where the whole of `s` (trimmed) is the
@@ -94,13 +88,19 @@ pub(crate) fn has_fold_prefix(s: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
-/// Text with one pair of quotes removed.
-pub(crate) fn unquote(s: &str) -> &str {
+/// The content of a CSS string, with its escapes decoded, if all of `s` is
+/// one string with its closing quote; else `s`.
+pub fn unquote(s: &str) -> Cow<'_, str> {
     let b = s.as_bytes();
-    if b.len() >= 2 && (b[0] == b'"' || b[0] == b'\'') && b[b.len() - 1] == b[0] {
-        &s[1..s.len() - 1]
+    if b.len() < 2 || !matches!(b[0], b'"' | b'\'') || b[b.len() - 1] != b[0] {
+        return Cow::Borrowed(s);
+    }
+    let mut tz = Tokenizer::new(s);
+    let tok = tz.next();
+    if tok.kind == TokenKind::String && tz.pos == s.len() {
+        tok.value
     } else {
-        s
+        Cow::Borrowed(s)
     }
 }
 
@@ -181,10 +181,12 @@ mod tests {
     #[test]
     fn splitting() {
         assert_eq!(
-            split_top_level("a, f(b, c), 'd,e'", b','),
-            ["a", " f(b, c)", " 'd,e'"]
+            split_top_level("a, f(b, c), 'd,e', 'f\\',g'"),
+            ["a", " f(b, c)", " 'd,e'", " 'f\\',g'"]
         );
+        assert_eq!(split_top_level("a),b"), ["a)", "b"]);
         assert_eq!(split_top_level_commas("a,f(b,c),d"), ["a", "f(b,c)", "d"]);
+        assert_eq!(split_top_level_commas("'a,b',c"), ["'a,b'", "c"]);
         assert_eq!(split_top_level_commas("a),b"), ["a),b"]);
         assert_eq!(
             split_components("1px  rgb(0, 0,\t0) #fff 'a b'/*c*/x"),
@@ -204,8 +206,11 @@ mod tests {
         assert_eq!(trim_func(" Color-Mix(a, b) ", "color-mix"), Some("a, b"));
         assert_eq!(trim_func("color-mix()", "color-mix"), Some(""));
         assert_eq!(trim_func("color-mix(", "color-mix"), None);
+        assert_eq!(take_func("url(\"a)b\") c", "url"), Some(("\"a)b\"", " c")));
         assert_eq!(unquote("'a'"), "a");
         assert_eq!(unquote("'a\""), "'a\"");
+        assert_eq!(unquote("\"a\\\"b\\201C\""), "a\"b\u{201C}");
+        assert_eq!(unquote("'a' 'b'"), "'a' 'b'");
         assert!(has_fold_prefix("Counter(x", "counter(") && !has_fold_prefix("count", "counter("));
     }
 }

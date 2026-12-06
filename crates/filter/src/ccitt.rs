@@ -1,24 +1,19 @@
-//! CCITTFaxDecode (ITU-T T.4 / T.6). Port of Go `ccitt.go` and
-//! `ccitt_tables.go`. The decoder is lenient in the same places as the Go
-//! decoder, so it gives the Go result on damaged data.
+//! CCITTFaxDecode (ITU-T T.4 / T.6). The decoder is lenient on damaged data
+//! in fixed places, so that the output of earlier versions does not change.
 
-use crate::{CcittParams, ErrorKind, StageError};
+use crate::{CcittError, CcittParams, StageError};
 
 /// Why a row did not decode.
 enum RowError {
     /// The data ended at a row boundary, or an EOL/EOFB code was read.
     End,
-    Bad(&'static str),
-}
-
-fn ccitt_error<T>(message: impl std::fmt::Display) -> Result<T, StageError> {
-    Err((ErrorKind::Ccitt, format!("ccittfax: {message}")))
+    Bad(CcittError),
 }
 
 /// Decodes to packed 1-bit rows, MSB first, each row padded to a byte.
 ///
 /// `limit` stops the output of a hostile stream (a row can cost one bit of
-/// input). Go has no limit in the decoder and checks the size after the stage.
+/// input).
 pub(crate) fn ccitt_decode(
     data: &[u8],
     params: Option<&CcittParams>,
@@ -32,7 +27,7 @@ pub(crate) fn ccitt_decode(
     let p = params.unwrap_or(&default);
     let columns = if p.columns <= 0 { 1728 } else { p.columns };
     if columns > 1 << 20 {
-        return ccitt_error(format_args!("implausible /Columns {columns}"));
+        return Err(StageError::Ccitt(CcittError::Columns(columns)));
     }
     let columns = columns as usize;
     let mut d = Decoder {
@@ -55,20 +50,17 @@ pub(crate) fn ccitt_decode(
         let cur = match d.decode_row(&reference) {
             Ok(cur) => cur,
             Err(RowError::End) => break,
-            Err(RowError::Bad(message)) => return ccitt_error(message),
+            Err(RowError::Bad(e)) => return Err(StageError::Ccitt(e)),
         };
         pack_row(&mut out, &cur, columns, row_bytes, p.black_is_1);
         if out.len() as u64 > limit {
-            return Err((
-                ErrorKind::TooLarge,
-                format!("decoded stream too large: exceeds the {limit}-byte limit"),
-            ));
+            return Err(StageError::TooLarge { limit });
         }
         reference = cur;
         rows_decoded += 1;
     }
     if rows_decoded == 0 {
-        return ccitt_error("no rows decoded");
+        return Err(StageError::Ccitt(CcittError::NoRows));
     }
     Ok(out)
 }
@@ -203,7 +195,7 @@ impl Decoder<'_> {
     fn decode_2d(&mut self, reference: &[usize]) -> Result<Vec<usize>, RowError> {
         let columns = self.columns;
         let mut changes = Vec::new();
-        // `None` is the imaginary element before the first column (Go: -1).
+        // `None` is the imaginary element before the first column.
         let mut a0: Option<usize> = None;
         let mut white = true;
         while a0.is_none_or(|a| a < columns) {
@@ -228,7 +220,7 @@ impl Decoder<'_> {
                 Mode::Eol => return Err(RowError::End),
             }
             if changes.len() > 2 * columns + 4 {
-                return Err(RowError::Bad("2D row overflow"));
+                return Err(RowError::Bad(CcittError::RowOverflow));
             }
         }
         changes.extend([columns, columns]);
@@ -243,7 +235,7 @@ impl Decoder<'_> {
                 return if n == 1 {
                     Ok(Mode::Eol)
                 } else {
-                    Err(RowError::Bad("truncated 2D mode"))
+                    Err(RowError::Bad(CcittError::TruncatedMode))
                 };
             };
             acc = (acc << 1) | bit;
@@ -259,7 +251,7 @@ impl Decoder<'_> {
                 return Ok(Mode::Eol);
             }
         }
-        Err(RowError::Bad("invalid 2D mode code"))
+        Err(RowError::Bad(CcittError::InvalidMode))
     }
 
     /// Reads one run: make-up codes, then a terminating code.
@@ -272,7 +264,7 @@ impl Decoder<'_> {
                 return Ok(total);
             }
             if total > 1 << 24 {
-                return Err(RowError::Bad("run length overflow"));
+                return Err(RowError::Bad(CcittError::RunOverflow));
             }
         }
     }
@@ -282,7 +274,7 @@ impl Decoder<'_> {
         let mut acc = 0u16;
         for n in 1..=14u8 {
             let Some(bit) = self.bits.bit() else {
-                return Err(RowError::Bad("truncated run code"));
+                return Err(RowError::Bad(CcittError::TruncatedRunCode));
             };
             acc = (acc << 1) | bit as u16;
             let found = table
@@ -292,7 +284,7 @@ impl Decoder<'_> {
                 return Ok(usize::from(run));
             }
         }
-        Err(RowError::Bad("invalid run code"))
+        Err(RowError::Bad(CcittError::InvalidRunCode))
     }
 }
 
@@ -350,8 +342,8 @@ fn pack_row(
     }
 }
 
-/// `(code, length, run)`. Go builds a map from the terminating, shared
-/// make-up and make-up tables, in that order.
+/// `(code, length, run)`: the terminating codes, then the shared make-up
+/// codes, then the make-up codes.
 const WHITE_CODES: &[(u16, u8, u16)] = &[
     (0x35, 8, 0),
     (0x7, 6, 1),
@@ -458,8 +450,8 @@ const WHITE_CODES: &[(u16, u8, u16)] = &[
     (0x18, 6, 1664),
     (0x9B, 9, 1728),
 ];
-/// `(code, length, run)`. Go builds a map from the terminating, shared
-/// make-up and make-up tables, in that order.
+/// `(code, length, run)`: the terminating codes, then the shared make-up
+/// codes, then the make-up codes.
 const BLACK_CODES: &[(u16, u8, u16)] = &[
     (0x37, 10, 0),
     (0x2, 3, 1),
@@ -570,7 +562,7 @@ const BLACK_CODES: &[(u16, u8, u16)] = &[
 mod tests {
     use super::*;
 
-    // The Go tables are maps: a duplicate key would make the order matter.
+    // A duplicate code would make the order of the table matter.
     #[test]
     fn codes_are_unique_and_prefix_free() {
         for table in [WHITE_CODES, BLACK_CODES] {

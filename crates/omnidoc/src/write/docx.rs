@@ -1,5 +1,4 @@
-//! The box tree as a WordprocessingML package. Port of Go
-//! `pkg/internal/docxwrite` and `docxwrite_backend.go`.
+//! The box tree as a WordprocessingML package.
 //!
 //! The walk builds an [`omnidoc_docx::Document`] and writes it with
 //! [`omnidoc_docx::Document::to_bytes`], so the crate has one package
@@ -20,45 +19,47 @@ use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
     build_occupancy_grid, container_is_ordered, has_inline_content, is_block_container,
-    is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
+    is_list_container, is_paragraph, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs,
+    StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_render::ErrorChain;
 
-/// Go `DOCXOptions`.
+/// The page settings of the DOCX writer.
 #[derive(Clone, Default)]
 pub struct DocxOptions {
     /// The page size in points; US Letter (612×792) for a value that is
-    /// zero.
-    pub page_width_pt: f64,
-    pub page_height_pt: f64,
-    /// The margin on all sides in points; 72 if zero, none if negative.
-    pub margin_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
+    /// `None` (or not above 0).
+    pub page_width_pt: Option<f64>,
+    pub page_height_pt: Option<f64>,
+    /// The margin on all sides in points; 72 if `None`; a negative value
+    /// is 0.
+    pub margin_pt: Option<f64>,
 }
 
 impl Document {
-    /// Go `WriteDOCX`: the structure of the document (headings,
+    /// Writes the structure of the document (headings,
     /// paragraphs, emphasis, links, lists, quotes, code, tables, images) as
     /// a .docx package, not its layout.
     pub fn write_docx(&self, out: &mut dyn Write, opts: &DocxOptions) -> Result<(), Error> {
-        let root = self.structure_root("WriteDOCX")?;
+        let _span = tracing::info_span!("omnidoc.write", to = "docx").entered();
+        let root = self.structure_root(Format::Docx)?;
         let data = self.docx_package(root, opts)?;
-        out.write_all(&data)
-            .map_err(|e| Error::other(format!("omnidoc: write docx: docxwrite: docx: write: {e}")))
+        out.write_all(&data).map_err(|source| {
+            Repr::Output {
+                format: Format::Docx,
+                source,
+            }
+            .into()
+        })
     }
 
     fn docx_package(&self, root: &BoxNode, opts: &DocxOptions) -> Result<Vec<u8>, Error> {
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
         let mut w = Writer {
             opts,
             loader: self.source_loader(),
-            log: &log,
             state: RefCell::new(State {
                 doc: docx::Document {
                     styles: Some(docx::default_styles()),
@@ -75,8 +76,7 @@ impl Document {
         doc.body = body;
         doc.numbering = Some(build_numbering(w.ordered_lists));
         doc.section = section_props(opts);
-        doc.to_bytes()
-            .map_err(|e| Error::other(format!("omnidoc: write docx: docxwrite: {e}")))
+        doc.to_bytes().map_err(|e| Repr::DocxWrite(e).into())
     }
 }
 
@@ -106,34 +106,31 @@ struct State {
 struct Writer<'a> {
     opts: &'a DocxOptions,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     state: RefCell<State>,
     ordered_lists: i64,
 }
 
-/// Go `twips`: points to twentieths of a point.
+/// Points to twentieths of a point, rounded.
 fn twips(pt: f64) -> docx::Twips {
     docx::Twips((pt * 20.0).round() as i64)
 }
 
 fn margin_of(opts: &DocxOptions) -> f64 {
-    let m = opts.margin_pt;
-    if m < 0.0 {
-        0.0
-    } else if m == 0.0 {
-        72.0
-    } else {
-        m
-    }
+    opts.margin_pt
+        .map_or(72.0, |m| if m < 0.0 { 0.0 } else { m })
 }
 
-/// Go `sectionProps`: the page of the options in twips.
+/// A page size that is set and above 0, else `default`.
+fn size_or(v: Option<f64>, default: f64) -> f64 {
+    v.filter(|&v| v > 0.0).unwrap_or(default)
+}
+
+/// The page of the options in twips.
 fn section_props(opts: &DocxOptions) -> docx::SectionProps {
-    let or = |v: f64, d: f64| if v <= 0.0 { d } else { v };
     let m = twips(margin_of(opts));
     docx::SectionProps {
-        page_w: twips(or(opts.page_width_pt, 612.0)),
-        page_h: twips(or(opts.page_height_pt, 792.0)),
+        page_w: twips(size_or(opts.page_width_pt, 612.0)),
+        page_h: twips(size_or(opts.page_height_pt, 792.0)),
         margin_top: m,
         margin_bottom: m,
         margin_left: m,
@@ -154,8 +151,8 @@ fn color(c: Rgba8) -> docx::Color {
 
 impl Writer<'_> {
     fn block(&mut self, b: &BoxNode, out: &mut Vec<docx::Block>) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.append_paragraph(out, b, &format!("Heading{}", b.heading_lvl));
+        if let Some(lvl) = b.heading_level() {
+            self.append_paragraph(out, b, &format!("Heading{lvl}"));
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b, out);
         } else if b.sem_tag == "pre" {
@@ -175,7 +172,7 @@ impl Writer<'_> {
         } else if b.display == DisplayKind::ListItem {
             // A list item outside a list: a list of one item.
             self.list(std::slice::from_ref(b), out);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             self.append_paragraph(out, b, "");
         } else {
             self.children(b, out);
@@ -199,12 +196,12 @@ impl Writer<'_> {
             if is_block_container(c)
                 && has_inline_content(c)
                 && (c.sem_tag.is_empty() || c.sem_tag == "p")
-                && c.heading_lvl == 0
+                && c.heading_lvl.is_none()
             {
                 self.append_paragraph(out, c, "Quote");
                 continue;
             }
-            (self.log)(
+            crate::warn(
                 "docxwrite: non-paragraph content inside a blockquote keeps its own construct",
             );
             self.block(c, out);
@@ -215,7 +212,7 @@ impl Writer<'_> {
         paragraph_runs(b, &|r: &ReplacedContent| self.image_run(r), keep)
     }
 
-    /// Go `appendParagraph`: one paragraph of the inline content of `b`, if
+    /// Adds one paragraph of the inline content of `b`, if
     /// it is not empty.
     fn append_paragraph(&mut self, out: &mut Vec<docx::Block>, b: &BoxNode, style: &str) {
         let runs = self.inline_runs_of(b, &|_| true);
@@ -224,7 +221,8 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `buildParagraph`. With no content, a paragraph is made only when
+    /// The paragraph of the runs, with its style and alignment. With no
+    /// content, a paragraph is made only when
     /// it has a style (a rule or an empty quote line has a meaning).
     fn build_paragraph(
         &self,
@@ -249,7 +247,7 @@ impl Writer<'_> {
         Some(docx::Paragraph { props, content })
     }
 
-    /// Go `paraChildren`: the runs as model children; the runs with one
+    /// The runs as model children; the runs with one
     /// link target are in one hyperlink. An image in a link goes beside the
     /// link (a hyperlink of the model holds runs only).
     fn para_children(&self, runs: &[StyledRun]) -> Vec<docx::ParaChild> {
@@ -283,7 +281,7 @@ impl Writer<'_> {
                     // Alt text in a link is text of the link.
                     (Some(l), docx::ParaChild::Run(run)) => l.runs.push(run),
                     (Some(_), child) => {
-                        (self.log)("docxwrite: image inside a hyperlink keeps the image but not the link target");
+                        crate::warn("docxwrite: image inside a hyperlink keeps the image but not the link target");
                         flush(&mut link, &mut out);
                         out.push(child);
                         link = Some(new_link(href));
@@ -302,7 +300,7 @@ impl Writer<'_> {
         out
     }
 
-    /// Go `imageRun`: the image as a media part and a queued inline
+    /// The image as a media part and a queued inline
     /// drawing, or its alt text if it cannot be embedded. The result is the
     /// marker of the queued child, or "" for nothing.
     fn image_run(&self, rc: &ReplacedContent) -> String {
@@ -311,9 +309,8 @@ impl Writer<'_> {
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
-        let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
-            (self.log)(&format!("docxwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("docxwrite: {msg}; keeping alt text"));
             if alt.is_empty() {
                 return String::new();
             }
@@ -329,10 +326,10 @@ impl Writer<'_> {
         if src.is_empty() {
             return fail("image with no src".into());
         }
-        // A data: URL needs no loader (Go needs one, rule docx-data-uri).
+        // A data: URL needs no loader (rule docx-data-uri).
         let is_data = src.starts_with("data:");
         if self.loader.is_none() && !is_data {
-            return fail(format!("no resource loader to fetch image {}", q(src)));
+            return fail(format!("no resource loader to fetch image {src:?}"));
         }
         let known = self.state.borrow().media.get(src).cloned();
         let (rel_id, px_w, px_h) = match known {
@@ -344,11 +341,11 @@ impl Writer<'_> {
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => return fail(format!("fetching image {}: {e}", q(src))),
+                    Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => return fail(format!("decoding image {}: {e}", q(src))),
+                    Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),
@@ -357,11 +354,7 @@ impl Writer<'_> {
                     format => match transcode_to_png(&data) {
                         Ok((png, cfg)) => ("png", png, cfg),
                         Err(_) => {
-                            return fail(format!(
-                                "image {} has unsupported format {}",
-                                q(src),
-                                q(format)
-                            ))
+                            return fail(format!("image {src:?} has unsupported format {format:?}"))
                         }
                     },
                 };
@@ -387,7 +380,7 @@ impl Writer<'_> {
             .pending
             .push_back(docx::ParaChild::Drawing(docx::Drawing {
                 rel_id,
-                // Go wraps a product past i64 (rule fixed/huge-image-size).
+                // A product past i64 saturates (rule fixed/huge-image-size).
                 width_emu: w.saturating_mul(EMU_PER_PX),
                 height_emu: h.saturating_mul(EMU_PER_PX),
                 description: alt.into(),
@@ -405,11 +398,16 @@ impl Writer<'_> {
         self.list_items(items, 0, id, out);
     }
 
-    /// Go `listItems`: each item is a ListParagraph with the numbering
-    /// instance `id` at level `depth`; a nested list follows its item one
-    /// level down.
+    /// Each item is a ListParagraph with the numbering instance `id` at
+    /// level `depth`; a nested list follows its item one level down. A child
+    /// that is not an item is a block in its place, and the items after it
+    /// keep the numbering (rule writer-list-siblings).
     fn list_items(&mut self, items: &[BoxNode], depth: i64, id: i64, out: &mut Vec<docx::Block>) {
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item, out);
+                continue;
+            }
             let mut runs = self.inline_runs_of(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             // DOCX has no check box; a ballot box is the text.
@@ -442,7 +440,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `table`: a `w:tbl` with `gridSpan` for the column spans and
+    /// The table as a `w:tbl` with `gridSpan` for the column spans and
     /// `vMerge` for the row spans. The caption is a Caption paragraph above
     /// the table. The columns share the content width of the page.
     fn table(&mut self, b: &BoxNode, out: &mut Vec<docx::Block>) {
@@ -492,7 +490,7 @@ impl Writer<'_> {
         out.push(docx::Block::Table(tbl));
     }
 
-    /// Go `tableCell`: the first row of a cell has its content (a restart
+    /// The first row of a cell has its content (a restart
     /// when it spans rows); a row below is an empty continue.
     fn table_cell(
         &mut self,
@@ -530,15 +528,12 @@ impl Writer<'_> {
 
     /// The page width less the margins, in twips, at least 20.
     fn content_width_twips(&self) -> i64 {
-        let page_w = match self.opts.page_width_pt {
-            w if w <= 0.0 => 612.0,
-            w => w,
-        };
+        let page_w = size_or(self.opts.page_width_pt, 612.0);
         twips(page_w - 2.0 * margin_of(self.opts)).0.max(20)
     }
 }
 
-/// Go `docxRun`: a text run with direct run properties; inline code also
+/// A text run with direct run properties; inline code also
 /// has the CodeChar style, and a link the colour and underline of a link.
 fn docx_run(r: &StyledRun) -> docx::Run {
     let st = &r.state;
@@ -567,7 +562,7 @@ fn docx_run(r: &StyledRun) -> docx::Run {
     }
 }
 
-/// Go `codeBlock`: one CodeBlock paragraph with a line break run between
+/// One CodeBlock paragraph with a line break run between
 /// the lines.
 fn code_block(b: &BoxNode, out: &mut Vec<docx::Block>) {
     let text = raw_text(b);
@@ -603,7 +598,7 @@ fn code_block(b: &BoxNode, out: &mut Vec<docx::Block>) {
     }));
 }
 
-/// Go `justifyOf`: `None` for the default (left).
+/// The justification of `text-align`; `None` for the default (left).
 fn justify_of(align: &Text) -> Option<docx::Justify> {
     match align.as_str() {
         "center" => Some(docx::Justify::Center),
@@ -613,7 +608,7 @@ fn justify_of(align: &Text) -> Option<docx::Justify> {
     }
 }
 
-/// Go `cellBorders`: the borders of the cell in 1/8 point.
+/// The borders of the cell in 1/8 point.
 fn cell_borders(b: &BoxNode) -> docx::BoxBorders {
     let cs = &b.style;
     let edge = |width: &Length, col: Rgba8, style: &Text| {
@@ -653,7 +648,7 @@ fn cell_borders(b: &BoxNode) -> docx::BoxBorders {
     }
 }
 
-/// Go `lengthPt`: a border width in points (a px is a pt here).
+/// A border width in points (a px is a pt here).
 fn length_pt(l: &Length, font_size_pt: f64) -> f64 {
     match l.unit {
         LengthUnit::Px | LengthUnit::Pt => l.value,
@@ -662,7 +657,7 @@ fn length_pt(l: &Length, font_size_pt: f64) -> f64 {
     }
 }
 
-/// Go `buildNumbering`: abstract 0 is the bullets (•, ◦, ▪ by level),
+/// The numbering part: abstract 0 is the bullets (•, ◦, ▪ by level),
 /// abstract 1 is decimal; instance 1 is the bullets, and each ordered list
 /// has an instance of its own that starts at 1.
 fn build_numbering(ordered_lists: i64) -> docx::Numbering {
@@ -690,7 +685,7 @@ fn build_numbering(ordered_lists: i64) -> docx::Numbering {
     instances.insert(
         BULLET_NUM_ID,
         docx::NumInstance {
-            abstract_id: 0,
+            abstract_id: Some(0),
             overrides: BTreeMap::new(),
         },
     );
@@ -698,7 +693,7 @@ fn build_numbering(ordered_lists: i64) -> docx::Numbering {
         instances.insert(
             BULLET_NUM_ID + i,
             docx::NumInstance {
-                abstract_id: 1,
+                abstract_id: Some(1),
                 overrides: [(0, docx::LevelOverride { start: Some(1) })].into(),
             },
         );

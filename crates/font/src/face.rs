@@ -1,9 +1,7 @@
 //! A font face for reflow text: a character gives a glyph outline and an
-//! advance, both independent of the point size. Port of Go `family.go`,
-//! `notdef.go` and the loader of `sfnt.go`.
+//! advance, both independent of the point size.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use omnidoc_render::Path;
@@ -29,33 +27,17 @@ pub struct Style {
 }
 
 /// A font file cannot become a [`Face`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoadError {
-    /// A malformed WOFF or WOFF2 container. (As in Go, also data of less
-    /// than 4 bytes.)
-    InvalidWoff(InvalidWoff),
+    /// A malformed WOFF or WOFF2 container. (Also data of less than 4
+    /// bytes.)
+    #[error("invalid WOFF container")]
+    InvalidWoff(#[from] InvalidWoff),
     /// Not a font format that is known, or a font program that does not
     /// parse.
+    #[error("unsupported font program")]
     UnsupportedFontProgram,
-}
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LoadError::InvalidWoff(e) => e.fmt(f),
-            LoadError::UnsupportedFontProgram => {
-                f.write_str("font: unsupported embedded font program")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
-
-impl From<InvalidWoff> for LoadError {
-    fn from(e: InvalidWoff) -> Self {
-        LoadError::InvalidWoff(e)
-    }
 }
 
 /// A font face. It is read-only and safe to share between threads. Parsing
@@ -123,7 +105,7 @@ impl Face {
     /// the signature.
     pub fn load_sfnt(data: &[u8]) -> Result<Face, LoadError> {
         let Some(sig) = signature(data) else {
-            return Err(InvalidWoff("too short".into()).into());
+            return Err(InvalidWoff::Malformed("data shorter than a signature").into());
         };
         let decoded;
         let sfnt: &[u8] = match sig {
@@ -231,7 +213,7 @@ impl Face {
     /// units, y up) and an advance (em). It is glyph 0 of the font if that
     /// has an outline; if not, a hollow box. The bundled TeX Gyre faces
     /// have a blank glyph 0.
-    pub fn notdef_glyph(&self) -> (Path, f64) {
+    pub(crate) fn notdef_glyph(&self) -> (Path, f64) {
         match self.prog.outline(0).filter(|o| !o.is_empty()) {
             Some(outline) => {
                 let adv = self.prog.advance_em(0);
@@ -299,12 +281,6 @@ impl Face {
         self.prog.v_advance_em(gid)
     }
 
-    /// The vertical-writing metrics in em; `None` if the face has no `vhea`
-    /// table.
-    pub fn v_metrics(&self) -> Option<(f64, f64, f64)> {
-        self.prog.v_metrics()
-    }
-
     /// Reports whether the face has a COLR and CPAL pair that can be used.
     pub fn has_color_glyphs(&self) -> bool {
         self.color.is_some()
@@ -356,9 +332,8 @@ fn agl_rune_gids(names: &HashMap<String, u32>) -> HashMap<u32, u32> {
 }
 
 /// The entry of a `name` table for a name ID, as text. The selection is that
-/// of the Go font library (and of FreeType): a Windows entry in English, then
-/// a Macintosh entry (English, then Roman), then any Windows entry, then a
-/// Unicode-platform entry.
+/// of FreeType: a Windows entry in English, then a Macintosh entry (English,
+/// then Roman), then any Windows entry, then a Unicode-platform entry.
 fn select_name(table: &[u8], name_id: u16) -> Option<String> {
     let be = |at: usize| {
         table
@@ -458,21 +433,21 @@ mod tests {
         assert_eq!(mac_roman(0xFF), 'ˇ');
     }
 
-    // Go TestLoadStandardUnsupported and TestLoadSFNTRejectsGarbage.
+    // An unknown standard font and bytes that are not a font give no face.
     #[test]
     fn unsupported() {
         assert!(Face::load_standard("Wingdings", Style::default()).is_none());
-        assert_eq!(
-            Face::load_sfnt(b"not a font").unwrap_err(),
-            LoadError::UnsupportedFontProgram
-        );
+        assert!(matches!(
+            Face::load_sfnt(b"not a font"),
+            Err(LoadError::UnsupportedFontProgram)
+        ));
         assert!(matches!(
             Face::load_sfnt(b"ab"),
             Err(LoadError::InvalidWoff(_))
         ));
     }
 
-    // Go TestLoadStandardSpaceHasAdvanceNoOutline and the bullet fallback.
+    // A space has an advance and no outline; a missing bullet is made.
     #[test]
     fn standard_face() {
         let face = Face::load_standard("Arial", Style::default()).unwrap();

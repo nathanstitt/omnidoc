@@ -1,12 +1,10 @@
-//! The fragment tree (the result of layout) and its paint order. Port of
-//! Go `fragment.go`.
+//! The fragment tree (the result of layout) and its paint order.
 //!
 //! The fragments of one layout are in an arena ([`Frags`]); a fragment
-//! names another by its index. In Go they are pointers: the layout moves a
-//! fragment after it is in the list of its parent, of its float context
-//! and of its stacking context.
+//! names another by its index. So the layout can move a fragment after it
+//! is in the list of its parent, of its float context and of its stacking
+//! context.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -16,7 +14,7 @@ use omnidoc_inline::{InlineBoxStyle, InlineEdge};
 use omnidoc_layout::{
     BackgroundGradient, BackgroundImageItem, BgSizeKind, BorderItem, BorderRing, BorderStyle,
     CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, ObjectFit, Page, RuleItem,
-    Runes, ShadowItem, VectorItem, VectorScene,
+    Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
 };
 use omnidoc_render::{Matrix, Path, Pixmap, Rgba8};
 
@@ -25,7 +23,7 @@ use crate::control::ControlContent;
 use crate::geom::Rect;
 
 /// The index of a fragment in its arena.
-pub type FragId = usize;
+pub(crate) type FragId = usize;
 
 const SIDES: [EdgeSide; 4] = [
     EdgeSide::Top,
@@ -78,8 +76,11 @@ pub struct ImageContent {
     pub cw: f64,
     pub ch: f64,
     pub fit: ObjectFit,
+    /// `object-position`: a fraction of the free space and pixels.
     pub pos_x: f64,
     pub pos_y: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
 }
 
 /// The SVG scene of a replaced box, in its content box.
@@ -105,26 +106,22 @@ pub struct BackgroundImageContent {
     pub origin: Rect,
     pub clip: Rect,
     pub size_kind: BgSizeKind,
-    pub size_w: f64,
-    pub size_h: f64,
     pub pos_x_frac: f64,
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub pos_x_is_pct: bool,
-    pub pos_y_is_pct: bool,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: TileRepeat,
+    pub repeat_y: TileRepeat,
 }
 
 #[derive(Clone, Default)]
 pub struct LineFragment {
     /// The page Y of the baseline. For a vertical line: the top of the line.
     pub baseline_y: f64,
-    /// A copy of a line shares the glyphs with the line, as the slices of
-    /// Go do: the parts of a block that a page break splits, and the
-    /// block, have the same glyphs.
-    pub glyphs: Rc<RefCell<Vec<GlyphFragment>>>,
+    /// A copy of a line shares the glyphs with the line until one of them
+    /// moves: the move copies them (`Rc::make_mut`), so a move of one does
+    /// not move the other.
+    pub glyphs: Rc<Vec<GlyphFragment>>,
     pub vertical: bool,
 }
 
@@ -168,10 +165,11 @@ pub struct Fragment<'a> {
     pub image: Option<ImageContent>,
     pub vector: Option<VectorContent>,
     pub control: Option<Box<ControlContent>>,
-    /// The background image layers. A copy of a fragment shares them with
-    /// the fragment, as the pointers of Go do: pagination moves the layers
-    /// of the two parts of a split block together.
-    pub bg_images: Vec<Rc<RefCell<BackgroundImageContent>>>,
+    /// The background image layers, with the origin and the clip of the
+    /// whole box. A copy of a fragment (a part of a split block) has its
+    /// own layers, so each part moves its layers to its page and paints its
+    /// slice of the background (rule fragment-own-background).
+    pub bg_images: Vec<BackgroundImageContent>,
     pub debug_tag: &'static str,
     pub radii: CornerRadii,
     pub node: Option<&'a BoxNode>,
@@ -211,8 +209,7 @@ impl Fragment<'_> {
     }
 
     /// The matrix of the CSS transform of the box, about the centre of the
-    /// border box. An anonymous box has the zero style, and its transform
-    /// (all zeros) is not the identity: Go has the same result.
+    /// border box; `None` for the identity (an anonymous box too).
     fn transform_matrix(&self) -> Option<Matrix> {
         let t = self.node?.style.transform;
         if t.is_identity() {
@@ -246,12 +243,19 @@ impl Fragment<'_> {
     }
 
     fn shadow_item(&self, s: &ShadowSpec) -> ShadowItem {
+        // An outer shadow is of the border box, an inset shadow of the
+        // padding box, each with its radii (CSS Backgrounds 3 §7.1, rules
+        // inset-shadow-rounded and outer-shadow-rounded).
         let (mut x, mut y, mut w, mut h) = (self.x, self.y, self.w, self.h);
+        let mut box_radii = self.radii.correct(w, h);
         if s.inset {
             let [t, r, b, l] = self.border.map(|e| e.width);
             (x, y, w, h) = (x + l, y + t, w - l - r, h - t - b);
+            box_radii = self.radii.inset(t, r, b, l).correct(w, h);
         }
+        let radii = (!box_radii.is_zero()).then(|| Box::new(box_radii));
         ShadowItem {
+            radii,
             x_pt: x,
             y_pt: y,
             w_pt: w,
@@ -331,10 +335,14 @@ impl Fragment<'_> {
         }
         let rounded = !self.radii.is_zero();
         for bg in &self.bg_images {
-            let bg = bg.borrow();
             if bg.img.is_none() && bg.scene.is_none() && bg.gradient.is_none() {
                 continue;
             }
+            // A part of a split box has the clip of the whole box; it
+            // paints the slice in its own border box.
+            let top = bg.clip.y.max(self.y);
+            let bottom = (bg.clip.y + bg.clip.h).min(self.y + self.h);
+            let (clip_y, clip_h) = (top, (bottom - top).max(0.0));
             if rounded {
                 dst.push(Item::ClipPush(self.rule(Rgba8::default(), self.radii)));
             }
@@ -351,18 +359,14 @@ impl Fragment<'_> {
                 origin_w: bg.origin.w,
                 origin_h: bg.origin.h,
                 clip_x: bg.clip.x,
-                clip_y: bg.clip.y,
+                clip_y,
                 clip_w: bg.clip.w,
-                clip_h: bg.clip.h,
+                clip_h,
                 size_kind: bg.size_kind,
-                size_w: bg.size_w,
-                size_h: bg.size_h,
                 pos_x_frac: bg.pos_x_frac,
                 pos_y_frac: bg.pos_y_frac,
                 pos_x_px: bg.pos_x_px,
                 pos_y_px: bg.pos_y_px,
-                pos_x_is_pct: bg.pos_x_is_pct,
-                pos_y_is_pct: bg.pos_y_is_pct,
                 repeat_x: bg.repeat_x,
                 repeat_y: bg.repeat_y,
             })));
@@ -370,12 +374,11 @@ impl Fragment<'_> {
                 dst.push(Item::ClipPop);
             }
         }
+        self.append_shadows(dst, true);
         if rounded {
-            // Go paints no inset shadow in a rounded box.
             dst.extend(self.border_ring());
             return;
         }
-        self.append_shadows(dst, true);
         for side in SIDES {
             let e = &self.border[side as usize];
             if e.visible() {
@@ -389,7 +392,7 @@ impl Fragment<'_> {
     fn append_self_content(&self, dst: &mut Vec<Item>) {
         for line in &self.lines {
             append_inline_box_decorations(dst, line);
-            for g in line.glyphs.borrow().iter() {
+            for g in line.glyphs.iter() {
                 if g.outline.is_none() && !has_color_ink(g.face.as_deref(), g.gid) {
                     continue;
                 }
@@ -423,6 +426,8 @@ impl Fragment<'_> {
             fit,
             pos_x,
             pos_y,
+            pos_x_px,
+            pos_y_px,
         }) = &self.image
         {
             dst.push(Item::Image(ImageItem {
@@ -434,6 +439,8 @@ impl Fragment<'_> {
                 fit: *fit,
                 pos_x: *pos_x,
                 pos_y: *pos_y,
+                pos_x_px: *pos_x_px,
+                pos_y_px: *pos_y_px,
             }));
         }
         if let Some(VectorContent {
@@ -477,7 +484,7 @@ fn append_deco_rules(
     if line.vertical {
         return;
     }
-    let glyphs = line.glyphs.borrow();
+    let glyphs = &line.glyphs;
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -521,7 +528,7 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
     if line.vertical {
         return;
     }
-    let glyphs = line.glyphs.borrow();
+    let glyphs = &line.glyphs;
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -577,12 +584,19 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
     }
 }
 
-/// Moves the items from `start`. A rule (an underline, the border of an
-/// inline box) and a transform do not move: Go has the same result.
+/// Moves items by (dx, dy): each item, with its rules (underlines, the
+/// borders of inline boxes) and the origin of its transforms (rule
+/// relative-offset-rules).
 pub(crate) fn translate_items(items: &mut [Item], dx: f64, dy: f64) {
     for item in items {
         let (x, y) = match item {
-            Item::Background(r) | Item::ClipPush(r) => (&mut r.x_pt, &mut r.y_pt),
+            Item::TransformPush(m) => {
+                *m = Matrix::translate(-dx, -dy)
+                    .then(*m)
+                    .then(Matrix::translate(dx, dy));
+                continue;
+            }
+            Item::Background(r) | Item::ClipPush(r) | Item::Rule(r) => (&mut r.x_pt, &mut r.y_pt),
             Item::Border(b) => (&mut b.x_pt, &mut b.y_pt),
             Item::Glyph(g) => (&mut g.x_pt, &mut g.y_pt),
             Item::Image(i) => (&mut i.x_pt, &mut i.y_pt),
@@ -807,8 +821,10 @@ impl<'a> Frags<'a> {
         f.y += dy;
         for line in &mut f.lines {
             line.baseline_y += dy;
-            for g in line.glyphs.borrow_mut().iter_mut() {
-                g.x += dx;
+            if dx != 0.0 {
+                for g in Rc::make_mut(&mut line.glyphs) {
+                    g.x += dx;
+                }
             }
         }
         if let Some(i) = &mut f.image {
@@ -827,8 +843,7 @@ impl<'a> Frags<'a> {
             f.clip_rect.x += dx;
             f.clip_rect.y += dy;
         }
-        for bg in &f.bg_images {
-            let mut bg = bg.borrow_mut();
+        for bg in &mut f.bg_images {
             bg.origin.x += dx;
             bg.origin.y += dy;
             bg.clip.x += dx;

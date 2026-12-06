@@ -1,23 +1,21 @@
-//! Media types. Port of Go `media.go`.
+//! Media types.
 
-use crate::port::go_enum;
-
-go_enum! {
-    /// A media type. Only the type is used: a media query with a feature
-    /// test matches if its type matches.
-    pub enum Media {
-        /// Each context; the value of a top-level rule and of `@media all`.
-        All,
-        Screen,
-        Print,
-    }
+/// A media type. Only the type is used: a media query with a feature test
+/// matches if its type matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Media {
+    /// Each context; the value of a top-level rule and of `@media all`.
+    #[default]
+    All,
+    Screen,
+    Print,
 }
 
 /// The media type of the text after `@media`: the first `print`, `screen` or
 /// `all`, after `only`, `not` and `and`. Other text gives [`Media::All`], so
 /// that the block applies.
 pub(crate) fn media_from_prelude(rest: &str) -> Media {
-    for f in omnidoc_gostd::to_lower(rest).split_whitespace() {
+    for f in rest.to_ascii_lowercase().split_whitespace() {
         match f {
             "print" => return Media::Print,
             "screen" => return Media::Screen,

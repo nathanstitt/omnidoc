@@ -63,17 +63,16 @@ fn main() -> Result<(), String> {
         let t0 = Instant::now();
         let doc = Document::parse(&src).map_err(|e| e.to_string())?;
         let t1 = Instant::now();
-        let mut tree = build(&doc, Some(&*loader), Media::Screen, None);
+        let mut tree = build(&doc, Some(&*loader), Media::Screen);
         let canvas = propagate_canvas_background(&mut tree.root);
         let t2 = Instant::now();
-        // The fonts of the document are loaded for each frame, as in Go.
+        // The fonts of the document are loaded for each frame.
         let faces = Arc::new(FaceCache::with_fonts(
             &tree.faces,
             Some(loader.clone()),
             Some(Arc::new(OsFontProvider::new())),
-            None,
         ));
-        let mut engine = Engine::new(faces, Some(&*loader), None);
+        let mut engine = Engine::new(faces, Some(&*loader));
         engine.set_author_sheets(tree.author_sheets.clone());
         let cfg = PagedConfig {
             paged: true,
@@ -91,7 +90,7 @@ fn main() -> Result<(), String> {
             canvas
         };
         let mut dev = RasterDevice::new(size.0, size.1, background).ok_or("bad size")?;
-        paint_page(&mut dev, &pages.pages[0], Matrix::IDENTITY, None);
+        paint_page(&mut dev, &pages.pages[0], Matrix::IDENTITY);
         let image = dev.finish();
         let t4 = Instant::now();
         let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
@@ -175,7 +174,7 @@ fn main() -> Result<(), String> {
                     let t = Instant::now();
                     let mut dev = RasterDevice::new(size.0, size.1, Rgba8::new(255, 255, 255, 255))
                         .expect("size");
-                    paint_page(&mut dev, &subset, Matrix::IDENTITY, None);
+                    paint_page(&mut dev, &subset, Matrix::IDENTITY);
                     dev.finish();
                     t.elapsed().as_secs_f64() * 1000.0
                 })

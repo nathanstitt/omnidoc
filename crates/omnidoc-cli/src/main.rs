@@ -1,15 +1,18 @@
-//! The omnidoc command line (Go `cmd/omnidoc`). "convert" converts any
+//! The omnidoc command line. "convert" converts any
 //! supported input (a document file or an http(s) URL) to any supported
 //! output, and finds the formats from the content and the extensions;
 //! "rasterize" renders pages of a document to images.
 
 mod convert;
 mod crop;
-mod flag;
+mod log;
 mod rasterize;
 
 use std::io::Write;
 use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::Parser;
 
 /// The version, the commit and the date: set at build time by the
 /// environment variables `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
@@ -32,6 +35,14 @@ pub(crate) struct Io<'a> {
     pub err: &'a mut dyn Write,
 }
 
+/// The text of an error and of each of its causes, `a: b: c`.
+pub(crate) fn chain(e: &dyn std::error::Error) -> String {
+    std::iter::successors(Some(e), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args_os()
         .skip(1)
@@ -50,13 +61,13 @@ fn main() -> ExitCode {
     match result.and(flushed.map_err(|e| format!("write stdout: {e}"))) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            let _ = writeln!(err, "omnidoc: {e}");
+            let _ = writeln!(err, "error: {e}");
             ExitCode::FAILURE
         }
     }
 }
 
-/// Go `run`: the command of the first argument.
+/// Runs the command of the first argument.
 fn run(args: &[String], io: &mut Io) -> Result<(), String> {
     let Some(command) = args.first() else {
         usage(io.err);
@@ -79,14 +90,70 @@ fn run(args: &[String], io: &mut Io) -> Result<(), String> {
         other => {
             usage(io.err);
             Err(format!(
-                "unknown command {} (want convert, rasterize, version, or help)",
-                omnidoc_gostd::quote(other)
+                "unknown command {other:?} (want convert, rasterize, version, or help)"
             ))
         }
     }
 }
 
-/// Go `resolveInput`: the one input document, from `--in` or the one
+/// The flags of a command. `Ok(None)` is `-h` or `--help`: the help is
+/// written to stderr. On an error, the usage goes to stderr and the error
+/// text is returned (exit code 1, as for each other error).
+pub(crate) fn parse_flags<T: Parser>(args: &[String], io: &mut Io) -> Result<Option<T>, String> {
+    // Up to 1.x a long flag could have one dash; say so, not "unexpected
+    // argument '-d'" for `-dpi`.
+    let command = T::command();
+    let shorts: Vec<char> = command
+        .get_arguments()
+        .filter_map(clap::Arg::get_short)
+        .chain(['h'])
+        .collect();
+    let single_dash = args.iter().take_while(|a| *a != "--").find(|a| {
+        a.strip_prefix('-').is_some_and(|name| {
+            name.len() > 1
+                && name.starts_with(|c: char| c.is_ascii_alphabetic())
+                && !name.chars().all(|c| shorts.contains(&c))
+        })
+    });
+    if let Some(a) = single_dash {
+        write_help::<T>(io);
+        return Err(format!("{a}: a long flag takes two dashes (-{a})"));
+    }
+    // The first argument is the program name, which clap skips.
+    let argv = std::iter::once("omnidoc").chain(args.iter().map(String::as_str));
+    let e = match T::try_parse_from(argv) {
+        Ok(flags) => return Ok(Some(flags)),
+        Err(e) => e,
+    };
+    let text = e.render().to_string();
+    if e.kind() == ErrorKind::DisplayHelp {
+        let _ = io.err.write_all(text.as_bytes());
+        return Ok(None);
+    }
+    let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+    let rest = rest.trim_start();
+    if !rest.is_empty() {
+        let _ = io.err.write_all(rest.as_bytes());
+    }
+    Err(first.strip_prefix("error: ").unwrap_or(first).to_string())
+}
+
+/// The full help of a command, for an error in its arguments that clap
+/// does not check.
+pub(crate) fn write_help<T: clap::CommandFactory>(io: &mut Io) {
+    let _ = write!(io.err, "{}", T::command().render_help());
+}
+
+/// A float flag: a decimal number that is finite.
+pub(crate) fn finite(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) => Err("the number is not finite".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The one input document, from `--in` or the one
 /// positional argument.
 fn resolve_input(in_flag: &str, positional: &[String]) -> Result<String, String> {
     match (in_flag.is_empty(), positional.len()) {

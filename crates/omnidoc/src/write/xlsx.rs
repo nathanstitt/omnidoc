@@ -1,5 +1,4 @@
-//! The tables of the box tree as an XLSX workbook. Port of Go
-//! `pkg/internal/xlsxwrite` and `xlsxwrite_backend.go`.
+//! The tables of the box tree as an XLSX workbook.
 //!
 //! One worksheet for each table, with the name of its caption; a span is a
 //! merged range, a header cell is bold, and a text that is a number in its
@@ -10,37 +9,36 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Write;
 
-use omnidoc_gostd::format_g;
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
+use omnidoc_xml::escape::{self, is_xml_char};
+use omnidoc_xml::number::format_g;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
-/// Go `XLSXOptions`.
+/// The settings of the XLSX writer. It has no field now; what the format cannot hold is a
+/// `tracing` warning.
 #[derive(Clone, Default)]
-pub struct XlsxOptions {
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
-}
+pub struct XlsxOptions {}
 
 impl Document {
-    /// Go `WriteXLSX`: the tables of the document as a workbook, one sheet
+    /// Writes the tables of the document as a workbook, one sheet
     /// for each table.
-    pub fn write_xlsx(&self, out: &mut dyn Write, opts: &XlsxOptions) -> Result<(), Error> {
-        let root = self.structure_root("WriteXLSX")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
+    pub fn write_xlsx(&self, out: &mut dyn Write, _opts: &XlsxOptions) -> Result<(), Error> {
+        let _span = tracing::info_span!("omnidoc.write", to = "xlsx").entered();
+        let format = Format::Xlsx;
+        let root = self.structure_root(format)?;
         let (tables, dropped) = collect_tables(root);
         if tables.is_empty() {
-            log("xlsxwrite: document has no tables; writing a workbook with one empty sheet");
+            tracing::warn!(
+                "xlsxwrite: document has no tables; writing a workbook with one empty sheet"
+            );
         } else if dropped > 0 {
-            log(&format!(
+            tracing::warn!(
                 "xlsxwrite: dropped {dropped} non-table block(s); XLSX carries tables only"
-            ));
+            );
         }
         let mut names = SheetNamer::default();
         let mut sheets: Vec<(String, String)> = tables
@@ -54,9 +52,9 @@ impl Document {
                 format!("{SHEET_OPEN}<sheetData/></worksheet>"),
             ));
         }
-        let err = |e: String| Error::other(format!("omnidoc: write xlsx: xlsxwrite: {e}"));
-        let data = package(&sheets).map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = package(&sheets).map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
@@ -69,31 +67,11 @@ fn caption_text(table: &BoxNode) -> String {
         .unwrap_or_default()
 }
 
-/// A character that XML 1.0 allows. Go writes the others, and Excel then
-/// cannot read the part (rule `xml-chars`, `docs/port/PORTING.md`).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-fn escape(s: &str, attr: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attr => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// The most characters of a sheet name (Excel counts UTF-16 units).
 const MAX_SHEET_NAME: usize = 31;
 
-/// `s` cut to `max` UTF-16 units at a character boundary. Go cuts at a
-/// byte, which can split a character (rule `fixed/xlsx-sheet-names`).
+/// `s` cut to `max` UTF-16 units at a character boundary, so that no
+/// character is split (rule `fixed/xlsx-sheet-names`).
 fn cut_utf16(s: &str, max: usize) -> &str {
     let mut units = 0;
     for (i, c) in s.char_indices() {
@@ -106,12 +84,12 @@ fn cut_utf16(s: &str, max: usize) -> &str {
 }
 
 /// The ends that a sheet name cannot have: white space, and an apostrophe,
-/// which Excel does not accept at an end (Go keeps it).
+/// which Excel does not accept at an end.
 fn trim_name(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\'')
 }
 
-/// Go `sheetNamer`: valid names that are not the same with case ignored.
+/// Gives the sheets valid names that are not the same with case ignored.
 #[derive(Default)]
 struct SheetNamer {
     used: HashSet<String>,
@@ -148,7 +126,7 @@ impl SheetNamer {
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 const SHEET_OPEN: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">";
 
-/// Go `sheetXML`: the first slot of each cell has its value; the slots of
+/// The worksheet of a table: the first slot of each cell has its value; the slots of
 /// a span are empty and the span is a merged range.
 fn sheet_xml(table: &BoxNode) -> String {
     let grid = build_occupancy_grid(table);
@@ -189,7 +167,7 @@ fn sheet_xml(table: &BoxNode) -> String {
     sb
 }
 
-/// Go `writeCell`: a number cell when the text is the shortest form of a
+/// A number cell when the text is the shortest form of a
 /// finite number (so "007" stays text), else an inline string. A header
 /// cell has the bold style (xf 1).
 fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
@@ -198,7 +176,7 @@ fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
     }
     let at = format!("{}{}", column_name(c as i64 + 1), r + 1);
     let style = if header { " s=\"1\"" } else { "" };
-    // Go also writes NaN and ±Inf as numbers, which Excel cannot read (rule
+    // NaN and ±Inf are text: Excel cannot read them as numbers (rule
     // fixed/xlsx-non-finite).
     if let Some(f) = text.parse::<f64>().ok().filter(|f| f.is_finite()) {
         if format_g(f) == text || (f as i64).to_string() == text {
@@ -209,7 +187,7 @@ fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
     let _ = write!(
         sb,
         "<c r=\"{at}\"{style} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-        escape(text, false)
+        escape::text(text)
     );
 }
 
@@ -222,15 +200,16 @@ const STYLES_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes
 </styleSheet>
 "#;
 
-/// Go `assemblePackage`: the parts in a fixed order with fixed times.
-fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
+/// The package of the workbook: the parts in a fixed order with fixed
+/// times, so that the same input gives the same bytes.
+fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, omnidoc_zip::Error> {
     let (mut wb_sheets, mut wb_rels, mut ct_sheets) = (String::new(), String::new(), String::new());
     for (i, (name, _)) in sheets.iter().enumerate() {
         let n = i + 1;
         let _ = write!(
             wb_sheets,
             "<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>",
-            escape(name, true)
+            escape::attr(name)
         );
         let _ = writeln!(wb_rels, "<Relationship Id=\"rId{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>");
         let _ = writeln!(ct_sheets, "<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
@@ -262,8 +241,7 @@ fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
     let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
     let mut zw = omnidoc_zip::Writer::new();
     for (name, data) in &parts {
-        zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
-            .map_err(|e| format!("create part {name}: {e}"))?;
+        zw.add_deflated(name.as_bytes(), data.as_bytes(), time, date)?;
     }
-    zw.finish().map_err(|e| format!("close package: {e}"))
+    zw.finish()
 }

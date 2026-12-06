@@ -1,6 +1,5 @@
 //! The SVG cascade: presentation attributes, then the rules of the author
-//! stylesheets, then the `style` attribute. Port of Go `cascade.go` and
-//! `hints.go`.
+//! stylesheets, then the `style` attribute.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,8 +14,8 @@ use crate::index::DocIndex;
 const INLINE_IMPORTANT_IDS: i64 = 1 << 20;
 
 /// The attributes that are style properties (SVG 2, "Presentation
-/// attributes"), in the order of Go.
-pub const PRESENTATION_ATTRS: [&str; 49] = [
+/// attributes"), in a fixed order.
+pub(crate) const PRESENTATION_ATTRS: [&str; 49] = [
     "color",
     "fill",
     "fill-opacity",
@@ -79,9 +78,8 @@ pub struct HostElement {
     pub sibling: Option<SiblingIndex>,
 }
 
-/// The data of the host document of an inline `<svg>`. Go has a `css.Node`
-/// for the parent; here the ancestors are a list, so the SVG code does not
-/// depend on the type of the host tree.
+/// The data of the host document of an inline `<svg>`. The ancestors are a
+/// list, so the SVG code does not depend on the type of the host tree.
 #[derive(Debug, Clone, Default)]
 pub struct HostContext {
     /// The stylesheets of the host. They are before the sheets of the SVG
@@ -112,7 +110,7 @@ impl HostContext {
 /// ancestor in the host document. The names are compared as written: SVG
 /// names have upper-case letters (`linearGradient`, `viewBox`).
 #[derive(Debug, Clone, Copy)]
-pub enum CssNode<'a> {
+pub(crate) enum CssNode<'a> {
     Svg {
         doc: &'a Document,
         id: ElId,
@@ -123,7 +121,7 @@ pub enum CssNode<'a> {
 }
 
 impl<'a> CssNode<'a> {
-    pub fn new(doc: &'a Document, id: ElId, host: &'a [HostElement]) -> CssNode<'a> {
+    pub(crate) fn new(doc: &'a Document, id: ElId, host: &'a [HostElement]) -> CssNode<'a> {
         CssNode::Svg { doc, id, host }
     }
 }
@@ -175,9 +173,24 @@ impl<'a> Node<'a> for CssNode<'a> {
         }
     }
 
+    fn prev_sibling(&self) -> Option<Self> {
+        // An element of the host document has no siblings here.
+        let CssNode::Svg { doc, id, host } = *self else {
+            return None;
+        };
+        let kids = &doc.elements[doc.elements[id].parent?].kids;
+        let i = kids.iter().position(|&k| k == id)?;
+        let prev = *kids.get(i.checked_sub(1)?)?;
+        Some(CssNode::Svg {
+            doc,
+            id: prev,
+            host,
+        })
+    }
+
     fn sibling_index(&self) -> Option<SiblingIndex> {
         match *self {
-            // Go gives no structural position for an SVG element.
+            // An SVG element has no structural position.
             CssNode::Svg { .. } => None,
             CssNode::Host { chain } => chain[0].sibling,
         }
@@ -213,7 +226,6 @@ pub struct CascadeCtx<'a> {
     /// With `None`, only the presentation attributes apply.
     pub idx: Option<&'a DocIndex>,
     pub host: Option<&'a HostContext>,
-    pub logf: &'a dyn Fn(&str),
 }
 
 struct Matched<'a> {
@@ -258,7 +270,7 @@ impl<'a> CascadeCtx<'a> {
                     continue;
                 }
                 if rule.selectors.is_empty() {
-                    (self.logf)("svg: a style rule matched no selectors (skipped)");
+                    tracing::warn!("svg: a style rule matched no selectors (skipped)");
                     continue;
                 }
                 let Some(spec) = best_match(&rule.selectors, node) else {
@@ -334,14 +346,13 @@ mod tests {
     use super::*;
 
     fn resolve(src: &str, pick: &str, host: Option<&HostContext>) -> Resolved {
-        let doc = Document::parse(src.as_bytes(), &|_| {}).unwrap();
+        let doc = Document::parse(src.as_bytes()).unwrap();
         let idx = DocIndex::build(&doc, &mut |_, _| {});
         let id = idx.ids[pick];
         CascadeCtx {
             doc: &doc,
             idx: Some(&idx),
             host,
-            logf: &|_| {},
         }
         .resolve(id)
     }
@@ -365,7 +376,8 @@ mod tests {
         assert_eq!(r.get("opacity"), Some("0.2"));
         assert_eq!(r.get("stroke-width"), Some("3"));
         assert_eq!(r.get("color"), Some("pink"));
-        assert_eq!(r.get("marker-start"), Some("url(#m)"));
+        // The CSS parser gives an unquoted URL as a string.
+        assert_eq!(r.get("marker-start"), Some("url(\"#m\")"));
         assert_eq!(r.get("marker-end"), Some("none"));
         assert_eq!(r.get("clip-path"), None);
     }

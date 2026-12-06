@@ -1,20 +1,20 @@
 //! Filters: the element is drawn on an offscreen surface in the pixel
 //! space of the filter, the primitives run on that image, and the result
-//! is drawn in place of the element. Port of Go `filter.go`.
+//! is drawn in place of the element.
 
 use std::cell::Cell;
 
 use omnidoc_render::{BlendMode, Device, IRect, Matrix, Path, Pixmap, Rect};
 use omnidoc_svg::scene::{
-    ClipPath, CompositeOperator, Filter, FilterColorSpace, FilterInput, FilterPrimitive, Group,
-    Mask, Node, PrimitiveKind, Units,
+    CompositeOperator, Filter, FilterColorSpace, FilterInput, FilterPrimitive, Group, Node,
+    PrimitiveKind, Units,
 };
 use omnidoc_svg_filter as fx;
 use omnidoc_svg_filter::{Buffer, ColorSpace};
 
 use crate::clip::{units_matrix, Bounds};
 use crate::transform::TransformDevice;
-use crate::{Renderer, Warn};
+use crate::{ClipAndMask, PaintCtx, Renderer};
 
 /// The largest number of pixels of the surface of one filter.
 const MAX_FILTER_PIXELS: i64 = 4 << 20;
@@ -27,7 +27,7 @@ pub(crate) fn bbox_cap_message() -> String {
     format!("svg: group nesting exceeded {MAX_BBOX_WALK_DEPTH} levels while measuring an objectBoundingBox filter region; the element was rendered unfiltered")
 }
 
-/// Go `image.Rect`: the corners in order.
+/// The rectangle with corners `(x0, y0)` and `(x1, y1)`, in any order.
 fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> IRect {
     IRect {
         min_x: x0.min(x1),
@@ -37,7 +37,8 @@ fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> IRect {
     }
 }
 
-/// Go `Rectangle.Intersect`: the zero rectangle if there is no overlap.
+/// The overlap of two rectangles, or the zero rectangle if there is no
+/// overlap.
 fn intersect(a: IRect, b: IRect) -> IRect {
     let r = IRect {
         min_x: a.min_x.max(b.min_x),
@@ -206,17 +207,19 @@ impl Renderer {
     /// Draws the result of a filter on the source that `paint_source`
     /// draws. A filter that is not valid draws nothing; a filter that
     /// cannot run draws the source with no filter.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_filtered_alpha(
         &self,
         dev: &mut dyn Device,
         f: &Filter,
-        m: Matrix,
         target: Bounds<'_>,
-        warned: &Warn,
-        out_alpha: f64,
+        ctx: PaintCtx<'_>,
         paint_source: &mut dyn FnMut(&mut dyn Device),
     ) {
+        let PaintCtx {
+            m,
+            alpha: out_alpha,
+            warned,
+        } = ctx;
         if out_alpha <= 0.0 {
             return;
         }
@@ -281,17 +284,16 @@ impl Renderer {
 
     /// Draws a filtered element and then applies its clip path and its
     /// mask: these apply to the result of the filter.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint_filtered_then_clip(
         &self,
         dev: &mut dyn Device,
-        clip: Option<&ClipPath>,
-        mask: Option<&Mask>,
+        clipping: ClipAndMask<'_>,
         m: Matrix,
         target: Bounds<'_>,
         alpha: f64,
         paint_filtered: &mut dyn FnMut(&mut dyn Device, f64),
     ) {
+        let ClipAndMask { clip, mask } = clipping;
         if clip.is_none() && mask.is_none() {
             paint_filtered(dev, alpha);
             return;
@@ -332,11 +334,11 @@ pub(crate) struct GroupBounds<'a> {
 
 impl GroupBounds<'_> {
     /// True if a walk stopped at the depth limit: the box is not complete.
-    pub fn truncated(&self) -> bool {
+    pub(crate) fn truncated(&self) -> bool {
         self.hit_cap.get()
     }
 
-    pub fn get(&self) -> Option<Rect> {
+    pub(crate) fn get(&self) -> Option<Rect> {
         let mut acc: Option<Rect> = None;
         for kid in &self.node.kids {
             self.walk(kid, Matrix::IDENTITY, 0, &mut acc);

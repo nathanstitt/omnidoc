@@ -1,5 +1,5 @@
-//! Form controls in box generation. Port of the classification code of Go
-//! `control.go`.
+//! Form controls: their classification in box generation, and their layout
+//! and paint.
 
 use std::sync::Arc;
 
@@ -17,14 +17,16 @@ pub(crate) fn classify_control(tag: &str, input_type: Option<&str>) -> Option<Co
         "textarea" => ControlKind::Textarea,
         "select" => ControlKind::Select,
         "button" => ControlKind::Button,
-        "input" => match omnidoc_gostd::to_lower(input_type.unwrap_or_default().trim()).as_str() {
-            "hidden" => return None,
-            "password" => ControlKind::Password,
-            "checkbox" => ControlKind::Checkbox,
-            "radio" => ControlKind::Radio,
-            "submit" | "button" | "reset" => ControlKind::Button,
-            _ => ControlKind::Text,
-        },
+        "input" => {
+            match omnidoc_xml::case::to_lower(input_type.unwrap_or_default().trim()).as_str() {
+                "hidden" => return None,
+                "password" => ControlKind::Password,
+                "checkbox" => ControlKind::Checkbox,
+                "radio" => ControlKind::Radio,
+                "submit" | "button" | "reset" => ControlKind::Button,
+                _ => ControlKind::Text,
+            }
+        }
         _ => ControlKind::None,
     })
 }
@@ -67,7 +69,7 @@ fn text_of(e: ElementRef) -> String {
     out
 }
 
-// ---- Layout and paint of a control (Go `control.go`, second part) ----
+// ---- Layout and paint of a control ----
 
 /// The inner padding of a text field, left and right, and top and bottom.
 const PAD_X: f64 = 2.0;
@@ -94,7 +96,7 @@ fn attr_int_or(c: &ReplacedContent, key: &str, default: i64) -> f64 {
     let n = c
         .attrs
         .get(key)
-        .and_then(|v| omnidoc_gostd::atoi(v.trim()))
+        .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|n| *n > 0);
     n.unwrap_or(default) as f64
 }
@@ -109,7 +111,7 @@ fn button_label(c: &ReplacedContent) -> String {
     let kind = c
         .attrs
         .get("type")
-        .map(|t| omnidoc_gostd::to_lower(t.trim()))
+        .map(|t| omnidoc_xml::case::to_lower(t.trim()))
         .unwrap_or_default();
     match kind.as_str() {
         "submit" => "Submit".into(),

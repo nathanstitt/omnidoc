@@ -6,7 +6,7 @@ use omnidoc::{Document, Format, OpenOptions, RasterOptions};
 fn raster_first_page(format: Format, data: Vec<u8>) -> Document {
     let doc = Document::open_bytes_as(format, data, OpenOptions::new()).expect("it opens");
     let opts = RasterOptions {
-        dpi: 20.0,
+        dpi: Some(20.0),
         ..Default::default()
     };
     doc.rasterize_page(0, &opts).expect("page 0 rasters");

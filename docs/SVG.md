@@ -2,7 +2,7 @@
 
 SVG ships as an input format (8 PRs: core, styling, paint servers, groups/clip/mask,
 `use`/`symbol`/markers, text, filters, HTML/EPUB integration) and as an **output** format
-(`crates/svgwrite`). The full shipped inventory is in [../FEATURES.md](../FEATURES.md); this
+(`crates/omnidoc/src/svgwrite.rs`). The full shipped inventory is in [../FEATURES.md](../FEATURES.md); this
 file holds what is NOT done.
 
 **Vector-native throughout.** An SVG reaching PDF via `<img>`, inline markup,
@@ -11,7 +11,7 @@ asserted on the emitted PDF, not on pixels. Routing SVG through the raster image
 (`ImageCache` in `crates/layout-css/src/images.rs`) would silently undo that; use the
 `omnidoc_layout::VectorScene`/`VectorItem` seam instead.
 
-## Not implemented — the SVG WRITER (`crates/svgwrite`)
+## Not implemented — the SVG WRITER (`crates/omnidoc/src/svgwrite.rs`)
 
 - **`<text>` output with embedded fonts.** Glyphs are emitted as `<path>` outlines. The pipeline
   already carries what real text needs (`omnidoc_render::GlyphRef` has `face`, `gid` and `chars`,
@@ -145,7 +145,7 @@ asserted on the emitted PDF, not on pixels. Routing SVG through the raster image
 
 - **Only some computed CSS properties inherit across the HTML→SVG boundary.** Inline `<svg>` is
   REPLACED content: box generation re-serializes the markup and `crates/svg` re-parses it through
-  `Scene::parse_with_host(data, host, logf)`. The `HostContext` (`crates/svg/src/cascade.rs`,
+  `Scene::parse_with_host(data, host)`. The `HostContext` (`crates/svg/src/cascade.rs`,
   filled by `svg_host_context` in `crates/layout-css/src/replaced.rs`) carries the author style
   sheets, the ancestors, `color`, the font size and the font family. No other inherited property
   crosses, for example `letter-spacing` and `word-spacing`. Measured in Go:

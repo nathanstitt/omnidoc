@@ -1,11 +1,12 @@
-//! Flex layout (CSS Flexbox 1). Port of Go `flex.go` and of
-//! `alignBaselineGroup` of `baseline.go`.
+//! Flex layout (CSS Flexbox 1), with the baseline alignment of a group of
+//! items.
 
 use omnidoc_css::{Length, LengthUnit};
 
 use crate::boxtree::{BoxNode, PositionKind};
 use crate::engine::{
-    consume_pending_positioned, DeferredAbs, Engine, Interior, PosCbOwner, PositionedContext,
+    consume_pending_positioned, DeferredAbs, Engine, FlowCtx, Interior, PosCbOwner,
+    PositionedContext,
 };
 use crate::floats::FloatContext;
 use crate::fragment::FragId;
@@ -21,8 +22,8 @@ pub(crate) struct FlexItemSizing {
     pub grow: f64,
     pub shrink: f64,
     pub min_main: f64,
-    /// Below 0 for no maximum.
-    pub max_main: f64,
+    /// `None` for no maximum; not below 0.
+    pub max_main: Option<f64>,
     pub main_start: f64,
     pub main_end: f64,
     pub cross_start: f64,
@@ -41,13 +42,12 @@ impl FlexItemSizing {
     }
 }
 
-/// `v` in the limits; `hi` below 0 is no upper limit.
-fn clamp_f(v: f64, lo: f64, hi: f64) -> f64 {
+/// `v` in the limits; `hi` `None` is no upper limit.
+fn clamp_f(v: f64, lo: f64, hi: Option<f64>) -> f64 {
     let v = if v < lo { lo } else { v };
-    if hi >= 0.0 && v > hi {
-        hi
-    } else {
-        v
+    match hi {
+        Some(hi) if v > hi => hi,
+        _ => v,
     }
 }
 
@@ -240,8 +240,10 @@ fn main_len(it: &BoxNode, ax: FlexAxis) -> Length {
     }
 }
 
-fn gap(l: Length, fs: f64) -> f64 {
-    len_or_zero(l, fs, 0.0).max(0.0)
+/// A gap; a percentage is of `basis`, the content box size in the axis of
+/// the gap (CSS Box Alignment 3 §8.1).
+fn gap(l: Length, fs: f64, basis: f64) -> f64 {
+    len_or_zero(l, fs, basis).max(0.0)
 }
 
 struct FlexLine {
@@ -326,7 +328,8 @@ impl<'a> Engine<'a> {
     ) -> FragId {
         let mut pos = PositionedContext::default();
         let mut fc = FloatContext::new(0.0, w);
-        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, &mut fc, &mut pos, PosCbOwner::PAGE);
+        let flow = FlowCtx::page(&mut fc, &mut pos);
+        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, flow);
         let f = &mut self.frags.0[res.frag];
         if let Some(h) = set_h {
             f.h = h;
@@ -358,7 +361,8 @@ impl<'a> Engine<'a> {
         let w = self.column_item_cross_width(it, avail_cross);
         let mut pos = PositionedContext::default();
         let mut fc = FloatContext::new(0.0, w);
-        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, &mut fc, &mut pos, PosCbOwner::PAGE);
+        let flow = FlowCtx::page(&mut fc, &mut pos);
+        let res = self.layout_block(it, w, 0.0, 0.0, 0.0, flow);
         self.frags.0[res.frag].h
     }
 
@@ -390,11 +394,10 @@ impl<'a> Engine<'a> {
         } else {
             (s.min_width, s.max_width)
         };
-        let max_main = if max_l.unit == LengthUnit::Auto {
-            -1.0
-        } else {
-            len_or_zero(max_l, fs, 0.0)
-        };
+        // A negative maximum is none.
+        let max_main = (max_l.unit != LengthUnit::Auto)
+            .then(|| len_or_zero(max_l, fs, 0.0))
+            .filter(|&v| v >= 0.0);
         let min_main = if min_l.unit == LengthUnit::Auto {
             // The automatic minimum: the min-content size, not above the
             // size of the item and its maximum.
@@ -406,8 +409,8 @@ impl<'a> Engine<'a> {
             if let Some(v) = own_main.filter(|v| *v < auto_min) {
                 auto_min = v;
             }
-            if max_main >= 0.0 && max_main < auto_min {
-                auto_min = max_main;
+            if let Some(max) = max_main.filter(|&m| m < auto_min) {
+                auto_min = max;
             }
             auto_min
         } else {
@@ -426,17 +429,18 @@ impl<'a> Engine<'a> {
         sz
     }
 
-    /// A `height` of the container that is a length, in points.
-    fn flex_definite_height(&self, b: &BoxNode) -> Option<f64> {
-        let h = self.height_of(b);
-        definite(h).then(|| len_or_zero(h, b.style.font_size_pt, 0.0))
+    /// The definite content height of the container: the containing block
+    /// height of its items, `cb_height`, which `layout_block` sets from the
+    /// `height` after `box-sizing` and `min-height`/`max-height`.
+    fn flex_definite_height(&self) -> Option<f64> {
+        self.cb_height
     }
 
-    fn flex_cross_size(&self, b: &BoxNode, content_w: f64, ax: FlexAxis) -> Option<f64> {
+    fn flex_cross_size(&self, content_w: f64, ax: FlexAxis) -> Option<f64> {
         if ax.vertical {
             return Some(content_w);
         }
-        self.flex_definite_height(b).filter(|h| *h >= 0.0)
+        self.flex_definite_height().filter(|h| *h >= 0.0)
     }
 
     /// Moves the items with `baseline` alignment so that their first
@@ -466,17 +470,19 @@ impl<'a> Engine<'a> {
         (max_final.unwrap_or(0.0) - max_initial.unwrap_or(0.0)).max(0.0)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Lays out the items of a flex container. The float context of `flow`
+    /// is not used: a flex container makes a new formatting context.
     pub(crate) fn layout_flex(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         _band_origin_y: f64,
-        _fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
+        let FlowCtx {
+            pos_ctx, pos_cb, ..
+        } = flow;
         let s = &*b.style;
         let fs = s.font_size_pt;
         let mut ax = axis_for(&s.flex_direction, effective_direction(b));
@@ -491,7 +497,7 @@ impl<'a> Engine<'a> {
                 PositionKind::Fixed => PosCbOwner::PAGE,
                 _ => return true,
             };
-            pos_ctx.deferred.push(DeferredAbs { node: it, cb });
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
             false
         });
         if items.is_empty() {
@@ -500,7 +506,7 @@ impl<'a> Engine<'a> {
         let (inner_main, main_definite) = if !ax.vertical {
             (content_w, true)
         } else {
-            self.flex_definite_height(b)
+            self.flex_definite_height()
                 .map_or((0.0, false), |h| (h, true))
         };
         let avail_cross = if ax.vertical { content_w } else { -1.0 };
@@ -508,7 +514,11 @@ impl<'a> Engine<'a> {
             .iter()
             .map(|it| self.item_sizing(it, ax, inner_main, avail_cross))
             .collect();
-        let main_gap = gap(if ax.vertical { s.row_gap } else { s.column_gap }, fs);
+        // The basis of a percentage `column-gap` is the width, of a
+        // `row-gap` the height if it is definite, else 0.
+        let height = self.flex_definite_height().unwrap_or(0.0).max(0.0);
+        let (column_gap, row_gap) = (gap(s.column_gap, fs, content_w), gap(s.row_gap, fs, height));
+        let main_gap = if ax.vertical { row_gap } else { column_gap };
         let wrap = matches!(s.flex_wrap.as_str(), "wrap" | "wrap-reverse");
         let mut lines = collect_lines(&sizings, wrap, inner_main, main_gap, main_definite);
 
@@ -548,13 +558,13 @@ impl<'a> Engine<'a> {
                     .max(cross_sizes[i] + sizings[i].cross_start + sizings[i].cross_end);
             }
         }
-        let cross_size = self.flex_cross_size(b, content_w, ax);
+        let cross_size = self.flex_cross_size(content_w, ax);
         if let ([only], Some(def)) = (&mut lines[..], cross_size) {
             only.cross = only.cross.max(def);
         }
         let (mut cross_gap, mut cross_lead, mut cross_between) = (0.0, 0.0, 0.0);
         if lines.len() > 1 {
-            cross_gap = gap(if ax.vertical { s.column_gap } else { s.row_gap }, fs);
+            cross_gap = if ax.vertical { column_gap } else { row_gap };
             // `align-content`: the space that the lines do not use.
             let total = lines
                 .iter()
@@ -690,7 +700,7 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    fn item(base: f64, grow: f64, shrink: f64, min: f64, max: f64) -> FlexItemSizing {
+    fn item(base: f64, grow: f64, shrink: f64, min: f64, max: Option<f64>) -> FlexItemSizing {
         FlexItemSizing {
             base,
             hypothetical: clamp_f(base, min, max),
@@ -702,29 +712,28 @@ mod tests {
         }
     }
 
-    // Go TestResolveFlexibleLengths*.
     #[test]
     fn flexible_lengths() {
         let grow = [
-            item(100.0, 1.0, 1.0, 0.0, -1.0),
-            item(100.0, 3.0, 1.0, 0.0, -1.0),
+            item(100.0, 1.0, 1.0, 0.0, None),
+            item(100.0, 3.0, 1.0, 0.0, None),
         ];
         assert_eq!(resolve_flexible_lengths(&grow, 400.0, 0.0), [150.0, 250.0]);
         let capped = [
-            item(100.0, 1.0, 1.0, 0.0, 120.0),
-            item(100.0, 1.0, 1.0, 0.0, -1.0),
+            item(100.0, 1.0, 1.0, 0.0, Some(120.0)),
+            item(100.0, 1.0, 1.0, 0.0, None),
         ];
         assert_eq!(
             resolve_flexible_lengths(&capped, 400.0, 0.0),
             [120.0, 280.0]
         );
         let shrink = [
-            item(300.0, 0.0, 1.0, 0.0, -1.0),
-            item(100.0, 0.0, 1.0, 0.0, -1.0),
+            item(300.0, 0.0, 1.0, 0.0, None),
+            item(100.0, 0.0, 1.0, 0.0, None),
         ];
         assert_eq!(resolve_flexible_lengths(&shrink, 200.0, 0.0), [150.0, 50.0]);
         // A sum of factors below 1 uses that fraction of the free space.
-        let part = [item(100.0, 0.5, 1.0, 0.0, -1.0)];
+        let part = [item(100.0, 0.5, 1.0, 0.0, None)];
         assert_eq!(resolve_flexible_lengths(&part, 300.0, 0.0), [200.0]);
     }
 

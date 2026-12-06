@@ -1,11 +1,9 @@
-//! The element tree of an SVG document. Port of Go `xml.go`.
+//! The element tree of an SVG document.
 //!
 //! The XML reader is `quick-xml` (owner decision, 2026-12-01: a Rust XML
-//! crate, and a malformed document can be rejected). Go used `encoding/xml`
-//! in its non-strict mode. The structure of the Go reader stays: an error
-//! before the root element is an error, and an error after it gives the
-//! elements that were read, with a log message. The two tokenizers do not
-//! stop at the same place in each malformed document.
+//! crate, and a malformed document can be rejected). An error before the
+//! root element is an error, and an error after it gives the elements that
+//! were read, with a log message.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +14,7 @@ use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::NsReader;
 
 /// The SVG namespace.
-pub const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The XLink namespace of the legacy `xlink:href` attribute.
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 /// The namespace of `xml:space`.
@@ -25,47 +23,28 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 /// The largest depth of an element. A document that is deeper is cut: the
 /// elements before the first one that is too deep stay, and a message is
 /// logged.
-pub const MAX_ELEMENT_DEPTH: usize = 1024;
+pub(crate) const MAX_ELEMENT_DEPTH: usize = 1024;
 
 /// The index of an element in its [`Document`].
-pub type ElId = usize;
+pub(crate) type ElId = usize;
 
 /// Why a document did not parse.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// The document has no root element, or the root is not `<svg>` in the
-    /// SVG namespace. The string is the name of the root.
+    /// The document has no root element.
+    #[error("not an SVG document: no root element")]
+    NoRoot,
+    /// The root element is not `<svg>` in the SVG namespace. The string is
+    /// the name of the root.
+    #[error("not an SVG document: root element is <{0}>")]
     NotSvg(String),
     /// The text before the root element is not XML.
-    Xml(quick_xml::Error),
+    #[error("malformed XML before the root element")]
+    Xml(#[source] quick_xml::Error),
     /// The text before the root element is not UTF-8.
-    Utf8(std::str::Utf8Error),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotSvg(name) if name.is_empty() => write!(f, "svg: not an SVG document"),
-            Error::NotSvg(name) => {
-                write!(
-                    f,
-                    "svg: root element is <{name}>, not <svg>: not an SVG document"
-                )
-            }
-            Error::Xml(e) => write!(f, "svg: {e}"),
-            Error::Utf8(e) => write!(f, "svg: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::NotSvg(_) => None,
-            Error::Xml(e) => Some(e),
-            Error::Utf8(e) => Some(e),
-        }
-    }
+    #[error("text before the root element is not UTF-8")]
+    Utf8(#[source] std::str::Utf8Error),
 }
 
 /// One entry of the content of an element, in document order.
@@ -106,7 +85,7 @@ impl Element {
     }
 
     /// True for an element of the SVG namespace.
-    pub fn is_svg(&self) -> bool {
+    pub(crate) fn is_svg(&self) -> bool {
         self.space == SVG_NS
     }
 }
@@ -118,11 +97,11 @@ pub struct Document {
 }
 
 impl Document {
-    pub const ROOT: ElId = 0;
+    pub(crate) const ROOT: ElId = 0;
 
-    /// Parses an SVG document. `logf` gets a message if the document is
-    /// cut: at [`MAX_ELEMENT_DEPTH`], or at an error after the root element.
-    pub fn parse(data: &[u8], logf: &dyn Fn(&str)) -> Result<Document, Error> {
+    /// Parses an SVG document. A warning is logged if the document is cut:
+    /// at [`MAX_ELEMENT_DEPTH`], or at an error after the root element.
+    pub fn parse(data: &[u8]) -> Result<Document, Error> {
         // Text that is not UTF-8 is an error at its first bad byte.
         let (text, bad_utf8) = match std::str::from_utf8(data) {
             Ok(text) => (text, None),
@@ -150,7 +129,7 @@ impl Document {
                     let space = match ns {
                         ResolveResult::Bound(ns) => ns.into_inner().to_string(),
                         ResolveResult::Unbound => String::new(),
-                        // Go gives the prefix that has no declaration.
+                        // A prefix that has no declaration is the namespace.
                         ResolveResult::Unknown(prefix) => prefix,
                     };
                     let local = start.local_name().into_inner().to_string();
@@ -162,9 +141,9 @@ impl Document {
                         }));
                     }
                     if stack.len() >= MAX_ELEMENT_DEPTH {
-                        logf(&format!(
+                        tracing::warn!(
                             "svg: element nesting exceeds {MAX_ELEMENT_DEPTH}, truncating (rendering parsed prefix)"
-                        ));
+                        );
                         return Ok(doc);
                     }
                     let attrs = match read_attrs(&start, reader.resolver()) {
@@ -210,7 +189,7 @@ impl Document {
                         Ok(None) => match resolve_predefined_entity(&r) {
                             Some(v) => v,
                             // A name that is not known stays as it is
-                            // written, as in Go.
+                            // written.
                             None => {
                                 doc.push_text(&stack, &format!("&{};", &*r));
                                 continue;
@@ -227,9 +206,7 @@ impl Document {
                     break match bad_utf8 {
                         Some(e) if doc.elements.is_empty() => return Err(Error::Utf8(e)),
                         Some(e) => Some(format!("after byte {}: {e}", text.len())),
-                        None if doc.elements.is_empty() => {
-                            return Err(Error::NotSvg(String::new()))
-                        }
+                        None if doc.elements.is_empty() => return Err(Error::NoRoot),
                         None => None,
                     };
                 }
@@ -242,10 +219,8 @@ impl Document {
             }
         };
         match failure {
-            Some(why) => logf(&format!(
-                "svg: malformed XML {why} (rendering parsed prefix)"
-            )),
-            None => logf("svg: unexpected end of document (rendering parsed prefix)"),
+            Some(why) => tracing::warn!("svg: malformed XML {why} (rendering parsed prefix)"),
+            None => tracing::warn!("svg: unexpected end of document (rendering parsed prefix)"),
         }
         Ok(doc)
     }
@@ -316,9 +291,8 @@ fn read_attrs(
 }
 
 /// The value of an attribute: the references are replaced and the line
-/// ends are `\n`. The other white space stays as written (Go does not
-/// normalize an attribute value). A reference that is not known stays as
-/// written.
+/// ends are `\n`. The other white space stays as written: the value is not
+/// normalized. A reference that is not known stays as written.
 fn attr_value(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -355,7 +329,7 @@ fn attr_value(raw: &str) -> String {
     out
 }
 
-/// Go `strings.Fields`: the white space of Unicode divides the classes.
+/// The classes of a `class` value: the white space of Unicode divides them.
 fn split_classes(v: &str) -> Vec<String> {
     v.split_whitespace().map(str::to_string).collect()
 }
@@ -365,7 +339,7 @@ mod tests {
     use super::*;
 
     fn parse(src: &str) -> Result<Document, Error> {
-        Document::parse(src.as_bytes(), &|_| {})
+        Document::parse(src.as_bytes())
     }
 
     #[test]
@@ -411,12 +385,9 @@ mod tests {
     fn root_must_be_svg() {
         assert!(matches!(parse("<html/>"), Err(Error::NotSvg(n)) if n == "html"));
         assert!(matches!(parse("<svg/>"), Err(Error::NotSvg(n)) if n == "svg"));
-        assert!(matches!(parse(""), Err(Error::NotSvg(n)) if n.is_empty()));
+        assert!(matches!(parse(""), Err(Error::NoRoot)));
         assert!(matches!(parse("<svg"), Err(Error::Xml(_))));
-        assert!(matches!(
-            Document::parse(b"\xff\xfe", &|_| {}),
-            Err(Error::Utf8(_))
-        ));
+        assert!(matches!(Document::parse(b"\xff\xfe"), Err(Error::Utf8(_))));
     }
 
     #[test]
@@ -435,22 +406,21 @@ z">a&amp;b&#65;&nbsp;&unknown;</svg>"#,
     // An error after the root element gives the elements before it.
     #[test]
     fn prefix_of_a_malformed_document() {
-        let logs = std::cell::Cell::new(0);
-        let count = |_: &str| logs.set(logs.get() + 1);
+        let parse = |src: &[u8]| omnidoc_testlog::capture(|| Document::parse(src).unwrap());
         let src = br#"<svg xmlns="http://www.w3.org/2000/svg"><g><rect/></g><circle"#;
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 3);
-        assert_eq!(logs.get(), 1);
+        assert_eq!(logs.lines().count(), 1);
 
         let src = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><g/>\xff<rect/></svg>";
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 2);
-        assert_eq!(logs.get(), 2);
+        assert_eq!(logs.lines().count(), 1);
 
         let src = br#"<svg xmlns="http://www.w3.org/2000/svg"><g></svg>"#;
-        let doc = Document::parse(src, &count).unwrap();
+        let (doc, logs) = parse(src);
         assert_eq!(doc.elements.len(), 2);
-        assert_eq!(logs.get(), 3);
+        assert_eq!(logs.lines().count(), 1);
     }
 
     #[test]
@@ -461,10 +431,9 @@ z">a&amp;b&#65;&nbsp;&unknown;</svg>"#,
             "<g>".repeat(depth),
             "</g>".repeat(depth)
         );
-        let logs = std::cell::Cell::new(0);
-        let doc = Document::parse(src.as_bytes(), &|_| logs.set(logs.get() + 1)).unwrap();
+        let (doc, logs) = omnidoc_testlog::capture(|| Document::parse(src.as_bytes()).unwrap());
         assert_eq!(doc.elements.len(), MAX_ELEMENT_DEPTH);
-        assert_eq!(logs.get(), 1);
+        assert_eq!(logs.lines().count(), 1);
         // The element after the deep subtree is not in the tree.
         assert_eq!(doc.root().kids, [1]);
     }

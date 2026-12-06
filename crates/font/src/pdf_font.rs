@@ -1,11 +1,9 @@
-//! PDF fonts: a font dictionary to a glyph source. Port of Go `font.go`,
-//! `simple.go` and `type0.go`.
+//! PDF fonts: a font dictionary to a glyph source.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Arc;
 
-use omnidoc_content::{Glyph, GlyphSource};
+use omnidoc_content::{FontStyle, Glyph, GlyphSource};
 use omnidoc_pdf::{int_value, number, Dict, Document, Object};
 
 use crate::encoding::{glyph_name_to_rune, rune_to_glyph_name, BaseEncoding};
@@ -16,40 +14,24 @@ use crate::standard;
 use crate::tounicode::parse_to_unicode;
 use crate::{Program, ProgramKind};
 
-/// A PDF font cannot be made. Callers branch on the variant (Go: the
-/// `Err...` sentinels with `errors.Is`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A PDF font cannot be made. Callers branch on the variant.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum FontError {
     /// The `/Subtype` is not supported (Type 3, or a Type 0 font with no
     /// descendant).
+    #[error("unsupported font subtype {0:?}")]
     UnsupportedFontType(String),
     /// The embedded font program cannot be read.
+    #[error("unsupported embedded font program")]
     UnsupportedFontProgram,
     /// The Type 0 `/Encoding` is not `Identity-H` or `Identity-V`.
+    #[error("unsupported Type 0 CMap (only Identity-H and Identity-V)")]
     UnsupportedCMap,
     /// The font has no embedded program, and no substitute is available.
+    #[error("no embedded font program (FontFile2 or FontFile3)")]
     NoEmbeddedProgram,
 }
-
-impl fmt::Display for FontError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            FontError::UnsupportedFontType(t) => write!(f, "font: unsupported font subtype: {t:?}"),
-            FontError::UnsupportedFontProgram => {
-                f.write_str("font: unsupported embedded font program")
-            }
-            FontError::UnsupportedCMap => {
-                f.write_str("font: unsupported Type0 CMap (only Identity-H/V)")
-            }
-            FontError::NoEmbeddedProgram => {
-                f.write_str("font: no embedded font program (FontFile2/FontFile3)")
-            }
-        }
-    }
-}
-
-impl std::error::Error for FontError {}
 
 impl From<crate::UnsupportedFontProgram> for FontError {
     fn from(_: crate::UnsupportedFontProgram) -> Self {
@@ -64,9 +46,6 @@ pub trait Provider: Send + Sync {
     fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>>;
 }
 
-/// A debug logger.
-pub type Logf<'a> = Option<&'a (dyn Fn(&str) + Sync)>;
-
 const FONT_FLAG_SYMBOLIC: i64 = 1 << 2;
 const FONT_FLAG_ITALIC: i64 = 1 << 6;
 const FONT_FLAG_FORCE_BOLD: i64 = 1 << 18;
@@ -79,14 +58,39 @@ pub fn new(
     doc: &Document,
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
-    logf: Logf<'_>,
+) -> Result<Arc<dyn GlyphSource>, FontError> {
+    let (font, warnings) = new_with_warnings(doc, font_dict, provider);
+    for message in warnings {
+        tracing::warn!("{message}");
+    }
+    font
+}
+
+/// As [`new`], with the warnings returned, in order, instead of logged. A
+/// caller that keeps the font and gives it again can log them again, so
+/// that the log does not depend on the cache.
+pub fn new_with_warnings(
+    doc: &Document,
+    font_dict: &Dict,
+    provider: Option<&dyn Provider>,
+) -> (Result<Arc<dyn GlyphSource>, FontError>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let font = make(doc, font_dict, provider, &mut warnings);
+    (font, warnings)
+}
+
+fn make(
+    doc: &Document,
+    font_dict: &Dict,
+    provider: Option<&dyn Provider>,
+    warnings: &mut Vec<String>,
 ) -> Result<Arc<dyn GlyphSource>, FontError> {
     let subtype = doc.get_name(font_dict.get("Subtype")).unwrap_or_default();
     match subtype.as_bytes() {
         b"TrueType" | b"Type1" | b"MMType1" => {
             let program = match embedded_simple_program(doc, font_dict) {
                 Err(FontError::NoEmbeddedProgram) => {
-                    standard_substitute_program(doc, font_dict, provider, logf)?
+                    standard_substitute_program(doc, font_dict, provider, warnings)?
                 }
                 other => other?,
             };
@@ -148,27 +152,18 @@ fn standard_substitute_program(
     doc: &Document,
     font_dict: &Dict,
     provider: Option<&dyn Provider>,
-    logf: Logf<'_>,
+    warnings: &mut Vec<String>,
 ) -> Result<Program, FontError> {
-    let log = |message: String| {
-        if let Some(logf) = logf {
-            logf(&message);
-        }
-    };
+    let mut log = |message: String| warnings.push(message);
     let name = doc
         .get_name(font_dict.get("BaseFont"))
         .unwrap_or_default()
         .to_string();
-    // The style comes from the name and from the descriptor flags.
-    let canonical = standard::canonical(&name);
     let flags = doc
         .get_dict(font_dict.get("FontDescriptor"))
         .and_then(|d| doc.get_int(d.get("Flags")))
         .unwrap_or(0);
-    let bold = canonical.contains("bold") || flags & FONT_FLAG_FORCE_BOLD != 0;
-    let italic = canonical.contains("italic")
-        || canonical.contains("oblique")
-        || flags & FONT_FLAG_ITALIC != 0;
+    let FontStyle { bold, italic } = name_and_flags_style(&name, flags);
     let family = strip_style_suffix(&name);
 
     if let Some(data) = provider.and_then(|p| p.load_styled(family, bold, italic)) {
@@ -214,6 +209,35 @@ fn parse_provider_program(data: &[u8]) -> Result<Program, FontError> {
     }
 }
 
+/// The style of a base font name (`Helvetica-BoldOblique`,
+/// `Arial,Italic`) and of the descriptor flags ForceBold and Italic.
+fn name_and_flags_style(base_font: &str, flags: i64) -> FontStyle {
+    let canonical = standard::canonical(base_font);
+    FontStyle {
+        bold: canonical.contains("bold") || flags & FONT_FLAG_FORCE_BOLD != 0,
+        italic: canonical.contains("italic")
+            || canonical.contains("oblique")
+            || flags & FONT_FLAG_ITALIC != 0,
+    }
+}
+
+/// The style of a font for text extraction: the base font name and the
+/// descriptor (ISO 32000-1 9.8.2: the flags, a `/FontWeight` of 600 or
+/// more, an `/ItalicAngle` other than 0).
+fn font_style(doc: &Document, base_font: &str, desc: Option<&Dict>) -> FontStyle {
+    let desc_number = |key: &str| {
+        desc.and_then(|d| doc.resolve_opt(d.get(key)))
+            .as_ref()
+            .and_then(number)
+    };
+    let flags = desc.and_then(|d| doc.get_int(d.get("Flags"))).unwrap_or(0);
+    let style = name_and_flags_style(base_font, flags);
+    FontStyle {
+        bold: style.bold || desc_number("FontWeight").is_some_and(|w| w >= 600.0),
+        italic: style.italic || desc_number("ItalicAngle").is_some_and(|a| a != 0.0),
+    }
+}
+
 /// The name with no subset tag and no style suffix (`-Bold`, `,Italic`).
 fn strip_style_suffix(base_font: &str) -> &str {
     let s = match base_font.find('+') {
@@ -241,6 +265,7 @@ struct SimpleFont {
     to_unicode: Option<HashMap<u32, u32>>,
     /// `/MissingWidth` in em units.
     missing: f64,
+    style: FontStyle,
 }
 
 impl SimpleFont {
@@ -289,7 +314,9 @@ impl SimpleFont {
                             to_rune[c] = glyph_name_to_rune(&to_name[c]);
                         }
                     }
-                    code = code.wrapping_add(1);
+                    // A code above 255 is not used, so the count stops at
+                    // the end of the range.
+                    code = code.saturating_add(1);
                 }
                 _ => {}
             }
@@ -304,8 +331,9 @@ impl SimpleFont {
             .flat_map(|a| a.iter())
             .enumerate()
         {
-            let code = usize::try_from(first.wrapping_add(i as i64))
-                .ok()
+            let code = first
+                .checked_add(i as i64)
+                .and_then(|c| usize::try_from(c).ok())
                 .filter(|&c| c < 256);
             if let (Some(code), Some(w)) = (code, number(&doc.resolve(w))) {
                 width[code] = Some(w / 1000.0);
@@ -339,9 +367,14 @@ impl SimpleFont {
                 .unwrap_or(if c < program.num_glyphs() { c } else { 0 })
         });
 
+        let base_font = doc
+            .get_name(font_dict.get("BaseFont"))
+            .unwrap_or_default()
+            .to_string();
         SimpleFont {
             to_unicode: parse_to_unicode(doc, font_dict),
             missing: desc_number("MissingWidth").map_or(0.0, |w| w / 1000.0),
+            style: font_style(doc, &base_font, desc.as_deref()),
             program,
             to_gid,
             to_rune,
@@ -351,6 +384,10 @@ impl SimpleFont {
 }
 
 impl GlyphSource for SimpleFont {
+    fn style(&self) -> FontStyle {
+        self.style
+    }
+
     fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
         s.iter()
             .map(|&c| {
@@ -385,6 +422,7 @@ struct Type0Font {
     to_unicode: Option<HashMap<u32, u32>>,
     /// The `/CIDToGIDMap` stream; `None` is the identity.
     cid_to_gid: Option<Vec<u8>>,
+    style: FontStyle,
 }
 
 impl Type0Font {
@@ -415,12 +453,19 @@ impl Type0Font {
                 .ok()
                 .map(|(data, _)| data.into_owned())
         });
+        // The base font name of the Type 0 font is the CIDFont name with
+        // the CMap name after it.
+        let base_font = doc
+            .get_name(font_dict.get("BaseFont"))
+            .unwrap_or_default()
+            .to_string();
         Ok(Type0Font {
             program,
             default_width,
             widths: parse_cid_widths(doc, w.as_deref().map_or(&[], |w| w.as_slice())),
             to_unicode: parse_to_unicode(doc, font_dict),
             cid_to_gid,
+            style: font_style(doc, &base_font, Some(&desc)),
         })
     }
 
@@ -454,13 +499,16 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
         if i + 1 >= w.len() {
             break;
         }
-        // An empty array is not an array here (a nil slice in Go), so it is
-        // read as the end of a range.
+        // An empty array is not an array here, so it is read as the end of
+        // a range.
         if let Some(arr) = doc.get_array(Some(&w[i + 1])).filter(|a| !a.is_empty()) {
             for (k, width) in arr.iter().enumerate() {
-                if let Some(width) = number(&doc.resolve(width)) {
-                    out.insert(c.wrapping_add(k as i64), width / 1000.0);
-                }
+                let (Some(cid), Some(width)) =
+                    (c.checked_add(k as i64), number(&doc.resolve(width)))
+                else {
+                    continue;
+                };
+                out.insert(cid, width / 1000.0);
             }
             i += 2;
             continue;
@@ -471,7 +519,7 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
         let last = int_value(&doc.resolve(&w[i + 1]));
         let width = number(&doc.resolve(&w[i + 2]));
         if let (Some(last), Some(width)) = (last, width) {
-            if last >= c && last.wrapping_sub(c) <= MAX_RANGE && last.checked_sub(c).is_some() {
+            if last >= c && last.checked_sub(c).is_some_and(|n| n <= MAX_RANGE) {
                 for cid in c..=last {
                     out.insert(cid, width / 1000.0);
                 }
@@ -483,6 +531,10 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
 }
 
 impl GlyphSource for Type0Font {
+    fn style(&self) -> FontStyle {
+        self.style
+    }
+
     fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
         s.chunks_exact(2)
             .map(|pair| {
@@ -520,5 +572,19 @@ mod tests {
         assert_eq!(strip_style_suffix("Times-Roman"), "Times-Roman");
         assert_eq!(strip_style_suffix("AB+Arial-Bold"), "AB+Arial");
         assert_eq!(strip_style_suffix("Symbol"), "Symbol");
+    }
+
+    // Rule `no-go-int-wrap-pdf`: a CID list at the end of the integer range
+    // does not wrap to negative CIDs.
+    #[test]
+    fn cid_widths_do_not_wrap() {
+        let widths = Object::Array(std::sync::Arc::new(vec![
+            Object::Integer(1000),
+            Object::Integer(500),
+        ]));
+        let w = [Object::Integer(i64::MAX), widths];
+        let out = parse_cid_widths(&Document::empty(), &w);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[&i64::MAX], 1.0);
     }
 }

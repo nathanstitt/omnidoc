@@ -1,5 +1,5 @@
-//! What Go `xml.Unmarshal` does with the struct shapes that the reader
-//! uses. A field matches by local name, with any prefix. A repeated child
+//! The rules that map an element to the struct shapes that the readers
+//! use. A field matches by local name, with any prefix. A repeated child
 //! that maps to one value is read again into the same value, so a later
 //! attribute replaces an earlier one and an absent one keeps it. A text
 //! field takes the character data of the element itself, not of its
@@ -8,9 +8,17 @@
 
 use crate::dom::{Element, Node, Token, XmlError};
 
-/// The Go error text of a number that does not parse.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NumError(pub String);
+/// A number attribute or text that does not parse.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum NumError {
+    /// The text is not a number.
+    #[error("invalid number {0:?}")]
+    Syntax(String),
+    /// The number is out of the range of the type.
+    #[error("number {0:?} out of range")]
+    Range(String),
+}
 
 /// The value of the last attribute with the local name, or "".
 pub fn attr_str(el: &Element, local: &str) -> String {
@@ -26,49 +34,35 @@ pub fn attr_last<'a>(el: &'a Element, local: &str) -> Option<&'a str> {
         .map(|a| a.value.as_str())
 }
 
-/// Go `copyValue` into an `int`: "" is 0, else `strconv.ParseInt` of the
-/// trimmed text.
+/// An integer value: "" is 0, else the trimmed text as a decimal `i64`.
 pub fn parse_int(v: &str) -> Result<i64, NumError> {
+    use std::num::IntErrorKind;
     if v.is_empty() {
         return Ok(0);
     }
     let t = v.trim();
-    match omnidoc_gostd::atoi_go(t) {
-        (n, true) => Ok(n),
-        (_, false) => {
-            let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
-            let why = if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
-                "value out of range"
-            } else {
-                "invalid syntax"
-            };
-            Err(NumError(format!(
-                "strconv.ParseInt: parsing {}: {why}",
-                omnidoc_gostd::quote(t)
-            )))
-        }
-    }
+    t.parse()
+        .map_err(|e: std::num::ParseIntError| match e.kind() {
+            IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => NumError::Range(t.to_string()),
+            _ => NumError::Syntax(t.to_string()),
+        })
 }
 
-/// Go `copyValue` into a `float64`: "" is 0, else `strconv.ParseFloat` of
-/// the trimmed text; a range error is an error.
+/// A float value: "" is 0, else the trimmed text in the grammar of
+/// [`crate::number::parse_float`]; a value out of range is an error.
 pub fn parse_float(v: &str) -> Result<f64, NumError> {
     if v.is_empty() {
         return Ok(0.0);
     }
     let t = v.trim();
-    match omnidoc_gostd::parse_float(t) {
+    match crate::number::parse_float(t) {
         Some(f) => Ok(f),
         None => {
-            let why = if omnidoc_gostd::parse_float_lossy(t).is_some() {
-                "value out of range"
+            if crate::number::parse_float_or_inf(t).is_some() {
+                Err(NumError::Range(t.to_string()))
             } else {
-                "invalid syntax"
-            };
-            Err(NumError(format!(
-                "strconv.ParseFloat: parsing {}: {why}",
-                omnidoc_gostd::quote(t)
-            )))
+                Err(NumError::Syntax(t.to_string()))
+            }
         }
     }
 }
@@ -117,11 +111,11 @@ pub fn kids2<'a>(
     kids(el, outer).flat_map(move |o| kids(o, inner))
 }
 
-/// The root element as Go `xml.Unmarshal` reads it: the tokens before the
-/// first start element are skipped, a DOCTYPE is ignored, and the bytes
-/// after the end of the root are not read. As in Go, an `<?xml?>`
-/// declaration of another version than 1.0, or of an encoding other than
-/// UTF-8, is an error. A document with no element is the Go error `EOF`.
+/// The root element of a document: the tokens before the first start
+/// element are skipped, a DOCTYPE is ignored, and the bytes after the end
+/// of the root are not read. An `<?xml?>` declaration of another version
+/// than 1.0, or of an encoding other than UTF-8, is an error. A document with no element is
+/// [`XmlError::NoElement`].
 pub fn root(data: &[u8]) -> Result<Element, XmlError> {
     let mut stack: Vec<Element> = Vec::new();
     for token in crate::dom::Tokenizer::new(data) {
@@ -136,10 +130,8 @@ pub fn root(data: &[u8]) -> Result<Element, XmlError> {
                 attrs,
                 children: Vec::new(),
             }),
-            Token::End { .. } => {
-                let done = stack
-                    .pop()
-                    .ok_or_else(|| XmlError("unexpected end element".into()))?;
+            Token::End { local, .. } => {
+                let done = stack.pop().ok_or(XmlError::UnexpectedEnd(local))?;
                 match stack.last_mut() {
                     Some(parent) => parent.children.push(Node::Element(done)),
                     None => return Ok(done),
@@ -156,11 +148,11 @@ pub fn root(data: &[u8]) -> Result<Element, XmlError> {
             Token::Comment(_) | Token::ProcInst { .. } | Token::Directive(_) => {}
         }
     }
-    Err(XmlError(if stack.is_empty() {
-        "EOF".into()
+    Err(if stack.is_empty() {
+        XmlError::NoElement
     } else {
-        "unexpected EOF".into()
-    }))
+        XmlError::UnexpectedEof
+    })
 }
 
 #[cfg(test)]
@@ -173,12 +165,20 @@ mod tests {
             root(b"<?xml version='1.0' encoding=\"UTF-8\"?><!DOCTYPE p><p a='1'>t<q/></p>junk<")
                 .unwrap();
         assert_eq!((r.tag.as_str(), chardata(&r).as_str()), ("p", "t"));
-        assert_eq!(root(b"").unwrap_err().0, "EOF");
-        assert!(root(b"<?xml version=\"1.0\" encoding=\"latin1\"?><p/>")
-            .unwrap_err()
-            .0
-            .contains("CharsetReader"));
-        assert!(root(b"<?xml version=\"1.1\"?><p/>").is_err());
-        assert!(root(b"<p>").is_err());
+        assert!(matches!(root(b"").unwrap_err(), XmlError::NoElement));
+        assert!(matches!(
+            root(b"<?xml version=\"1.0\" encoding=\"latin1\"?><p/>").unwrap_err(),
+            XmlError::Encoding(e) if e == "latin1"
+        ));
+        assert!(matches!(
+            root(b"<?xml version=\"1.1\"?><p/>").unwrap_err(),
+            XmlError::Version(v) if v == "1.1"
+        ));
+        assert!(matches!(root(b"<p>").unwrap_err(), XmlError::UnexpectedEof));
+        assert_eq!(parse_int("x1").unwrap_err(), NumError::Syntax("x1".into()));
+        assert_eq!(
+            parse_int("99999999999999999999").unwrap_err().to_string(),
+            "number \"99999999999999999999\" out of range"
+        );
     }
 }

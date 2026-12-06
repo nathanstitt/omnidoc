@@ -1,24 +1,34 @@
 //! An elliptical arc as cubic curves (SVG implementation notes, F.6).
-//! Port of Go `arc.go`.
 
 use omnidoc_render::Path;
 
-/// Appends the arc from (x1, y1), the current point of the path, to
-/// (x2, y2): one cubic for each quarter turn or less. Each cubic but the
-/// last is a continuation, so that a marker is at the end of the arc only.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn arc_segments(
-    p: &mut Path,
-    x1: f64,
-    y1: f64,
-    rx: f64,
-    ry: f64,
-    phi_deg: f64,
-    large_arc: bool,
-    sweep: bool,
-    x2: f64,
-    y2: f64,
-) {
+/// The parameters of an SVG elliptical arc command (`A`): the radii, the
+/// rotation of the x axis in degrees, the two flags and the end point.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ArcTo {
+    pub rx: f64,
+    pub ry: f64,
+    pub phi_deg: f64,
+    pub large_arc: bool,
+    pub sweep: bool,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Appends the arc from (x1, y1), the current point of the path, to the
+/// end point of `arc`: one cubic for each quarter turn or less. Each cubic
+/// but the last is a continuation, so that a marker is at the end of the
+/// arc only.
+pub(crate) fn arc_segments(p: &mut Path, (x1, y1): (f64, f64), arc: ArcTo) {
+    let ArcTo {
+        rx,
+        ry,
+        phi_deg,
+        large_arc,
+        sweep,
+        x: x2,
+        y: y2,
+    } = arc;
     if x1 == x2 && y1 == y2 {
         return;
     }
@@ -89,8 +99,7 @@ pub(crate) fn arc_segments(
         let (ex, ey) = (-rx * libm::sin(t), ry * libm::cos(t));
         (cos_p * ex - sin_p * ey, sin_p * ex + cos_p * ey)
     };
-    // `as` gives 0 for NaN; Go gives a large negative number. The two are
-    // below 1.
+    // `as` gives 0 for NaN, so a NaN sweep gives one curve.
     let n = ((d_theta.abs() / (pi / 2.0)).ceil() as i64).max(1);
     let step = d_theta / n as f64;
     let k = 4.0 / 3.0 * libm::tan(step / 4.0);

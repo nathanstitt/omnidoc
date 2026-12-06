@@ -1,28 +1,63 @@
-//! The XML layer: a tokenizer with the tokens of Go `encoding/xml`
-//! (`RawToken`), and an element tree with the content of a
-//! `github.com/beevik/etree` document (prefixes kept as written, attribute
-//! order kept, character data, CDATA, comments and processing instructions
-//! kept).
+//! The XML layer: a tokenizer with no namespace resolution, and an element
+//! tree (prefixes kept as written, attribute order kept, character data,
+//! CDATA, comments and processing instructions kept).
 //!
 //! The tokenizer is `quick-xml` (owner decision, 2026-12-01: a Rust XML
 //! crate, and malformed XML can be rejected). A part that is not
-//! well-formed is an error; the two tokenizers do not stop at the same place
-//! in each malformed part.
+//! well-formed is an error.
 
+use quick_xml::events::attributes::AttrError;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::Reader;
 
-/// An XML error. The text is the `quick-xml` text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct XmlError(pub String);
+use crate::escape::{is_xml_char, Escape};
 
-impl std::fmt::Display for XmlError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
+/// Why XML data is not well-formed, or is refused.
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum XmlError {
+    /// The tokenizer found a syntax error.
+    #[error("malformed XML")]
+    Syntax(#[from] quick_xml::Error),
+    /// An attribute is malformed.
+    #[error("malformed attribute")]
+    Attr(#[from] AttrError),
+    /// An element or attribute name is not an XML name, or has more than one
+    /// colon.
+    #[error("invalid name {0:?}")]
+    Name(String),
+    /// A reference that is not a character reference or one of the five
+    /// predefined entities.
+    #[error("invalid character entity &{0};")]
+    Entity(String),
+    /// An `&` in an attribute value with no `;` after it.
+    #[error("unterminated character entity")]
+    UnterminatedEntity,
+    /// An attribute value has a `<`.
+    #[error("unescaped < in an attribute value")]
+    LessThanInAttr,
+    /// Text or an attribute value has a character that XML does not allow.
+    #[error("illegal character U+{:04X}", u32::from(*.0))]
+    IllegalChar(char),
+    /// An end element with no start element.
+    #[error("unexpected end element {0:?}")]
+    UnexpectedEnd(String),
+    /// The data ends inside an element.
+    #[error("unexpected end of data")]
+    UnexpectedEof,
+    /// The data has no element.
+    #[error("no element")]
+    NoElement,
+    /// The XML declaration has a version other than 1.0.
+    #[error("unsupported XML version {0:?}")]
+    Version(String),
+    /// The XML declaration has an encoding other than UTF-8.
+    #[error("unsupported encoding {0:?}")]
+    Encoding(String),
+    /// A part has a DOCTYPE, which OOXML does not allow.
+    #[error("DOCTYPE not allowed")]
+    Doctype,
 }
-
-impl std::error::Error for XmlError {}
 
 /// An attribute as written: `space` is the prefix (`r` of `r:id`).
 #[derive(Clone, Debug, PartialEq)]
@@ -68,9 +103,9 @@ pub enum Token {
     Directive(String),
 }
 
-/// Go `isName`: an XML name. The tokenizer takes the bytes of a tag to
+/// Whether `name` is an XML name. The tokenizer takes the bytes of a tag to
 /// white space as its name, so `<a:b="x">` and `<p w<x="1">` come here and
-/// are rejected, as Go rejects them.
+/// are rejected.
 fn is_name(name: &str) -> bool {
     let mut chars = name.chars();
     let Some(first) = chars.next() else {
@@ -80,15 +115,15 @@ fn is_name(name: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | ':' | '.' | '-' | '\u{B7}'))
 }
 
-/// Go `nsname`: one colon divides the prefix and the local name; a name
+/// The prefix and the local name of a name: one colon divides them; a name
 /// with two colons is an error.
 fn split_name(name: &str) -> Result<(String, String), XmlError> {
     if !is_name(name) {
-        return Err(XmlError(format!("invalid XML name: {name}")));
+        return Err(XmlError::Name(name.to_string()));
     }
     let colons = name.bytes().filter(|&b| b == b':').count();
     if colons > 1 {
-        return Err(XmlError(format!("invalid name {name:?}")));
+        return Err(XmlError::Name(name.to_string()));
     }
     Ok(match name.split_once(':') {
         Some((space, local)) if !space.is_empty() && !local.is_empty() => {
@@ -98,7 +133,7 @@ fn split_name(name: &str) -> Result<(String, String), XmlError> {
     })
 }
 
-/// Line ends as Go reads them: `\r\n` and `\r` are `\n`.
+/// Normalizes the line ends: `\r\n` and `\r` become `\n` (XML 1.0 §2.11).
 fn normalize_newlines(mut s: String) -> String {
     if s.contains('\r') {
         s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -107,43 +142,41 @@ fn normalize_newlines(mut s: String) -> String {
 }
 
 /// A reference: a character reference or one of the five predefined
-/// entities. Another name is an error (Go strict mode).
+/// entities. Another name is an error.
 fn resolve_ref(name: &str) -> Result<String, XmlError> {
     if name.starts_with('#') {
         return match BytesRef::new(name).resolve_char_ref() {
             Ok(Some(c)) => Ok(c.to_string()),
-            _ => Err(XmlError(format!("invalid character entity &{name};"))),
+            _ => Err(XmlError::Entity(name.to_string())),
         };
     }
     // Not `quick_xml::escape::resolve_predefined_entity`: with the feature
     // `escape-html`, which another crate of the workspace turns on, it also
-    // knows the HTML entities, and Go does not.
+    // knows the HTML entities, and an XML part has only the five.
     let text = match name {
         "lt" => "<",
         "gt" => ">",
         "amp" => "&",
         "apos" => "'",
         "quot" => "\"",
-        _ => return Err(XmlError(format!("invalid character entity &{name};"))),
+        _ => return Err(XmlError::Entity(name.to_string())),
     };
     Ok(text.to_string())
 }
 
 /// An attribute value with the references replaced and the line ends
-/// `\n`. Go does not normalize the other white space of a value.
+/// `\n`. The other white space of a value is not normalized.
 fn attr_value(raw: &str) -> Result<String, XmlError> {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
-        let semi = rest[amp..]
-            .find(';')
-            .ok_or_else(|| XmlError("invalid character entity".into()))?;
+        let semi = rest[amp..].find(';').ok_or(XmlError::UnterminatedEntity)?;
         out.push_str(&resolve_ref(&rest[amp + 1..amp + semi])?);
         rest = &rest[amp + semi + 1..];
     }
     if rest.contains('<') {
-        return Err(XmlError("unescaped < inside quoted string".into()));
+        return Err(XmlError::LessThanInAttr);
     }
     out.push_str(rest);
     Ok(normalize_newlines(out))
@@ -153,7 +186,7 @@ fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
     let (space, local) = split_name(start.name().as_ref())?;
     let mut attrs = Vec::new();
     for a in start.attributes() {
-        let a = a.map_err(|e| XmlError(e.to_string()))?;
+        let a = a?;
         let (space, key) = split_name(a.key.as_ref())?;
         attrs.push(Attr {
             space,
@@ -168,7 +201,7 @@ fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
     })
 }
 
-/// The tokens of a part, in order, as Go `RawToken` gives them: the text
+/// The tokens of a part, in order, with no namespace resolution: the text
 /// between two markup items is one token (its references included), and a
 /// CDATA section is its own token. The iterator ends after an error.
 pub struct Tokenizer<'a> {
@@ -197,7 +230,7 @@ impl<'a> Tokenizer<'a> {
         loop {
             let event = match self.reader.read_event() {
                 Ok(e) => e,
-                Err(e) => return Some(Err(XmlError(e.to_string()))),
+                Err(e) => return Some(Err(e.into())),
             };
             let token = match event {
                 Event::Start(s) => start_token(&s),
@@ -310,7 +343,7 @@ impl Element {
     }
 
     /// The name as written (`x14:cfRule`).
-    pub fn full_tag(&self) -> String {
+    pub(crate) fn full_tag(&self) -> String {
         if self.space.is_empty() {
             self.tag.clone()
         } else {
@@ -318,7 +351,7 @@ impl Element {
         }
     }
 
-    /// etree `SelectAttrValue`: the first attribute with the key; a key
+    /// The value of the first attribute with the key; a key
     /// with no prefix matches each prefix.
     pub fn attr(&self, key: &str) -> Option<&str> {
         let (space, key) = match key.split_once(':') {
@@ -353,7 +386,7 @@ impl Element {
         self.elements().find(|e| e.tag == local)
     }
 
-    /// etree `Text`: the character data before the first child element
+    /// The character data before the first child element
     /// (a comment does not end it).
     pub fn text(&self) -> String {
         let mut text = String::new();
@@ -367,12 +400,12 @@ impl Element {
         text
     }
 
-    /// etree `SelectAttr(key) != nil`.
+    /// Whether [`Element::attr`] finds the key.
     pub fn has_attr(&self, key: &str) -> bool {
         self.attr(key).is_some()
     }
 
-    /// etree `CreateAttr`: set the attribute with the same prefix and key,
+    /// Sets the attribute with the same prefix and key,
     /// or append it.
     pub fn create_attr(&mut self, key: &str, value: &str) {
         let (space, key) = key.split_once(':').unwrap_or(("", key));
@@ -390,7 +423,7 @@ impl Element {
         }
     }
 
-    /// etree `RemoveAttr`: the first attribute with exactly this prefix
+    /// Removes the first attribute with exactly this prefix
     /// and key.
     pub fn remove_attr(&mut self, key: &str) {
         let (space, key) = key.split_once(':').unwrap_or(("", key));
@@ -403,7 +436,7 @@ impl Element {
         }
     }
 
-    /// etree `SetText`: the character data before the first other token
+    /// The character data before the first other token
     /// becomes `text` (none when `text` is empty).
     pub fn set_text(&mut self, text: &str) {
         let end = self
@@ -423,12 +456,12 @@ impl Element {
         }
     }
 
-    /// etree `CreateElement`: a new last child.
+    /// Appends a new child element with the tag; the new child.
     pub fn create_element(&mut self, tag: &str) -> &mut Element {
         self.add_child(Element::new(tag))
     }
 
-    /// etree `AddChild` of an element; the added child.
+    /// Appends a child element; the added child.
     pub fn add_child(&mut self, el: Element) -> &mut Element {
         self.children.push(Node::Element(el));
         match self.children.last_mut() {
@@ -437,12 +470,21 @@ impl Element {
         }
     }
 
-    /// etree `InsertChildAt` of an element (at the end when `index` is past
+    /// Inserts a child element at `index` (at the end when `index` is past
     /// it); the inserted child.
     pub fn insert_child_at(&mut self, index: usize, el: Element) -> &mut Element {
         let index = index.min(self.children.len());
         self.children.insert(index, Node::Element(el));
-        self.element_at_mut(index)
+        self.known_element_mut(index)
+    }
+
+    /// The child element at an index that holds one (an index from
+    /// `index_of`, or of an element just inserted).
+    fn known_element_mut(&mut self, index: usize) -> &mut Element {
+        match &mut self.children[index] {
+            Node::Element(e) => e,
+            _ => unreachable!("token {index} is not an element"),
+        }
     }
 
     /// The token indices of the child elements with the local name.
@@ -472,25 +514,28 @@ impl Element {
             .position(|n| matches!(n, Node::Element(e) if e.tag == local))
     }
 
-    /// The child element at a token index.
-    pub fn element_at(&self, index: usize) -> &Element {
-        match &self.children[index] {
-            Node::Element(e) => e,
-            _ => panic!("token {index} is not an element"),
+    /// The child element at a token index; `None` if the index is past the
+    /// children or the token there is not an element.
+    pub fn element_at(&self, index: usize) -> Option<&Element> {
+        match self.children.get(index)? {
+            Node::Element(e) => Some(e),
+            _ => None,
         }
     }
 
-    pub fn element_at_mut(&mut self, index: usize) -> &mut Element {
-        match &mut self.children[index] {
-            Node::Element(e) => e,
-            _ => panic!("token {index} is not an element"),
+    /// The child element at a token index, for a change; `None` if the
+    /// index is past the children or the token there is not an element.
+    pub fn element_at_mut(&mut self, index: usize) -> Option<&mut Element> {
+        match self.children.get_mut(index)? {
+            Node::Element(e) => Some(e),
+            _ => None,
         }
     }
 
     /// The first child element with the local name.
     pub fn child_mut(&mut self, local: &str) -> Option<&mut Element> {
         let i = self.index_of(local)?;
-        Some(self.element_at_mut(i))
+        self.element_at_mut(i)
     }
 
     /// The child elements, for mutation.
@@ -515,12 +560,12 @@ impl Element {
         self.children.remove(index)
     }
 
-    /// Go `xmlpart.EnsureChildInOrder`: the child with the local name,
+    /// The child with the local name,
     /// created at its place in the schema sequence `order` when absent (an
     /// unknown name is appended).
     pub fn ensure_child_in_order(&mut self, name: &str, order: &[&str]) -> &mut Element {
         if let Some(i) = self.index_of(name) {
-            return self.element_at_mut(i);
+            return self.known_element_mut(i);
         }
         let rank = |n: &str| order.iter().position(|o| *o == n);
         let el = Element::new(name);
@@ -537,7 +582,7 @@ impl Element {
         }
     }
 
-    /// etree `WriteToBytes` of a document with this element as its root.
+    /// The bytes of a document with this element as its root.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
         self.write(&mut out);
@@ -551,7 +596,7 @@ impl Element {
             out.push(' ');
             out.push_str(&a.full_key());
             out.push_str("=\"");
-            escape(out, &a.value);
+            Escape::DOM.escape_into(out, &a.value);
             out.push('"');
         }
         if self.children.is_empty() {
@@ -577,7 +622,7 @@ impl Node {
                 out.push_str(data);
                 out.push_str("]]>");
             }
-            Node::Text { data, .. } => escape(out, data),
+            Node::Text { data, .. } => Escape::DOM.escape_into(out, data),
             Node::Comment(c) => {
                 out.push_str("<!--");
                 out.push_str(c);
@@ -601,41 +646,14 @@ impl Node {
     }
 }
 
-/// etree `escapeString` in its normal mode.
-fn escape(out: &mut String, s: &str) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\'' => out.push_str("&apos;"),
-            '"' => out.push_str("&quot;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if is_xml_char(c) => out.push(c),
-            _ => out.push('\u{FFFD}'),
-        }
-    }
-}
-
-/// Go `Decoder.text`: character data, a CDATA section or an attribute
-/// value (its references resolved) with a character that XML does not
-/// allow is an error.
+/// Checks the characters of character data, a CDATA section or an
+/// attribute value (its references resolved): a character that XML does
+/// not allow is an error.
 fn checked(s: String) -> Result<String, XmlError> {
-    match s
-        .chars()
-        .find(|&c| !matches!(c, '\t' | '\n' | '\r') && !is_xml_char(c))
-    {
-        Some(c) => Err(XmlError(format!(
-            "illegal character code U+{:04X}",
-            u32::from(c)
-        ))),
+    match s.chars().find(|&c| !is_xml_char(c)) {
+        Some(c) => Err(XmlError::IllegalChar(c)),
         None => Ok(s),
     }
-}
-
-/// Go `isInCharacterRange`.
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 /// A parsed part: the tokens at the top level, the root element among them.
@@ -645,18 +663,11 @@ pub struct Part {
 }
 
 impl Part {
-    /// Go `xmlpart.Parse`: the tree of a well-formed part. A DOCTYPE is
-    /// refused.
+    /// The tree of a well-formed part. A DOCTYPE is
+    /// refused. A leading byte order mark is the encoding signature, not a
+    /// node (the tokenizer skips it), so [`Part::to_bytes`] writes no mark.
     pub fn parse(data: &[u8]) -> Result<Part, XmlError> {
         let mut top: Vec<Node> = Vec::new();
-        // encoding/xml gives a leading byte order mark as character data,
-        // which etree keeps and writes back; quick-xml skips it.
-        if data.starts_with(b"\xEF\xBB\xBF") {
-            top.push(Node::Text {
-                data: "\u{FEFF}".into(),
-                cdata: false,
-            });
-        }
         let mut stack: Vec<Element> = Vec::new();
         for token in Tokenizer::new(data) {
             let node = match token? {
@@ -673,20 +684,16 @@ impl Part {
                     });
                     continue;
                 }
-                Token::End { .. } => {
+                Token::End { local, .. } => {
                     let Some(done) = stack.pop() else {
-                        return Err(XmlError("unexpected end element".into()));
+                        return Err(XmlError::UnexpectedEnd(local));
                     };
                     Node::Element(done)
                 }
                 Token::Text { data, cdata } => Node::Text { data, cdata },
                 Token::Comment(c) => Node::Comment(c),
                 Token::ProcInst { target, inst } => Node::ProcInst { target, inst },
-                Token::Directive(_) => {
-                    return Err(XmlError(
-                        "xmlpart: DOCTYPE directives are not allowed in OOXML parts".into(),
-                    ))
-                }
+                Token::Directive(_) => return Err(XmlError::Doctype),
             };
             match stack.last_mut() {
                 Some(parent) => parent.children.push(node),
@@ -694,12 +701,12 @@ impl Part {
             }
         }
         if !stack.is_empty() {
-            return Err(XmlError("unexpected EOF".into()));
+            return Err(XmlError::UnexpectedEof);
         }
         Ok(Part { nodes: top })
     }
 
-    /// etree `WriteToBytes`.
+    /// The bytes of the part, with no XML declaration added.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = String::new();
         for n in &self.nodes {
@@ -723,8 +730,9 @@ impl Part {
     }
 }
 
-/// Go `xmlpart.Equal`: the same prefixed name, the same attributes in any
-/// order, the same text, and equal child elements in order.
+/// Whether two elements are equal: the same prefixed name, the same
+/// attributes in any order, the same text, and equal child elements in
+/// order.
 pub fn equal(a: &Element, b: &Element) -> bool {
     if a.space != b.space || a.tag != b.tag || a.attrs.len() != b.attrs.len() {
         return false;
@@ -742,8 +750,8 @@ pub fn equal(a: &Element, b: &Element) -> bool {
 }
 
 /// The namespace URI that `prefix` is bound to on the path `ancestors`
-/// (outermost first), as etree `findLocalNamespaceURI` finds it; "" when
-/// it is not bound.
+/// (outermost first): the nearest `xmlns:prefix` declaration; "" when it
+/// is not bound.
 pub fn namespace_uri<'a>(ancestors: &[&'a Element], prefix: &str) -> &'a str {
     for el in ancestors.iter().rev() {
         if let Some(a) = el
@@ -775,8 +783,32 @@ mod tests {
             String::from_utf8(root.to_bytes()).unwrap(),
             "<a x:y=\"1&amp;2\n\"><b>t&lt;u<![CDATA[v]]>w</b><!--c--></a>"
         );
-        assert!(Part::parse(b"<a>&nbsp;</a>").is_err());
-        assert!(Part::parse(b"<a></b>").is_err());
-        assert!(Part::parse(b"<!DOCTYPE a><a/>").is_err());
+        assert!(matches!(
+            Part::parse(b"<a>&nbsp;</a>"),
+            Err(XmlError::Entity(e)) if e == "nbsp"
+        ));
+        assert!(matches!(Part::parse(b"<a></b>"), Err(XmlError::Syntax(_))));
+        assert!(matches!(
+            Part::parse(b"<!DOCTYPE a><a/>"),
+            Err(XmlError::Doctype)
+        ));
+    }
+
+    // A byte order mark is the encoding signature, not character data (XML
+    // 1.0 §4.3.3, Appendix F): the tree does not keep it, and the output
+    // has no mark.
+    #[test]
+    fn byte_order_mark_is_not_text() {
+        let part = Part::parse(b"\xEF\xBB\xBF<?xml version=\"1.0\"?><a>t</a>").unwrap();
+        assert!(
+            matches!(part.nodes[0], Node::ProcInst { .. }),
+            "{:?}",
+            part.nodes
+        );
+        assert_eq!(
+            String::from_utf8(part.to_bytes()).unwrap(),
+            "<?xml version=\"1.0\"?><a>t</a>"
+        );
+        assert_eq!(Part::parse(b"\xEF\xBB\xBF<a/>").unwrap().nodes.len(), 1);
     }
 }

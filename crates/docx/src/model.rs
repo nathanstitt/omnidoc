@@ -1,6 +1,6 @@
-//! The document model (Go `model.go`, `styles.go`, `numbering.go`,
-//! `footnotes.go`, `parts.go`). A Go `Has…` flag and its value are one
-//! `Option`; a Go struct with "exactly one field set" is an enum.
+//! The document model: the body, the styles, the numbering, the notes and
+//! the other parts. A property that can be absent is an `Option`; a value
+//! that is one of several kinds is an enum.
 
 use std::collections::BTreeMap;
 
@@ -210,13 +210,20 @@ pub enum VMerge {
 pub struct TableProps {
     pub borders: BoxBorders,
     pub shading: Option<Color>,
-    /// `w:tblW type="pct"`, in 1/50 percent; 0 is not set.
-    pub width_pct: i64,
-    /// `w:tblW type="dxa"`; 0 is not set.
-    pub width_dxa: Twips,
+    /// `w:tblW`; `None` when not set (or 0).
+    pub width: Option<TableWidth>,
     pub justify: Justify,
     /// `w:tblLayout type="fixed"`.
     pub layout_fixed: bool,
+}
+
+/// The width of a table (`w:tblW`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableWidth {
+    /// `type="dxa"` (and a type that is not `pct`).
+    Dxa(Twips),
+    /// `type="pct"`, in 1/50 percent.
+    Pct(i64),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -229,8 +236,8 @@ pub struct RowProps {
 pub struct CellProps {
     pub borders: BoxBorders,
     pub shading: Option<Color>,
-    /// `w:tcW type="dxa"`; 0 is not set.
-    pub width_dxa: Twips,
+    /// `w:tcW type="dxa"`; `None` when not set (or 0).
+    pub width_dxa: Option<Twips>,
     pub v_align: CellVAlign,
     pub change: Option<Box<CellPropsChange>>,
 }
@@ -518,7 +525,7 @@ impl Numbering {
     /// The level of (`num_id`, `ilvl`).
     pub fn level(&self, num_id: i64, ilvl: i64) -> Option<&NumLevel> {
         let inst = self.instances.get(&num_id)?;
-        self.abstract_nums.get(&inst.abstract_id)?.get(&ilvl)
+        self.abstract_nums.get(&inst.abstract_id?)?.get(&ilvl)
     }
 
     /// The first counter value: the `w:startOverride` of the instance, the
@@ -530,8 +537,8 @@ impl Numbering {
         if let Some(start) = inst.overrides.get(&ilvl).and_then(|o| o.start) {
             return start;
         }
-        self.abstract_nums
-            .get(&inst.abstract_id)
+        inst.abstract_id
+            .and_then(|id| self.abstract_nums.get(&id))
             .and_then(|levels| levels.get(&ilvl))
             .and_then(|l| l.start)
             .unwrap_or(1)
@@ -540,8 +547,8 @@ impl Numbering {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NumInstance {
-    /// -1 when the instance names none.
-    pub abstract_id: i64,
+    /// `None` when the instance names none.
+    pub abstract_id: Option<i64>,
     pub overrides: BTreeMap<i64, LevelOverride>,
 }
 

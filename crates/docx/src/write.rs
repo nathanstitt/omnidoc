@@ -1,5 +1,4 @@
-//! The writer (Go `write.go`, `write_body.go`, `write_parts.go`): a
-//! [`Document`] as a WordprocessingML package.
+//! The writer: a [`Document`] as a WordprocessingML package.
 //!
 //! The parts are built as text with explicit escapes, in a fixed order, and
 //! each map is written in key order, so two writes of one document give
@@ -9,11 +8,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use omnidoc_gostd::path;
+use omnidoc_xml::escape;
+use omnidoc_zip::path;
 
 use crate::model::*;
 use crate::parse::highlight_color;
-use crate::{Error, ErrorKind};
+use crate::Error;
 
 pub(crate) const REL_STYLES: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
@@ -40,53 +40,16 @@ const ROOT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"y
 
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 
-fn invalid(detail: impl std::fmt::Display) -> Error {
-    Error::new(ErrorKind::InvalidDocument, detail)
-}
-
-/// A character that XML 1.0 allows (the production `Char`). Go writes
-/// the others, and a consumer then cannot read the part (rule `xml-chars`,
-/// `docs/port/PORTING.md`); the escapes drop them.
-pub(crate) fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-fn esc_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-fn esc_attr(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
-/// The number of an "rIdN" relationship id (Go `strconv.Atoi`).
+/// The number of an "rIdN" relationship id, or `None` if the text after
+/// "rId" is not a decimal integer.
 pub(crate) fn rel_num(id: &str) -> Option<i64> {
     id.strip_prefix("rId")?.parse().ok()
 }
 
-/// The order of the relationships part. Go sorts two "rIdN" ids by number
-/// and other pairs as text, which is not a total order when an id that
-/// starts with "rId" is not a number ("rId1x"); such ids go before or after
-/// the numbered ids by their fourth character.
+/// The order of the relationships part: the "rIdN" ids by number, and the
+/// other ids as text. An id that starts with "rId" but is not a number
+/// ("rId1x") goes before or after the numbered ids by its fourth
+/// character, so that the order is total.
 fn rel_order(id: &str) -> (u8, i64, &str) {
     if let Some(n) = rel_num(id) {
         return (2, n, "");
@@ -231,10 +194,7 @@ impl<'d> DocWriter<'d> {
     fn hyperlink_rel_id(&mut self, h: &Hyperlink) -> Result<String, Error> {
         if !h.rel_id.is_empty() {
             if !self.rels.contains_key(&h.rel_id) {
-                return Err(invalid(format_args!(
-                    "hyperlink references unknown relationship {}",
-                    omnidoc_gostd::quote(&h.rel_id)
-                )));
+                return Err(Error::HyperlinkRelationship(h.rel_id.clone()));
             }
             return Ok(h.rel_id.clone());
         }
@@ -381,9 +341,9 @@ impl<'d> DocWriter<'d> {
             let _ = write!(
                 sb,
                 "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"",
-                esc_attr(id),
-                esc_attr(&rel.kind),
-                esc_attr(&target)
+                escape::attr(id),
+                escape::attr(&rel.kind),
+                escape::attr(&target)
             );
             if rel.external {
                 sb.push_str(" TargetMode=\"External\"");
@@ -513,10 +473,10 @@ impl<'d> DocWriter<'d> {
         let rel_id = self.hyperlink_rel_id(h)?;
         sb.push_str("<w:hyperlink");
         if !rel_id.is_empty() {
-            let _ = write!(sb, " r:id=\"{}\"", esc_attr(&rel_id));
+            let _ = write!(sb, " r:id=\"{}\"", escape::attr(&rel_id));
         }
         if !h.anchor.is_empty() {
-            let _ = write!(sb, " w:anchor=\"{}\"", esc_attr(&h.anchor));
+            let _ = write!(sb, " w:anchor=\"{}\"", escape::attr(&h.anchor));
         }
         sb.push('>');
         for r in &h.runs {
@@ -530,30 +490,25 @@ impl<'d> DocWriter<'d> {
     /// (`wp:anchor`), with the frame that Word needs.
     fn drawing_run(&mut self, sb: &mut String, dr: &Drawing) -> Result<(), Error> {
         if dr.rel_id.is_empty() {
-            return Err(invalid("drawing with no relationship id"));
+            return Err(Error::DrawingNoRelationship);
         }
-        let q = omnidoc_gostd::quote;
         let Some(rel) = self.rels.get(&dr.rel_id) else {
-            return Err(invalid(format_args!(
-                "drawing references unknown relationship {}",
-                q(&dr.rel_id)
-            )));
+            return Err(Error::DrawingRelationship(dr.rel_id.clone()));
         };
         if !self.doc.media.contains_key(&rel.target) {
-            return Err(invalid(format_args!(
-                "drawing relationship {} targets missing media part {}",
-                q(&dr.rel_id),
-                q(&rel.target)
-            )));
+            return Err(Error::DrawingMedia {
+                rel_id: dr.rel_id.clone(),
+                target: rel.target.clone(),
+            });
         }
         self.drawings += 1;
         let id = self.drawings;
-        let name = esc_attr(&format!("Picture {id}"));
-        let desc = esc_attr(&dr.description);
+        let name = escape::attr(&format!("Picture {id}"));
+        let desc = escape::attr(&dr.description);
         let title = if dr.title.is_empty() {
             String::new()
         } else {
-            format!(" title=\"{}\"", esc_attr(&dr.title))
+            format!(" title=\"{}\"", escape::attr(&dr.title))
         };
         let (cx, cy) = (dr.width_emu, dr.height_emu);
         sb.push_str("<w:r><w:drawing>");
@@ -568,7 +523,7 @@ impl<'d> DocWriter<'d> {
             let _ = write!(
                 sb,
                 "<wp:positionH relativeFrom=\"margin\"><wp:align>{}</wp:align></wp:positionH>",
-                esc_text(align)
+                escape::text(align)
             );
             sb.push_str("<wp:positionV relativeFrom=\"paragraph\"><wp:posOffset>0</wp:posOffset></wp:positionV>");
             let _ = write!(sb, "<wp:extent cx=\"{cx}\" cy=\"{cy}\"/>");
@@ -597,7 +552,7 @@ impl<'d> DocWriter<'d> {
 <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
 </pic:pic></a:graphicData></a:graphic>",
-            esc_attr(&dr.rel_id)
+            escape::attr(&dr.rel_id)
         );
         sb.push_str(if dr.anchored {
             "</wp:anchor>"
@@ -660,16 +615,16 @@ impl<'d> DocWriter<'d> {
             } else {
                 &s.kind
             };
-            let _ = write!(sb, "<w:style w:type=\"{}\"", esc_attr(kind));
+            let _ = write!(sb, "<w:style w:type=\"{}\"", escape::attr(kind));
             if s.id == st.default_para_id && kind == "paragraph" {
                 sb.push_str(" w:default=\"1\"");
             }
-            let _ = write!(sb, " w:styleId=\"{}\">", esc_attr(&s.id));
+            let _ = write!(sb, " w:styleId=\"{}\">", escape::attr(&s.id));
             if !s.name.is_empty() {
-                let _ = write!(sb, "<w:name w:val=\"{}\"/>", esc_attr(&s.name));
+                let _ = write!(sb, "<w:name w:val=\"{}\"/>", escape::attr(&s.name));
             }
             if !s.based_on.is_empty() {
-                let _ = write!(sb, "<w:basedOn w:val=\"{}\"/>", esc_attr(&s.based_on));
+                let _ = write!(sb, "<w:basedOn w:val=\"{}\"/>", escape::attr(&s.based_on));
             }
             ppr(&mut sb, &s.para, true);
             rpr(&mut sb, &s.run, true);
@@ -700,7 +655,7 @@ impl<'d> DocWriter<'d> {
                 ("date", &c.date),
             ] {
                 if !v.is_empty() {
-                    let _ = write!(sb, " w:{attr}=\"{}\"", esc_attr(v));
+                    let _ = write!(sb, " w:{attr}=\"{}\"", escape::attr(v));
                 }
             }
             sb.push('>');
@@ -722,10 +677,10 @@ impl<'d> DocWriter<'d> {
 fn rev_attrs(sb: &mut String, id: i64, author: &str, date: &str) {
     let _ = write!(sb, " w:id=\"{id}\"");
     if !author.is_empty() {
-        let _ = write!(sb, " w:author=\"{}\"", esc_attr(author));
+        let _ = write!(sb, " w:author=\"{}\"", escape::attr(author));
     }
     if !date.is_empty() {
-        let _ = write!(sb, " w:date=\"{}\"", esc_attr(date));
+        let _ = write!(sb, " w:date=\"{}\"", escape::attr(date));
     }
 }
 
@@ -733,8 +688,8 @@ fn mark_attrs(sb: &mut String, m: &RevisionMark) {
     rev_attrs(sb, m.id, &m.author, &m.date);
 }
 
-/// A `w:r`; a run with no content is not written (Go reads a footnote or
-/// endnote reference of id 0 as no reference).
+/// A `w:r`; a run with no content is not written (a footnote or endnote
+/// reference of id 0 is no reference).
 fn run(sb: &mut String, r: &Run, in_delete: bool) {
     match &r.content {
         RunContent::Text(t) if t.is_empty() => return,
@@ -778,7 +733,7 @@ fn run_text(sb: &mut String, text: &str, in_delete: bool) {
         if seg.trim() != seg {
             sb.push_str(" xml:space=\"preserve\"");
         }
-        let _ = write!(sb, ">{}</{el}>", esc_text(seg));
+        let _ = write!(sb, ">{}</{el}>", escape::text(seg));
     }
 }
 
@@ -799,10 +754,10 @@ fn toggle(b: &mut String, el: &str, v: Option<bool>) {
 fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
     let mut b = String::new();
     if !p.style_id.is_empty() {
-        let _ = write!(b, "<w:rStyle w:val=\"{}\"/>", esc_attr(&p.style_id));
+        let _ = write!(b, "<w:rStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
     }
     if let Some(f) = p.family.as_deref().filter(|f| !f.is_empty()) {
-        let f = esc_attr(f);
+        let f = escape::attr(f);
         let _ = write!(b, "<w:rFonts w:ascii=\"{f}\" w:hAnsi=\"{f}\"/>");
     }
     toggle(&mut b, "w:b", p.bold);
@@ -823,7 +778,7 @@ fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
             let _ = write!(
                 b,
                 "<w:highlight w:val=\"{}\"/>",
-                esc_attr(&p.highlight_name)
+                escape::attr(&p.highlight_name)
             );
         } else if let Some(name) = highlight_name(c) {
             let _ = write!(b, "<w:highlight w:val=\"{name}\"/>");
@@ -837,7 +792,7 @@ fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
             } else {
                 &p.underline_style
             };
-            let _ = write!(b, "<w:u w:val=\"{}\"", esc_attr(style));
+            let _ = write!(b, "<w:u w:val=\"{}\"", escape::attr(style));
             if let Some(c) = p.underline_color {
                 let _ = write!(b, " w:color=\"{}\"", rgb_hex(c));
             }
@@ -875,7 +830,7 @@ fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
 fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
     let mut b = String::new();
     if !p.style_id.is_empty() {
-        let _ = write!(b, "<w:pStyle w:val=\"{}\"/>", esc_attr(&p.style_id));
+        let _ = write!(b, "<w:pStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
     }
     if p.page_break_before {
         b.push_str("<w:pageBreakBefore/>");
@@ -907,7 +862,7 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
             let _ = write!(
                 b,
                 "<w:tab w:val=\"{}\" w:pos=\"{}\"/>",
-                esc_attr(align),
+                escape::attr(align),
                 ts.pos.0
             );
         }
@@ -976,7 +931,7 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
 fn frame_pr(sb: &mut String, f: &FramePr) {
     sb.push_str("<w:framePr");
     if !f.drop_cap.is_empty() {
-        let _ = write!(sb, " w:dropCap=\"{}\"", esc_attr(&f.drop_cap));
+        let _ = write!(sb, " w:dropCap=\"{}\"", escape::attr(&f.drop_cap));
     }
     for (attr, v) in [
         ("lines", f.lines),
@@ -994,7 +949,7 @@ fn frame_pr(sb: &mut String, f: &FramePr) {
         ("vAnchor", &f.v_anchor),
     ] {
         if !v.is_empty() {
-            let _ = write!(sb, " w:{attr}=\"{}\"", esc_attr(v));
+            let _ = write!(sb, " w:{attr}=\"{}\"", escape::attr(v));
         }
     }
     sb.push_str("/>");
@@ -1023,14 +978,14 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
         let _ = write!(
             sb,
             "<w:headerReference w:type=\"default\" r:id=\"{}\"/>",
-            esc_attr(&s.header_ref_default)
+            escape::attr(&s.header_ref_default)
         );
     }
     if !s.footer_ref_default.is_empty() {
         let _ = write!(
             sb,
             "<w:footerReference w:type=\"default\" r:id=\"{}\"/>",
-            esc_attr(&s.footer_ref_default)
+            escape::attr(&s.footer_ref_default)
         );
     }
     let _ = write!(
@@ -1053,10 +1008,14 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
 
 fn tbl_pr(sb: &mut String, p: &TableProps) {
     let mut b = String::new();
-    if p.width_dxa.0 != 0 {
-        let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", p.width_dxa.0);
-    } else if p.width_pct != 0 {
-        let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"pct\"/>", p.width_pct);
+    match p.width {
+        Some(TableWidth::Dxa(w)) => {
+            let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", w.0);
+        }
+        Some(TableWidth::Pct(w)) => {
+            let _ = write!(b, "<w:tblW w:w=\"{w}\" w:type=\"pct\"/>");
+        }
+        None => {}
     }
     if p.justify != Justify::Left {
         let _ = write!(b, "<w:jc w:val=\"{}\"/>", justify_val(p.justify));
@@ -1073,8 +1032,8 @@ fn tbl_pr(sb: &mut String, p: &TableProps) {
 
 /// The width, borders, shading and vertical alignment of a cell.
 fn cell_props(b: &mut String, p: &CellProps) {
-    if p.width_dxa.0 != 0 {
-        let _ = write!(b, "<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", p.width_dxa.0);
+    if let Some(w) = p.width_dxa {
+        let _ = write!(b, "<w:tcW w:w=\"{}\" w:type=\"dxa\"/>", w.0);
     }
 }
 
@@ -1152,7 +1111,7 @@ fn border_edge(sb: &mut String, side: &str, bd: &Border) {
     } else {
         &bd.style
     };
-    let _ = write!(sb, "<w:{side} w:val=\"{}\"", esc_attr(style));
+    let _ = write!(sb, "<w:{side} w:val=\"{}\"", escape::attr(style));
     if bd.size_eighth_pt != 0 {
         let _ = write!(sb, " w:sz=\"{}\"", bd.size_eighth_pt);
     }
@@ -1179,7 +1138,7 @@ fn numbering_xml(num: &Numbering) -> String {
             }
             let _ = write!(sb, "<w:numFmt w:val=\"{}\"/>", num_fmt_val(lvl.format));
             if !lvl.text.is_empty() {
-                let _ = write!(sb, "<w:lvlText w:val=\"{}\"/>", esc_attr(&lvl.text));
+                let _ = write!(sb, "<w:lvlText w:val=\"{}\"/>", escape::attr(&lvl.text));
             }
             if lvl.indent_left.is_some() || lvl.hanging.is_some() {
                 sb.push_str("<w:pPr><w:ind");
@@ -1196,11 +1155,10 @@ fn numbering_xml(num: &Numbering) -> String {
         sb.push_str("</w:abstractNum>");
     }
     for (num_id, inst) in &num.instances {
-        let _ = write!(
-            sb,
-            "<w:num w:numId=\"{num_id}\"><w:abstractNumId w:val=\"{}\"/>",
-            inst.abstract_id
-        );
+        let _ = write!(sb, "<w:num w:numId=\"{num_id}\">");
+        if let Some(id) = inst.abstract_id {
+            let _ = write!(sb, "<w:abstractNumId w:val=\"{id}\"/>");
+        }
         for (ilvl, ov) in &inst.overrides {
             let _ = write!(sb, "<w:lvlOverride w:ilvl=\"{ilvl}\">");
             if let Some(start) = ov.start {
@@ -1224,15 +1182,14 @@ pub(crate) fn package(doc: &Document) -> Result<Vec<u8>, Error> {
     let parts = parts(doc)?;
     let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
     let mut zw = omnidoc_zip::Writer::new();
-    let too_large = |e: omnidoc_zip::Error| Error::new(ErrorKind::TooLarge, e);
     for (name, data) in &parts {
         zw.add_deflated(name.as_bytes(), data, time, date)
-            .map_err(too_large)?;
+            .map_err(Error::TooLarge)?;
     }
-    zw.finish().map_err(too_large)
+    zw.finish().map_err(Error::TooLarge)
 }
 
-/// The curated style table of a new document (Go `DefaultStyles`): the
+/// The curated style table of a new document: the
 /// style ids that the reader maps back to headings, quotes, code and rules,
 /// with the look of the DOCX export.
 pub fn default_styles() -> Styles {
@@ -1366,8 +1323,8 @@ pub fn default_styles() -> Styles {
 
 impl Document {
     /// Adds an image as the media part `word/media/<name>` with an image
-    /// relationship, and returns the relationship id for a [`Drawing`]
-    /// (Go `AddImage`). A second add of one name gives the relationship of
+    /// relationship, and returns the relationship id for a [`Drawing`]. A
+    /// second add of one name gives the relationship of
     /// the first and keeps the first bytes.
     pub fn add_image(&mut self, name: &str, data: Vec<u8>) -> String {
         let part = format!("word/media/{name}");

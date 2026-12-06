@@ -1,11 +1,10 @@
 //! Presentational hints: HTML attributes (`bgcolor`, `align`, `width`,
 //! `cellpadding`, …) as declarations. They are above the user-agent sheet
-//! and below each author rule. Port of Go `hints.go`.
-
-use omnidoc_gostd::{atoi, equal_fold, to_lower};
+//! and below each author rule.
 
 use crate::color::parse_color;
 use crate::dom::Node;
+use crate::number::parse_integer;
 use crate::parse::Declaration;
 
 fn decl(property: &str, value: impl Into<String>) -> Declaration {
@@ -101,7 +100,7 @@ pub(crate) fn presentational_hints<'a, N: Node<'a>>(n: N) -> Vec<Declaration> {
     // `dir`: the direction, isolated (`<bdo>` overrides the bidi algorithm).
     if let Some(dir) = n
         .attr("dir")
-        .map(|v| to_lower(v.trim()))
+        .map(|v| v.trim().to_ascii_lowercase())
         .filter(|d| d == "ltr" || d == "rtl")
     {
         ds.push(decl("direction", dir));
@@ -119,11 +118,12 @@ pub(crate) fn presentational_hints<'a, N: Node<'a>>(n: N) -> Vec<Declaration> {
 
 /// Reports whether the element has `dir="auto"`, which is not supported.
 pub(crate) fn dir_auto_requested<'a, N: Node<'a>>(n: N) -> bool {
-    n.attr("dir").is_some_and(|v| equal_fold(v.trim(), "auto"))
+    n.attr("dir")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("auto"))
 }
 
 fn append_align<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
-    let Some(align) = n.attr("align").map(|v| to_lower(v.trim())) else {
+    let Some(align) = n.attr("align").map(|v| v.trim().to_ascii_lowercase()) else {
         return;
     };
     let a = align.as_str();
@@ -151,7 +151,7 @@ fn append_valign<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
     else {
         return;
     };
-    let v = to_lower(v.trim());
+    let v = v.trim().to_ascii_lowercase();
     if matches!(v.as_str(), "top" | "middle" | "bottom" | "baseline") {
         ds.push(decl("vertical-align", v));
     }
@@ -193,7 +193,7 @@ fn append_table_chrome<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &s
 
 /// `type`, `start` and `value` of lists and list items.
 fn append_list_hints<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str) {
-    let int = |attr: &str| n.attr(attr).and_then(|v| atoi(v.trim()));
+    let int = |attr: &str| n.attr(attr).and_then(|v| parse_integer(v.trim()));
     let list_type = |list_tag: &str| n.attr("type").and_then(|v| legacy_list_type(v, list_tag));
     match tag {
         "ol" | "ul" => {
@@ -203,7 +203,7 @@ fn append_list_hints<'a, N: Node<'a>>(ds: &mut Vec<Declaration>, n: N, tag: &str
             if let Some(start) = int("start") {
                 ds.push(decl(
                     "counter-reset",
-                    format!("list-item {}", start.wrapping_sub(1)),
+                    format!("list-item {}", start.saturating_sub(1)),
                 ));
             }
         }
@@ -263,7 +263,7 @@ fn legacy_number(v: &str) -> Option<i64> {
         .bytes()
         .position(|c| !c.is_ascii_digit())
         .unwrap_or(s.len());
-    atoi(&s[..end])
+    parse_integer(&s[..end])
 }
 
 /// Digits with one optional point.
@@ -276,7 +276,7 @@ fn is_number(s: &str) -> bool {
 fn legacy_list_type(v: &str, list_tag: &str) -> Option<String> {
     let s = v.trim();
     if list_tag == "ul" {
-        let lower = to_lower(s);
+        let lower = s.to_ascii_lowercase();
         return matches!(lower.as_str(), "disc" | "circle" | "square").then_some(lower);
     }
     Some(
@@ -292,17 +292,20 @@ fn legacy_list_type(v: &str, list_tag: &str) -> Option<String> {
     )
 }
 
-/// `<font size>`: 1 to 7, or a change from 3 (`+1`, `-2`), as pixels.
+/// `<font size>`: 1 to 7, or a change from 3 (`+1`, `-2`), as pixels. The
+/// HTML rules for parsing a legacy font size: white space, one optional
+/// sign, then ASCII digits; the text after the digits is ignored.
 fn legacy_font_size_px(v: &str) -> Option<i64> {
-    let s = v.trim();
-    let (relative, num) = match s.as_bytes().first()? {
+    let s = v.trim_start_matches(['\t', '\n', '\x0C', '\r', ' ']);
+    let (relative, rest) = match s.as_bytes().first()? {
         b'+' => (1, &s[1..]),
         b'-' => (-1, &s[1..]),
         _ => (0, s),
     };
-    let n = atoi(num)?;
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    let n = parse_integer(&rest[..digits])?;
     let level = if relative != 0 {
-        3i64.wrapping_add(n.wrapping_mul(relative))
+        3i64.saturating_add(n.saturating_mul(relative))
     } else {
         n
     };
@@ -341,9 +344,22 @@ mod tests {
             ),
             (Some(24), Some(48), Some(10))
         );
+        // The HTML rules for parsing a legacy font size: one sign, then
+        // digits; text after the digits is ignored.
+        for bad in ["++1", "+-1", "", " ", "+", "x3", "+ 1"] {
+            assert_eq!(legacy_font_size_px(bad), None, "{bad:?}");
+        }
         assert_eq!(
-            (legacy_font_size_px("++1"), legacy_font_size_px("")),
-            (Some(18), None)
+            (legacy_font_size_px(" +1x"), legacy_font_size_px("5.5")),
+            (Some(18), Some(24))
+        );
+        // An integer out of range is clamped, and 3 + n does not wrap.
+        assert_eq!(
+            (
+                legacy_font_size_px("+9223372036854775807"),
+                legacy_font_size_px("-99999999999999999999")
+            ),
+            (Some(48), Some(10))
         );
         assert_eq!(legacy_list_type("A", "ol"), Some("upper-alpha".into()));
         assert_eq!(

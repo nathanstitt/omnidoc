@@ -1,4 +1,4 @@
-//! Markers. Port of Go `marker.go`.
+//! Markers.
 
 use std::sync::Arc;
 
@@ -44,6 +44,10 @@ impl<'a> SceneBuilder<'a> {
         if width <= 0.0 || height <= 0.0 {
             return None;
         }
+        // SVG 2 §8.6: a viewBox width or height of 0 disables rendering.
+        if el.attr("viewBox").is_some_and(ViewBox::disables_rendering) {
+            return None;
+        }
         self.building_marker.insert(id.to_string());
 
         let mut ref_x = gradient_coord(el.attr("refX"), 0.0, true, vp.w);
@@ -56,8 +60,8 @@ impl<'a> SceneBuilder<'a> {
                     view_box_m = vb.matrix(width, height, par);
                     (ref_x, ref_y) = view_box_m.apply(ref_x, ref_y);
                 }
-                None => (self.logf)(&format!(
-                    "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or non-positive extent"
+                None => crate::warn(&format!(
+                    "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or negative extent"
                 )),
             }
         }
@@ -65,7 +69,7 @@ impl<'a> SceneBuilder<'a> {
         let ctx = self.plain_ctx();
         let inherited = self.inherited_style_for(el_id, &ctx);
         let self_style = inherited.apply(el_id, &ctx);
-        let orient = marker_orient(el, self.logf);
+        let orient = marker_orient(el);
 
         self.vp = Viewport {
             w: width,
@@ -93,7 +97,7 @@ impl<'a> SceneBuilder<'a> {
     }
 }
 
-fn marker_orient(el: &Element, logf: &dyn Fn(&str)) -> MarkerOrient {
+fn marker_orient(el: &Element) -> MarkerOrient {
     let Some(val) = el.attr("orient").map(str::trim) else {
         return MarkerOrient::default();
     };
@@ -113,9 +117,7 @@ fn marker_orient(el: &Element, logf: &dyn Fn(&str)) -> MarkerOrient {
                 ..Default::default()
             },
             None => {
-                logf(&format!(
-                    "svg: ignoring orient={val:?} on marker: unparseable"
-                ));
+                tracing::warn!("svg: ignoring orient={val:?} on marker: unparseable");
                 MarkerOrient::default()
             }
         },

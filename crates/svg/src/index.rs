@@ -1,5 +1,5 @@
 //! The data of the whole document that the scene builder needs before it
-//! starts: the author stylesheets and the id tables. Port of Go `index.go`.
+//! starts: the author stylesheets and the id tables.
 
 use std::collections::HashMap;
 
@@ -31,7 +31,7 @@ impl DocIndex {
             return idx;
         }
         // The elements are in document order, and a parent is before its
-        // children, so one pass gives the result of the Go pre-order walk.
+        // children, so one pass gives the result of a pre-order walk.
         let mut in_defs = vec![false; doc.elements.len()];
         for (id, el) in doc.elements.iter().enumerate() {
             if let Some(parent) = el.parent {
@@ -113,13 +113,13 @@ fn is_css_type(t: &str) -> bool {
         return true;
     }
     let t = t.split(';').next().unwrap_or_default();
-    omnidoc_gostd::equal_fold(t.trim(), "text/css")
+    omnidoc_xml::case::equal_fold(t.trim(), "text/css")
 }
 
 /// True if the text contains `@import`, also in a comment or a string: the
 /// result decides a warning only.
 fn has_import_rule(src: &str) -> bool {
-    omnidoc_gostd::to_lower(src).contains("@import")
+    omnidoc_xml::case::to_lower(src).contains("@import")
 }
 
 #[cfg(test)]
@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     fn build(src: &str) -> (Document, DocIndex, Vec<String>) {
-        let doc = Document::parse(src.as_bytes(), &|_| {}).unwrap();
+        let doc = Document::parse(src.as_bytes()).unwrap();
         let mut keys = Vec::new();
         let idx = DocIndex::build(&doc, &mut |k, _| keys.push(k.to_string()));
         (doc, idx, keys)

@@ -1,5 +1,5 @@
-//! The page device: paint calls as content-stream operators. Port of Go
-//! `device.go`, `extgstate.go`, `group.go` and `softmask.go`.
+//! The page device: paint calls as content-stream operators, with the
+//! graphics states, transparency groups and soft masks that they need.
 //!
 //! The device writes page-space coordinates (origin top-left, y down) as
 //! they are; the page content starts with one matrix that flips the page
@@ -19,7 +19,6 @@ use omnidoc_render::{
 use crate::font::FontEmbedder;
 use crate::object::{format_real, Dict};
 use crate::shading;
-use crate::Logf;
 
 /// The largest image that the device samples (a shading with no native
 /// form, or a mask that is not its own), as in the raster backend.
@@ -42,7 +41,8 @@ pub(crate) struct SoftMask {
     pub(crate) alpha: bool,
 }
 
-/// Go `extGState`: the constant alphas, the blend mode and the soft mask.
+/// A graphics state parameter dictionary: the constant alphas, the blend
+/// mode and the soft mask.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExtGState {
     pub(crate) fill_alpha: Option<f64>,
@@ -52,8 +52,8 @@ pub(crate) struct ExtGState {
 }
 
 impl ExtGState {
-    /// Go `needed`: the state is not the default (opaque, Normal, no mask).
-    /// The default writes no operator.
+    /// True if the state is not the default (opaque, Normal, no mask). The
+    /// default writes no operator.
     fn needed(&self) -> bool {
         self.fill_alpha.is_some_and(|a| a < 1.0)
             || self.stroke_alpha.is_some_and(|a| a < 1.0)
@@ -61,7 +61,7 @@ impl ExtGState {
             || self.smask.is_some()
     }
 
-    /// Go `dict`, without the soft mask (it is a reference that the
+    /// The dictionary, without the soft mask (it is a reference that the
     /// assembler resolves).
     pub(crate) fn dict(&self) -> Dict {
         let mut d = Dict::new();
@@ -97,8 +97,8 @@ pub(crate) struct Resources {
     pub(crate) forms: Vec<PendingForm>,
 }
 
-/// Go `pendingForm`: a Form XObject, a transparency group or the content of
-/// a mask.
+/// A Form XObject that is not written yet: a transparency group or the
+/// content of a mask.
 pub(crate) struct PendingForm {
     pub(crate) name: String,
     pub(crate) content: String,
@@ -124,7 +124,7 @@ const NO_AREA: ClipBounds = ClipBounds {
     max_y: 0.0,
 };
 
-/// Go `intersectClipBounds`: `None` is "not clipped".
+/// The intersection of two clip bounds. `None` is "not clipped".
 fn intersect(a: Option<ClipBounds>, b: Option<ClipBounds>) -> Option<ClipBounds> {
     let (Some(a), Some(b)) = (a, b) else {
         return a.or(b);
@@ -141,7 +141,7 @@ fn intersect(a: Option<ClipBounds>, b: Option<ClipBounds>) -> Option<ClipBounds>
     Some(r)
 }
 
-/// Go `groupFrame`: the state that `begin_group` put aside.
+/// The state that `begin_group` put aside.
 struct GroupFrame {
     buf: String,
     res: Resources,
@@ -152,7 +152,7 @@ struct GroupFrame {
 
 type GsNames = HashMap<(Option<u64>, Option<u64>, BlendMode, Option<SoftMask>), String>;
 
-/// Go `pageDevice`: the content of one page.
+/// The device that writes the content of one page.
 pub(crate) struct PageDevice<'e> {
     buf: String,
     w_pt: f64,
@@ -167,11 +167,10 @@ pub(crate) struct PageDevice<'e> {
     /// stand for. `end_group` finds a mask by identity.
     soft_masks: Vec<(GroupMask, SoftMask)>,
     warned: Vec<&'static str>,
-    logf: Logf,
 }
 
 impl<'e> PageDevice<'e> {
-    pub(crate) fn new(w_pt: f64, h_pt: f64, embed: &'e FontEmbedder, logf: Logf) -> Self {
+    pub(crate) fn new(w_pt: f64, h_pt: f64, embed: &'e FontEmbedder) -> Self {
         Self {
             buf: String::new(),
             w_pt,
@@ -184,14 +183,12 @@ impl<'e> PageDevice<'e> {
             groups: Vec::new(),
             soft_masks: Vec::new(),
             warned: Vec::new(),
-            logf,
         }
     }
 
     /// The content and its resources. A group that is still open is
     /// closed, and a save that is still open is restored, so that the
-    /// operators are balanced. (Go drops the content of an open group and
-    /// leaves a save open.)
+    /// operators are balanced.
     pub(crate) fn finish(mut self) -> (String, Resources) {
         while !self.groups.is_empty() {
             self.end_group(1.0, BlendMode::Normal, None, None);
@@ -225,21 +222,19 @@ impl<'e> PageDevice<'e> {
     }
 
     fn log(&self, msg: &str) {
-        if let Some(f) = &self.logf {
-            f(msg);
-        }
+        tracing::warn!("{msg}");
     }
 
     /// Logs `msg` the first time that `key` is seen on this device.
     fn warn_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
-        if self.logf.is_some() && !self.warned.contains(&key) {
+        if !self.warned.contains(&key) {
             self.warned.push(key);
             self.log(&msg());
         }
     }
 
-    /// Go `emitGState`: `/GSn gs` for a state that is not the default; an
-    /// equal state uses the resource that was written before.
+    /// Writes `/GSn gs` for a state that is not the default; an equal state
+    /// uses the resource that was written before.
     fn emit_gstate(&mut self, g: ExtGState) {
         if !g.needed() {
             return;
@@ -270,7 +265,7 @@ impl<'e> PageDevice<'e> {
         );
     }
 
-    /// Go `writePath`: `m`, `l`, `c` and `h`.
+    /// Writes a path as `m`, `l`, `c` and `h`.
     fn write_path(&mut self, p: &Path) {
         let b = &mut self.buf;
         for s in &p.segments {
@@ -301,7 +296,8 @@ impl<'e> PageDevice<'e> {
         let _ = writeln!(self.buf, "{} {} {} {op}", ch(c.r), ch(c.g), ch(c.b));
     }
 
-    /// Go `writeDash`: a pattern with no positive entry is a solid line.
+    /// Writes the dash pattern. A pattern with no positive entry is a solid
+    /// line.
     fn write_dash(&mut self, dashes: &[f64], phase: f64) {
         if !dashes.iter().any(|&v| v > 0.0) {
             self.buf.push_str("[] 0 d\n");
@@ -336,8 +332,8 @@ impl<'e> PageDevice<'e> {
         }
     }
 
-    /// Go `tryNativeShading`: a `/Shading` painted with `sh`. False (and
-    /// nothing written) if the shading has no native form.
+    /// Paints the shader as a `/Shading` with `sh`. False (and nothing
+    /// written) if the shading has no native form.
     fn try_native_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) -> bool {
         let Some(desc) = shader.describe() else {
             self.warn_once("shading", || {
@@ -375,13 +371,11 @@ impl<'e> PageDevice<'e> {
         true
     }
 
-    /// Go `registerAlphaShadingMask`: a DeviceGray form that paints the
-    /// alpha of the gradient, for the soft mask of its colours.
+    /// A DeviceGray form that paints the alpha of the gradient, for the soft
+    /// mask of its colours. Gives the name of the form.
     ///
     /// The form is a resource of the current content, where the `gs` that
-    /// uses it is. (Go puts it in the enclosing scope when a group is
-    /// open, where the `gs` cannot find it, and the gradient paints opaque:
-    /// rule pdf-group-alpha-shading.)
+    /// uses it is, also when a group is open (rule pdf-group-alpha-shading).
     fn alpha_shading_mask(&mut self, desc: &ShadingDesc, ctm: Matrix) -> String {
         let mut content = String::new();
         Self::write_matrix(&mut content, ctm, "cm");
@@ -400,8 +394,8 @@ impl<'e> PageDevice<'e> {
         name
     }
 
-    /// Go `rasterizeShading`: samples the shader over the clip bounds, one
-    /// pixel for each point, and draws the image.
+    /// Samples the shader over the clip bounds, one pixel for each point,
+    /// and draws the image.
     fn rasterize_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
         let Some(inv) = invert_matrix(ctm) else {
             return;
@@ -439,16 +433,16 @@ impl<'e> PageDevice<'e> {
             return;
         }
         // An image is drawn with its top row at v = 1, and this image has
-        // its top row first. (Go places it upside down: rule
-        // pdf-shading-flip.)
+        // its top row first, so the placement flips v (rule
+        // pdf-shading-flip).
         let place = FLIP
             .then(Matrix::scale(w, h))
             .then(Matrix::translate(min_x, min_y));
         self.draw_image(&img, place, 1.0, blend);
     }
 
-    /// Go `registerRasterMaskForm`: a mask that this device did not build,
-    /// as a gray image in a DeviceGray form.
+    /// A mask that this device did not build, as a gray image in a
+    /// DeviceGray form. Gives the name of the form.
     fn raster_mask_form(&mut self, mask: &AlphaMask) -> String {
         let r = mask.rect;
         let (w, h) = (r.width(), r.height());
@@ -505,7 +499,7 @@ const FLIP: Matrix = Matrix {
     f: 1.0,
 };
 
-/// Go `invertMatrix`: `None` if the determinant is near 0.
+/// The inverse of a matrix. `None` if the determinant is near 0.
 fn invert_matrix(m: Matrix) -> Option<Matrix> {
     let det = m.a * m.d - m.b * m.c;
     if det > -1e-12 && det < 1e-12 {
@@ -522,7 +516,8 @@ fn invert_matrix(m: Matrix) -> Option<Matrix> {
     })
 }
 
-/// Go `color.NRGBAModel` of a premultiplied pixel.
+/// The straight colour of a premultiplied pixel, computed in 16 bits and
+/// then cut to 8.
 fn unpremultiply(p: &[u8]) -> [u8; 4] {
     let a = u32::from(p[3]) * 0x101;
     let ch = |c: u8| -> u8 {
@@ -535,11 +530,9 @@ fn unpremultiply(p: &[u8]) -> [u8; 4] {
     [ch(p[0]), ch(p[1]), ch(p[2]), p[3]]
 }
 
-/// Go `embedImage`: the RGB samples, and the alpha if a pixel is not
-/// opaque. The colours are straight (not multiplied by the alpha), as a
-/// soft mask needs. (Go writes premultiplied colours, which darkens a
-/// pixel that is not opaque: rule pdf-image-straight.) `None` for an
-/// empty or malformed image.
+/// The RGB samples of an image, and the alpha if a pixel is not opaque.
+/// The colours are straight (not multiplied by the alpha), as a soft mask
+/// needs (rule pdf-image-straight). `None` for an empty or malformed image.
 pub(crate) fn encode_image(img: &Pixmap) -> Option<EncodedImage> {
     let n = img.width as usize * img.height as usize;
     if n == 0 || img.data.len() != n * 4 {
@@ -641,7 +634,7 @@ impl Device for PageDevice<'_> {
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, blend: BlendMode) {
         let Some(encoded) = encode_image(img) else {
-            // Go draws a reference to an image that it then cannot write
+            // No reference is drawn to an image that cannot be written
             // (rule pdf-empty-image).
             self.log("pdfwrite: image embed failed: pdfwrite: empty image");
             return;
@@ -684,8 +677,8 @@ impl Device for PageDevice<'_> {
             return;
         };
         let (font, code, one_byte) = (code.font.to_string(), code.code, code.one_byte);
-        // The alpha and the blend mode of the text apply. (Go paints text
-        // opaque: rule pdf-text-alpha.)
+        // The alpha and the blend mode of the text apply (rule
+        // pdf-text-alpha).
         let gs = ExtGState {
             fill_alpha: Some(f64::from(g.color.a) / 255.0),
             blend: g.blend,
@@ -720,8 +713,7 @@ impl Device for PageDevice<'_> {
 
     fn push_clip(&mut self, path: &Path, rule: FillRule) {
         if path.is_empty() {
-            // A clip to nothing hides what follows. (Go writes no clip, and
-            // the content shows: rule pdf-empty-clip.)
+            // A clip to nothing hides what follows (rule pdf-empty-clip).
             self.buf.push_str("0 0 0 0 re\nW n\n");
             self.clip_rect = Some(NO_AREA);
             return;
@@ -742,9 +734,8 @@ impl Device for PageDevice<'_> {
         }
     }
 
-    /// Go `BeginGroup`: the content until `end_group` goes into a form of
-    /// its own. The clip is put aside and applied one time, when the form
-    /// is painted.
+    /// The content until `end_group` goes into a form of its own. The clip
+    /// is put aside and applied one time, when the form is painted.
     fn begin_group(&mut self) {
         self.groups.push(GroupFrame {
             buf: std::mem::take(&mut self.buf),
@@ -755,9 +746,9 @@ impl Device for PageDevice<'_> {
         });
     }
 
-    /// Go `EndGroup`: the group is a transparency form, painted with its
-    /// alpha and blend mode, the clip mask as a clip rectangle and the soft
-    /// mask in the `gs`.
+    /// The group is a transparency form, painted with its alpha and blend
+    /// mode, the clip mask as a clip rectangle and the soft mask in the
+    /// `gs`.
     fn end_group(
         &mut self,
         alpha: f64,
@@ -831,18 +822,17 @@ impl Device for PageDevice<'_> {
     }
 
     fn restore(&mut self) {
-        // A restore with no save (in this group) does nothing. (Go writes
-        // a `Q` with no `q`.)
+        // A restore with no save (in this group) does nothing, so no `Q`
+        // has no `q`.
         if let Some(c) = self.clip_stack.pop() {
             self.buf.push_str("Q\n");
             self.clip_rect = c;
         }
     }
 
-    /// Go `BuildClipMask`: the bounding box of the union, which `end_group`
-    /// writes as a clip rectangle. Only the rectangle is read, so the mask
-    /// holds no coverage (Go fills it, which for a large path takes much
-    /// memory).
+    /// The bounding box of the union, which `end_group` writes as a clip
+    /// rectangle. Only the rectangle is read, so the mask holds no coverage
+    /// (coverage for a large path takes much memory).
     fn build_clip_mask(&mut self, paths: &[MaskPath<'_>]) -> GroupMask {
         let union = paths
             .iter()
@@ -867,12 +857,12 @@ impl Device for PageDevice<'_> {
         })
     }
 
-    /// Go `BuildLuminanceMask`: the content goes in a form of its own, and
-    /// the mask that is given back stands for that form; `end_group` finds
-    /// it by identity and writes a native soft mask.
+    /// The content goes in a form of its own, and the mask that is given
+    /// back stands for that form; `end_group` finds it by identity and
+    /// writes a native soft mask.
     ///
-    /// For an alpha mask the soft mask reads the alpha of the form. (Go
-    /// reads its luminosity: rule pdf-mask-alpha.)
+    /// For an alpha mask the soft mask reads the alpha of the form, not its
+    /// luminosity (rule pdf-mask-alpha).
     fn build_luminance_mask(
         &mut self,
         size: (u32, u32),
@@ -883,7 +873,7 @@ impl Device for PageDevice<'_> {
             return None;
         }
         let (w, h) = (f64::from(size.0), f64::from(size.1));
-        let mut scratch = PageDevice::new(w, h, self.embed, self.logf.clone());
+        let mut scratch = PageDevice::new(w, h, self.embed);
         paint(&mut scratch);
         let (content, res) = scratch.finish();
         let forms = self.enclosing_forms();
@@ -953,7 +943,7 @@ mod tests {
     #[test]
     fn opaque_fill_has_no_state() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.fill(
             &rect_path(),
             &FillPaint {
@@ -969,7 +959,7 @@ mod tests {
     #[test]
     fn equal_states_share_a_resource() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         for _ in 0..3 {
             d.fill(
                 &rect_path(),
@@ -987,7 +977,7 @@ mod tests {
     #[test]
     fn unbalanced_calls_are_closed() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.restore();
         d.save();
         d.begin_group();
@@ -1000,7 +990,7 @@ mod tests {
     #[test]
     fn soft_mask_is_found_by_identity() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.begin_group();
         let m = d
             .build_luminance_mask((5, 5), true, &mut |dev| {
@@ -1038,17 +1028,6 @@ mod tests {
         }
     }
 
-    fn logs() -> (Logf, Arc<std::sync::Mutex<Vec<String>>>) {
-        let v = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let w = v.clone();
-        (
-            Some(Arc::new(move |m: &str| {
-                w.lock().unwrap().push(m.to_string())
-            })),
-            v,
-        )
-    }
-
     fn pixels(img: &EncodedImage) -> Vec<u8> {
         miniz_oxide::inflate::decompress_to_vec_zlib(&img.rgb).unwrap()
     }
@@ -1056,12 +1035,13 @@ mod tests {
     #[test]
     fn sampled_shading_is_upright_and_logged_once() {
         let e = FontEmbedder::default();
-        let (logf, lines) = logs();
-        let mut d = PageDevice::new(10.0, 10.0, &e, logf);
-        d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
-        d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        let lines = omnidoc_testlog::lines(|| {
+            d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+            d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
+        });
         let (c, res) = d.finish();
-        assert_eq!(lines.lock().unwrap().len(), 1);
+        assert_eq!(lines.len(), 1);
         // The top row is first and is drawn at the top.
         assert!(c.contains("10 0 0 -10 0 10 cm\n/Im0 Do"), "{c}");
         let px = pixels(&res.images[0].1);
@@ -1072,7 +1052,7 @@ mod tests {
     #[test]
     fn sampled_shading_is_cut_to_the_band() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.clip_band(0.0, 4.0);
         d.fill_shading(&Halves, Matrix::IDENTITY, BlendMode::Normal);
         let (c, res) = d.finish();
@@ -1083,7 +1063,7 @@ mod tests {
     #[test]
     fn near_singular_shading_paints_nothing() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.fill_shading(&Halves, Matrix::scale(1e-7, 1e-7), BlendMode::Normal);
         let (c, res) = d.finish();
         assert_eq!(c, "");
@@ -1093,7 +1073,7 @@ mod tests {
     #[test]
     fn raster_mask_is_an_opaque_gray_image() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.begin_group();
         let m = Arc::new(AlphaMask {
             rect: IRect {
@@ -1120,7 +1100,7 @@ mod tests {
     #[test]
     fn image_alpha_is_a_state() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         let img = Pixmap {
             width: 1,
             height: 1,
@@ -1142,7 +1122,7 @@ mod tests {
         let gid = face.gid('A' as u32).unwrap() as u16;
         let mut e = FontEmbedder::default();
         e.use_glyph(&face, gid, &['A']);
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.draw_glyph(&GlyphRef {
             face: face.as_ref(),
             gid,
@@ -1163,7 +1143,7 @@ mod tests {
     #[test]
     fn clips() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.push_clip(&rect_path(), FillRule::EvenOdd);
         d.push_clip(&Path::default(), FillRule::NonZero);
         let (c, _) = d.finish();
@@ -1173,7 +1153,7 @@ mod tests {
     #[test]
     fn zero_dashes_are_solid() {
         let e = FontEmbedder::default();
-        let mut d = PageDevice::new(10.0, 10.0, &e, None);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
         d.stroke(
             &rect_path(),
             &StrokePaint {

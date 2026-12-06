@@ -1,4 +1,4 @@
-//! The box tree of the structure (Go `lower.go`). The writers walk it as
+//! The box tree of the structure. The writers walk it as
 //! they walk the tree of an HTML document: a heading is a block with a
 //! semantic tag and a level, a list item has a marker, a table has rows and
 //! cells with spans, and a picture is an `<img>` in a paragraph.
@@ -12,21 +12,21 @@ use omnidoc_pdf::Document;
 use super::blocks::{order_blocks, Block, BlockKind};
 use super::collect::{collect, ImageBudget, PageContent};
 use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
+use super::log;
 use super::tables::{detect, Table};
 use super::words::{body_font_size, build_lines, Line};
-use super::{log, Logf};
 
 /// Where a line is part of a table.
 const SNAP_TOL: f64 = 3.0;
 
-/// Go `Lower`: the box tree of the document. A root block holds a body
+/// The box tree of the document. A root block holds a body
 /// block, which holds the blocks of each page in order.
-pub(crate) fn lower(doc: &Arc<Document>, logf: &Logf) -> BoxNode {
+pub(crate) fn lower(doc: &Arc<Document>) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
     let mut budget = ImageBudget::default();
     for i in 0..doc.page_count() {
-        let pc = collect(doc, i, logf, &mut budget);
-        body.children.extend(lower_page(pc, logf));
+        let pc = collect(doc, i, &mut budget);
+        body.children.extend(lower_page(pc));
     }
     let mut root = block_box(FormattingContext::Block);
     root.children = vec![body];
@@ -37,22 +37,20 @@ pub(crate) fn initial_style() -> ComputedStyle {
     ComputedStyle::initial()
 }
 
-/// Go `lowerPage`: the blocks of a page, with its table and pictures in
+/// The blocks of a page, with its table and pictures in
 /// reading order.
-fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
+fn lower_page(pc: PageContent) -> Vec<BoxNode> {
     let mut lines = build_lines(&pc.glyphs);
     let mut imgs: Vec<ImageRef> = Vec::new();
     for im in pc.images {
         let Some(im) = im.cropped() else {
-            log(logf, || {
-                "extract: dropping an image its clip path hides entirely".into()
-            });
+            log(|| "extract: dropping an image its clip path hides entirely".into());
             continue;
         };
         if im.keep() {
             imgs.push(im);
         } else {
-            log(logf, || {
+            log(|| {
                 format!(
                     "extract: dropping {:.1}x{:.1}pt image below the {MIN_IMAGE_PT:.0}pt content floor",
                     im.x1 - im.x0,
@@ -63,12 +61,11 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     }
     if lines.is_empty() {
         let mut slots = place_images(&[], imgs);
-        return image_boxes(slots.remove(&0).unwrap_or_default(), logf);
+        return image_boxes(slots.remove(&0).unwrap_or_default());
     }
     let body_size = body_font_size(&lines);
 
-    let log_line = |s: &str| log(logf, || s.to_string());
-    let table = detect(&lines, &pc.rules, &log_line);
+    let table = detect(&lines, &pc.rules);
     if let Some(t) = &table {
         lines = remove_table_lines(lines, t);
     }
@@ -78,7 +75,7 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     let mut slots = place_images(&blocks, imgs);
     let mut out = Vec::new();
     for (i, b) in blocks.iter().enumerate() {
-        out.extend(image_boxes(slots.remove(&i).unwrap_or_default(), logf));
+        out.extend(image_boxes(slots.remove(&i).unwrap_or_default()));
         if table.as_ref().is_some_and(|(top, _)| block_top(b) >= *top) {
             out.extend(table.take().map(|(_, t)| t));
         }
@@ -86,23 +83,24 @@ fn lower_page(pc: PageContent, logf: &Logf) -> Vec<BoxNode> {
     }
     // A table below all the blocks.
     out.extend(table.map(|(_, t)| t));
-    out.extend(image_boxes(
-        slots.remove(&blocks.len()).unwrap_or_default(),
-        logf,
-    ));
+    out.extend(image_boxes(slots.remove(&blocks.len()).unwrap_or_default()));
     group_list_items(out)
 }
 
-/// Go `groupListItems`: each run of list items in an `ol` or a `ul` block,
-/// by the marker of its first item.
+/// Puts each run of list items of one kind in an `ol` or a
+/// `ul` block. An item of the other kind starts a new list.
 fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
     let mut out = Vec::new();
     let mut run: Option<BoxNode> = None;
     for b in boxes {
         if b.display == DisplayKind::ListItem {
+            let tag = list_tag(&b);
+            if run.as_ref().is_some_and(|list| list.sem_tag != tag) {
+                out.extend(run.take());
+            }
             let list = run.get_or_insert_with(|| {
                 let mut c = block_box(FormattingContext::Block);
-                c.sem_tag = list_tag(&b);
+                c.sem_tag = tag;
                 c
             });
             list.children.push(b);
@@ -115,7 +113,8 @@ fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
     out
 }
 
-/// Go `listTag`: "ol" for a marker that ends in "." or ")".
+/// The list tag of an item: "ol" for a marker that ends in "." or ")",
+/// else "ul".
 fn list_tag(item: &BoxNode) -> &'static str {
     let ordered = item.marker.as_ref().is_some_and(|m| {
         let t = m.text.trim();
@@ -128,7 +127,7 @@ fn list_tag(item: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `removeTableLines`: the lines outside the table (with the snap
+/// The lines outside the table (with the snap
 /// distance).
 fn remove_table_lines(lines: Vec<Line>, t: &Table) -> Vec<Line> {
     lines
@@ -144,10 +143,10 @@ fn lower_block(b: &Block) -> BoxNode {
     match b.kind {
         BlockKind::Heading => {
             bx.sem_tag = HEADING_TAGS[usize::from(b.level.clamp(1, 6)) - 1];
-            bx.heading_lvl = i64::from(b.level);
+            bx.heading_lvl = Some(b.level).filter(|l| (1..=6).contains(l));
             st.font_size_pt = size;
             // A heading is bold: the writers read the bold of the style.
-            st.bold = true;
+            st.set_bold(true);
             bx.children = vec![text_box(&b.text(), &st)];
         }
         BlockKind::ListItem => {
@@ -160,26 +159,44 @@ fn lower_block(b: &Block) -> BoxNode {
             if size > 0.0 {
                 st.font_size_pt = size;
             }
-            bx.children = vec![text_box(&b.marker, &st), text_box(&b.text(), &st)];
+            bx.children = vec![text_box(&b.marker, &st)];
+            bx.children.extend(run_boxes(b, &st));
         }
         BlockKind::Paragraph => {
             bx.sem_tag = "p";
             if size > 0.0 {
                 st.font_size_pt = size;
             }
-            // Go `blockEmphasis` reads the bold and italic of the glyphs,
-            // which its interpreter never sets: a paragraph is not bold or
-            // italic.
-            bx.children = vec![text_box(&b.text(), &st)];
+            bx.children = run_boxes(b, &st);
         }
     }
     bx.style = Arc::new(st);
     bx
 }
 
+/// The text of a block as one text box for each run of one font style
+/// (bold and italic from the fonts of the glyphs). A block with no text
+/// has one empty text box.
+fn run_boxes(b: &Block, parent: &ComputedStyle) -> Vec<BoxNode> {
+    let runs = b.runs();
+    if runs.is_empty() {
+        return vec![text_box("", parent)];
+    }
+    runs.iter()
+        .map(|(text, style)| {
+            let mut st = parent.clone();
+            if style.bold {
+                st.set_bold(true);
+            }
+            st.italic |= style.italic;
+            text_box(text, &st)
+        })
+        .collect()
+}
+
 const HEADING_TAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];
 
-/// Go `lowerTable`: a table of rows; a cell that a span covers has no box.
+/// The box of a table: a table of rows; a cell that a span covers has no box.
 fn lower_table(t: &Table) -> BoxNode {
     let mut table_style = initial_style();
     table_style.display = "table".into();
@@ -222,7 +239,7 @@ fn lower_table(t: &Table) -> BoxNode {
     }
 }
 
-/// Go `blockBox`: a block with the initial style and `display: block`.
+/// A block with the initial style and `display: block`.
 pub(crate) fn block_box(formatting: FormattingContext) -> BoxNode {
     let mut st = initial_style();
     st.display = "block".into();
@@ -235,7 +252,7 @@ pub(crate) fn block_box(formatting: FormattingContext) -> BoxNode {
     }
 }
 
-/// Go `textBox`: text with the style of its parent, inline.
+/// Text with the style of its parent, inline.
 fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
     let mut st = parent.clone();
     st.display = "inline".into();
@@ -248,8 +265,8 @@ fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
     }
 }
 
-fn image_boxes(imgs: Vec<ImageRef>, logf: &Logf) -> Vec<BoxNode> {
-    imgs.iter().filter_map(|im| lower_image(im, logf)).collect()
+fn image_boxes(imgs: Vec<ImageRef>) -> Vec<BoxNode> {
+    imgs.iter().filter_map(lower_image).collect()
 }
 
 #[cfg(test)]
@@ -308,7 +325,7 @@ mod tests {
         gs.extend(sized("item", 60.0, 150.0, 10.0));
         gs.extend(sized("1.", 50.0, 162.0, 10.0));
         gs.extend(sized("first", 65.0, 162.0, 10.0));
-        let out = lower_page(page(gs, Vec::new()), &None);
+        let out = lower_page(page(gs, Vec::new()));
         assert_eq!(
             shapes(&out),
             [
@@ -320,13 +337,14 @@ mod tests {
                 "  ListItem  marker=\"- \"",
                 "    Inline  \"- \"",
                 "    Inline  \"item\"",
+                "Block ol",
                 "  ListItem  marker=\"1. \"",
                 "    Inline  \"1. \"",
                 "    Inline  \"first\"",
             ]
         );
-        assert!(out[0].style.bold);
-        assert_eq!(out[0].heading_lvl, 1);
+        assert!(out[0].style.bold());
+        assert_eq!(out[0].heading_lvl, Some(1));
         assert_eq!(out[0].style.font_size_pt, 20.0);
     }
 
@@ -355,7 +373,7 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None);
+        let out = lower_page(page(gs, rules));
         assert_eq!(
             shapes(&out),
             [
@@ -399,13 +417,13 @@ mod tests {
                 b1: 140.0,
             });
         }
-        let out = lower_page(page(gs, rules), &None);
+        let out = lower_page(page(gs, rules));
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].display, DisplayKind::Table);
     }
 
     #[test]
-    fn list_runs_are_split_by_other_blocks() {
+    fn list_runs_are_split_by_other_blocks_and_by_list_kind() {
         let item = |m: &str| {
             let mut b = block_box(FormattingContext::Inline);
             b.display = DisplayKind::ListItem;
@@ -421,16 +439,19 @@ mod tests {
             item("- "),
             para.clone(),
             item("a) "),
+            item("2. "),
             item("- "),
+            item("• "),
         ]);
         let tags: Vec<(&str, usize)> = out.iter().map(|b| (b.sem_tag, b.children.len())).collect();
-        assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2)]);
+        // A bullet after an ordered item starts a new list.
+        assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2), ("ul", 2)]);
         assert_eq!(list_tag(&item(" ")), "ul");
         assert_eq!(list_tag(&para), "ul");
     }
 
     #[test]
     fn empty_page_has_no_boxes() {
-        assert!(lower_page(page(Vec::new(), Vec::new()), &None).is_empty());
+        assert!(lower_page(page(Vec::new(), Vec::new())).is_empty());
     }
 }

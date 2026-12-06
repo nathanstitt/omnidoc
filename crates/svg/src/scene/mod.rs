@@ -1,9 +1,8 @@
 //! The scene of an SVG document: groups, shapes and text with resolved
-//! styles, paint servers, clip paths, masks, markers and filters. Port of
-//! Go `svg.go` and the files of the scene builder.
+//! styles, paint servers, clip paths, masks, markers and filters.
 //!
 //! A clip path, a mask, a marker and a filter are built one time for each
-//! id and shared (`Arc`), as the Go pointers.
+//! id and shared (`Arc`).
 
 mod builder;
 mod clip;
@@ -23,8 +22,6 @@ use crate::doc::{Document, Error};
 use crate::geom::{parse_length, ViewBox};
 use crate::index::DocIndex;
 use crate::style::Style;
-
-pub use paint::StopRamp;
 
 /// The size of the viewport if the root has no size and no viewBox (CSS
 /// replaced elements).
@@ -212,8 +209,8 @@ pub enum FilterInput {
 }
 
 impl Default for FilterInput {
-    /// The zero value of the Go struct: the result with index 0. An input
-    /// that a primitive does not read has this value.
+    /// The result with index 0. An input that a primitive does not read has
+    /// this value.
     fn default() -> FilterInput {
         FilterInput::Result(0)
     }
@@ -349,21 +346,17 @@ pub struct Scene {
 
 impl Scene {
     /// Parses a document that is not in a host document.
-    pub fn parse(data: &[u8], logf: &dyn Fn(&str)) -> Result<Scene, Error> {
-        Scene::parse_with_host(data, None, logf)
+    pub fn parse(data: &[u8]) -> Result<Scene, Error> {
+        Scene::parse_with_host(data, None)
     }
 
     /// Parses an inline `<svg>` with the sheets and the inherited values of
     /// its host document.
-    pub fn parse_with_host(
-        data: &[u8],
-        host: Option<&HostContext>,
-        logf: &dyn Fn(&str),
-    ) -> Result<Scene, Error> {
-        let doc = Document::parse(data, logf)?;
+    pub fn parse_with_host(data: &[u8], host: Option<&HostContext>) -> Result<Scene, Error> {
+        let doc = Document::parse(data)?;
         let root = doc.root();
 
-        let vb = resolve_view_box(root.attr("viewBox"), logf);
+        let vb = resolve_view_box(root.attr("viewBox"));
         let (width_pt, height_pt) = resolve_size(root.attr("width"), root.attr("height"), vb);
         let intrinsic = IntrinsicSize {
             width: absolute_length(root.attr("width")),
@@ -383,19 +376,24 @@ impl Scene {
         let mut warned = std::collections::HashSet::new();
         let idx = DocIndex::build(&doc, &mut |key, msg| {
             if warned.insert(key.to_string()) {
-                logf(&msg);
+                crate::warn(&msg);
             }
         });
         let vp = vb.map_or((width_pt, height_pt), |vb| (vb.w, vb.h));
-        let mut b = builder::SceneBuilder::new(&doc, &idx, logf, warned, vp);
+        let mut b = builder::SceneBuilder::new(&doc, &idx, warned, vp);
         let ctx = CascadeCtx {
             doc: &doc,
             idx: Some(&idx),
             host,
-            logf,
         };
         let mut group = b.build_group(Document::ROOT, &root_style(&ctx), &ctx);
         group.opacity = builder::element_opacity(Document::ROOT, &ctx);
+        if root
+            .attr("viewBox")
+            .is_some_and(ViewBox::disables_rendering)
+        {
+            group.kids.clear();
+        }
         Ok(Scene {
             width_pt,
             height_pt,
@@ -436,13 +434,11 @@ fn root_style(ctx: &CascadeCtx<'_>) -> Style {
     }
 }
 
-fn resolve_view_box(attr: Option<&str>, logf: &dyn Fn(&str)) -> Option<ViewBox> {
+fn resolve_view_box(attr: Option<&str>) -> Option<ViewBox> {
     let s = attr?;
     let vb = ViewBox::parse(s);
-    if vb.is_none() {
-        logf(&format!(
-            "svg: ignoring viewBox={s:?}: unparseable or non-positive extent"
-        ));
+    if vb.is_none() && !ViewBox::disables_rendering(s) {
+        tracing::warn!("svg: ignoring viewBox={s:?}: unparseable or negative extent");
     }
     vb
 }
@@ -490,7 +486,36 @@ mod tests {
     }
 
     fn shapes(src: &str) -> usize {
-        count_shapes(&Scene::parse(src.as_bytes(), &|_| {}).unwrap().root)
+        count_shapes(&Scene::parse(src.as_bytes()).unwrap().root)
+    }
+
+    // SVG 2 §8.6: a viewBox width or height of 0 disables the rendering of
+    // its element (the root, a symbol, a marker, a pattern); a negative one
+    // is an error, and the viewBox is ignored.
+    #[test]
+    fn zero_view_box_disables_rendering() {
+        let rect = r#"<rect width="10" height="10"/>"#;
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 8 0">{rect}</svg>"#)),
+            0
+        );
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 0 8">{rect}</svg>"#)),
+            0
+        );
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 -8 8">{rect}</svg>"#)),
+            1
+        );
+        let symbol = |vb| {
+            format!(
+                r##"<svg {NS}><symbol id="s" viewBox="{vb}">{rect}</symbol><use href="#s" width="5" height="5"/></svg>"##
+            )
+        };
+        assert_eq!(shapes(&symbol("0 0 0 10")), 0);
+        assert_eq!(shapes(&symbol("0 0 10 10")), 1);
+        assert!(ViewBox::disables_rendering(" 0,0 0 0 "));
+        assert!(!ViewBox::disables_rendering("0 0 1 1") && !ViewBox::disables_rendering("0 0 0"));
     }
 
     // `use` elements in the content of `use` targets are cut at 64 levels.
@@ -508,14 +533,134 @@ mod tests {
         assert_eq!(shapes(&doc(64)), 0);
     }
 
-    // Go quirk kept: a `use` that names a `use` draws nothing. The target
-    // is marked as open before it is built, and the target finds its own
-    // mark.
+    // Rule `svg-use-of-use`: a `use` that names a `use` draws the target of
+    // that `use`, also in a chain.
     #[test]
-    fn use_of_use_draws_nothing() {
+    fn use_of_use_draws_its_target() {
         let src = format!(
-            r##"<svg {NS}><rect id="r" width="1" height="1"/><use id="a" href="#r"/><use href="#a"/></svg>"##
+            r##"<svg {NS}><rect id="r" width="1" height="1"/><use id="a" href="#r"/><use id="b" href="#a"/><use href="#b"/></svg>"##
         );
-        assert_eq!(shapes(&src), 2);
+        assert_eq!(shapes(&src), 4);
+    }
+
+    // SVG 2 §5.6: a `use` on a circular reference is in error and draws
+    // nothing, also when the cycle goes through an ancestor of the `use`.
+    // The other content of the target is drawn one time.
+    #[test]
+    fn use_on_a_cycle_draws_nothing() {
+        let cases = [
+            (r##"<use id="a" href="#a"/>"##, 0),
+            (r##"<use id="a" href="#b"/><use id="b" href="#a"/>"##, 0),
+            (
+                r##"<g id="g"><use id="u" href="#g"/><rect width="1" height="1"/></g>"##,
+                1,
+            ),
+            (
+                r##"<g id="g"><use href="#b"/></g><use id="b" href="#g"/><rect width="1" height="1"/>"##,
+                1,
+            ),
+            // A `use` that names a group with a cycle inside it is not on
+            // the cycle: it draws the group.
+            (
+                r##"<g id="g"><use id="s" href="#s"/><rect width="1" height="1"/></g><use href="#g"/>"##,
+                2,
+            ),
+        ];
+        for (body, want) in cases {
+            assert_eq!(shapes(&format!("<svg {NS}>{body}</svg>")), want, "{body}");
+        }
+    }
+
+    /// The styles of the shapes in the mask of the first masked shape.
+    fn mask_content_styles(body: &str) -> Vec<Style> {
+        fn masked(g: &Group) -> Option<&Arc<Mask>> {
+            g.kids.iter().find_map(|k| match k {
+                Node::Group(g) => masked(g),
+                Node::Shape(s) => s.mask.as_ref(),
+                Node::Text(_) => None,
+            })
+        }
+        let scene = Scene::parse(format!("<svg {NS}>{body}</svg>").as_bytes()).unwrap();
+        let mask = masked(&scene.root).expect("a masked shape");
+        mask.kids
+            .kids
+            .iter()
+            .filter_map(|k| match k {
+                Node::Shape(s) => Some(s.style.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Rule `svg-percent-lengths`: in content with `objectBoundingBox`
+    // units a percentage is of the bounding box, so 50% is 0.5 (SVG 2 §8.9,
+    // CSS Masking 1 §6.1, §7.1).
+    #[test]
+    fn percentages_in_bounding_box_units() {
+        fn first_shape(g: &Group) -> Option<&Shape> {
+            g.kids.iter().find_map(|k| match k {
+                Node::Group(g) => first_shape(g),
+                Node::Shape(s) => Some(s),
+                Node::Text(_) => None,
+            })
+        }
+        let src = format!(
+            r#"<svg {NS} width="200" height="100"><clipPath id="c" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath><mask id="m" maskContentUnits="objectBoundingBox"><rect width="50%" height="25%" fill="white"/></mask><rect width="10" height="10" clip-path="url(#c)" mask="url(#m)"/></svg>"#
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shape = first_shape(&scene.root).unwrap();
+        let clip = shape.clip_path.as_ref().unwrap();
+        let b = clip.kids[0].path.as_ref().unwrap().bounds().unwrap();
+        assert_eq!([b.max_x, b.max_y], [0.5, 1.0]);
+        let mask = shape.mask.as_ref().unwrap();
+        let b = first_shape(&mask.kids).unwrap().path.bounds().unwrap();
+        assert_eq!([b.max_x, b.max_y], [0.5, 0.25]);
+    }
+
+    // Rule `svg-mask-url-space`: CSS white space before `url(` is not part
+    // of the reference, also in the `mask` attribute of a `mask` that the
+    // cycle check reads. A mask on a cycle of masks is not masked.
+    #[test]
+    fn mask_url_with_white_space() {
+        for space in ["", " ", "\n\t "] {
+            let src = format!(
+                r##"<svg {NS}><mask id="m1" mask="url(#m2)"><rect width="1" height="1" fill="white"/></mask><mask id="m2" mask="{space}url(#m1)"><rect width="1" height="1" fill="white"/></mask><rect width="1" height="1" mask="url(#m1)"/></svg>"##
+            );
+            let scene = Scene::parse(src.as_bytes()).unwrap();
+            let Some(Node::Shape(shape)) = scene.root.kids.first() else {
+                panic!("a shape");
+            };
+            let mask = shape.mask.as_ref().expect("masked");
+            assert!(mask.mask.is_none(), "{space:?}");
+        }
+    }
+
+    // Rule `svg-mask-inherit`: the content of a mask inherits from the
+    // `mask` element and its ancestors, not from the element that uses the
+    // mask (CSS Masking 1 §7.1, SVG 2 §8.3: a `mask` is a container). The
+    // `display` of the mask and of its ancestors does not apply.
+    #[test]
+    fn mask_content_inherits_from_the_mask() {
+        let lime = Rgba8::new(0, 255, 0, 255);
+        let rect = r#"<rect width="1" height="1"/>"#;
+        let user = r#"<rect width="1" height="1" fill="blue" mask="url(#m)"/>"#;
+
+        let got = mask_content_styles(&format!(
+            r#"<g fill="red"><mask id="m" fill="lime">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].fill, lime);
+
+        let got = mask_content_styles(&format!(
+            r#"<g fill="lime"><mask id="m">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got[0].fill, lime);
+
+        // `opacity` is not inherited.
+        let got = mask_content_styles(&format!(
+            r#"<g display="none"><mask id="m" display="none" opacity="0.5">{rect}</mask></g>{user}"#
+        ));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].opacity, 1.0);
     }
 }

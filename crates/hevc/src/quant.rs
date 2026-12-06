@@ -1,5 +1,4 @@
 //! Scaling matrices, dequantization and the chroma QP table (H.265 §8.6).
-//! Port of Go `quant.go`.
 
 use crate::scalinglist::ScalingListData;
 use crate::scan::scan_order;
@@ -57,12 +56,12 @@ fn resolve_matrix(
                 let delta = sl.ref_delta[size_id][matrix_id] as usize;
                 matrix_id = matrix_id
                     .checked_sub(delta)
-                    .ok_or_else(|| Error::Invalid("scaling list reference chain".into()))?;
+                    .ok_or(Error::Invalid("scaling list reference chain"))?;
             }
             _ => return Ok(default_matrix(size_id, matrix_id)),
         }
     }
-    Err(Error::Invalid("scaling list reference cycle".into()))
+    Err(Error::Invalid("scaling list reference cycle"))
 }
 
 /// An 8x8 grid upsampled to `size`.

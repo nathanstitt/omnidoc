@@ -44,6 +44,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "anstyle"
+version = "1.0.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "940b3a0ca603d1eade50a4846a2afffd5ef57a9feac2c0e2ec2e14f9ead76000"
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -146,6 +152,45 @@ dependencies = [
  "crypto-common",
  "inout",
 ]
+
+[[package]]
+name = "clap"
+version = "4.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50066ca966813ca8957ee15361752f19424a8ff620dbe9c8993d9f99d99b04b3"
+dependencies = [
+ "clap_builder",
+ "clap_derive",
+]
+
+[[package]]
+name = "clap_builder"
+version = "4.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0ed97c96ef4efb3cc84e09fa388df4463e7cc3224ec38d7b1d9e45749333590"
+dependencies = [
+ "anstyle",
+ "clap_lex",
+ "strsim",
+]
+
+[[package]]
+name = "clap_derive"
+version = "4.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b4c174f11f949b9ca8c60580925e282b9cbd5454750e506f08648b2038080cd7"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn",
+]
+
+[[package]]
+name = "clap_lex"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "color"
@@ -471,6 +516,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
 name = "html-bench"
 version = "0.0.0"
 dependencies = [
@@ -644,6 +695,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -654,6 +711,12 @@ dependencies = [
  "polycool",
  "smallvec",
 ]
+
+[[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
@@ -796,7 +859,6 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-docx",
  "omnidoc-font",
- "omnidoc-gostd",
  "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-layout",
@@ -810,7 +872,7 @@ dependencies = [
  "omnidoc-resource",
  "omnidoc-svg",
  "omnidoc-svg-draw",
- "omnidoc-svgwrite",
+ "omnidoc-testlog",
  "omnidoc-xls",
  "omnidoc-xlsx",
  "omnidoc-xml",
@@ -818,6 +880,8 @@ dependencies = [
  "png",
  "regex",
  "sha2",
+ "thiserror",
+ "tracing",
  "zune-jpeg",
 ]
 
@@ -825,16 +889,21 @@ dependencies = [
 name = "omnidoc-cfb"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
+ "omnidoc-xml",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-cli"
 version = "2.0.0"
 dependencies = [
+ "clap",
  "omnidoc",
- "omnidoc-gostd",
+ "omnidoc-xml",
+ "omnidoc-zip",
  "png",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -843,6 +912,7 @@ version = "0.0.0"
 dependencies = [
  "omnidoc-pdf",
  "omnidoc-render",
+ "tracing",
 ]
 
 [[package]]
@@ -850,17 +920,18 @@ name = "omnidoc-css"
 version = "0.0.0"
 dependencies = [
  "libm",
- "omnidoc-gostd",
  "omnidoc-render",
+ "omnidoc-testlog",
+ "tracing",
 ]
 
 [[package]]
 name = "omnidoc-docx"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
+ "thiserror",
 ]
 
 [[package]]
@@ -868,13 +939,14 @@ name = "omnidoc-filter"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-filtereffects"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
+ "omnidoc-xml",
 ]
 
 [[package]]
@@ -888,22 +960,8 @@ dependencies = [
  "omnidoc-render",
  "png",
  "skrifa 0.50.0",
-]
-
-[[package]]
-name = "omnidoc-function"
-version = "0.0.0"
-dependencies = [
- "libm",
- "omnidoc-gostd",
- "omnidoc-pdf",
-]
-
-[[package]]
-name = "omnidoc-gostd"
-version = "0.0.0"
-dependencies = [
- "libm",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -911,11 +969,15 @@ name = "omnidoc-heif"
 version = "0.0.0"
 dependencies = [
  "omnidoc-hevc",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-hevc"
 version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "omnidoc-html"
@@ -923,7 +985,8 @@ version = "0.0.0"
 dependencies = [
  "html5ever",
  "omnidoc-css",
- "omnidoc-gostd",
+ "omnidoc-xml",
+ "thiserror",
 ]
 
 [[package]]
@@ -934,6 +997,7 @@ dependencies = [
  "omnidoc-font",
  "omnidoc-layout-font",
  "omnidoc-render",
+ "tracing",
  "unicode-bidi",
 ]
 
@@ -955,17 +1019,22 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-filtereffects",
  "omnidoc-font",
- "omnidoc-gostd",
  "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-inline",
  "omnidoc-layout",
  "omnidoc-layout-font",
+ "omnidoc-layout-paint",
+ "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-resource",
  "omnidoc-svg",
  "omnidoc-svg-draw",
+ "omnidoc-testlog",
+ "omnidoc-xml",
  "png",
+ "thiserror",
+ "tracing",
  "zune-jpeg",
 ]
 
@@ -977,8 +1046,11 @@ dependencies = [
  "fontdb",
  "omnidoc-css",
  "omnidoc-font",
- "omnidoc-gostd",
+ "omnidoc-render",
  "omnidoc-resource",
+ "omnidoc-testlog",
+ "omnidoc-xml",
+ "tracing",
 ]
 
 [[package]]
@@ -991,6 +1063,7 @@ dependencies = [
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-svg-filter",
+ "tracing",
 ]
 
 [[package]]
@@ -1001,6 +1074,7 @@ dependencies = [
  "md-5",
  "omnidoc-filter",
  "sha2",
+ "thiserror",
 ]
 
 [[package]]
@@ -1012,6 +1086,9 @@ dependencies = [
  "omnidoc-layout",
  "omnidoc-layout-paint",
  "omnidoc-render",
+ "omnidoc-testlog",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -1019,12 +1096,14 @@ name = "omnidoc-raster"
 version = "0.0.0"
 dependencies = [
  "hayro-jbig2",
+ "libm",
  "omnidoc-content",
  "omnidoc-font",
- "omnidoc-function",
- "omnidoc-gostd",
  "omnidoc-pdf",
  "omnidoc-render",
+ "omnidoc-testlog",
+ "thiserror",
+ "tracing",
  "vello_cpu",
  "zune-jpeg",
 ]
@@ -1034,13 +1113,14 @@ name = "omnidoc-render"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "tracing",
 ]
 
 [[package]]
 name = "omnidoc-resource"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
+ "thiserror",
  "ureq",
 ]
 
@@ -1051,11 +1131,14 @@ dependencies = [
  "libm",
  "omnidoc-css",
  "omnidoc-filtereffects",
- "omnidoc-gostd",
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-svg-filter",
+ "omnidoc-testlog",
+ "omnidoc-xml",
  "quick-xml",
+ "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -1069,6 +1152,7 @@ dependencies = [
  "omnidoc-render",
  "omnidoc-svg",
  "omnidoc-svg-filter",
+ "tracing",
 ]
 
 [[package]]
@@ -1080,13 +1164,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "omnidoc-svgwrite"
+name = "omnidoc-testlog"
 version = "0.0.0"
 dependencies = [
- "base64",
- "omnidoc-raster",
- "omnidoc-render",
- "png",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1095,25 +1177,26 @@ version = "0.0.0"
 dependencies = [
  "encoding_rs",
  "omnidoc-cfb",
- "omnidoc-gostd",
  "omnidoc-xlsx",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-xlsx"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-xml"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
+ "libm",
  "quick-xml",
+ "thiserror",
 ]
 
 [[package]]
@@ -1121,6 +1204,7 @@ name = "omnidoc-zip"
 version = "0.0.0"
 dependencies = [
  "miniz_oxide 0.8.9",
+ "thiserror",
 ]
 
 [[package]]
@@ -1209,6 +1293,12 @@ checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
 ]
+
+[[package]]
+name = "pin-project-lite"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "png"
@@ -1455,6 +1545,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_json"
+version = "1.0.154"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+dependencies = [
+ "itoa",
+ "memchr",
+ "serde",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "sha2"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1463,6 +1566,15 @@ dependencies = [
  "cfg-if",
  "cpufeatures",
  "digest",
+]
+
+[[package]]
+name = "sharded-slab"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
+dependencies = [
+ "lazy_static",
 ]
 
 [[package]]
@@ -1561,6 +1673,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "strsim"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1618,6 +1736,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thread_local"
+version = "1.1.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad99c4c6d32803332c548b1af0540b357b3f5fc0be8f6c6bfe8b2e6ae784070"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "tinystr"
 version = "0.8.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1632,6 +1759,50 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tracing"
+version = "0.1.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+dependencies = [
+ "pin-project-lite",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-core"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a"
+dependencies = [
+ "once_cell",
+ "valuable",
+]
+
+[[package]]
+name = "tracing-serde"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
+dependencies = [
+ "serde",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-subscriber"
+version = "0.3.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sharded-slab",
+ "thread_local",
+ "tracing-core",
+ "tracing-serde",
+]
 
 [[package]]
 name = "ttf-parser"
@@ -1723,6 +1894,12 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "valuable"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "vello_common"
@@ -1975,6 +2152,12 @@ name = "zlib-rs"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+
+[[package]]
+name = "zmij"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"

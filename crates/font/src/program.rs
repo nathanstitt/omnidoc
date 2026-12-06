@@ -1,9 +1,9 @@
 //! A font program: glyph outlines, names, advances, metrics and the
 //! character map of a TrueType/OpenType, standalone CFF or Type 1 font.
 //!
-//! Port of Go `program.go`. `skrifa` replaces the Go font library
-//! (textlayout); where the two give different values for the same font, this
-//! module reproduces the Go value (see `docs/port/PORTING.md`).
+//! `skrifa` reads the font. Where `skrifa` gives a value that differs from
+//! the value of earlier versions, this module gives the earlier value, so
+//! that the output does not change (see `docs/port/PORTING.md`).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -28,16 +28,9 @@ pub enum ProgramKind {
 }
 
 /// The font program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unsupported or malformed font program")]
 pub struct UnsupportedFontProgram;
-
-impl fmt::Display for UnsupportedFontProgram {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("font: unsupported or malformed font program")
-    }
-}
-
-impl std::error::Error for UnsupportedFontProgram {}
 
 /// A parsed font program. It is read-only and safe to share between threads.
 #[derive(Clone)]
@@ -49,8 +42,7 @@ pub struct Program {
     /// Units per em; always above 0.
     upm: f64,
     num_glyphs: u32,
-    /// The character map of a Type 1 font, made from the glyph names as the
-    /// Go font library makes it.
+    /// The character map of a Type 1 font, made from the glyph names.
     type1_cmap: HashMap<u32, u32>,
 }
 
@@ -103,9 +95,8 @@ impl Program {
             return Err(UnsupportedFontProgram);
         }
         if kind == ProgramKind::TrueType {
-            // The Go font library rejects an SFNT with no `maxp`, `cmap` or
-            // `head` table. (It also rejects some malformed optional
-            // tables; that is not reproduced.)
+            // An SFNT with no `maxp`, `cmap` or `head` table is rejected.
+            // A malformed optional table is not.
             let sfnt = FontRef::from_index(&data, 0).map_err(|_| UnsupportedFontProgram)?;
             if sfnt.maxp().is_err() || sfnt.cmap().is_err() || sfnt.head().is_err() {
                 return Err(UnsupportedFontProgram);
@@ -119,16 +110,24 @@ impl Program {
         };
         let mut type1_cmap = HashMap::new();
         if kind == ProgramKind::Type1 {
-            // Go: `cmap[GlyphToRune(name)] = gid` for each glyph in order.
-            // The last glyph with a character wins, and each name with no
-            // character goes to U+0000.
+            // A name with a suffix (`dollar.oldstyle`) is a variant of the
+            // glyph of its base name (Adobe Glyph List specification), so a
+            // name with no suffix wins; else the first glyph wins. A name
+            // with no character is not mapped.
+            let mut variant = HashMap::new();
             for gid in 0..num_glyphs {
                 let name = font.glyph_name(GlyphId::new(gid));
-                let name = name
-                    .as_ref()
-                    .filter(|n| !n.is_synthesized())
-                    .map_or("", |n| n.as_str());
-                type1_cmap.insert(glyph_to_rune(name).unwrap_or(0), gid);
+                let Some(name) = name.as_ref().filter(|n| !n.is_synthesized()) else {
+                    continue;
+                };
+                let Some(r) = glyph_to_rune(name.as_str()).filter(|&r| r != 0) else {
+                    continue;
+                };
+                let is_variant = name.as_str().contains('.');
+                if !type1_cmap.contains_key(&r) || (variant[&r] && !is_variant) {
+                    type1_cmap.insert(r, gid);
+                    variant.insert(r, is_variant);
+                }
             }
         }
         Ok(Program {
@@ -170,10 +169,9 @@ impl Program {
             .flatten()
     }
 
-    /// The segments of a glyph in font units, as the Go font library gives
-    /// them.
+    /// The segments of a glyph in font units.
     fn segments(&self, gid: u32) -> Vec<Seg> {
-        // SFNT: the CFF table first, then glyf (the Go order).
+        // SFNT: the CFF table first, then glyf.
         if let Some(sfnt) = self.sfnt() {
             if sfnt.cff().is_err() {
                 let tables = sfnt
@@ -200,14 +198,16 @@ impl Program {
         if !drawn {
             return Vec::new();
         }
-        self.close_like_go(sink.segs)
+        self.close_contours(sink.segs)
     }
 
-    /// The Go charstring reader ends a contour with a line back to its start
-    /// if the contour is not there already. A Type 1 `closepath` adds that
-    /// line and leaves the current point where it was, so the next `moveto`
-    /// adds the line a second time.
-    fn close_like_go(&self, segs: Vec<Seg>) -> Vec<Seg> {
+    /// Adds a closing line to each contour that does not end at its start.
+    ///
+    /// A contour ends with a line back to its start if the contour is not
+    /// there already. In a Type 1 font, `closepath` adds that line and leaves
+    /// the current point where it was, so the next `moveto` adds the line a
+    /// second time. This keeps the segments of earlier versions.
+    fn close_contours(&self, segs: Vec<Seg>) -> Vec<Seg> {
         let mut out = Vec::with_capacity(segs.len() + 8);
         let (mut start, mut cur) = ([0.0f32; 2], [0.0f32; 2]);
         let mut open = false;
@@ -346,13 +346,10 @@ impl Program {
             Kind::Sfnt(..) => {
                 let sfnt = self.sfnt()?;
                 // The OS/2 typographic values if the font asks for them (and
-                // the table has data), else hhea.
-                //
-                // Quirk kept: a font with no OS/2 table (or a version above
-                // 5) gives no metrics. The Go library dereferences a nil
-                // table there, and the Go caller recovers from the panic.
-                let table = sfnt.os2().ok().filter(|t| t.version() <= 5)?;
-                let os2 = Some(table).filter(|t| {
+                // the table has data), else hhea. Apple TrueType fonts and
+                // many embedded subsets have no OS/2 table; they use hhea. A
+                // version above 5 has the fields of version 5.
+                let os2 = sfnt.os2().ok().filter(|t| {
                     t.fs_selection().contains(SelectionFlags::USE_TYPO_METRICS)
                         && (t.us_weight_class() != 0
                             || t.us_width_class() != 0
@@ -383,25 +380,13 @@ impl Program {
     /// metrics gives 1 (one em).
     pub fn v_advance_em(&self, gid: u32) -> f64 {
         let Some(sfnt) = self.sfnt() else { return 1.0 };
-        // Go: with no vmtx table the advance is the em; with a table and no
+        // With no vmtx table the advance is the em; with a table and no
         // entry it is 0.
         let units = match sfnt.vmtx() {
             Ok(vmtx) => f64::from(vmtx.advance(GlyphId::new(gid)).unwrap_or(0) as i16),
             Err(_) => f64::from(self.font.units_per_em() as i16),
         };
         units / self.upm
-    }
-
-    /// The vertical ascent, descent (positive) and line gap in em units, if
-    /// the font has a `vhea` table.
-    pub fn v_metrics(&self) -> Option<(f64, f64, f64)> {
-        let vhea = self.sfnt()?.vhea().ok()?;
-        let (asc, desc, gap) = (
-            f64::from(vhea.ascender().to_i16()),
-            f64::from(vhea.descender().to_i16()),
-            f64::from(vhea.line_gap().to_i16()),
-        );
-        Some((asc.abs() / self.upm, desc.abs() / self.upm, gap / self.upm))
     }
 
     /// The glyph of a character in the character map of the font. A
@@ -412,5 +397,47 @@ impl Program {
             ProgramKind::Type1 => self.type1_cmap.get(&r).copied(),
             ProgramKind::TrueType => self.font.charmap().map_unicode(r).map(|g| g.to_u32()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rule `type1-cmap-standard-names`.
+    #[test]
+    fn type1_cmap_takes_the_standard_glyph_name() {
+        let data = include_bytes!("../assets/standard/TeXGyreTermes-Regular.pfb");
+        let p = Program::parse(data, ProgramKind::Type1).unwrap();
+        let names = p.name_to_gid();
+        assert!(
+            names.contains_key("dollar.oldstyle"),
+            "the font has the variant"
+        );
+        for (ch, name) in [('$', "dollar"), ('1', "one"), ('-', "hyphen")] {
+            assert_eq!(p.gid_for_rune(u32::from(ch)), Some(names[name]), "{ch}");
+        }
+        // A glyph name with no character is not in the map.
+        assert_eq!(p.gid_for_rune(0), None);
+    }
+
+    // Rule `sfnt-no-os2-metrics`.
+    #[test]
+    fn sfnt_with_no_os2_table_uses_hhea() {
+        let data = include_bytes!("../assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = crate::parse_sfnt_tables(data).unwrap();
+        let hhea = FontRef::new(data).unwrap().hhea().unwrap();
+        let upm = 2048.0;
+        let want = (
+            f64::from(hhea.ascender().to_i16()) / upm,
+            -f64::from(hhea.descender().to_i16()) / upm,
+            f64::from(hhea.line_gap().to_i16()) / upm,
+        );
+        assert!(tables.remove(b"OS/2").is_some());
+        let stripped = crate::build_sfnt(flavor, &tables);
+        let p = Program::parse(&stripped, ProgramKind::TrueType).unwrap();
+        assert_eq!(p.units_per_em(), upm);
+        assert_eq!(p.metrics(), want);
+        assert_ne!(want, (0.8, 0.2, 0.0));
     }
 }

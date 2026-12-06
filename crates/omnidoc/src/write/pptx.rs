@@ -1,5 +1,4 @@
-//! The structure of the box tree as a PPTX deck. Port of Go
-//! `pkg/internal/pptxwrite` and `pptxwrite_backend.go`.
+//! The structure of the box tree as a PPTX deck.
 //!
 //! Each `h1` and `h2` starts a slide with the heading as its title; the
 //! blocks after it are the body: one text box of paragraphs and list items,
@@ -15,44 +14,42 @@ use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
+use omnidoc_xml::escape;
 
 use super::boxwalk::{
-    build_occupancy_grid, coalesce, collapse_ws, collect_runs_of, container_is_ordered,
-    has_inline_content, is_block_container, is_list_container, leading_checkbox, raw_text,
+    build_occupancy_grid, cell_blocks, coalesce, collapse_ws, collect_runs_of,
+    container_is_ordered, is_list_container, is_paragraph, leading_checkbox, raw_text,
     strip_marker_runs, Grid, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_render::ErrorChain;
 
-/// Go `PPTXOptions`.
+/// The settings of the PPTX writer.
 #[derive(Clone, Default)]
 pub struct PptxOptions {
-    /// The slide size in points; 960 x 540 (16:9) when one is not above 0.
-    pub slide_width_pt: f64,
-    pub slide_height_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
+    /// The slide size in points; 960 x 540 (16:9) when one is `None` (or
+    /// not above 0).
+    pub slide_width_pt: Option<f64>,
+    pub slide_height_pt: Option<f64>,
 }
 
 impl Document {
-    /// Go `WritePPTX`: the structure of the document as a deck, a slide for
+    /// Writes the structure of the document as a deck, a slide for
     /// each `h1` and `h2`.
     pub fn write_pptx(&self, out: &mut dyn Write, opts: &PptxOptions) -> Result<(), Error> {
-        let root = self.structure_root("WritePPTX")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
-        let (mut w, mut h) = (opts.slide_width_pt, opts.slide_height_pt);
-        if w <= 0.0 || h <= 0.0 {
-            (w, h) = (960.0, 540.0);
-        }
+        let _span = tracing::info_span!("omnidoc.write", to = "pptx").entered();
+        let format = Format::Pptx;
+        let root = self.structure_root(format)?;
+        let set = |v: Option<f64>| v.filter(|&v| v > 0.0);
+        let (w, h) = set(opts.slide_width_pt)
+            .zip(set(opts.slide_height_pt))
+            .unwrap_or((960.0, 540.0));
         let mut wr = Writer {
             slide_w: w,
             slide_h: h,
             loader: self.source_loader(),
-            log: &log,
             slides: Vec::new(),
             paras: Vec::new(),
             media: RefCell::default(),
@@ -62,9 +59,9 @@ impl Document {
         if wr.slides.is_empty() {
             wr.slides.push(Slide::default());
         }
-        let err = |e: String| Error::other(format!("omnidoc: write pptx: pptxwrite: {e}"));
-        let data = wr.assemble().map_err(err)?;
-        out.write_all(&data).map_err(|e| err(e.to_string()))
+        let data = wr.assemble().map_err(|e| Repr::Package(format, e))?;
+        out.write_all(&data)
+            .map_err(|source| Repr::Output { format, source }.into())
     }
 }
 
@@ -75,7 +72,7 @@ enum Bullet {
     Auto,
 }
 
-/// Go `para`: one `a:p`.
+/// One paragraph (`a:p`) of a text box.
 struct Para {
     level: usize,
     bullet: Bullet,
@@ -94,7 +91,7 @@ impl Para {
     }
 }
 
-/// Go `picShape`: an embedded picture of `w` x `h` CSS pixels.
+/// An embedded picture of `w` x `h` CSS pixels.
 #[derive(Clone)]
 struct Pic {
     media: usize,
@@ -109,7 +106,8 @@ enum Shape<'a> {
     Pic(Pic),
 }
 
-/// Go `slideAcc`. A title of `None` is an untitled slide.
+/// A slide that the walk fills: its title and its shapes. A title of
+/// `None` is an untitled slide.
 #[derive(Default)]
 struct Slide<'a> {
     title: Option<Vec<StyledRun>>,
@@ -131,7 +129,6 @@ struct Writer<'a> {
     slide_w: f64,
     slide_h: f64,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     slides: Vec<Slide<'a>>,
     paras: Vec<Para>,
     media: RefCell<Media>,
@@ -145,7 +142,7 @@ impl<'a> Writer<'a> {
         self.slides.last_mut().expect("a slide")
     }
 
-    /// Go `flushText`: the pending paragraphs as a text box, then the
+    /// Adds the pending paragraphs as a text box, then the
     /// pictures that they queued.
     fn flush_text(&mut self) {
         if !self.paras.is_empty() {
@@ -160,16 +157,16 @@ impl<'a> Writer<'a> {
     }
 
     fn block(&mut self, b: &'a BoxNode) {
-        let level = b.heading_lvl;
-        if level == 1 || level == 2 {
+        let level = b.heading_level();
+        if let Some(1 | 2) = level {
             self.flush_text();
             let (runs, any) = self.inline_runs(b, &|_| true);
             self.slides.push(Slide {
                 title: any.then_some(runs),
                 shapes: Vec::new(),
             });
-        } else if (3..=6).contains(&level) {
-            (self.log)(&format!(
+        } else if let Some(level) = level {
+            crate::warn(&format!(
                 "pptxwrite: heading level {level} becomes a bold body paragraph"
             ));
             let (mut runs, _) = self.inline_runs(b, &|_| true);
@@ -181,19 +178,19 @@ impl<'a> Writer<'a> {
                 ..Para::plain(runs)
             });
         } else if b.sem_tag == "blockquote" {
-            (self.log)("pptxwrite: blockquote flattens to plain paragraphs");
+            crate::warn("pptxwrite: blockquote flattens to plain paragraphs");
             self.children(b);
         } else if b.sem_tag == "pre" {
             self.code_block(b);
         } else if b.sem_tag == "hr" {
-            (self.log)("pptxwrite: hr has no slide construct; skipped");
+            crate::warn("pptxwrite: hr has no slide construct; skipped");
         } else if b.display == DisplayKind::Table {
             self.table(b);
         } else if is_list_container(b) {
             self.list(&b.children, 0);
         } else if b.display == DisplayKind::ListItem {
             self.list(std::slice::from_ref(b), 0);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             let (runs, _) = self.inline_runs(b, &|_| true);
             self.add_para(Para {
                 align: align_of(b),
@@ -210,16 +207,16 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `addPara`: a paragraph with no run is dropped.
+    /// Adds a pending paragraph; a paragraph with no run is dropped.
     fn add_para(&mut self, p: Para) {
         if !p.runs.is_empty() {
             self.paras.push(p);
         }
     }
 
-    /// Go `codeBlock`: a paragraph for each line that is not empty.
+    /// A code block: a paragraph for each line that is not empty.
     fn code_block(&mut self, b: &BoxNode) {
-        (self.log)("pptxwrite: code block flattens to plain paragraphs");
+        crate::warn("pptxwrite: code block flattens to plain paragraphs");
         let text = raw_text(b);
         for line in text.trim_end_matches('\n').split('\n') {
             if !line.is_empty() {
@@ -231,15 +228,20 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `list`: the items as paragraphs with a bullet or a number, at
-    /// level `depth`; a nested list follows its item one level down.
+    /// The items as paragraphs with a bullet or a number, at level
+    /// `depth`; a nested list follows its item one level down. A child that
+    /// is not an item is a block in its place (rule writer-list-siblings).
     fn list(&mut self, items: &'a [BoxNode], depth: usize) {
         let bullet = if container_is_ordered(items) {
             Bullet::Auto
         } else {
             Bullet::Char
         };
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item);
+                continue;
+            }
             let (mut runs, _) = self.inline_runs(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             if let Some(checked) = leading_checkbox(item) {
@@ -263,7 +265,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    /// Go `table`: the caption as a bold paragraph, then the table after
+    /// The caption as a bold paragraph, then the table after
     /// the pending text.
     fn table(&mut self, b: &'a BoxNode) {
         if let Some(cap) = b
@@ -288,11 +290,11 @@ impl<'a> Writer<'a> {
         self.cur().shapes.push(Shape::Table(grid));
     }
 
-    /// Go `inlineRuns`: the runs of `b`, coalesced, with the spaces
-    /// collapsed, no empty run and no space at the two ends. The alt text of
-    /// an image that is not embedded is a plain run. A link target is
-    /// dropped (logged). The flag tells if the tree had a run at all: Go
-    /// makes a heading with none an untitled slide.
+    /// The runs of `b`, coalesced, with the spaces collapsed, no empty run
+    /// and no space at the two ends. The alt text of an image that is not
+    /// embedded is a plain run. A link target is dropped (logged). The flag
+    /// tells if the tree had a run at all: a heading with none makes an
+    /// untitled slide.
     fn inline_runs(&self, b: &BoxNode, keep: &dyn Fn(&BoxNode) -> bool) -> (Vec<StyledRun>, bool) {
         let mut raw = Vec::new();
         collect_runs_of(
@@ -315,9 +317,9 @@ impl<'a> Writer<'a> {
                 continue;
             }
             if !r.state.href.is_empty() {
-                (self.log)(&format!(
-                    "pptxwrite: hyperlink target {} dropped (text kept)",
-                    omnidoc_gostd::quote(&r.state.href)
+                crate::warn(&format!(
+                    "pptxwrite: hyperlink target {:?} dropped (text kept)",
+                    r.state.href
                 ));
             }
             runs.push(r);
@@ -334,7 +336,7 @@ impl<'a> Writer<'a> {
         (runs, any)
     }
 
-    /// Go `imageRun`: the image as a media part (once for each `src`) and a
+    /// The image as a media part (once for each `src`) and a
     /// queued picture, or its alt text when it cannot be embedded.
     fn image_run(&self, rc: &ReplacedContent) -> String {
         if rc.tag != "img" {
@@ -342,9 +344,8 @@ impl<'a> Writer<'a> {
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
-        let q = omnidoc_gostd::quote;
         let fail = |msg: String| {
-            (self.log)(&format!("pptxwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("pptxwrite: {msg}; keeping alt text"));
             alt.to_string()
         };
         if src.is_empty() {
@@ -359,26 +360,22 @@ impl<'a> Writer<'a> {
                 } else if let Some(loader) = self.loader {
                     loader.load(src)
                 } else {
-                    return fail(format!("no resource loader to fetch image {}", q(src)));
+                    return fail(format!("no resource loader to fetch image {src:?}"));
                 };
                 let data = match loaded {
                     Ok(r) => r.data,
-                    Err(e) => return fail(format!("fetching image {}: {e}", q(src))),
+                    Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
                 };
                 let cfg = match decode_config(&data) {
                     Ok(cfg) => cfg,
-                    Err(e) => return fail(format!("decoding image {}: {e}", q(src))),
+                    Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
                 };
                 let (ext, data, cfg) = match cfg.format {
                     f @ ("png" | "jpeg" | "gif") => (f, data, cfg),
                     format => match transcode_to_png(&data) {
                         Ok((png, cfg)) => ("png", png, cfg),
                         Err(_) => {
-                            return fail(format!(
-                                "image {} has unsupported format {}",
-                                q(src),
-                                q(format)
-                            ))
+                            return fail(format!("image {src:?} has unsupported format {format:?}"))
                         }
                     },
                 };
@@ -412,8 +409,9 @@ impl<'a> Writer<'a> {
         String::new()
     }
 
-    /// Go `assemble`: the parts in a fixed order with fixed times.
-    fn assemble(&self) -> Result<Vec<u8>, String> {
+    /// The package of the deck: the parts in a fixed order with fixed
+    /// times, so that the same input gives the same bytes.
+    fn assemble(&self) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
         let n = self.slides.len();
         let mut ct = format!("{XML_DECL}{CT_HEAD}");
@@ -472,13 +470,12 @@ impl<'a> Writer<'a> {
         let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
         let mut zw = omnidoc_zip::Writer::new();
         for (name, data) in &parts {
-            zw.add_deflated(name.as_bytes(), data, time, date)
-                .map_err(|e| e.to_string())?;
+            zw.add_deflated(name.as_bytes(), data, time, date)?;
         }
-        zw.finish().map_err(|e| e.to_string())
+        zw.finish()
     }
 
-    /// Go `slideXML`: the title, then the shapes from top to bottom. The
+    /// The XML of a slide: the title, then the shapes from top to bottom. The
     /// result has the media indices of the slide, each once.
     fn slide_xml(&self, s: &Slide) -> (String, Vec<usize>) {
         let (slide_w, slide_h) = (self.slide_w, self.slide_h);
@@ -508,7 +505,7 @@ impl<'a> Writer<'a> {
             let _ = write!(
                 sb,
                 "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"Picture\" descr=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rId{}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
-                escape(&p.alt, true),
+                escape::attr(&p.alt),
                 100 + p.media,
                 emu(margin_x),
                 emu(*y),
@@ -543,7 +540,7 @@ impl<'a> Writer<'a> {
                     sb.push_str("</a:graphicData></a:graphic></p:graphicFrame>");
                     y += h + margin_y / 2.0;
                     // The images of the cells follow the table: a cell holds
-                    // text only. Go drops them (rule pptx-cell-image).
+                    // text only (rule pptx-cell-image).
                     let cell_pics = std::mem::take(&mut self.media.borrow_mut().pending);
                     for p in &cell_pics {
                         pic(&mut sb, p, &mut y, &mut id);
@@ -553,16 +550,16 @@ impl<'a> Writer<'a> {
             }
         }
         if y > slide_h {
-            (self.log)("pptxwrite: slide content overflows its frame (clipped visually; content preserved)");
+            crate::warn("pptxwrite: slide content overflows its frame (clipped visually; content preserved)");
         }
         sb.push_str("</p:spTree></p:cSld></p:sld>");
         (sb, refs)
     }
 
-    /// Go `writeTableXML`: the first slot of a cell has its spans and its
+    /// The XML of a table: the first slot of a cell has its spans and its
     /// paragraphs; the other slots of a span are merge cells. A cell that does
     /// not own all the slots of its spans has no span, and its other slots
-    /// are empty cells (Go writes spans that overlap, rule pptx-overlap).
+    /// are empty cells, so that no spans overlap (rule pptx-overlap).
     fn table_xml(&self, sb: &mut String, grid: &Grid, width_pt: f64) {
         sb.push_str("<a:tbl><a:tblPr/><a:tblGrid>");
         let col_w = emu(width_pt) / grid.cols as i64;
@@ -632,20 +629,20 @@ impl<'a> Writer<'a> {
 
 impl Writer<'_> {
     /// The paragraphs of a table cell: one for each block with inline
-    /// content. Go makes one paragraph of all the text of the cell, with
-    /// nothing between the blocks (rule pptx-cell-blocks).
+    /// content, so that the text of two blocks does not join (rule
+    /// pptx-cell-blocks).
     fn cell_paras(&self, b: &BoxNode, out: &mut Vec<Vec<StyledRun>>) {
-        if has_inline_content(b) {
-            out.push(self.inline_runs(b, &|_| true).0);
-            return;
-        }
-        for c in &b.children {
-            self.cell_paras(c, out);
+        for c in cell_blocks(b) {
+            let runs = self.inline_runs(c, &|_| true).0;
+            // An empty box (no image) is no paragraph.
+            if !runs.is_empty() || !c.children.is_empty() {
+                out.push(runs);
+            }
         }
     }
 }
 
-/// Go `alignOf`.
+/// The DrawingML alignment of `text-align`.
 fn align_of(b: &BoxNode) -> &'static str {
     match b.style.text_align.as_str() {
         "center" => "center",
@@ -655,29 +652,10 @@ fn align_of(b: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `emu`: points to EMU (12700 for each point), with Go's truncation.
+/// Points to EMU (12700 for each point): add 0.5, then truncate toward
+/// zero.
 fn emu(pt: f64) -> i64 {
     (pt * 12700.0 + 0.5) as i64
-}
-
-/// A character that XML 1.0 allows. Go writes the others, and a consumer
-/// cannot read the part (rule xml-chars).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-fn escape(s: &str, attr: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attr => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 fn frame_xml(x: f64, y: f64, w: f64, h: f64) -> String {
@@ -690,7 +668,7 @@ fn frame_xml(x: f64, y: f64, w: f64, h: f64) -> String {
     )
 }
 
-/// Go `writeParaXML`. `size_pt` above 0 gives each run a font size.
+/// The XML of a paragraph. `size_pt` above 0 gives each run a font size.
 fn write_para(
     sb: &mut String,
     bullet: Bullet,
@@ -730,7 +708,7 @@ fn write_para(
         if r.state.italic {
             sb.push_str(" i=\"1\"");
         }
-        let _ = write!(sb, "/><a:t>{}</a:t></a:r>", escape(&r.text, false));
+        let _ = write!(sb, "/><a:t>{}</a:t></a:r>", escape::text(&r.text));
     }
     sb.push_str("</a:p>");
 }

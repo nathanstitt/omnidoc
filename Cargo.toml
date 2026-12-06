@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gostd", "crates/css", "crates/filtereffects", "crates/html", "crates/layout", "crates/layout-css", "crates/svg-filter", "crates/svg", "crates/svg-draw", "crates/hevc", "crates/heif", "crates/cfb", "crates/zip", "crates/xlsx", "crates/docx", "crates/xml", "crates/xls", "crates/omnidoc", "crates/omnidoc-cli", "crates/layout-paint", "crates/html-bench", "crates/inline", "crates/layout-font", "crates/resource", "crates/render", "crates/raster", "crates/filter", "crates/pdf", "crates/function", "crates/content", "crates/font", "crates/svgwrite", "crates/pdfwrite"]
+members = ["crates/css", "crates/filtereffects", "crates/html", "crates/layout", "crates/layout-css", "crates/svg-filter", "crates/svg", "crates/svg-draw", "crates/hevc", "crates/heif", "crates/cfb", "crates/zip", "crates/xlsx", "crates/docx", "crates/xml", "crates/xls", "crates/omnidoc", "crates/omnidoc-cli", "crates/layout-paint", "crates/html-bench", "crates/inline", "crates/layout-font", "crates/resource", "crates/render", "crates/raster", "crates/filter", "crates/pdf", "crates/content", "crates/font", "crates/pdfwrite", "crates/testlog"]
 
 [workspace.package]
 edition = "2021"

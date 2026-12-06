@@ -1,4 +1,4 @@
-//! Tables (Go `tables.go`), by the two strategies of pdfplumber and camelot:
+//! Tables, by the two strategies of pdfplumber and camelot:
 //!
 //! - lattice: a grid from the ruling lines. Close parallel rules snap
 //!   together; a word goes to the cell that holds its centre; a missing
@@ -47,32 +47,32 @@ const MIN_STREAM_ROWS: usize = 3;
 
 /// The most cells of a ruling grid. A larger grid is not a table: the
 /// buckets of its cells would take memory in proportion to the product of
-/// its row and column lines, which a small file can make very large. (Go
-/// has no limit.)
+/// its row and column lines, which a small file can make very large.
 pub(crate) const MAX_LATTICE_CELLS: usize = 100_000;
 
-/// Go `detect`: a lattice table if the rules make a grid, else a stream
+/// The table of a page: a lattice table if the rules make a grid, else a stream
 /// table, else none.
-pub(crate) fn detect(lines: &[Line], rules: &[Rule], logf: &dyn Fn(&str)) -> Option<Table> {
-    if let Some(t) = detect_lattice(lines, rules, logf) {
-        logf(&format!(
+pub(crate) fn detect(lines: &[Line], rules: &[Rule]) -> Option<Table> {
+    if let Some(t) = detect_lattice(lines, rules) {
+        tracing::warn!(
             "extract: table detected via lattice strategy ({}x{})",
             t.rows.len(),
             t.cols
-        ));
+        );
         return Some(t);
     }
     let t = detect_stream(lines)?;
-    logf(&format!(
+    tracing::warn!(
         "extract: table detected via stream strategy ({}x{})",
         t.rows.len(),
         t.cols
-    ));
+    );
     Some(t)
 }
 
-/// Go `detectLattice`.
-fn detect_lattice(lines: &[Line], rules: &[Rule], logf: &dyn Fn(&str)) -> Option<Table> {
+/// The lattice table of the ruling lines: a grid of 3 or more snapped lines
+/// each way, with at most `MAX_LATTICE_CELLS` cells.
+fn detect_lattice(lines: &[Line], rules: &[Rule]) -> Option<Table> {
     let hys: Vec<f64> = rules.iter().filter(|r| r.horizontal).map(|r| r.a).collect();
     let vxs: Vec<f64> = rules
         .iter()
@@ -86,9 +86,9 @@ fn detect_lattice(lines: &[Line], rules: &[Rule], logf: &dyn Fn(&str)) -> Option
     }
     let (nrows, ncols) = (row_lines.len() - 1, col_lines.len() - 1);
     if nrows.saturating_mul(ncols) > MAX_LATTICE_CELLS {
-        logf(&format!(
+        tracing::warn!(
             "extract: ruling grid {nrows}x{ncols} is over the limit of {MAX_LATTICE_CELLS} cells; not a table"
-        ));
+        );
         return None;
     }
     let (top, bottom) = (row_lines[0], row_lines[nrows]);
@@ -160,7 +160,7 @@ fn join_text(text: &mut String, more: &str) {
     }
 }
 
-/// Go `applySpans`: column spans over absent vertical rules, then row spans
+/// Sets the column spans over absent vertical rules, then row spans
 /// over absent horizontal rules.
 fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
     let nrows = grid.len();
@@ -205,7 +205,9 @@ fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
     }
 }
 
-/// Go `detectStream`.
+/// The stream table of the lines: a row for each line, with columns at the
+/// whitespace boundaries. It needs `MIN_STREAM_ROWS` lines with words and
+/// `MIN_STREAM_COLS` columns with text.
 fn detect_stream(lines: &[Line]) -> Option<Table> {
     if lines.len() < MIN_STREAM_ROWS {
         return None;
@@ -223,7 +225,7 @@ fn detect_stream(lines: &[Line]) -> Option<Table> {
         let mut row = vec![Cell::new(String::new()); ncols];
         for w in &l.words {
             let cx = (w.x0 + w.x1) / 2.0;
-            // Go `sort.SearchFloat64s`: the first boundary at or after cx.
+            // The first boundary at or after cx.
             let ci = bounds.partition_point(|&b| b < cx);
             let t = &mut row[ci].text;
             if !t.is_empty() {
@@ -247,7 +249,7 @@ fn detect_stream(lines: &[Line]) -> Option<Table> {
     })
 }
 
-/// Go `columnBoundaries`: the midpoints of wide gaps between words that
+/// The column boundaries: the midpoints of wide gaps between words that
 /// recur, within the snap distance, on half the lines or more, and that no
 /// word crosses. Sorted, with near copies removed.
 fn column_boundaries(lines: &[Line]) -> Vec<f64> {
@@ -304,7 +306,7 @@ fn words_in_region(
     })
 }
 
-/// Go `snap`: the sorted values, each run within the snap distance of the
+/// The sorted values, each run within the snap distance of the
 /// mean of its run merged into that mean.
 pub(crate) fn snap(vals: &[f64]) -> Vec<f64> {
     if vals.is_empty() {
@@ -327,7 +329,7 @@ pub(crate) fn snap(vals: &[f64]) -> Vec<f64> {
     out
 }
 
-/// Go `trackIndex`: the band between two grid lines that holds `v`.
+/// The band between two grid lines that holds `v`.
 fn track_index(lines: &[f64], v: f64) -> Option<usize> {
     let n = lines.len();
     if n < 2 || v < lines[0] - SNAP_TOL || v > lines[n - 1] + SNAP_TOL {
@@ -336,7 +338,7 @@ fn track_index(lines: &[f64], v: f64) -> Option<usize> {
     Some((0..n - 1).find(|&i| v <= lines[i + 1]).unwrap_or(n - 2))
 }
 
-/// Go `nearestIndex`: the nearest grid line within the snap distance; the
+/// The nearest grid line within the snap distance; the
 /// last one of equal distance.
 fn nearest_index(lines: &[f64], v: f64) -> Option<usize> {
     let (mut best, mut best_d) = (None, SNAP_TOL);
@@ -378,6 +380,7 @@ mod tests {
             x1: cx + 5.0,
             y,
             size: 10.0,
+            ..Word::default()
         }
     }
 
@@ -430,11 +433,7 @@ mod tests {
             line_of(vec![word_at("a", 50.0, 15.0), word_at("b", 150.0, 15.0)]),
             line_of(vec![word_at("c", 50.0, 35.0), word_at("d", 150.0, 35.0)]),
         ];
-        let log = std::cell::RefCell::new(Vec::new());
-        let t = detect(&lines, &rules, &|s: &str| {
-            log.borrow_mut().push(s.to_string())
-        })
-        .unwrap();
+        let (t, log) = omnidoc_testlog::capture(|| detect(&lines, &rules).unwrap());
         assert_eq!(
             texts(&t),
             [
@@ -443,10 +442,7 @@ mod tests {
             ]
         );
         assert_eq!((t.y_top, t.y_bottom), (0.0, 40.0));
-        assert_eq!(
-            *log.borrow(),
-            ["extract: table detected via lattice strategy (2x2)"]
-        );
+        assert_eq!(log, "extract: table detected via lattice strategy (2x2)\n");
     }
 
     #[test]
@@ -495,7 +491,7 @@ mod tests {
             line_of(vec![word_at("wide", 50.0, 15.0), word_at("x", 150.0, 15.0)]),
             line_of(vec![word_at("c", 50.0, 35.0), word_at("d", 150.0, 35.0)]),
         ];
-        let t = detect(&lines, &rules, &|_: &str| {}).unwrap();
+        let t = detect(&lines, &rules).unwrap();
         assert_eq!(
             texts(&t),
             [
@@ -542,7 +538,7 @@ mod tests {
                 b1: 40.0,
             },
         ];
-        let t = detect(&lines, &rules, &|_: &str| {}).unwrap();
+        let t = detect(&lines, &rules).unwrap();
         assert_eq!(
             texts(&t),
             [
@@ -555,17 +551,14 @@ mod tests {
     #[test]
     fn lattice_needs_a_grid_and_a_size_limit() {
         let rules = grid_rules(&[0.0, 100.0], &[0.0, 20.0, 40.0]);
-        assert!(detect_lattice(&[], &rules, &|_: &str| {}).is_none());
+        assert!(detect_lattice(&[], &rules).is_none());
         let xs: Vec<f64> = (0..400).map(|i| f64::from(i) * 10.0).collect();
         let ys: Vec<f64> = (0..400).map(|i| f64::from(i) * 10.0).collect();
-        let log = std::cell::RefCell::new(Vec::new());
-        assert!(detect_lattice(&[], &grid_rules(&xs, &ys), &|s: &str| log
-            .borrow_mut()
-            .push(s.to_string()))
-        .is_none());
+        let (t, log) = omnidoc_testlog::capture(|| detect_lattice(&[], &grid_rules(&xs, &ys)));
+        assert!(t.is_none());
         assert_eq!(
-            *log.borrow(),
-            ["extract: ruling grid 399x399 is over the limit of 100000 cells; not a table"]
+            log,
+            "extract: ruling grid 399x399 is over the limit of 100000 cells; not a table\n"
         );
     }
 
@@ -581,15 +574,11 @@ mod tests {
                 ])
             })
             .collect();
-        let log = std::cell::RefCell::new(Vec::new());
-        let t = detect(&lines, &[], &|s: &str| log.borrow_mut().push(s.to_string())).unwrap();
+        let (t, log) = omnidoc_testlog::capture(|| detect(&lines, &[]).unwrap());
         assert_eq!(t.cols, 3);
         assert_eq!(t.rows[3][2].text, "p3");
         assert_eq!((t.y_top, t.y_bottom), (100.0, 136.0));
-        assert_eq!(
-            *log.borrow(),
-            ["extract: table detected via stream strategy (4x3)"]
-        );
+        assert_eq!(log, "extract: table detected via stream strategy (4x3)\n");
     }
 
     /// A word of the given size between x0 and x1.
@@ -600,6 +589,7 @@ mod tests {
             x1,
             y,
             size,
+            ..Word::default()
         }
     }
 
@@ -619,7 +609,7 @@ mod tests {
             })
             .collect();
         assert_eq!(column_boundaries(&lines), [100.0, 160.0]);
-        let t = detect(&lines, &[], &|_: &str| {}).unwrap();
+        let t = detect(&lines, &[]).unwrap();
         assert_eq!(t.rows[2][0].text, "a2");
         assert_eq!(t.rows[2][1].text, "b2");
         // With a size of 10 the gaps are less than 1.5 sizes (15 points).

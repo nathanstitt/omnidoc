@@ -1,4 +1,4 @@
-use crate::{malformed, StageError};
+use crate::StageError;
 
 const CLEAR: usize = 256;
 const EOD: usize = 257;
@@ -9,8 +9,14 @@ const MAX_ENTRIES: usize = 4096;
 /// and end of data (257). With `early_change` 1 (the PDF default) the code
 /// width increases one code earlier.
 ///
-/// Data that ends with no EOD code gives the output so far.
+/// Data that ends with no EOD code gives the output so far. `EarlyChange`
+/// other than 0 and 1 is an error (ISO 32000-1 Table 8).
 pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, StageError> {
+    let early_change = match early_change {
+        0 => 0,
+        1 => 1,
+        other => return Err(StageError::LzwEarlyChange(other)),
+    };
     let mut out = Vec::new();
     let mut bits = BitReader { data, bit_pos: 0 };
 
@@ -22,8 +28,8 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
         t
     };
     let mut table = new_table();
-    // Go lets the table grow without limit. The entries above 4095 are never
-    // read, so only their count is kept here.
+    // The entries above 4095 are never read, so only their count is kept
+    // here.
     let mut table_len = table.len();
     let mut code_width = 9;
     let mut prev: Option<Vec<u8>> = None;
@@ -49,7 +55,7 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
                 e.push(p[0]);
                 e
             }
-            _ => return malformed(format!("lzw: bad code {code} (table size {table_len})")),
+            _ => return Err(StageError::LzwCode { code, table_len }),
         };
         out.extend_from_slice(&entry);
 
@@ -62,10 +68,8 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
         }
         prev = Some(entry);
 
-        match (table_len as i64)
-            .wrapping_add(early_change)
-            .wrapping_sub(1)
-        {
+        // `table_len` is 258 or more, so this does not go below 0.
+        match table_len + early_change - 1 {
             511 => code_width = 10,
             1023 => code_width = 11,
             2047 => code_width = 12,

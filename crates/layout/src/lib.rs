@@ -1,5 +1,5 @@
 //! Laid-out pages: the positioned items that a layout engine (HTML, DOCX)
-//! gives to the painter. Port of Go `pkg/internal/layout`.
+//! gives to the painter.
 //!
 //! Coordinates are in points, y down, from the top-left corner of the page.
 
@@ -106,7 +106,7 @@ pub enum Item {
 
 /// One `box-shadow`. The rectangle is the shape of the shadow: the border
 /// box for an outer shadow, the padding box for an inset shadow.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShadowItem {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -120,6 +120,9 @@ pub struct ShadowItem {
     pub spread: f64,
     pub color: Rgba8,
     pub inset: bool,
+    /// The radii of the rectangle (the border box or the padding box) of a
+    /// rounded box; `None` for square corners. (Boxed: an item is small.)
+    pub radii: Option<Box<CornerRadii>>,
 }
 
 /// The standard deviation of the Gaussian blur of a `box-shadow` with the
@@ -210,19 +213,27 @@ pub struct ImageItem {
     pub w_pt: f64,
     pub h_pt: f64,
     pub fit: ObjectFit,
-    /// `object-position` as fractions.
+    /// `object-position`: the image is at a fraction (`pos_x`, `pos_y`) of
+    /// the free space of the box, plus a length in points (`pos_x_px`,
+    /// `pos_y_px`).
     pub pos_x: f64,
     pub pos_y: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
 }
 
 /// CSS `background-size`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum BgSizeKind {
     #[default]
     Auto,
     Cover,
     Contain,
-    Explicit,
+    /// Pixels for each axis; `None` is `auto` for that axis.
+    Explicit {
+        w: Option<f64>,
+        h: Option<f64>,
+    },
 }
 
 /// A CSS background image. One of `img`, `scene` and `gradient` is set.
@@ -248,25 +259,73 @@ pub struct BackgroundImageItem {
     pub clip_w: f64,
     pub clip_h: f64,
     pub size_kind: BgSizeKind,
-    /// For [`BgSizeKind::Explicit`]: pixels for each axis; 0 or less is
-    /// `auto`.
-    pub size_w: f64,
-    pub size_h: f64,
-    /// The position: a fraction of the free space if `pos_*_is_pct`, else
-    /// pixels.
+    /// The position on each axis: a fraction of the free space plus pixels
+    /// (`right 10px` is the fraction 1 and −10 pixels).
     pub pos_x_frac: f64,
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub pos_x_is_pct: bool,
-    pub pos_y_is_pct: bool,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: TileRepeat,
+    pub repeat_y: TileRepeat,
+}
+
+/// How a background image repeats on one axis (CSS Backgrounds 3 §2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileRepeat {
+    #[default]
+    Repeat,
+    /// As many whole tiles as fit in the positioning area, with equal
+    /// space between them; the first and the last touch its edges.
+    Space,
+    /// The tile is scaled so that a whole number of tiles fills the
+    /// positioning area.
+    Round,
+    NoRepeat,
 }
 
 impl BackgroundImageItem {
-    /// The size of one tile. (0, 0) if the source has no size.
+    /// The size of one tile, after `round` (CSS Backgrounds 3 §3.9). (0, 0)
+    /// if the source has no size.
     pub fn tile_size(&self) -> (f64, f64) {
+        let (mut tw, mut th) = self.sized_tile();
+        if tw <= 0.0 || th <= 0.0 {
+            return (tw, th);
+        }
+        // A whole number of tiles, at least one, fills the area.
+        let round = |tile: f64, area: f64| {
+            if area <= 0.0 {
+                return tile;
+            }
+            area / (area / tile).round().max(1.0)
+        };
+        let (rx, ry) = (
+            self.repeat_x == TileRepeat::Round,
+            self.repeat_y == TileRepeat::Round,
+        );
+        let (w0, h0) = (tw, th);
+        if rx {
+            tw = round(tw, self.origin_w);
+        }
+        if ry {
+            th = round(th, self.origin_h);
+        }
+        // With `round` on one axis and an auto size on the other, the other
+        // axis keeps the ratio.
+        let (auto_w, auto_h) = match self.size_kind {
+            BgSizeKind::Auto => (true, true),
+            BgSizeKind::Explicit { w, h } => (w.is_none(), h.is_none()),
+            BgSizeKind::Cover | BgSizeKind::Contain => (false, false),
+        };
+        if rx && !ry && auto_h {
+            th = h0 * tw / w0;
+        } else if ry && !rx && auto_w {
+            tw = w0 * th / h0;
+        }
+        (tw, th)
+    }
+
+    /// The size of one tile from `background-size`.
+    fn sized_tile(&self) -> (f64, f64) {
         let (iw, ih) = (self.intrinsic_w, self.intrinsic_h);
         if iw <= 0.0 || ih <= 0.0 {
             return (0.0, 0.0);
@@ -276,11 +335,11 @@ impl BackgroundImageItem {
             BgSizeKind::Cover => scaled((self.origin_w / iw).max(self.origin_h / ih)),
             BgSizeKind::Contain => scaled((self.origin_w / iw).min(self.origin_h / ih)),
             // An axis that is `auto` keeps the ratio of the source.
-            BgSizeKind::Explicit => match (self.size_w, self.size_h) {
-                (w, h) if w <= 0.0 && h <= 0.0 => (iw, ih),
-                (w, h) if w <= 0.0 => (h * (iw / ih), h),
-                (w, h) if h <= 0.0 => (w, w * (ih / iw)),
-                (w, h) => (w, h),
+            BgSizeKind::Explicit { w, h } => match (w, h) {
+                (None, None) => (iw, ih),
+                (None, Some(h)) => (h * (iw / ih), h),
+                (Some(w), None) => (w, w * (ih / iw)),
+                (Some(w), Some(h)) => (w, h),
             },
             BgSizeKind::Auto => (iw, ih),
         }
@@ -361,13 +420,50 @@ pub struct VectorItem {
 mod tests {
     use super::*;
 
+    // CSS Backgrounds 3 §3.9: with `round`, a whole number of tiles fills
+    // the area; with `round` on one axis and an auto size on the other,
+    // that axis keeps the ratio.
+    #[test]
+    fn round_tiles() {
+        let item = |repeat_x, repeat_y, size_kind| BackgroundImageItem {
+            intrinsic_w: 30.0,
+            intrinsic_h: 20.0,
+            origin_w: 100.0,
+            origin_h: 45.0,
+            size_kind,
+            repeat_x,
+            repeat_y,
+            ..Default::default()
+        };
+        use TileRepeat::{Repeat, Round};
+        let auto = BgSizeKind::Auto;
+        assert_eq!(item(Round, Round, auto).tile_size(), (100.0 / 3.0, 22.5));
+        let (w, h) = item(Round, Repeat, auto).tile_size();
+        assert_eq!(w, 100.0 / 3.0);
+        assert!((h - 200.0 / 9.0).abs() < 1e-9, "{h}");
+        let explicit = BgSizeKind::Explicit {
+            w: Some(30.0),
+            h: Some(20.0),
+        };
+        assert_eq!(
+            item(Round, Repeat, explicit).tile_size(),
+            (100.0 / 3.0, 20.0)
+        );
+        // An `auto` height keeps the ratio of the source.
+        let auto_h = BgSizeKind::Explicit {
+            w: Some(60.0),
+            h: None,
+        };
+        assert_eq!(item(Repeat, Repeat, auto_h).tile_size(), (60.0, 40.0));
+        assert_eq!(item(Repeat, Repeat, auto).tile_size(), (30.0, 20.0));
+    }
+
     #[test]
     fn runes() {
         assert_eq!("".chars().collect::<Runes>(), Runes::None);
         assert_eq!("a".chars().collect::<Runes>(), Runes::One('a'));
         assert_eq!("ffi".chars().collect::<Runes>().as_slice(), ['f', 'f', 'i']);
-        // An item is small: a page has thousands. (The Go struct has each
-        // payload in each item.)
+        // An item is small: a page has thousands.
         assert!(
             std::mem::size_of::<Item>() <= 112,
             "{}",

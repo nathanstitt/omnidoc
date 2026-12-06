@@ -1,8 +1,8 @@
-//! The write-only PDF object model and the file serializer. Port of Go
-//! `object.go`.
+//! The write-only PDF object model and the file serializer.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::Write as _;
 
 /// An indirect object id, from 1. The writer gives out ids; there is no
 /// "null" id.
@@ -41,29 +41,83 @@ impl Obj {
     }
 }
 
-/// A body object: a value, or a stream with its encoded data.
-enum Body {
-    Value(Obj),
-    Stream(Dict, Vec<u8>),
-}
-
-/// Collects the indirect objects of a file.
-#[derive(Default)]
-pub(crate) struct Writer {
-    objs: Vec<Option<Body>>,
+/// Writes the indirect objects of a file to its output as they come.
+///
+/// An object is written when it gets its value, so the file holds the
+/// objects in that order (not in id order); the cross-reference table at
+/// the end gives the offset of each id. The first error of the output stops
+/// the writes and is the result of [`Writer::finish`].
+pub(crate) struct Writer<'o> {
+    out: std::io::BufWriter<&'o mut dyn std::io::Write>,
+    /// The bytes written so far.
+    pos: usize,
+    /// The offset of each id, from id 1; `None` for an id that has no value
+    /// yet.
+    offsets: Vec<Option<usize>>,
     root: Option<Ref>,
     info: Option<Ref>,
+    err: Option<std::io::Error>,
+    /// The serialized value (or stream dictionary) of the current object.
+    scratch: Vec<u8>,
 }
 
-impl Writer {
+impl<'o> Writer<'o> {
+    /// A writer that has written the file header to `out`.
+    pub(crate) fn new(out: &'o mut dyn std::io::Write) -> Self {
+        let mut w = Writer {
+            out: std::io::BufWriter::with_capacity(1 << 16, out),
+            pos: 0,
+            offsets: Vec::new(),
+            root: None,
+            info: None,
+            err: None,
+            scratch: Vec::new(),
+        };
+        w.emit(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n");
+        w
+    }
+
+    /// True if the output gave an error; nothing more is written.
+    pub(crate) fn failed(&self) -> bool {
+        self.err.is_some()
+    }
+
+    fn emit(&mut self, data: &[u8]) {
+        if self.err.is_some() {
+            return;
+        }
+        match self.out.write_all(data) {
+            Ok(()) => self.pos += data.len(),
+            Err(e) => self.err = Some(e),
+        }
+    }
+
+    /// Writes object `id`: the value (or stream dictionary) in `scratch`,
+    /// then the stream data if there is one.
+    fn emit_object(&mut self, id: Ref, stream: Option<&[u8]>) {
+        self.offsets[id.0 as usize - 1] = Some(self.pos);
+        let scratch = std::mem::take(&mut self.scratch);
+        self.emit(format!("{} 0 obj\n", id.0).as_bytes());
+        self.emit(&scratch);
+        if let Some(data) = stream {
+            self.emit(b"\nstream\n");
+            self.emit(data);
+            self.emit(b"\nendstream");
+        }
+        self.emit(b"\nendobj\n");
+        self.scratch = scratch;
+    }
+
     /// Reserves the next id.
     pub(crate) fn alloc(&mut self) -> Ref {
-        self.objs.push(None);
-        Ref(self.objs.len() as u32)
+        self.offsets.push(None);
+        Ref(self.offsets.len() as u32)
     }
 
     pub(crate) fn put(&mut self, id: Ref, obj: Obj) {
-        self.objs[id.0 as usize - 1] = Some(Body::Value(obj));
+        self.scratch.clear();
+        write_obj(&mut self.scratch, &obj);
+        self.emit_object(id, None);
     }
 
     /// Allocates an object that holds `obj`.
@@ -84,48 +138,37 @@ impl Writer {
     /// Adds a stream: the data is compressed (zlib) and `/Filter` and
     /// `/Length` are set.
     pub(crate) fn add_stream(&mut self, dict: Dict, data: &[u8]) -> Ref {
-        self.add_zlib_stream(dict, miniz_oxide::deflate::compress_to_vec_zlib(data, 6))
+        self.add_zlib_stream(dict, &miniz_oxide::deflate::compress_to_vec_zlib(data, 6))
     }
 
     /// Adds a stream whose data is already compressed (zlib).
-    pub(crate) fn add_zlib_stream(&mut self, mut dict: Dict, data: Vec<u8>) -> Ref {
+    pub(crate) fn add_zlib_stream(&mut self, mut dict: Dict, data: &[u8]) -> Ref {
         dict.insert("Filter".into(), Obj::name("FlateDecode"));
         dict.insert("Length".into(), Obj::Int(data.len() as i64));
         let id = self.alloc();
-        self.objs[id.0 as usize - 1] = Some(Body::Stream(dict, data));
+        self.scratch.clear();
+        write_dict(&mut self.scratch, &dict);
+        self.emit_object(id, Some(data));
         id
     }
 
-    /// The whole file: header, body, cross-reference table and trailer.
-    /// An id that was allocated and never filled is an error of the writer.
-    pub(crate) fn serialize(&self) -> Result<Vec<u8>, String> {
-        let mut b: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
-        let mut offsets = Vec::with_capacity(self.objs.len());
-        for (i, obj) in self.objs.iter().enumerate() {
-            let id = i + 1;
-            let Some(obj) = obj else {
-                return Err(format!("pdfwrite: object {id} allocated but never put"));
-            };
-            offsets.push(b.len());
-            b.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
-            match obj {
-                Body::Value(o) => write_obj(&mut b, o),
-                Body::Stream(d, data) => {
-                    write_dict(&mut b, d);
-                    b.extend_from_slice(b"\nstream\n");
-                    b.extend_from_slice(data);
-                    b.extend_from_slice(b"\nendstream");
-                }
-            }
-            b.extend_from_slice(b"\nendobj\n");
+    /// Writes the cross-reference table and the trailer, and flushes the
+    /// output. An id that was allocated and never filled is an error of the
+    /// writer.
+    pub(crate) fn finish(mut self) -> Result<(), crate::Error> {
+        if let Some(e) = self.err.take() {
+            return Err(crate::Error::Write(e));
         }
-        let xref = b.len();
-        let n = self.objs.len() + 1;
+        if let Some(i) = self.offsets.iter().position(Option::is_none) {
+            return Err(crate::Error::Unfilled(i + 1));
+        }
+        let xref = self.pos;
+        let n = self.offsets.len() + 1;
         let mut t = format!("xref\n0 {n}\n0000000000 65535 f \n");
-        for off in &offsets {
+        for off in self.offsets.iter().flatten() {
             let _ = writeln!(t, "{off:010} 00000 n ");
         }
-        b.extend_from_slice(t.as_bytes());
+        let mut b = t.into_bytes();
         let mut trailer = Dict::new();
         trailer.insert("Size".into(), Obj::Int(n as i64));
         if let Some(root) = self.root {
@@ -137,7 +180,16 @@ impl Writer {
         b.extend_from_slice(b"trailer\n");
         write_dict(&mut b, &trailer);
         b.extend_from_slice(format!("\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-        Ok(b)
+        self.emit(&b);
+        if self.err.is_none() {
+            if let Err(e) = self.out.flush() {
+                self.err = Some(e);
+            }
+        }
+        match self.err {
+            Some(e) => Err(crate::Error::Write(e)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -186,7 +238,7 @@ fn write_dict(b: &mut Vec<u8>, d: &Dict) {
 /// float range of ISO 32000-1 Annex C.2).
 const MAX_REAL: f64 = 3.403e38;
 
-/// Go `formatReal`: fixed point with at most 4 decimals, no trailing zeros
+/// A real as text: fixed point with at most 4 decimals, no trailing zeros
 /// and no "-0". A value that is not finite is 0, and a large value is
 /// clamped, so a reader does not reject the file.
 pub(crate) fn format_real(f: f64) -> String {
@@ -205,7 +257,7 @@ pub(crate) fn format_real(f: f64) -> String {
     s
 }
 
-/// Go `escapeName`: `#xx` for the bytes that a bare name cannot hold.
+/// A name with `#xx` for the bytes that a bare name cannot hold.
 fn escape_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &c in s.as_bytes() {
@@ -218,7 +270,7 @@ fn escape_name(s: &str) -> String {
     out
 }
 
-/// Go `escapeString`: the body of a literal string.
+/// Writes the escaped body of a literal string.
 fn escape_string(b: &mut Vec<u8>, s: &[u8]) {
     for &c in s {
         match c {
@@ -255,8 +307,44 @@ mod tests {
 
     #[test]
     fn unfilled_object_is_an_error() {
-        let mut w = Writer::default();
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
         w.alloc();
-        assert!(w.serialize().is_err());
+        assert!(matches!(w.finish(), Err(crate::Error::Unfilled(1))));
+    }
+
+    #[test]
+    fn objects_are_written_in_put_order_with_their_offsets() {
+        let mut out = Vec::new();
+        let mut w = Writer::new(&mut out);
+        let a = w.alloc();
+        let b = w.put1(Obj::Int(7));
+        w.put(a, Obj::Ref(b));
+        w.set_root(a);
+        w.finish().unwrap();
+        let at = |pat: &[u8]| out.windows(pat.len()).position(|w| w == pat).unwrap();
+        let (one, two) = (at(b"1 0 obj"), at(b"2 0 obj"));
+        let s = String::from_utf8_lossy(&out).into_owned();
+        assert!(two < one, "{s}");
+        let want = format!("{one:010} 00000 n \n{two:010} 00000 n ");
+        assert!(s.contains(&want), "{s}");
+    }
+
+    #[test]
+    fn output_error_is_the_result() {
+        struct Full;
+        impl std::io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = Full;
+        let mut w = Writer::new(&mut out);
+        w.put1(Obj::Str(vec![b'x'; 1 << 17]));
+        assert!(w.failed());
+        assert!(matches!(w.finish(), Err(crate::Error::Write(_))));
     }
 }

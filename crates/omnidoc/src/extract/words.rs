@@ -1,20 +1,23 @@
-//! Glyphs grouped into words and lines (Go `words.go`), with the tolerance
+//! Glyphs grouped into words and lines, with the tolerance
 //! rules of pdfplumber `extract_words`: a horizontal gap wider than a part of
 //! the font size, or a space glyph, ends a word; a baseline shift wider than
 //! a part of the font size ends a line.
+
+use omnidoc_content::FontStyle;
 
 use super::bidi::reorder_words_to_logical;
 use super::Glyph;
 
 /// A run of glyphs with no gap, on one baseline. `size` is the size of the
-/// first glyph.
-#[derive(Debug, Clone, PartialEq)]
+/// first glyph; `style` is bold or italic when each glyph is.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Word {
     pub text: String,
     pub x0: f64,
     pub x1: f64,
     pub y: f64,
     pub size: f64,
+    pub style: FontStyle,
 }
 
 /// The words of one baseline, left to right. `size` is the median glyph
@@ -37,10 +40,11 @@ const LINE_GAP_FRAC: f64 = 0.5;
 /// x; a glyph joins the line when its baseline is within the tolerance of
 /// the largest size of the line.
 ///
-/// (Go `buildLines` sorts with a comparison that treats baselines within
-/// the tolerance as equal, which is not an order, and compares a glyph with
-/// the size of the glyph before it. So it can mix the glyphs of two lines
-/// that are near, and cut a line where a small glyph follows a large one.)
+/// The sort does not use the tolerance: a comparison that treats near
+/// baselines as equal is not an order, and can mix the glyphs of two near
+/// lines. The largest size of the line, not the size of the glyph before,
+/// sets the tolerance, so a small glyph after a large one does not cut the
+/// line.
 pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
     if glyphs.is_empty() {
         return Vec::new();
@@ -69,16 +73,18 @@ pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
     lines
 }
 
-/// Go `assembleLine`: the glyphs of one baseline as words.
+/// The glyphs of one baseline as words.
 fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
 
     let mut words = Vec::new();
     let mut text = String::new();
     let (mut wx0, mut wx1, mut wy, mut wsize) = (0.0, 0.0, 0.0, 0.0);
+    // A word is bold or italic when each of its glyphs is.
+    let mut wstyle = FontStyle::default();
     let mut started = false;
     let mut prev_x1 = 0.0;
-    let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size| {
+    let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size, style| {
         if *started && !text.is_empty() {
             words.push(Word {
                 text: std::mem::take(text),
@@ -86,6 +92,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
                 x1,
                 y,
                 size,
+                style,
             });
         }
         text.clear();
@@ -94,23 +101,26 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     for g in &glyphs {
         if g.is_space {
             // A space is a hard word break.
-            end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+            end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
             prev_x1 = g.x1;
             continue;
         }
         let gap = g.x - prev_x1;
         if started && gap > WORD_GAP_FRAC * g.size.max(wsize) {
-            end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+            end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
         }
-        if !started {
-            (wx0, wy, wsize) = (g.x, g.y, g.size);
+        if started {
+            wstyle.bold &= g.style.bold;
+            wstyle.italic &= g.style.italic;
+        } else {
+            (wx0, wy, wsize, wstyle) = (g.x, g.y, g.size, g.style);
             started = true;
         }
         text.push(rune_or_placeholder(g.rune));
         wx1 = g.x1;
         prev_x1 = g.x1;
     }
-    end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+    end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
 
     // The words are in visual order; right-to-left text is put back in
     // reading order.
@@ -160,7 +170,8 @@ pub(crate) fn line_right(words: &[Word]) -> f64 {
     words.iter().map(|w| w.x1).reduce(f64::max).unwrap_or(0.0)
 }
 
-/// Go `median`: 0 for no value.
+/// The median of the values; the mean of the two middle values for an even
+/// count; 0 for no value.
 pub(crate) fn median(vals: &[f64]) -> f64 {
     if vals.is_empty() {
         return 0.0;
@@ -175,7 +186,7 @@ pub(crate) fn median(vals: &[f64]) -> f64 {
     }
 }
 
-/// Go `bodyFontSize`: the median line size, each line counted once for each
+/// The body font size: the median line size, each line counted once for each
 /// word, so that the body text outweighs the headings.
 pub(crate) fn body_font_size(lines: &[Line]) -> f64 {
     let mut sizes = Vec::new();
@@ -198,6 +209,7 @@ pub(crate) mod tests {
             x1: x + advance,
             size: 10.0,
             is_space: false,
+            style: FontStyle::default(),
         }
     }
 
@@ -248,9 +260,8 @@ pub(crate) mod tests {
         assert_eq!(build_lines(&gs)[0].text(), "a\u{FFFD}");
     }
 
-    /// A small glyph after a large one on a raised baseline: Go cuts the
-    /// line after it and mixes the order; the baseline grouping keeps one
-    /// line, in x order.
+    /// A small glyph after a large one on a raised baseline: the baseline
+    /// grouping keeps one line, in x order.
     #[test]
     fn mixed_sizes_stay_on_one_line() {
         let mut gs = glyph_string("ALL", 72.0, 82.3, 6.0, 0.0);
@@ -277,7 +288,8 @@ pub(crate) mod tests {
                     x0: 0.0,
                     x1: 1.0,
                     y: 0.0,
-                    size
+                    size,
+                    ..Word::default()
                 };
                 n
             ],

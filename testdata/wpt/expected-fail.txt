@@ -1,0 +1,833 @@
+# WPT reftests that fail now, with the reason. Written by OMNIDOC_UPDATE_WPT=1.
+css/CSS2/abspos/abspos-containing-block-initial-004a.xht 96000 pixels differ
+css/CSS2/abspos/abspos-containing-block-initial-004b.xht 96000 pixels differ
+css/CSS2/abspos/abspos-containing-block-initial-004c.xht 96000 pixels differ
+css/CSS2/abspos/abspos-containing-block-initial-004d.xht 96000 pixels differ
+css/CSS2/abspos/abspos-containing-block-initial-004e.xht 1 pixels differ
+css/CSS2/abspos/abspos-containing-block-initial-004f.xht 1 pixels differ
+css/CSS2/backgrounds/background-001.xht 38250 pixels differ
+css/CSS2/backgrounds/background-position-008.xht 18624 pixels differ
+css/CSS2/backgrounds/background-position-121.xht 18624 pixels differ
+css/CSS2/backgrounds/background-repeat-005.xht 160590 pixels differ
+css/CSS2/bidi-005.xht 5953 pixels differ
+css/CSS2/bidi-006.xht 5953 pixels differ
+css/CSS2/bidi-008.xht 72864 pixels differ
+css/CSS2/bidi-009.xht 6672 pixels differ
+css/CSS2/bidi-010.xht 736 pixels differ
+css/CSS2/bidi-text/bidi-001.xht 12533 pixels differ
+css/CSS2/bidi-text/bidi-006a.xht 123702 pixels differ
+css/CSS2/bidi-text/bidi-008b.xht 76581 pixels differ
+css/CSS2/bidi-text/bidi-011.xht 29180 pixels differ
+css/CSS2/bidi-text/bidi-box-model-005.xht 1310 pixels differ
+css/CSS2/bidi-text/bidi-breaking-001.xht 1404 pixels differ
+css/CSS2/bidi-text/bidi-inline-001.xht 246 pixels differ
+css/CSS2/bidi-text/direction-applies-to-008.xht 989 pixels differ
+css/CSS2/borders/border-005.xht 37056 pixels differ
+css/CSS2/borders/border-bottom-width-applies-to-003.xht 9312 pixels differ
+css/CSS2/borders/border-left-applies-to-012.xht 291 pixels differ
+css/CSS2/borders/border-right-width-058.xht 18624 pixels differ
+css/CSS2/borders/border-top-applies-to-009.xht 384 pixels differ
+css/CSS2/box-display/anonymous-box-generation-001.xht 4041 pixels differ
+css/CSS2/box-display/block-in-inline-008.xht 8480 pixels differ
+css/CSS2/box-display/containing-block-004.xht 10100 pixels differ
+css/CSS2/box-display/containing-block-010.xht 9312 pixels differ
+css/CSS2/box-display/containing-block-026.xht 10100 pixels differ
+css/CSS2/box-display/display-008.xht 3446 pixels differ
+css/CSS2/box-display/display-014.xht 474 pixels differ
+css/CSS2/box/ltr-basic.xht 630 pixels differ
+css/CSS2/box/ltr-ib.xht 630 pixels differ
+css/CSS2/box/ltr-span-only-ib.xht 781 pixels differ
+css/CSS2/box/ltr-span-only.xht 781 pixels differ
+css/CSS2/box/negative-margin-inline-001.html 2298 pixels differ
+css/CSS2/box/negative-margin-inline-002.html 2300 pixels differ
+css/CSS2/box/negative-margin-inline-003.html 16 pixels differ
+css/CSS2/box/negative-margin-inline-004.html 4453 pixels differ
+css/CSS2/cascade/specificity-001.xht 400 pixels differ
+css/CSS2/colors/color-175.xht 1232 pixels differ
+css/CSS2/colors/color-176.xht 848 pixels differ
+css/CSS2/colors/color-177.xht 1232 pixels differ
+css/CSS2/colors/color-applies-to-001.xht 924 pixels differ
+css/CSS2/colors/color-applies-to-002.xht 924 pixels differ
+css/CSS2/colors/color-applies-to-003.xht 924 pixels differ
+css/CSS2/colors/color-applies-to-004.xht 924 pixels differ
+css/CSS2/colors/color-applies-to-005.xht 429 pixels differ
+css/CSS2/colors/color-applies-to-006.xht 429 pixels differ
+css/CSS2/css1/c16-descendant-001.xht 2987 pixels differ
+css/CSS2/css1/c414-flt-fit-000.xht 427 pixels differ
+css/CSS2/css1/c414-flt-wrap-001.xht 211 pixels differ
+css/CSS2/css1/c547-indent-001.xht 17736 pixels differ
+css/CSS2/css1/c5510-padn-002.xht 709 pixels differ
+css/CSS2/css1/c5512-brdr-rw-003.xht 2083 pixels differ
+css/CSS2/css1/c5516-ibrdr-c-000.xht 5610 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-001.html 20 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-002.html 840 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-003.html 340 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-004.html 340 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-005.html 1892 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-006.html 1872 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-008.html 20 pixels differ
+css/CSS2/css21-errata/s-11-1-1b-009.html 340 pixels differ
+css/CSS2/floats-clear/adjacent-floats-001.xht 21696 pixels differ
+css/CSS2/floats-clear/clear-applies-to-008.xht 484 pixels differ
+css/CSS2/floats-clear/clear-float-009.xht 32544 pixels differ
+css/CSS2/floats-clear/float-applies-to-009.xht 10944 pixels differ
+css/CSS2/floats-clear/float-replaced-height-006.xht 19400 pixels differ
+css/CSS2/floats-clear/floats-005.xht 120 pixels differ
+css/CSS2/floats-clear/floats-036.xht 771 pixels differ
+css/CSS2/floats-clear/floats-144.xht 3408 pixels differ
+css/CSS2/floats-clear/floats-clear-multicol-balancing-002.html 510 pixels differ
+css/CSS2/floats/float-nowrap-3.html 727 pixels differ
+css/CSS2/floats/float-table-align-left-quirk.html 322 pixels differ
+css/CSS2/floats/floats-placement-vertical-003.xht 10000 pixels differ
+css/CSS2/floats/floats-rule3-outside-right-002.xht blank
+css/CSS2/floats/floats-wrap-bfc-002-left-overflow.xht 50000 pixels differ
+css/CSS2/floats/floats-wrap-top-below-inline-002l.xht 38000 pixels differ
+css/CSS2/fonts/font-applies-to-002.xht 1413 pixels differ
+css/CSS2/fonts/font-applies-to-008.xht 1413 pixels differ
+css/CSS2/fonts/font-applies-to-014.xht 1413 pixels differ
+css/CSS2/fonts/font-family-014.xht 14758 pixels differ
+css/CSS2/generated-content/after-content-display-001.xht 353 pixels differ
+css/CSS2/generated-content/content-011.xht 26 pixels differ
+css/CSS2/generated-content/content-032.xht 5164 pixels differ
+css/CSS2/generated-content/content-057.xht 5374 pixels differ
+css/CSS2/generated-content/content-099.xht 5123 pixels differ
+css/CSS2/generated-content/content-155.xht 4939 pixels differ
+css/CSS2/generated-content/content-counter-007.xht 2816 pixels differ
+css/CSS2/inline-svg-100-percent-in-body.html 46900 pixels differ
+css/CSS2/inline-svg-intrinsic-size-100-percent-1.html 1800 pixels differ
+css/CSS2/inline-svg-intrinsic-size-100-percent-2.html 14400 pixels differ
+css/CSS2/inline-svg-margin-padding-border.html 4800 pixels differ
+css/CSS2/linebox/baseline-block-with-overflow-001.html 802 pixels differ
+css/CSS2/linebox/inline-box-001.xht 6720 pixels differ
+css/CSS2/linebox/inline-formatting-context-004.xht 25775 pixels differ
+css/CSS2/linebox/inline-formatting-context-015.xht 10759 pixels differ
+css/CSS2/linebox/line-height-126.xht 320 pixels differ
+css/CSS2/linebox/line-height-applies-to-004.xht 117536 pixels differ
+css/CSS2/linebox/line-height-applies-to-016.xht 20200 pixels differ
+css/CSS2/linebox/vertical-align-baseline-006.xht 2188 pixels differ
+css/CSS2/lists/counter-increment-005.xht 153 pixels differ
+css/CSS2/lists/counter-increment-022.xht 291 pixels differ
+css/CSS2/lists/counter-increment-044.xht 153 pixels differ
+css/CSS2/lists/counter-reset-005.xht 153 pixels differ
+css/CSS2/lists/counter-reset-031.xht 153 pixels differ
+css/CSS2/lists/counter-reset-increment-002.xht 1062 pixels differ
+css/CSS2/lists/list-style-position-applies-to-001.xht 150 pixels differ
+css/CSS2/margin-padding-clear/margin-001.xht 520 pixels differ
+css/CSS2/margin-padding-clear/margin-bottom-102.xht 1056 pixels differ
+css/CSS2/margin-padding-clear/margin-left-044.xht 9312 pixels differ
+css/CSS2/margin-padding-clear/margin-right-065.xht 10 pixels differ
+css/CSS2/margin-padding-clear/margin-top-101.xht 1056 pixels differ
+css/CSS2/margin-padding-clear/padding-bottom-027.xht 8800 pixels differ
+css/CSS2/margin-padding-clear/padding-left-025.xht 1552 pixels differ
+css/CSS2/margin-padding-clear/padding-right-015.xht 10 pixels differ
+css/CSS2/margin-padding-clear/padding-top-003.xht 4800 pixels differ
+css/CSS2/normal-flow/block-formatting-context-height-001.xht 13224 pixels differ
+css/CSS2/normal-flow/block-in-inline-margins-004.html 10844 pixels differ
+css/CSS2/normal-flow/height-039.xht 776 pixels differ
+css/CSS2/normal-flow/max-height-013.xht 380 pixels differ
+css/CSS2/normal-flow/max-width-014.xht 9215 pixels differ
+css/CSS2/normal-flow/min-height-015.xht 380 pixels differ
+css/CSS2/normal-flow/min-width-017.xht 960 pixels differ
+css/CSS2/pagination/block-page-break-inside-avoid-13-print.html 2 pages, reference 3
+css/CSS2/pagination/block-page-break-inside-avoid-7-print.html 1 pages, reference 2
+css/CSS2/pagination/rowgroup-page-break-inside-avoid-2-print.html 18487 pixels differ
+css/CSS2/positioning/absolute-non-replaced-height-003.xht 32166 pixels differ
+css/CSS2/positioning/absolute-replaced-height-029.xht 3200 pixels differ
+css/CSS2/positioning/absolute-replaced-width-067.xht 1602 pixels differ
+css/CSS2/positioning/abspos-overflow-012.xht 1501 pixels differ
+css/CSS2/positioning/bottom-applies-to-002.xht 82470 pixels differ
+css/CSS2/positioning/position-relative-005.xht 10944 pixels differ
+css/CSS2/positioning/right-043.xht 18624 pixels differ
+css/CSS2/positioning/top-019.xht 800 pixels differ
+css/CSS2/sec5/attribute-001.xht 1992 pixels differ
+css/CSS2/sec5/attribute-003.xht 1992 pixels differ
+css/CSS2/sec5/attribute-005.xht 1992 pixels differ
+css/CSS2/sec5/attribute-007.xht 1992 pixels differ
+css/CSS2/selectors/first-child-selector-003.xht 848 pixels differ
+css/CSS2/selectors/first-letter-punctuation-046.xht 942 pixels differ
+css/CSS2/selectors/first-letter-punctuation-098.xht 557 pixels differ
+css/CSS2/selectors/first-letter-punctuation-150.xht 942 pixels differ
+css/CSS2/selectors/first-letter-punctuation-202.xht 942 pixels differ
+css/CSS2/selectors/first-letter-punctuation-255.xht 942 pixels differ
+css/CSS2/selectors/first-letter-punctuation-307.xht 942 pixels differ
+css/CSS2/selectors/first-letter-selector-007.xht 63 pixels differ
+css/CSS2/stacking-context/opacity-affects-block-in-inline.html 5000 pixels differ
+css/CSS2/stacking-context/zindex-affects-block-in-inline.html 20100 pixels differ
+css/CSS2/syntax/at-charset-001.xht 418 pixels differ
+css/CSS2/syntax/at-charset-073.xht 20000 pixels differ
+css/CSS2/syntax/character-encoding-041.xht 19950 pixels differ
+css/CSS2/syntax/counters-004.xht 149 pixels differ
+css/CSS2/syntax/ident-003.xht 1520 pixels differ
+css/CSS2/tables/caption-side-applies-to-013.xht 79315 pixels differ
+css/CSS2/tables/fixed-table-layout-003a03.xht 589 pixels differ
+css/CSS2/tables/fixed-table-layout-003c08.xht 605 pixels differ
+css/CSS2/tables/fixed-table-layout-003f05.xht 593 pixels differ
+css/CSS2/tables/table-anonymous-objects-067.xht 12268 pixels differ
+css/CSS2/tables/table-anonymous-objects-090.xht 10758 pixels differ
+css/CSS2/text/bidi-flag-emoji-02.html 392 pixels differ
+css/CSS2/text/letter-spacing-102.xht 11029 pixels differ
+css/CSS2/text/text-indent-115-ref-inline-margin.xht 1056 pixels differ
+css/CSS2/text/text-indent-intrinsic-004.xht blank
+css/CSS2/text/text-indent-wrap-001.xht 44625 pixels differ
+css/CSS2/text/text-transform-lowercase-001.xht 1417 pixels differ
+css/CSS2/text/white-space-collapsing-breaks-001.xht 1600 pixels differ
+css/CSS2/values/numbers-units-006.xht 9312 pixels differ
+css/CSS2/values/units-005.xht 7082 pixels differ
+css/CSS2/visudet/inline-block-baseline-005.xht 2692 pixels differ
+css/CSS2/visudet/inline-block-baseline-010.xht 1163 pixels differ
+css/CSS2/visudet/inline-block-baseline-012.xht 1163 pixels differ
+css/CSS2/visudet/inline-block-baseline-014.xht 1163 pixels differ
+css/CSS2/visufx/clip-004.xht 3936 pixels differ
+css/CSS2/visufx/clip-008.xht 11808 pixels differ
+css/CSS2/visufx/clip-019.xht 11808 pixels differ
+css/CSS2/visufx/clip-030.xht 3936 pixels differ
+css/CSS2/visufx/clip-041.xht 3936 pixels differ
+css/CSS2/visufx/clip-052.xht 3936 pixels differ
+css/CSS2/visufx/clip-056.xht 11808 pixels differ
+css/CSS2/visufx/clip-067.xht 11808 pixels differ
+css/CSS2/visufx/clip-099.xht 3936 pixels differ
+css/CSS2/visuren/box-offsets-rel-pos-002.xht 90300 pixels differ
+css/CSS2/visuren/emptyspan-1.html 83 pixels differ
+css/CSS2/visuren/emptyspan-4.html 83 pixels differ
+css/CSS2/visuren/inline-formatting-context-001.xht 2432 pixels differ
+css/CSS2/visuren/remove-from-split-inline-6-ref.html 1266 pixels differ
+css/CSS2/visuren/split-inner-inline-2.html 2636 pixels differ
+css/CSS2/zindex/z-index-001.xht 100 pixels differ
+css/CSS2/zindex/z-index-003.xht 100 pixels differ
+css/CSS2/zindex/z-index-005.xht 100 pixels differ
+css/CSS2/zindex/z-index-007.xht 100 pixels differ
+css/CSS2/zindex/z-index-009.xht 100 pixels differ
+css/CSS2/zindex/z-index-011.xht 100 pixels differ
+css/CSS2/zindex/z-index-013.xht 100 pixels differ
+css/css-backgrounds/animations/background-color-animation-in-body.html 1 pixels differ
+css/css-backgrounds/background-334.html 4880 pixels differ
+css/css-backgrounds/background-attachment-margin-root-001.html 210000 pixels differ
+css/css-backgrounds/background-clip-004.html 4010 pixels differ
+css/css-backgrounds/background-clip-008.html 80800 pixels differ
+css/css-backgrounds/background-clip-color.html 2350 pixels differ
+css/css-backgrounds/background-clip/clip-border-area-border-image.html 20000 pixels differ
+css/css-backgrounds/background-clip/clip-border-area-border-shape.html 16128 pixels differ
+css/css-backgrounds/background-clip/clip-border-area-corner-shape.html 55728 pixels differ
+css/css-backgrounds/background-clip/clip-border-area-multiple-backgrounds.html 37500 pixels differ
+css/css-backgrounds/background-clip/clip-border-area-rounded.html 9376 pixels differ
+css/css-backgrounds/background-clip/clip-border-shape-table-part-background.html 19200 pixels differ
+css/css-backgrounds/background-clip/clip-text-fragmentation.html 38881 pixels differ
+css/css-backgrounds/background-clip/clip-text-on-body-propagated-to-root.html 295199 pixels differ
+css/css-backgrounds/background-clip/clip-text-text-emphasis.html 98400 pixels differ
+css/css-backgrounds/background-color-body-propagation-002.html 800 pixels differ
+css/css-backgrounds/background-image-002.html 200 pixels differ
+css/css-backgrounds/background-image-006.html 465 pixels differ
+css/css-backgrounds/background-margin-iframe-root.html blank
+css/css-backgrounds/background-multiple-layers-table-cell.html 578 pixels differ
+css/css-backgrounds/background-origin-004.html 6240 pixels differ
+css/css-backgrounds/background-origin-008.html 2640 pixels differ
+css/css-backgrounds/background-origin/origin-border-box_with_size.html 91458 pixels differ
+css/css-backgrounds/background-origin/origin-content-box_with_size.html 146732 pixels differ
+css/css-backgrounds/background-origin/origin-padding-box_with_size.html 121416 pixels differ
+css/css-backgrounds/background-position-negative-percentage-comparison.html 1444 pixels differ
+css/css-backgrounds/background-repeat/background-repeat-no-repeat.xht 1504 pixels differ
+css/css-backgrounds/background-repeat/background-repeat-round.xht 9024 pixels differ
+css/css-backgrounds/background-size-002.html 120 pixels differ
+css/css-backgrounds/background-size-012.html 120 pixels differ
+css/css-backgrounds/background-size-025.html 70948 pixels differ
+css/css-backgrounds/background-size-029.html 72606 pixels differ
+css/css-backgrounds/background-size-042.html 78400 pixels differ
+css/css-backgrounds/background-size-with-negative-value.html 60 pixels differ
+css/css-backgrounds/background-size/vector/background-size-vector-029.html 9088 pixels differ
+css/css-backgrounds/background-size/vector/tall--auto--percent-width-percent-height.html 134144 pixels differ
+css/css-backgrounds/background-size/vector/tall--auto-32px--nonpercent-width-omitted-height.html 224 pixels differ
+css/css-backgrounds/background-size/vector/tall--auto-32px--omitted-width-percent-height.html 6144 pixels differ
+css/css-backgrounds/background-size/vector/tall--auto-32px--percent-width-omitted-height.html 6144 pixels differ
+css/css-backgrounds/background-size/vector/wide--12px-auto--nonpercent-width-omitted-height.html 564 pixels differ
+css/css-backgrounds/background-size/vector/wide--12px-auto--omitted-width-nonpercent-height.html 384 pixels differ
+css/css-backgrounds/background-size/vector/wide--12px-auto--omitted-width-percent-height.html 3036 pixels differ
+css/css-backgrounds/background-size/vector/wide--12px-auto--percent-width-omitted-height.html 3036 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto--nonpercent-width-percent-height.html 1272 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto--omitted-width-omitted-height.html 167508 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto--percent-width-nonpercent-height.html 14976 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto--percent-width-percent-height.html 167508 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto-32px--nonpercent-width-omitted-height.html 224 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto-32px--omitted-width-nonpercent-height.html 14976 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto-32px--omitted-width-percent-height.html 22528 pixels differ
+css/css-backgrounds/background-size/vector/wide--auto-32px--percent-width-omitted-height.html 22528 pixels differ
+css/css-backgrounds/box-shadow-040.html 240 pixels differ
+css/css-backgrounds/box-shadow-border-radius-001.html 41180 pixels differ
+css/css-backgrounds/box-shadow-invalid-001.html 10100 pixels differ
+css/css-break/abspos-001-print.html 1 pages, reference 2
+css/css-break/abspos-002-print.html 25000 pixels differ
+css/css-break/abspos-003-print.html 2 pages, reference 1
+css/css-break/abspos-in-opacity-000.html 11400 pixels differ
+css/css-break/abspos-in-opacity-001.html 5100 pixels differ
+css/css-break/background-image-007.html 6782 pixels differ
+css/css-break/block-001-wm-vlr-print.html 7680 pixels differ
+css/css-break/block-001-wm-vrl-print.html 7680 pixels differ
+css/css-break/block-002-wm-vlr-print.html 19200 pixels differ
+css/css-break/block-002-wm-vrl-print.html 19200 pixels differ
+css/css-break/block-end-aligned-abspos-with-overflow.html 3520 pixels differ
+css/css-break/borders-000.html 2680 pixels differ
+css/css-break/borders-001.html 2780 pixels differ
+css/css-break/borders-002.html 2880 pixels differ
+css/css-break/borders-003.html 63116 pixels differ
+css/css-break/borders-004.html 62512 pixels differ
+css/css-break/borders-005.html 60424 pixels differ
+css/css-break/borders-006.html 40870 pixels differ
+css/css-break/borders-007.html 40900 pixels differ
+css/css-break/borders-008.html 15949 pixels differ
+css/css-break/box-decoration-break-clone-009.html 2330 pixels differ
+css/css-break/box-decoration-break-clone-split-inline.html 2692 pixels differ
+css/css-break/box-shadow-001.html 51602 pixels differ
+css/css-break/box-shadow-002.html 20 pixels differ
+css/css-break/box-shadow-003.html 20 pixels differ
+css/css-break/box-shadow-004.html 20 pixels differ
+css/css-break/box-shadow-005.html 20 pixels differ
+css/css-break/break-inside-avoid-multicol-001-print.html 1 pages, reference 2
+css/css-break/contain-strict-with-opacity-and-oof.html 14800 pixels differ
+css/css-break/fieldset-001.html 180075 pixels differ
+css/css-break/fieldset-002.html 100980 pixels differ
+css/css-break/fieldset-003.html 9680 pixels differ
+css/css-break/fieldset-004.html 100870 pixels differ
+css/css-break/flexbox/flex-item-content-overflow-002a.html 40000 pixels differ
+css/css-break/flexbox/flex-item-content-overflow-002b.html 40000 pixels differ
+css/css-break/flexbox/multi-line-column-flex-fragmentation-059.html 3240 pixels differ
+css/css-break/flexbox/multi-line-column-flex-fragmentation-060.html 3360 pixels differ
+css/css-break/flexbox/multi-line-column-flex-fragmentation-061.html 3120 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-047.html 10000 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-048.html 10000 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-050.html 5000 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-063-print.html 960 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-064-print.html 4 pages, reference 3
+css/css-break/flexbox/multi-line-row-flex-fragmentation-065.html 15300 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-067.html 15300 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-070.html 15300 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-071.html 15300 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-075-print.html 2 pages, reference 3
+css/css-break/flexbox/multi-line-row-flex-fragmentation-076-print.html 2 pages, reference 3
+css/css-break/flexbox/multi-line-row-flex-fragmentation-080-print.html 2 pages, reference 3
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081a-print.html 1 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081b-print.html 1 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081c-print.html 1 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-081d-print.html 1 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082a-print.html 3 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082b-print.html 3 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082c-print.html 3 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-082d-print.html 3 pages, reference 2
+css/css-break/flexbox/multi-line-row-flex-fragmentation-093.html 7500 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-094.html 14000 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-095.html 14000 pixels differ
+css/css-break/flexbox/multi-line-row-flex-fragmentation-096.html 14140 pixels differ
+css/css-break/flexbox/single-line-column-flex-fragmentation-060-print.html 56463 pixels differ
+css/css-break/flexbox/single-line-column-flex-fragmentation-066-print.html 24924 pixels differ
+css/css-break/flexbox/single-line-row-flex-fragmentation-027.html 10000 pixels differ
+css/css-break/flexbox/single-line-row-flex-fragmentation-042-print.html 2 pages, reference 3
+css/css-break/flexbox/single-line-row-flex-fragmentation-044.html 250 pixels differ
+css/css-break/flexbox/single-line-row-flex-fragmentation-045-print.html 3 pages, reference 2
+css/css-break/flexbox/single-line-row-flex-fragmentation-046-print.html 24924 pixels differ
+css/css-break/float-017.html 54 pixels differ
+css/css-break/float-with-large-margin-bottom-cross-page-002-print.html 1 pages, reference 2
+css/css-break/fragmented-autowidth-fc-root-beside-floats.html 41850 pixels differ
+css/css-break/grid/grid-item-oof-013.html 9650 pixels differ
+css/css-break/grid/monolithic-overflow-print.html 1 pages, reference 3
+css/css-break/out-of-flow-in-multicolumn-001.html 4184 pixels differ
+css/css-break/out-of-flow-in-multicolumn-004.html 1200 pixels differ
+css/css-break/out-of-flow-in-multicolumn-014.html 45450 pixels differ
+css/css-break/out-of-flow-in-multicolumn-093.html 603 pixels differ
+css/css-break/overflowed-abs-pos-with-percentage-height-print.html blank
+css/css-break/relpos-inline.html 3319 pixels differ
+css/css-break/root-margin-001-print.html 1 pages, reference 2
+css/css-break/table/repeated-section/abspos-uncontained-text.html 380 pixels differ
+css/css-break/table/repeated-section/fixedpos-in-footer-forced-break-print.html 5213 pixels differ
+css/css-break/table/repeated-section/text-in-nested-multicol.html 143 pixels differ
+css/css-break/table/repeated-section/variable-fragmentainer-size-001.html 1420 pixels differ
+css/css-break/table/repeated-section/variable-fragmentainer-size-002.html 760 pixels differ
+css/css-break/table/sections-and-captions-mixed-order.html 23400 pixels differ
+css/css-break/table/specified-block-size-007.html 13230 pixels differ
+css/css-break/table/table-border-007.html 7210 pixels differ
+css/css-break/table/table-border-008.html 7210 pixels differ
+css/css-break/table/table-caption-and-cells-fixed-width.html 8246 pixels differ
+css/css-break/table/table-caption-and-cells.html 8246 pixels differ
+css/css-break/table/table-caption-with-block.html 252 pixels differ
+css/css-break/table/table-col-paint-htb-ltr.html blank
+css/css-break/table/table-col-paint-vlr-rtl.html blank
+css/css-break/table/table-col-paint-vrl-rtl.html blank
+css/css-break/table/table-collapsed-borders-paint-htb-ltr.html 43954 pixels differ
+css/css-break/table/table-collapsed-borders-paint-vlr-rtl.html 61120 pixels differ
+css/css-break/table/table-collapsed-borders-paint-vrl-ltr.html 61120 pixels differ
+css/css-break/table/table-fragmentation-001a-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-001b-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-001c-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-001d-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-002a-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-002b-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-002c-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-002d-print.html 33408 pixels differ
+css/css-break/table/table-fragmentation-003a-print.html 21888 pixels differ
+css/css-break/table/table-fragmentation-003b-print.html 21888 pixels differ
+css/css-break/table/table-fragmentation-003c-print.html 21888 pixels differ
+css/css-break/table/table-fragmentation-003d-print.html 21888 pixels differ
+css/css-break/table/table-row-break-inside-avoid-later-forced-break-print.html 4 pages, reference 5
+css/css-break/table/table-row-group-break-inside-avoid-forced-break-moved-by-rowspan-print.html 3 pages, reference 4
+css/css-break/table/table-row-group-break-inside-avoid-later-forced-break-print.html 2 pages, reference 3
+css/css-break/table/table-row-paint-htb-ltr.html blank
+css/css-break/table/table-row-paint-vlr-rtl.html blank
+css/css-break/table/table-row-paint-vrl-rtl.html blank
+css/css-break/table/table-section-paint-htb-ltr.html blank
+css/css-break/table/table-section-paint-vlr-rtl.html blank
+css/css-break/table/table-section-paint-vrl-rtl.html blank
+css/css-break/transform-006.html 43886 pixels differ
+css/css-break/transform-007.html 43886 pixels differ
+css/css-break/transform-008.html 9104 pixels differ
+css/css-break/transform-009.html 12411 pixels differ
+css/css-break/transform-023-print.html 18400 pixels differ
+css/css-break/transform-024-print.html 20140 pixels differ
+css/css-break/underflow-from-next-page-print.html 271 pixels differ
+css/css-break/widows-001.html 250 pixels differ
+css/css-break/widows-block-in-inline-001.html 210 pixels differ
+css/css-break/widows-orphans-008.html 300 pixels differ
+css/css-break/widows-orphans-009.html 250 pixels differ
+css/css-break/widows-orphans-010.html 300 pixels differ
+css/css-break/widows-orphans-011.html 650 pixels differ
+css/css-break/widows-orphans-012.html 623 pixels differ
+css/css-break/widows-orphans-013.html 526 pixels differ
+css/css-break/widows-orphans-014.html 424 pixels differ
+css/css-break/widows-orphans-015.html 250 pixels differ
+css/css-break/widows-orphans-016.html 250 pixels differ
+css/css-break/widows-orphans-018.html 250 pixels differ
+css/css-flexbox/abspos/flex-abspos-align-self-safe-outer-cb-001.tentative.html 17385 pixels differ
+css/css-flexbox/abspos/flex-abspos-staticpos-fallback-justify-content-001.html 424 pixels differ
+css/css-flexbox/abspos/flex-abspos-staticpos-margin-002.html 1165 pixels differ
+css/css-flexbox/abspos/flexbox-abspos-child-001b.html 200 pixels differ
+css/css-flexbox/abspos/position-absolute-containing-block-001.html 1 pixels differ
+css/css-flexbox/align-items-005.htm 600 pixels differ
+css/css-flexbox/aspect-ratio-intrinsic-size-007.html 80000 pixels differ
+css/css-flexbox/auto-margins-003.html 33367 pixels differ
+css/css-flexbox/balance/balance-003.html 4255 pixels differ
+css/css-flexbox/balance/balance-available-size-001.html 21660 pixels differ
+css/css-flexbox/balance/balance-flex-grow.html 3400 pixels differ
+css/css-flexbox/balance/balance-min-line-count-004.html 5880 pixels differ
+css/css-flexbox/balance/balance-start-bias-003.html 5985 pixels differ
+css/css-flexbox/css-box-justify-content.html 24600 pixels differ
+css/css-flexbox/css-flexbox-row-reverse-wrap-reverse.html 10390 pixels differ
+css/css-flexbox/css-flexbox-row-wrap-reverse.html 8530 pixels differ
+css/css-flexbox/css-flexbox-test1.html 12077 pixels differ
+css/css-flexbox/flex-001.htm 600 pixels differ
+css/css-flexbox/flex-004.htm 600 pixels differ
+css/css-flexbox/flex-align-content-space-around.html 25757 pixels differ
+css/css-flexbox/flex-aspect-ratio-content-box-padding-001.html 120000 pixels differ
+css/css-flexbox/flex-aspect-ratio-img-row-014.html 27008 pixels differ
+css/css-flexbox/flex-basis-011.html 365 pixels differ
+css/css-flexbox/flex-column-reverse-multiline-item-position.html 7150 pixels differ
+css/css-flexbox/flex-flow-002.html 10318 pixels differ
+css/css-flexbox/flex-flow-005.html 10318 pixels differ
+css/css-flexbox/flex-flow-008.html 10318 pixels differ
+css/css-flexbox/flex-flow-011.html 10318 pixels differ
+css/css-flexbox/flex-inline.html 19772 pixels differ
+css/css-flexbox/flex-item-position-relative-001.html 5000 pixels differ
+css/css-flexbox/flex-lines/multi-line-wrap-reverse-row-reverse.html 2680 pixels differ
+css/css-flexbox/flex-vertical-align-effect.html 284 pixels differ
+css/css-flexbox/flexbox-align-self-baseline-horiz-001b.xhtml 118991 pixels differ
+css/css-flexbox/flexbox-align-self-baseline-horiz-007.xhtml 5753 pixels differ
+css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml 5633 pixels differ
+css/css-flexbox/flexbox-align-self-horiz-004.xhtml 38325 pixels differ
+css/css-flexbox/flexbox-align-self-vert-003.xhtml 4104 pixels differ
+css/css-flexbox/flexbox-baseline-multi-item-horiz-001a.html 34205 pixels differ
+css/css-flexbox/flexbox-baseline-multi-line-horiz-002.html 687 pixels differ
+css/css-flexbox/flexbox-baseline-multi-line-vert-001.html 2054 pixels differ
+css/css-flexbox/flexbox-basic-block-horiz-001v.xhtml 23218 pixels differ
+css/css-flexbox/flexbox-basic-canvas-horiz-001.xhtml 23215 pixels differ
+css/css-flexbox/flexbox-basic-canvas-vert-001v.xhtml 474000 pixels differ
+css/css-flexbox/flexbox-basic-iframe-horiz-001.xhtml 34274 pixels differ
+css/css-flexbox/flexbox-basic-img-vert-001.xhtml 473999 pixels differ
+css/css-flexbox/flexbox-basic-video-horiz-001.xhtml 23215 pixels differ
+css/css-flexbox/flexbox-break-request-horiz-001b.html 14525 pixels differ
+css/css-flexbox/flexbox-break-request-vert-001a.html 15945 pixels differ
+css/css-flexbox/flexbox-break-request-vert-002b.html 15945 pixels differ
+css/css-flexbox/flexbox-collapsed-item-horiz-002.html 3804 pixels differ
+css/css-flexbox/flexbox-definite-cross-size-constrained-percentage.html 2375 pixels differ
+css/css-flexbox/flexbox-definite-sizes-003.html 200 pixels differ
+css/css-flexbox/flexbox-flex-basis-content-003a.html 21140 pixels differ
+css/css-flexbox/flexbox-flex-basis-content-004b.html 24032 pixels differ
+css/css-flexbox/flexbox-flex-direction-column.htm 19197 pixels differ
+css/css-flexbox/flexbox-flex-direction-row.htm 19858 pixels differ
+css/css-flexbox/flexbox-flex-wrap-default.htm 120 pixels differ
+css/css-flexbox/flexbox-justify-content-horiz-001b.xhtml 15101 pixels differ
+css/css-flexbox/flexbox-justify-content-horiz-004.xhtml 8455 pixels differ
+css/css-flexbox/flexbox-justify-content-vert-003.xhtml 1000 pixels differ
+css/css-flexbox/flexbox-justify-content-vert-006.xhtml blank
+css/css-flexbox/flexbox-margin-auto-horiz-002.xhtml 2488 pixels differ
+css/css-flexbox/flexbox-mbp-horiz-001-rtl.xhtml 19942 pixels differ
+css/css-flexbox/flexbox-mbp-horiz-002b.xhtml 21459 pixels differ
+css/css-flexbox/flexbox-mbp-horiz-003.xhtml 1593 pixels differ
+css/css-flexbox/flexbox-min-height-auto-001.html 6097 pixels differ
+css/css-flexbox/flexbox-min-height-auto-002c.html 63 pixels differ
+css/css-flexbox/flexbox-min-width-auto-002b.html 11884 pixels differ
+css/css-flexbox/flexbox-min-width-auto-004.html 148 pixels differ
+css/css-flexbox/flexbox-overflow-vert-001.html 2880 pixels differ
+css/css-flexbox/flexbox-paint-ordering-003.html 10000 pixels differ
+css/css-flexbox/flexbox-safe-overflow-position-001.html blank
+css/css-flexbox/flexbox-single-line-clamp-3.html 10500 pixels differ
+css/css-flexbox/flexbox-whitespace-handling-001a.xhtml 9201 pixels differ
+css/css-flexbox/flexbox-with-pseudo-elements-002.html 2259 pixels differ
+css/css-flexbox/flexbox-writing-mode-002.html 9600 pixels differ
+css/css-flexbox/flexbox-writing-mode-005.html 9600 pixels differ
+css/css-flexbox/flexbox-writing-mode-008.html 2400 pixels differ
+css/css-flexbox/flexbox-writing-mode-slr-rtl.html 9600 pixels differ
+css/css-flexbox/flexbox-writing-mode-srl.html 9600 pixels differ
+css/css-flexbox/flexbox_align-content-flexstart.html 4953 pixels differ
+css/css-flexbox/flexbox_align-content-stretch-2.html 7193 pixels differ
+css/css-flexbox/flexbox_align-items-center-2.html 25985 pixels differ
+css/css-flexbox/flexbox_align-items-flexend.html 19200 pixels differ
+css/css-flexbox/flexbox_align-items-stretch-2.html 237 pixels differ
+css/css-flexbox/flexbox_align-self-baseline.html 21277 pixels differ
+css/css-flexbox/flexbox_align-self-flexstart.html 16590 pixels differ
+css/css-flexbox/flexbox_first-line.html 138216 pixels differ
+css/css-flexbox/flexbox_flex-0-0-1-unitless-basis.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-0-0-N.html 8861 pixels differ
+css/css-flexbox/flexbox_flex-0-0-auto-shrink.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-0-1-0-unitless.html 10176 pixels differ
+css/css-flexbox/flexbox_flex-0-1-N-shrink.html 6813 pixels differ
+css/css-flexbox/flexbox_flex-0-1-Npercent-shrink.html 6813 pixels differ
+css/css-flexbox/flexbox_flex-0-1-auto.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-0-N-0.html 10176 pixels differ
+css/css-flexbox/flexbox_flex-0-N-Npercent-shrink.html 6813 pixels differ
+css/css-flexbox/flexbox_flex-0-N-auto.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-1-0-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-0-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-0-auto-shrink.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-1-1-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-1-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-1-auto-shrink.html 8861 pixels differ
+css/css-flexbox/flexbox_flex-1-N-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-N-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-1-N-auto-shrink.html 8861 pixels differ
+css/css-flexbox/flexbox_flex-N-0-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-0-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-0-auto-shrink.html 10909 pixels differ
+css/css-flexbox/flexbox_flex-N-1-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-1-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-1-auto-shrink.html 8861 pixels differ
+css/css-flexbox/flexbox_flex-N-N-0-unitless.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-N-N.html 21149 pixels differ
+css/css-flexbox/flexbox_flex-N-N-auto-shrink.html 8861 pixels differ
+css/css-grid/abspos/descendant-static-position-001.html 4423 pixels differ
+css/css-grid/abspos/descendant-static-position-003.html 4474 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-items-center-large-border-padding.html 9916 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-items-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-items-flex-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-items-self-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-001.html 896 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-center-large-border-padding.html 9916 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-flex-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-001.html 2256 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-003.html 1476 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-last-baseline-003.html 1 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-self-end-large-border-padding.html 4608 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-001.html 2612 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-003.html 1398 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-003.html 1 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-001.html 1008 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-001.html 1530 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-003.html 1398 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-last-baseline-003.html 1 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-vertWM-001.html 2750 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-vertWM-003.html 1476 pixels differ
+css/css-grid/abspos/grid-abspos-staticpos-justify-self-vertWM-last-baseline-003.html 1 pixels differ
+css/css-grid/abspos/grid-fixedpos-static-position-not-containing-block.html 200 pixels differ
+css/css-grid/abspos/orthogonal-positioned-grid-items-011.html 9258 pixels differ
+css/css-grid/abspos/orthogonal-positioned-grid-items-013.html 7435 pixels differ
+css/css-grid/abspos/orthogonal-positioned-grid-items-015.html 27418 pixels differ
+css/css-grid/abspos/orthogonal-positioned-grid-items-017.html 44527 pixels differ
+css/css-grid/abspos/positioned-grid-descendant-containing-block-009.html 10100 pixels differ
+css/css-grid/abspos/positioned-grid-descendant-containing-block-012.html 10100 pixels differ
+css/css-grid/abspos/positioned-grid-descendants-017.html 2550 pixels differ
+css/css-grid/abspos/positioned-grid-items-006.html 14300 pixels differ
+css/css-grid/abspos/positioned-grid-items-012.html 10129 pixels differ
+css/css-grid/abspos/positioned-grid-items-014.html 9764 pixels differ
+css/css-grid/abspos/positioned-grid-items-016.html 12469 pixels differ
+css/css-grid/abspos/positioned-grid-items-019.html 700 pixels differ
+css/css-grid/abspos/positioned-grid-items-023.html 650 pixels differ
+css/css-grid/alignment/grid-baseline-002.html 79290 pixels differ
+css/css-grid/alignment/grid-baseline-align-001.html 24765 pixels differ
+css/css-grid/alignment/grid-block-axis-alignment-auto-margins-explicit-row.html 10400 pixels differ
+css/css-grid/alignment/grid-gutters-009.html 31890 pixels differ
+css/css-grid/alignment/grid-gutters-011.html 20380 pixels differ
+css/css-grid/alignment/grid-gutters-014.html 7415 pixels differ
+css/css-grid/alignment/grid-gutters-016.html 10410 pixels differ
+css/css-grid/alignment/grid-item-auto-margins-overflow-002.html 100 pixels differ
+css/css-grid/alignment/grid-justify-baseline-001.html 4959 pixels differ
+css/css-grid/anonymous-grid-items-001.html 338 pixels differ
+css/css-grid/child-border-box-and-max-content-002.html 14286 pixels differ
+css/css-grid/grid-definition/fr-unit-with-percentage.html 17890 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-collapsed-gutters-001.html 15000 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-002.html 8000 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-collapsed-rows-001.html 10000 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-fewer-items-than-tracks-001.html 22750 pixels differ
+css/css-grid/grid-definition/grid-auto-fit-intrinsic-collapsed-001.html 33600 pixels differ
+css/css-grid/grid-definition/grid-auto-repeat-multiple-values-003.html 52550 pixels differ
+css/css-grid/grid-definition/grid-item-grid-container-percentage-rows-001.html 20820 pixels differ
+css/css-grid/grid-definition/grid-layout-basic.html 5250 pixels differ
+css/css-grid/grid-flex-spanning-items-001.html 10600 pixels differ
+css/css-grid/grid-flexible-track-free-space-distribution.html 9902 pixels differ
+css/css-grid/grid-item-non-auto-height-stretch-001.html 10000 pixels differ
+css/css-grid/grid-item-non-auto-height-stretch-003.html 10000 pixels differ
+css/css-grid/grid-items/aspect-ratio-nonreplaced-max-content-contribution-002.html 39538 pixels differ
+css/css-grid/grid-items/grid-item-direction-rtl-001.html 5100 pixels differ
+css/css-grid/grid-items/grid-item-min-size-auto-overflow-001.html 7122 pixels differ
+css/css-grid/grid-items/grid-item-overflow-auto-max-height-percentage.html 25000 pixels differ
+css/css-grid/grid-items/grid-item-percentage-margins-intrinsic-tracks-001.html 200 pixels differ
+css/css-grid/grid-items/grid-item-percentage-size-in-positioned-grid-001.html 10100 pixels differ
+css/css-grid/grid-items/grid-item-replaced-content-url-002.html 10503 pixels differ
+css/css-grid/grid-items/grid-item-replaced-content-url-004.html 7200 pixels differ
+css/css-grid/grid-items/grid-items-calc-paddings-001.html 5332 pixels differ
+css/css-grid/grid-items/grid-items-percentage-margins-and-fixed-paddings-001.html 4025 pixels differ
+css/css-grid/grid-items/grid-layout-z-order-b.html 5246 pixels differ
+css/css-grid/grid-items/grid-minimum-size-grid-items-007.html 14867 pixels differ
+css/css-grid/grid-items/percentage-size-replaced-subitems-001.html 35199 pixels differ
+css/css-grid/grid-model/display-inline-grid.html 30839 pixels differ
+css/css-grid/grid-model/grid-container-percentage-padding-orthogonal-parent-001.html 2110 pixels differ
+css/css-grid/grid-model/grid-first-letter-001.html 2938 pixels differ
+css/css-grid/grid-model/grid-first-letter-003.html 4730 pixels differ
+css/css-grid/grid-model/grid-first-line-002.html 2938 pixels differ
+css/css-grid/grid-model/grid-floats-no-intrude-002.html 80800 pixels differ
+css/css-grid/grid-model/grid-inline-first-letter-002.html 2938 pixels differ
+css/css-grid/grid-model/grid-inline-first-line-001.html 2938 pixels differ
+css/css-grid/grid-model/grid-inline-first-line-003.html 2938 pixels differ
+css/css-grid/grid-model/grid-margins-no-collapse-001.html 2938 pixels differ
+css/css-grid/grid-overflowing-item-right-of-container-is-painted.html 9999 pixels differ
+css/css-grid/implicit-grids/grid-support-grid-auto-columns-rows-001.html 4530 pixels differ
+css/css-grid/layout-algorithm/auto-margins-ignored-during-track-sizing-001.html 5409 pixels differ
+css/css-grid/layout-algorithm/grid-intrinsic-size-nested-baseline-grid-001.html 33060 pixels differ
+css/css-grid/layout-algorithm/grid-max-content-tracks-items-with-paddings-001.html 1840 pixels differ
+css/css-grid/layout-algorithm/grid-spanning-item-with-paddings-auto-rows-001.html 3600 pixels differ
+css/css-grid/placement/grid-layout-lines-shorthands.html 9000 pixels differ
+css/css-grid/placement/grid-layout-placement-shorthands.html 5250 pixels differ
+css/css-grid/placement/grid-template-areas-must-keep-named-columns-order-001.html 193450 pixels differ
+css/css-grid/stretch-grid-item-checkbox-input.html 77 pixels differ
+css/css-grid/subgrid/abs-pos-002.html 23946 pixels differ
+css/css-grid/subgrid/auto-track-sizing-002.html 3840 pixels differ
+css/css-grid/subgrid/grid-gap-003.html 4476 pixels differ
+css/css-grid/subgrid/grid-gap-011.html 25000 pixels differ
+css/css-grid/subgrid/grid-gap-larger-001.html 139852 pixels differ
+css/css-grid/subgrid/grid-gap-normal-001.html 42140 pixels differ
+css/css-grid/subgrid/independent-formatting-context-fieldset.html 21700 pixels differ
+css/css-grid/subgrid/item-percentage-height-001.html 229200 pixels differ
+css/css-page/basic-pagination-003-print.html 11520 pixels differ
+css/css-page/body-background-slr-print.html 1 pages, reference 2
+css/css-page/body-background-srl-print.html 1 pages, reference 2
+css/css-page/body-background-vlr-print.html 1 pages, reference 2
+css/css-page/body-background-vrl-print.html 1 pages, reference 2
+css/css-page/fixedpos-001-print.html 1004 pixels differ
+css/css-page/fixedpos-002-print.html 1004 pixels differ
+css/css-page/fixedpos-003-print.html 2318 pixels differ
+css/css-page/fixedpos-004-print.html 1468 pixels differ
+css/css-page/fixedpos-005-print.html 8864 pixels differ
+css/css-page/fixedpos-006-print.html 11969 pixels differ
+css/css-page/fixedpos-007-print.html 2755 pixels differ
+css/css-page/fixedpos-008-print.html 4306 pixels differ
+css/css-page/fixedpos-009-print.html 2 pages, reference 1
+css/css-page/fixedpos-010-print.html 23997 pixels differ
+css/css-page/fixedpos-011-print.html 130000 pixels differ
+css/css-page/layers-002-print.html 855 pixels differ
+css/css-page/layers-003-print.html 875 pixels differ
+css/css-page/margin-boxes/alignment-001-print.html 8273 pixels differ
+css/css-page/margin-boxes/auto-margins-001-print.html 28760 pixels differ
+css/css-page/margin-boxes/auto-margins-002-print.html 56561 pixels differ
+css/css-page/margin-boxes/auto-margins-003-print.html 20402 pixels differ
+css/css-page/margin-boxes/content-001-print.html 20000 pixels differ
+css/css-page/margin-boxes/content-002-print.html blank
+css/css-page/margin-boxes/content-004-print.html 3 pages, reference 1
+css/css-page/margin-boxes/content-005-print.html 3 pages, reference 1
+css/css-page/margin-boxes/content-006-print.html 11424 pixels differ
+css/css-page/margin-boxes/content-007-print.html 3 pages, reference 1
+css/css-page/margin-boxes/content-008-print.html 4 pages, reference 1
+css/css-page/margin-boxes/content-009-print.html 4 pages, reference 1
+css/css-page/margin-boxes/content-010-print.html 4 pages, reference 1
+css/css-page/margin-boxes/content-011-print.html 4 pages, reference 1
+css/css-page/margin-boxes/content-012-print.html 4 pages, reference 1
+css/css-page/margin-boxes/content-013-print.html 4 pages, reference 1
+css/css-page/margin-boxes/dimensions-001-print.html 7275 pixels differ
+css/css-page/margin-boxes/dimensions-002-print.html 12285 pixels differ
+css/css-page/margin-boxes/dimensions-010-print.html 60000 pixels differ
+css/css-page/margin-boxes/dimensions-015-print.tentative.html 391680 pixels differ
+css/css-page/margin-boxes/inapplicable-properties-print.html 13368 pixels differ
+css/css-page/margin-boxes/overconstrained-001-print.html 23531 pixels differ
+css/css-page/margin-boxes/paint-order-001-print.html 58987 pixels differ
+css/css-page/margin-boxes/paint-order-002-print.html 58987 pixels differ
+css/css-page/margin-boxes/paint-order-003-print.html 130876 pixels differ
+css/css-page/media-queries-002-print.html 10100 pixels differ
+css/css-page/media-queries-003-print.html 4459 pixels differ
+css/css-page/monolithic-overflow-005-print.html 26662 pixels differ
+css/css-page/monolithic-overflow-006-print.html 46250 pixels differ
+css/css-page/monolithic-overflow-007-print.html 47329 pixels differ
+css/css-page/monolithic-overflow-008-print.html 47329 pixels differ
+css/css-page/monolithic-overflow-009-print.html 26458 pixels differ
+css/css-page/monolithic-overflow-010-print.html 26458 pixels differ
+css/css-page/monolithic-overflow-011-print.html 26458 pixels differ
+css/css-page/monolithic-overflow-014-print.html 992 pixels differ
+css/css-page/monolithic-overflow-016-print.html 46519 pixels differ
+css/css-page/monolithic-overflow-017-print.html 54083 pixels differ
+css/css-page/monolithic-overflow-018-print.html 1 pages, reference 2
+css/css-page/monolithic-overflow-021-print.html blank
+css/css-page/monolithic-overflow-023-print.html 3 pages, reference 2
+css/css-page/monolithic-overflow-027-print.html 607104 pixels differ
+css/css-page/monolithic-overflow-028-print.html 607104 pixels differ
+css/css-page/monolithic-overflow-029-print.html 607104 pixels differ
+css/css-page/monolithic-overflow-030-print.html 1 pages, reference 4
+css/css-page/monolithic-overflow-031-print.html 1 pages, reference 2
+css/css-page/monolithic-overflow-032-print.tentative.html 1 pages, reference 6
+css/css-page/page-background-001-print.html 6269 pixels differ
+css/css-page/page-background-002-print.html 3650 pixels differ
+css/css-page/page-background-003-print.html 12465 pixels differ
+css/css-page/page-background-004-print.html 449997 pixels differ
+css/css-page/page-box-000-print.html 74598 pixels differ
+css/css-page/page-box-001-print.html 861623 pixels differ
+css/css-page/page-box-002-print.html 861674 pixels differ
+css/css-page/page-box-003-print.html 861675 pixels differ
+css/css-page/page-box-004-print.html 3 pages, reference 6
+css/css-page/page-box-005-print.html 330175 pixels differ
+css/css-page/page-box-006-print.html 145738 pixels differ
+css/css-page/page-box-007-print.html 234377 pixels differ
+css/css-page/page-box-008-print.html 193338 pixels differ
+css/css-page/page-box-009-print.html 230861 pixels differ
+css/css-page/page-box-010-print.html 21171 pixels differ
+css/css-page/page-box-011-print.html 861675 pixels differ
+css/css-page/page-context-inherits-from-root-custom-property-print.html blank
+css/css-page/page-context-inherits-from-root-em-rem-print.html blank
+css/css-page/page-context-inherits-from-root-font-size-001-print.html blank
+css/css-page/page-context-inherits-from-root-font-size-002-print.html blank
+css/css-page/page-context-inherits-from-root-rem-print.html blank
+css/css-page/page-left-right-001-print.html 681258 pixels differ
+css/css-page/page-left-right-002-print.html 680974 pixels differ
+css/css-page/page-margin-001-print.html 1 pages, reference 3
+css/css-page/page-margin-002-print.html 1 pages, reference 3
+css/css-page/page-margin-003-print.html 1 pages, reference 3
+css/css-page/page-margin-004-print.html 1 pages, reference 2
+css/css-page/page-margin-005-print.html 12279 pixels differ
+css/css-page/page-margin-006-print.html 88063 pixels differ
+css/css-page/page-margin-007-print.html 4 pages, reference 7
+css/css-page/page-margin-auto-and-non-zero-print.html 5040846 pixels differ
+css/css-page/page-margin-auto-negative-print.tentative.html 12760 pixels differ
+css/css-page/page-margin-auto-print.html 5117756 pixels differ
+css/css-page/page-name-000-print.html 1 pages, reference 2
+css/css-page/page-name-001-print.html 2696 pixels differ
+css/css-page/page-name-002-print.html 4 pages, reference 8
+css/css-page/page-name-003-print.html 1 pages, reference 2
+css/css-page/page-name-fixed-pos-001-print.html 1180 pixels differ
+css/css-page/page-name-float-001-print.html 42 pixels differ
+css/css-page/page-name-float-002-print.html 48 pixels differ
+css/css-page/page-name-inline-block-003-print.html 2 pages, reference 1
+css/css-page/page-name-multicol-001-print.html 4 pages, reference 3
+css/css-page/page-name-multicol-002-print.html 4 pages, reference 2
+css/css-page/page-name-orthogonal-writing-002-print.html 2 pages, reference 1
+css/css-page/page-name-orthogonal-writing-004-print.html 1 pages, reference 2
+css/css-page/page-name-propagated-001-print.html 2 pages, reference 1
+css/css-page/page-name-propagated-002-print.html 141 pixels differ
+css/css-page/page-name-propagated-003-print.html 2 pages, reference 1
+css/css-page/page-name-propagated-004-print.html 48 pixels differ
+css/css-page/page-name-propagated-005-print.html 2 pages, reference 1
+css/css-page/page-name-propagated-007-print.html 1 pages, reference 3
+css/css-page/page-name-propagated-008-print.html 2 pages, reference 3
+css/css-page/page-name-propagated-009-print.html 1 pages, reference 2
+css/css-page/page-name-siblings-002-print.html 141 pixels differ
+css/css-page/page-name-siblings-005-print.html 3 pages, reference 2
+css/css-page/page-name-unnamed-trailing-001-print.html 6507 pixels differ
+css/css-page/page-name-zero-height-001-print.html 6 pages, reference 3
+css/css-page/page-orientation-on-landscape-001-print.html 2 pages, reference 1
+css/css-page/page-orientation-on-portrait-001-print.html 2 pages, reference 1
+css/css-page/page-orientation-on-square-001-print.html 2 pages, reference 1
+css/css-page/page-rule-specificity-001-print.html 2 pages, reference 1
+css/css-page/page-rule-specificity-002-print.html 2 pages, reference 1
+css/css-page/page-rule-specificity-003-print.html 2 pages, reference 1
+css/css-page/page-size-004-print.html 44475 pixels differ
+css/css-page/page-size-005-print.html 2 pages, reference 3
+css/css-page/page-size-006-print.html 702 pixels differ
+css/css-page/page-size-007-print.html 4 pages, reference 6
+css/css-page/page-size-008-print.html 4 pages, reference 6
+css/css-page/page-size-009-print.html 41357 pixels differ
+css/css-page/page-size-012-print.html 159664 pixels differ
+css/css-page/page-size-013-print.html 1 pages, reference 2
+css/css-page/page-size-014-print.html 1 pages, reference 2
+css/css-page/page-size-016-print.tentative.html 1110600 pixels differ
+css/css-page/page-size-017-print.tentative.html 682713 pixels differ
+css/css-page/pseudo-first-margin-001-print.html 855 pixels differ
+css/css-page/pseudo-first-margin-002-print.html 875 pixels differ
+css/css-page/pseudo-first-margin-003-print.html 1816 pixels differ
+css/css-page/pseudo-first-margin-004-print.html 855 pixels differ
+css/css-page/root-element-display-none-print.html blank
+css/css-page/subpixel-page-size-001-print.html 2 pages, reference 1
+css/css-page/subpixel-page-size-002-print.html 2 pages, reference 1
+css/css-page/tentative/safe-printable-inset-001-print.html 20400 pixels differ
+css/css-page/tentative/safe-printable-inset-002-print.html 20400 pixels differ
+css/css-page/tentative/safe-printable-inset-003-print.html 1404 pixels differ
+css/css-position/position-absolute-in-inline-margin-top.html 10000 pixels differ
+css/css-position/position-fixed-overflow-print.html blank
+css/css-position/position-relative-table-caption.html 2500 pixels differ
+css/css-position/position-relative-table-tbody-left-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tbody-left.html 5000 pixels differ
+css/css-position/position-relative-table-tbody-top-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tbody-top.html 5000 pixels differ
+css/css-position/position-relative-table-td-left.html 5000 pixels differ
+css/css-position/position-relative-table-td-top.html 5000 pixels differ
+css/css-position/position-relative-table-tfoot-left-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tfoot-left.html 5000 pixels differ
+css/css-position/position-relative-table-tfoot-top-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tfoot-top.html 5000 pixels differ
+css/css-position/position-relative-table-thead-left-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-thead-left.html 5000 pixels differ
+css/css-position/position-relative-table-thead-top-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-thead-top.html 5000 pixels differ
+css/css-position/position-relative-table-tr-left-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tr-left.html 5000 pixels differ
+css/css-position/position-relative-table-tr-top-absolute-child.html 5000 pixels differ
+css/css-position/position-relative-table-tr-top.html 5000 pixels differ
+css/css-position/sticky/position-sticky-bottom-002.html 45600 pixels differ
+css/css-position/sticky/position-sticky-bottom-003.html 45600 pixels differ
+css/css-position/sticky/position-sticky-fixed-ancestor-003.html 19973 pixels differ
+css/css-position/sticky/position-sticky-left-002.html 27800 pixels differ
+css/css-position/sticky/position-sticky-left-003.html 27800 pixels differ
+css/css-position/sticky/position-sticky-right-002.html 30300 pixels differ
+css/css-position/sticky/position-sticky-right-003.html 30300 pixels differ
+css/css-position/sticky/position-sticky-rtl.html 10000 pixels differ
+css/css-position/sticky/position-sticky-table-pixel-rounding.html 309 pixels differ
+css/css-position/sticky/position-sticky-top-002.html 40400 pixels differ
+css/css-position/sticky/position-sticky-top-003.html 40400 pixels differ
+css/css-position/sticky/position-sticky-top-and-bottom-003.html 43000 pixels differ
+css/css-tables/anonymous-table-ws-001.html 112 pixels differ
+css/css-tables/baseline-empty-cell-001.html 136 pixels differ
+css/css-tables/border-conflict-resolution.html 8677 pixels differ
+css/css-tables/calc-percent-plus-0px-auto.html 98 pixels differ
+css/css-tables/calc-percent-plus-0px-fixed.html 172 pixels differ
+css/css-tables/col-definite-max-size-001.html 7164 pixels differ
+css/css-tables/col-definite-min-size-001.html 2495 pixels differ
+css/css-tables/col-definite-size-001.html 564 pixels differ
+css/css-tables/collapsed-border-fragmentation-001-print.html 2 pages, reference 1
+css/css-tables/collapsed-border-fragmentation-002-print.html 2 pages, reference 1
+css/css-tables/collapsed-border-large-rowgroup-002.html 1535 pixels differ
+css/css-tables/empty-table-height.html 152566 pixels differ
+css/css-tables/fixed-table-layout-collapsed-border-rtl-001.html 2726 pixels differ
+css/css-tables/fixed-table-layout-collapsed-border-rtl-002.html 5150 pixels differ
+css/css-tables/height-distribution/percentage-sizing-of-table-cell-007.html 10000 pixels differ
+css/css-tables/height-distribution/percentage-sizing-of-table-cell-children-002.html 12058 pixels differ
+css/css-tables/height-distribution/percentage-sizing-of-table-cell-replaced-children-001.html 12058 pixels differ
+css/css-tables/html-display-table.html 169000 pixels differ
+css/css-tables/max-height-table.html 100 pixels differ
+css/css-tables/min-height-table-2.html 92350 pixels differ
+css/css-tables/min-height-table.html 4054 pixels differ
+css/css-tables/min-max-size-table-content-box.html 12174 pixels differ
+css/css-tables/paint/col-paint-vrl-rtl.html 332 pixels differ
+css/css-tables/rowspan-cell-border-after-color.html 306 pixels differ
+css/css-tables/subpixel-collapsed-borders-001.html 1892 pixels differ
+css/css-tables/subpixel-collapsed-borders-002.html 1892 pixels differ
+css/css-tables/subpixel-collapsed-borders-003.html 3231 pixels differ
+css/css-tables/subpixel-table-width-001.html 501 pixels differ
+css/css-tables/table-cell-overflow-explicit-height-001.html 3434 pixels differ
+css/css-tables/table-cell-overflow-explicit-height-002.html 3434 pixels differ
+css/css-tables/table-cell-percent-height-row-groups-print.html 5960 pixels differ
+css/css-tables/table-cell-tiny-width-excess-width-distribution.html 900 pixels differ
+css/css-tables/table-cell-width-0.html 140997 pixels differ
+css/css-tables/table-row-group-nested-anonymous-001.html 1195 pixels differ
+css/css-tables/table_grid_size_col_colspan.html 53400 pixels differ
+css/css-tables/th-text-align.html 116 pixels differ
+css/css-tables/visibility-collapse-colspan-003.html 657 pixels differ
+css/css-tables/zero-rowspan-001.html 883 pixels differ
+css/css-tables/zero-rowspan-002.html 427 pixels differ

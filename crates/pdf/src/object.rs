@@ -6,12 +6,10 @@ use std::sync::Arc;
 /// A PDF object value.
 ///
 /// The compound variants hold an `Arc`, so a clone is cheap and two clones
-/// are the same object (`Arc::ptr_eq`), as two copies of a Go map, slice or
-/// `*Stream` are.
+/// are the same object (`Arc::ptr_eq`).
 ///
 /// A dictionary key that is absent is `None` at the call site; it is not
-/// [`Object::Null`]. Go has the same distinction (a nil interface and
-/// `Null{}`), and some code branches on it.
+/// [`Object::Null`]. Some code branches on that distinction.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Object {
     #[default]
@@ -71,7 +69,7 @@ impl fmt::Display for Name {
 
 /// A dictionary. A key that occurs two times in the file has the last value.
 ///
-/// Iteration is in key order. (A Go map iterates in random order.)
+/// Iteration is in key order.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Dict(BTreeMap<Name, Object>);
 
@@ -149,8 +147,7 @@ pub fn number(o: &Object) -> Option<f64> {
 
 /// The value of an `Integer`, or of a `Real` truncated to an integer.
 ///
-/// A real that is out of range saturates and NaN is 0. (In Go the result of
-/// that conversion depends on the CPU.)
+/// A real that is out of range saturates and NaN is 0.
 pub fn int_value(o: &Object) -> Option<i64> {
     match *o {
         Object::Integer(v) => Some(v),

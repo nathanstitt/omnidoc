@@ -1,0 +1,85 @@
+content: unsupported operator "BDC"
+raster: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: unsupported operator "BDC"
+raster: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: unsupported operator "BDC"
+raster: font "F9": unsupported font subtype "Type3"
+content: font "F9" not found
+content: unsupported operator "EMC"
+content: unsupported operator "BDC"
+raster: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: /ExtGState "G3" not found
+content: /ExtGState "G4" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: unsupported operator "BDC"
+extract: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: /ExtGState "G3" not found
+content: unsupported operator "BDC"
+extract: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: /ExtGState "G3" not found
+content: unsupported operator "BDC"
+extract: font "F9": unsupported font subtype "Type3"
+content: font "F9" not found
+content: unsupported operator "EMC"
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: unsupported operator "BDC"
+extract: font "F8": unsupported font subtype "Type3"
+content: font "F8" not found
+content: unsupported operator "EMC"
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G3" not found
+content: /ExtGState "G10" not found
+content: /ExtGState "G3" not found
+extract: table detected via lattice strategy (6x6)
+markdown table: no header row; promoting first row to GFM header

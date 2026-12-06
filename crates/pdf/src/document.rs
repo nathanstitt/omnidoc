@@ -45,7 +45,7 @@ pub struct Document {
 impl Document {
     /// A document with no objects and no pages. Each reference resolves to
     /// `Null`. It is for code that takes a document and gets direct objects
-    /// only (Go passes a nil document there).
+    /// only.
     pub fn empty() -> Document {
         Document {
             data: Vec::new(),
@@ -69,9 +69,11 @@ impl Document {
     }
 
     /// As [`Document::parse`], with a limit on the decoded size of each
-    /// stream. (Go has the limit in a package variable of the filter package
-    /// that a test hook changes.)
-    pub fn parse_with_limit(data: Vec<u8>, max_decoded_size: u64) -> Result<Document, Error> {
+    /// stream.
+    pub(crate) fn parse_with_limit(
+        data: Vec<u8>,
+        max_decoded_size: u64,
+    ) -> Result<Document, Error> {
         let mut d = Document {
             data,
             xref: HashMap::new(),
@@ -85,17 +87,15 @@ impl Document {
             // Many real PDFs have a broken cross-reference table: scan the
             // file for "N G obj".
             if let Err(rebuild_err) = d.rebuild_xref() {
-                return Err(Error::Context {
-                    message: format!("pdf: {err} (xref rebuild also failed: {rebuild_err})"),
+                return Err(Error::Rebuild {
                     source: Box::new(err),
+                    rebuild: Box::new(rebuild_err),
                 });
             }
         }
         if d.trailer.is_none() {
-            d.rebuild_xref().map_err(|e| Error::Context {
-                message: format!("pdf: no trailer found: {e}"),
-                source: Box::new(e),
-            })?;
+            d.rebuild_xref()
+                .map_err(|e| Error::NoTrailer(Box::new(e)))?;
         }
         d.enc = d.setup_encryption()?;
         if let Err(err) = d.load_pages() {

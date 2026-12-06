@@ -1,9 +1,10 @@
-//! Background images and gradients. Port of Go `background.go` and
-//! `gradient.go`.
+//! Background images and gradients.
 
 use std::sync::Arc;
 
-use omnidoc_layout::{BackgroundGradient, BackgroundImageItem, GradientKind, GradientStop};
+use omnidoc_layout::{
+    BackgroundGradient, BackgroundImageItem, GradientKind, GradientStop, TileRepeat,
+};
 use omnidoc_raster::Shading;
 use omnidoc_render::{BlendMode, Device, Matrix, ShadingStop, SpreadMode};
 
@@ -12,10 +13,42 @@ use crate::clip_rect;
 /// The limit of tiles for one background.
 const MAX_BACKGROUND_TILES: usize = 100_000;
 
-/// The positions of the tiles on one axis: from the first tile that
-/// reaches the clip to the end of the clip. With no repeat: one tile.
-fn tile_positions(start: f64, step: f64, repeat: bool, clip_lo: f64, clip_hi: f64) -> Vec<f64> {
-    if !repeat || step <= 0.0 {
+/// One axis of a background: the positioning area and the clip, each as
+/// its start and its end.
+struct Axis {
+    area: (f64, f64),
+    clip: (f64, f64),
+}
+
+/// The positions of the tiles of `tile` length on one axis (CSS Backgrounds
+/// 3 §2.4). `start` is the position of the tile from `background-position`.
+/// `space` puts as many whole tiles as fit in the area, the first and the
+/// last at its edges, and repeats them over the clip; with room for one
+/// tile only, it is one tile at `start`.
+fn axis_positions(repeat: TileRepeat, start: f64, tile: f64, axis: &Axis) -> Vec<f64> {
+    let (clip_lo, clip_hi) = axis.clip;
+    match repeat {
+        TileRepeat::NoRepeat => vec![start],
+        TileRepeat::Repeat | TileRepeat::Round => tile_positions(start, tile, clip_lo, clip_hi),
+        TileRepeat::Space => {
+            let (lo, hi) = axis.area;
+            // A small tolerance, so that an exact fit is not lost to
+            // rounding.
+            let n = ((hi - lo + 1e-9) / tile).floor();
+            if n < 2.0 {
+                return vec![start];
+            }
+            let gap = (hi - lo - n * tile) / (n - 1.0);
+            tile_positions(lo, tile + gap, clip_lo, clip_hi)
+        }
+    }
+}
+
+/// The positions of repeated tiles on one axis, `step` apart, one of them
+/// at `start`: from the first tile that reaches the clip to the end of the
+/// clip.
+fn tile_positions(start: f64, step: f64, clip_lo: f64, clip_hi: f64) -> Vec<f64> {
+    if step <= 0.0 {
         return vec![start];
     }
     let first = start - ((start - clip_lo) / step).ceil() * step;
@@ -51,17 +84,19 @@ pub(crate) fn paint_background_image(dev: &mut dyn Device, it: &BackgroundImageI
     if tw <= 0.0 || th <= 0.0 {
         return;
     }
-    let offset = |is_pct: bool, frac: f64, px: f64, origin: f64, tile: f64| {
-        if is_pct {
-            (origin - tile) * frac
-        } else {
-            px
-        }
+    let offset = |frac: f64, px: f64, origin: f64, tile: f64| (origin - tile) * frac + px;
+    let x0 = it.origin_x + offset(it.pos_x_frac, it.pos_x_px, it.origin_w, tw);
+    let y0 = it.origin_y + offset(it.pos_y_frac, it.pos_y_px, it.origin_h, th);
+    let x_axis = Axis {
+        area: (it.origin_x, it.origin_x + it.origin_w),
+        clip: (it.clip_x, it.clip_x + it.clip_w),
     };
-    let x0 = it.origin_x + offset(it.pos_x_is_pct, it.pos_x_frac, it.pos_x_px, it.origin_w, tw);
-    let y0 = it.origin_y + offset(it.pos_y_is_pct, it.pos_y_frac, it.pos_y_px, it.origin_h, th);
-    let xs = tile_positions(x0, tw, it.repeat_x, it.clip_x, it.clip_x + it.clip_w);
-    let ys = tile_positions(y0, th, it.repeat_y, it.clip_y, it.clip_y + it.clip_h);
+    let y_axis = Axis {
+        area: (it.origin_y, it.origin_y + it.origin_h),
+        clip: (it.clip_y, it.clip_y + it.clip_h),
+    };
+    let xs = axis_positions(it.repeat_x, x0, tw, &x_axis);
+    let ys = axis_positions(it.repeat_y, y0, th, &y_axis);
     dev.save();
     clip_rect(
         dev,
@@ -188,18 +223,36 @@ mod tests {
     use super::*;
     use omnidoc_render::Rgba8;
 
-    // Go TestTilePositions.
     #[test]
     fn tiles() {
-        assert_eq!(tile_positions(5.0, 10.0, false, 0.0, 100.0), [5.0]);
+        let axis = |area, clip| Axis { area, clip };
+        let a = axis((0.0, 100.0), (0.0, 100.0));
+        assert_eq!(axis_positions(TileRepeat::NoRepeat, 5.0, 10.0, &a), [5.0]);
         assert_eq!(
-            tile_positions(5.0, 10.0, true, 0.0, 30.0),
+            tile_positions(5.0, 10.0, 0.0, 30.0),
             [-5.0, 5.0, 15.0, 25.0]
         );
-        assert_eq!(tile_positions(40.0, 10.0, true, 0.0, 15.0), [0.0, 10.0]);
+        assert_eq!(tile_positions(40.0, 10.0, 0.0, 15.0), [0.0, 10.0]);
     }
 
-    // Go TestGradientRamp: a mix to transparent keeps the colour.
+    // CSS Backgrounds 3 §2.4: `space` puts the whole tiles that fit at
+    // equal gaps, from edge to edge of the area, and repeats them over the
+    // clip; with room for one tile it is one tile at its position.
+    #[test]
+    fn space_tiles() {
+        let a = Axis {
+            area: (10.0, 110.0),
+            clip: (0.0, 120.0),
+        };
+        // Three tiles of 30 in 100: gaps of 5.
+        assert_eq!(
+            axis_positions(TileRepeat::Space, 0.0, 30.0, &a),
+            [-25.0, 10.0, 45.0, 80.0, 115.0]
+        );
+        assert_eq!(axis_positions(TileRepeat::Space, 7.0, 60.0, &a), [7.0]);
+    }
+
+    // A mix to transparent keeps the colour.
     #[test]
     fn ramp() {
         let stop = |pos, color| GradientStop { pos, color };

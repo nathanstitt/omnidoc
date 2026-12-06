@@ -1,7 +1,6 @@
-//! Inline formatting contexts: runs, lines and their placement. Port of
-//! Go `inline.go` and `measure.go`.
+//! Inline formatting contexts: runs, lines and their placement, and the
+//! min-content and max-content widths of a box.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,7 +12,7 @@ use omnidoc_inline::{
 };
 
 use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FloatKind, PositionKind};
-use crate::engine::{Engine, PosCbOwner, PositionedContext};
+use crate::engine::{Engine, FlowCtx, PositionedContext};
 use crate::floats::FloatContext;
 use crate::fragment::{has_color_ink, FragId, GlyphFragment, LineFragment};
 use crate::geom::*;
@@ -97,8 +96,8 @@ fn text_indent_pt(b: &BoxNode, content_w: f64) -> f64 {
     }
 }
 
-/// Go `strings.ToUpper` and `ToLower` change one character to one
-/// character. A character whose Unicode mapping is longer stays.
+/// Changes the case of each character to one character. A character whose
+/// Unicode mapping is longer stays.
 fn map_case(s: &str, upper: bool) -> String {
     s.chars().map(|c| one_char_case(c, upper)).collect()
 }
@@ -171,7 +170,7 @@ fn inline_box_style_for(b: &BoxNode) -> Option<Arc<InlineBoxStyle>> {
 
 fn font_style(s: &ComputedStyle) -> FontStyle {
     FontStyle {
-        bold: s.bold,
+        bold: s.bold(),
         italic: s.italic,
     }
 }
@@ -182,24 +181,37 @@ fn is_shrink_to_fit(b: &BoxNode) -> bool {
         || matches!(b.position, PositionKind::Absolute | PositionKind::Fixed)
 }
 
+/// The content box that inline content is laid out in, and the float
+/// context that narrows its lines.
+#[derive(Clone, Copy)]
+pub(crate) struct LineArea<'f> {
+    pub content_w: f64,
+    pub content_top_y: f64,
+    pub content_x: f64,
+    /// `content_top_y` in the coordinates of the float context.
+    pub band_origin_y: f64,
+    pub fc: &'f FloatContext,
+}
+
 impl<'a> Engine<'a> {
     fn shape(&self, runs: &[Run]) -> Vec<Glyph> {
-        let log = |m: &str| self.log(m);
-        inline::shape(&self.faces, runs, Some(&log))
+        inline::shape(&self.faces, runs)
     }
 
     /// Lays out the inline content of a box as lines. Gives the lines, the
     /// height of the content, and the fragments of the atomic boxes.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_inline(
         &mut self,
         b: &'a BoxNode,
-        content_w: f64,
-        content_top_y: f64,
-        content_x: f64,
-        band_origin_y: f64,
-        fc: &FloatContext,
+        area: LineArea<'_>,
     ) -> (Vec<LineFragment>, f64, Vec<FragId>) {
+        let LineArea {
+            content_w,
+            content_top_y,
+            content_x,
+            band_origin_y,
+            fc,
+        } = area;
         let (mut runs, mut atomics) = (Vec::new(), Vec::new());
         self.gather_inline_runs(b, content_w, &mut runs, &mut atomics, None);
         if runs.is_empty() {
@@ -208,15 +220,7 @@ impl<'a> Engine<'a> {
         let glyphs = self.shape(&runs);
         let s = &*b.style;
         if matches!(s.writing_mode.as_str(), "vertical-rl" | "vertical-lr") {
-            return self.layout_inline_vertical(
-                b,
-                &glyphs,
-                content_w,
-                content_top_y,
-                content_x,
-                band_origin_y,
-                fc,
-            );
+            return self.layout_inline_vertical(b, &glyphs, area);
         }
         let align = effective_text_align(b);
         let rtl = effective_direction(b) == "rtl";
@@ -332,7 +336,7 @@ impl<'a> Engine<'a> {
             }
             lines.push(LineFragment {
                 baseline_y,
-                glyphs: Rc::new(RefCell::new(emitted)),
+                glyphs: Rc::new(emitted),
                 vertical: false,
             });
             pen_y += lh;
@@ -342,17 +346,19 @@ impl<'a> Engine<'a> {
 
     /// A vertical writing mode: one line, top to bottom, in the middle of
     /// the content box.
-    #[allow(clippy::too_many_arguments)]
     fn layout_inline_vertical(
         &mut self,
         b: &BoxNode,
         glyphs: &[Glyph],
-        content_w: f64,
-        content_top_y: f64,
-        content_x: f64,
-        band_origin_y: f64,
-        fc: &FloatContext,
+        area: LineArea<'_>,
     ) -> (Vec<LineFragment>, f64, Vec<FragId>) {
+        let LineArea {
+            content_w,
+            content_top_y,
+            content_x,
+            band_origin_y,
+            fc,
+        } = area;
         let s = &*b.style;
         let line = inline::make_line(glyphs.to_vec());
         let baseline_x = content_x + content_w / 2.0;
@@ -437,9 +443,9 @@ impl<'a> Engine<'a> {
                 "css layout: a float intruding on a vertical writing-mode line is not avoided; the text overlaps it".into()
             });
         }
-        let own_height = self.height_of(b);
-        if !is_auto(own_height) && own_height.value > 0.0 && height > own_height.value {
-            let limit = own_height.value;
+        // The used content height of the box, if it is definite: the
+        // containing block height of its content.
+        if let Some(limit) = self.cb_height.filter(|&h| h > 0.0 && height > h) {
             self.warn_once("css-writing-mode-vertical-overflow", || {
                 format!(
                     "css layout: a vertical writing-mode run of {height:.0}pt overflows its {limit:.0}pt block extent; vertical line wrapping is not implemented"
@@ -449,7 +455,7 @@ impl<'a> Engine<'a> {
         (
             vec![LineFragment {
                 baseline_y: content_top_y,
-                glyphs: Rc::new(RefCell::new(emitted)),
+                glyphs: Rc::new(emitted),
                 vertical: true,
             }],
             height,
@@ -529,7 +535,7 @@ impl<'a> Engine<'a> {
                 runs.push(Run {
                     text: apply_text_transform(&child.text, &s.text_transform),
                     family: s.font_family.to_string(),
-                    bold: s.bold,
+                    bold: s.bold(),
                     italic: s.italic,
                     size_pt: s.font_size_pt,
                     color: s.color,
@@ -560,16 +566,8 @@ impl<'a> Engine<'a> {
                 };
                 let mut pos_ctx = PositionedContext::default();
                 let mut fc = FloatContext::new(0.0, cb_width);
-                let res = self.layout_block(
-                    child,
-                    cb_width,
-                    0.0,
-                    0.0,
-                    0.0,
-                    &mut fc,
-                    &mut pos_ctx,
-                    PosCbOwner::PAGE,
-                );
+                let flow = FlowCtx::page(&mut fc, &mut pos_ctx);
+                let res = self.layout_block(child, cb_width, 0.0, 0.0, 0.0, flow);
                 self.resolve_absolute(&mut pos_ctx, res.frag, cb_width, 0.0);
                 atomics.push(res.frag);
                 runs.push(self.atomic_run_for(child, res.frag, cb_width));
@@ -578,7 +576,7 @@ impl<'a> Engine<'a> {
                 self.warn_relative_inline(child, content_w);
                 let edge_run = |style: &Arc<InlineBoxStyle>, edge: InlineEdge| Run {
                     family: s.font_family.to_string(),
-                    bold: s.bold,
+                    bold: s.bold(),
                     italic: s.italic,
                     size_pt: s.font_size_pt,
                     inline_box: Some(style.clone()),
@@ -609,7 +607,7 @@ impl<'a> Engine<'a> {
         if b.position != PositionKind::Relative {
             return;
         }
-        let (dx, dy) = relative_offset(b, cb_w, 0.0);
+        let (dx, dy) = relative_offset(b, cb_w, self.cb_height);
         if dx != 0.0 || dy != 0.0 {
             self.warn_once("rel-inline-box", || {
                 format!(
@@ -693,8 +691,7 @@ impl<'a> Engine<'a> {
                 .map(|c| self.measure_content(c, want_max) + horizontal_edges(c));
             return widths.fold(0.0, f64::max);
         }
-        // Go lays out the atomic boxes here too; their fragments are not
-        // used.
+        // This lays out the atomic boxes too; their fragments are not used.
         let (mut runs, mut atomics) = (Vec::new(), Vec::new());
         self.gather_inline_runs(b, 1e9, &mut runs, &mut atomics, None);
         if runs.is_empty() {
@@ -716,7 +713,8 @@ impl<'a> Engine<'a> {
         while !rest.is_empty() {
             let (mut line, mut after) = inline::break_next(rest, 0.0);
             if line.is_empty() {
-                // Go takes one glyph of what is left after the break.
+                // An empty line takes one glyph of what is left after the
+                // break.
                 (line, after) = if after.is_empty() {
                     rest.split_at(1)
                 } else {

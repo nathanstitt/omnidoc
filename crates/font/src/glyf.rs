@@ -1,11 +1,11 @@
-//! TrueType (`glyf`) outlines, built as the Go font library (textlayout
-//! `truetype/metrics.go`, `rd_outlines.go`) builds them. `skrifa` gives the
-//! same shapes with other segments: it starts a contour that begins off the
+//! TrueType (`glyf`) outlines, built from the raw contour points so that
+//! the segments of earlier versions do not change. `skrifa` gives the same
+//! shapes with other segments: it starts a contour that begins off the
 //! curve at another point, omits a zero-length closing line, and rounds the
-//! points of a scaled component. Variations are not applied (Go does not set
-//! variation coordinates).
+//! points of a scaled component. Variations are not applied: the outlines
+//! use the default instance.
 //!
-//! The arithmetic is `f32`, as in Go.
+//! The arithmetic is `f32`.
 
 use skrifa::raw::tables::glyf::{Anchor, CompositeGlyphFlags, Glyf, Glyph};
 use skrifa::raw::tables::hmtx::Hmtx;
@@ -43,7 +43,7 @@ pub(crate) struct GlyfTables<'a> {
 }
 
 impl GlyfTables<'_> {
-    /// Go `getBaseAdvance`: with no metrics table the advance is the em;
+    /// The advance in font units: with no metrics table the advance is the em;
     /// with a table and no entry it is 0.
     fn advance(&self, gid: u32, vertical: bool) -> i16 {
         let g = GlyphId::new(gid);
@@ -74,9 +74,8 @@ impl GlyfTables<'_> {
         v.unwrap_or(0)
     }
 
-    /// Go `getPointsForGlyph`. Appends the points of the glyph and then its
-    /// four phantom points. On a nesting error it returns with nothing more
-    /// appended, as Go does.
+    /// Appends the points of the glyph and then its four phantom points. On
+    /// a nesting error it returns with nothing more appended.
     fn points(&self, gid: u32, depth: usize, all: &mut Vec<ContourPoint>) {
         if depth > MAX_COMPOSITE_NESTING || gid >= self.num_glyphs {
             return;
@@ -93,8 +92,10 @@ impl GlyfTables<'_> {
             Some(Glyph::Composite(g)) => (g.x_min(), g.y_max()),
             None => (0, 0),
         };
-        let h_delta = f32::from(x_min.wrapping_sub(self.side_bearing(gid, false)));
-        let v_orig = f32::from(y_max.wrapping_add(self.side_bearing(gid, true)));
+        // In 32 bits, where the sum of two 16-bit values cannot wrap. Each
+        // value is below 2^17, so `f32` holds it.
+        let h_delta = (i32::from(x_min) - i32::from(self.side_bearing(gid, false))) as f32;
+        let v_orig = (i32::from(y_max) + i32::from(self.side_bearing(gid, true))) as f32;
         let h_adv = f32::from(self.advance(gid, false));
         let v_adv = f32::from(self.advance(gid, true));
         let point = |x, y| ContourPoint {
@@ -186,15 +187,15 @@ impl GlyfTables<'_> {
     }
 
     /// The segments of a glyph, in font units. `None` if the glyph is out of
-    /// range (Go: an error, so the next outline source is tried).
-    pub fn segments(&self, gid: u32) -> Option<Vec<Seg>> {
+    /// range, so that the caller tries the next outline source.
+    pub(crate) fn segments(&self, gid: u32) -> Option<Vec<Seg>> {
         if gid >= self.num_glyphs {
             return None;
         }
         let mut points = Vec::new();
         self.points(gid, 0, &mut points);
-        // Go slices the phantom points off; with fewer than four points it
-        // panics, and the caller gets no outline.
+        // Remove the phantom points. With fewer than four points there is
+        // no outline.
         let n = points.len().checked_sub(PHANTOM_COUNT)?;
         Some(build_segments(&points[..n]))
     }
@@ -207,15 +208,16 @@ fn mid(p: [f32; 2], q: [f32; 2]) -> [f32; 2] {
     [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0]
 }
 
-/// Go `buildSegments`: contour points to segments. A contour starts at its
+/// Contour points to segments. A contour starts at its
 /// first on-curve point (or between its first two off-curve points), and
 /// always ends with a segment to its start, also when that has no length.
 fn build_segments(points: &[ContourPoint]) -> Vec<Seg> {
     let mut out = Vec::new();
     let (mut first_on, mut first_off, mut last_off): (Pt, Pt, Pt) = (None, None, None);
-    // Go clears only the "valid" flags at the end of a contour, so a contour
-    // with no start point (one off-curve point) closes at the start of the
-    // contour before it.
+    // The end of a contour clears the "set" state of the points, not
+    // `start`, so a contour with no start point (one off-curve point) closes
+    // at the start of the contour before it. This keeps the segments of
+    // earlier versions.
     let mut start = [0.0f32; 2];
     for point in points {
         let p = [point.x, point.y];

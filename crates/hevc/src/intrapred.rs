@@ -1,5 +1,4 @@
-//! Intra prediction (H.265 §8.4.4.2). Port of Go `intrapred.go`.
-
+//! Intra prediction (H.265 §8.4.4.2).
 use crate::ctxinit::clip3;
 
 const INTRA_PRED_ANGLE: [i32; 33] = [

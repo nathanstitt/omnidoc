@@ -1,5 +1,4 @@
-//! Grid layout (CSS Grid 1). Port of Go `grid.go`, `grid_track.go` and
-//! `grid_place.go`.
+//! Grid layout (CSS Grid 1): track sizing, item placement and layout.
 
 use std::collections::HashSet;
 
@@ -8,26 +7,25 @@ use omnidoc_css::{
     TrackSize,
 };
 
-use crate::boxtree::{BoxNode, DisplayKind};
-use crate::engine::{Engine, Interior};
+use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
+use crate::engine::{DeferredAbs, Engine, FlowCtx, GridAreaCb, Interior, PosCbOwner};
 use crate::flex::content_offsets;
-use crate::floats::FloatContext;
 use crate::fragment::FragId;
-use crate::geom::len_or_zero;
+use crate::geom::{is_auto, len_or_zero};
 use crate::inline_layout::effective_direction;
 
 /// A growth limit that is not set yet.
 const INF: f64 = f64::MAX;
 
-// ---- Track sizing (Go `grid_track.go`) ----
+// ---- Track sizing ----
 
 /// The sizing of one track, from its min and max sizing functions.
 #[derive(Debug, Clone, Copy, Default)]
 struct TrackSpec {
     /// The min, if it is a length; 0 if not.
     base_floor: f64,
-    /// The max, if it is a length; below 0 if not.
-    max_fixed: f64,
+    /// The max, if it is a length that is not below 0.
+    max_fixed: Option<f64>,
     is_flex: bool,
     fr: f64,
     /// The min, or the max, is `auto`, `min-content` or `max-content`.
@@ -63,7 +61,8 @@ fn is_content_sizing(fn_: SizingFn) -> bool {
 fn track_specs(tracks: &[TrackSize], available: f64, fs: f64) -> Vec<TrackSpec> {
     let spec = |t: &TrackSize| TrackSpec {
         base_floor: sizing_len(t.min, available, fs).unwrap_or(0.0),
-        max_fixed: sizing_len(t.max, available, fs).unwrap_or(-1.0),
+        // A NaN max stays fixed, with no limit.
+        max_fixed: sizing_len(t.max, available, fs).filter(|&v| v >= 0.0 || v.is_nan()),
         is_flex: t.max.kind == TrackKind::Flex,
         fr: t.max.fr,
         min_is_content: is_content_sizing(t.min),
@@ -93,7 +92,7 @@ fn distribute_extra(
     };
     let not_fixed = |i: &usize| {
         if to_limit {
-            specs[*i].max_fixed < 0.0
+            specs[*i].max_fixed.is_none()
         } else {
             specs[*i].min_is_content
         }
@@ -146,8 +145,9 @@ fn sum(xs: &[f64]) -> f64 {
     xs.iter().fold(0.0, |s, x| s + x)
 }
 
-/// The track sizes of one axis (CSS Grid §11, simplified as in Go).
-/// `gap` is the total of the gaps.
+/// The track sizes of one axis (CSS Grid §11, simplified): the intrinsic
+/// sizes span by span, then the free space in equal parts, then the flex
+/// tracks. `gap` is the total of the gaps.
 fn resolve_track_sizes(
     specs: &[TrackSpec],
     items: &[TrackItem],
@@ -158,11 +158,9 @@ fn resolve_track_sizes(
     let mut lim: Vec<f64> = specs
         .iter()
         .map(|s| {
-            if s.max_fixed >= 0.0 {
-                s.max_fixed.max(s.base_floor)
-            } else {
-                INF
-            }
+            s.max_fixed
+                .filter(|&v| v >= 0.0)
+                .map_or(INF, |v| v.max(s.base_floor))
         })
         .collect();
     let max_span = items.iter().fold(1, |m, it| m.max(it.span));
@@ -227,7 +225,7 @@ fn resolve_track_sizes(
     base
 }
 
-// ---- Placement (Go `grid_place.go`) ----
+// ---- Placement ----
 
 /// The tracks of an item: start inclusive, end exclusive, from 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -360,21 +358,105 @@ fn axis_span(start: &GridLine, end: &GridLine) -> i64 {
     1
 }
 
-/// The start track that a line number fixes on one axis; -1 for none.
-fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> i64 {
+/// The start track that a line number fixes on one axis; `None` for none
+/// (and for a line before the grid).
+fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> Option<i64> {
     if start.kind == LineKind::Num {
-        return line_index(start.n, explicit);
+        return Some(line_index(start.n, explicit)).filter(|&i| i >= 0);
     }
     if end.kind == LineKind::Num {
-        return (line_index(end.n, explicit) - axis_span(start, end)).max(0);
+        return Some((line_index(end.n, explicit) - axis_span(start, end)).max(0));
     }
-    -1
+    None
 }
 
-struct Placer<'g> {
+/// The lines (start, end) of one axis of an absolutely positioned child
+/// whose containing block is the grid (CSS Grid 2 §9.1); `None` is `auto`,
+/// the padding edge. A line that is not in the grid of `total` tracks,
+/// also by a span, is `auto`, and so is a span from an `auto` line. As
+/// for an item (§8.3.1), lines in the wrong order change places, and an
+/// end line equal to the start line is removed.
+fn abs_lines(
+    start: &GridLine,
+    end: &GridLine,
+    explicit: i64,
+    total: i64,
+) -> (Option<i64>, Option<i64>) {
+    let num = |l: &GridLine| {
+        (l.kind == LineKind::Num).then(|| if l.n > 0 { l.n - 1 } else { explicit + 1 + l.n })
+    };
+    let span = |l: &GridLine| (l.kind == LineKind::Span).then(|| l.n.max(1));
+    let (mut s, mut e) = (num(start), num(end));
+    match (s, e, span(start), span(end)) {
+        (Some(a), Some(b), ..) if a == b => e = None,
+        (Some(a), Some(b), ..) if a > b => (s, e) = (e, s),
+        (Some(a), None, _, Some(n)) => e = Some(a + n),
+        (None, Some(b), Some(n), _) => s = Some(b - n),
+        _ => {}
+    }
+    let exists = |v: &i64| (0..=total).contains(v);
+    (s.filter(exists), e.filter(exists))
+}
+
+/// The edges of the lines (start, end) of an axis whose tracks are at
+/// `pos` with the sizes `sizes`, from the content edge. A line between two
+/// tracks is the edge of the track in the area, not of the gap.
+fn area_edges(
+    pos: &[f64],
+    sizes: &[f64],
+    lines: (Option<i64>, Option<i64>),
+) -> (Option<f64>, Option<f64>) {
+    let n = sizes.len();
+    let end_of = |i: usize| pos[i] + sizes[i];
+    let start = lines.0.filter(|_| n > 0).map(|l| {
+        let l = l as usize;
+        if l < n {
+            pos[l]
+        } else {
+            end_of(n - 1)
+        }
+    });
+    let end = lines.1.filter(|_| n > 0).map(|l| {
+        let l = l as usize;
+        if l > 0 {
+            end_of(l - 1)
+        } else {
+            pos[0]
+        }
+    });
+    (start, end)
+}
+
+/// The placement with each named line that names an area of
+/// `grid-template-areas` as its line number (CSS Grid 2 §8.3: an area
+/// `main` gives the implicit lines `main-start` and `main-end`, and a start
+/// line `main` is `main-start`, an end line `main-end`). A name of no area
+/// is `auto`: the explicit lines have no names here.
+fn area_lines(p: &GridPlacement, areas: &GridAreas) -> GridPlacement {
+    let line = |l: &GridLine, edge: fn(&omnidoc_css::GridRect) -> i64| {
+        if l.kind != LineKind::Name {
+            return l.clone();
+        }
+        match areas.named.get(&l.name) {
+            Some(r) => GridLine {
+                kind: LineKind::Num,
+                n: edge(r),
+                name: String::new(),
+            },
+            None => GridLine::default(),
+        }
+    };
+    GridPlacement {
+        col_start: line(&p.col_start, |r| r.col_start),
+        col_end: line(&p.col_end, |r| r.col_end + 1),
+        row_start: line(&p.row_start, |r| r.row_start),
+        row_end: line(&p.row_end, |r| r.row_end + 1),
+    }
+}
+
+struct Placer {
     explicit_cols: i64,
     explicit_rows: i64,
-    areas: &'g GridAreas,
     column_flow: bool,
     dense: bool,
     cols: i64,
@@ -384,39 +466,21 @@ struct Placer<'g> {
     occupancy: Occupancy,
 }
 
-impl Placer<'_> {
+impl Placer {
     fn grow(&mut self, a: GridArea) {
         self.cols = self.cols.max(a.col_end);
         self.rows = self.rows.max(a.row_end);
     }
 
-    /// The area of an item that a named area or line numbers on both axes
-    /// place.
+    /// The area of an item that line numbers on both axes place.
     fn resolve_definite(&self, p: &GridPlacement) -> Option<GridArea> {
-        let mut a = match self
-            .areas
-            .named
-            .get(&p.area_name)
-            .filter(|_| !p.area_name.is_empty())
-        {
-            Some(r) => GridArea {
-                col_start: r.col_start - 1,
-                col_end: r.col_end,
-                row_start: r.row_start - 1,
-                row_end: r.row_end,
-            },
-            None => {
-                let (col_start, col_end) =
-                    resolve_axis(&p.col_start, &p.col_end, self.explicit_cols)?;
-                let (row_start, row_end) =
-                    resolve_axis(&p.row_start, &p.row_end, self.explicit_rows)?;
-                GridArea {
-                    col_start,
-                    col_end,
-                    row_start,
-                    row_end,
-                }
-            }
+        let (col_start, col_end) = resolve_axis(&p.col_start, &p.col_end, self.explicit_cols)?;
+        let (row_start, row_end) = resolve_axis(&p.row_start, &p.row_end, self.explicit_rows)?;
+        let mut a = GridArea {
+            col_start,
+            col_end,
+            row_start,
+            row_end,
         };
         a.normalize();
         Some(a)
@@ -458,12 +522,12 @@ impl Placer<'_> {
         if self.dense {
             (flow_pos, cross_pos) = (0, 0);
         }
-        if cross_locked >= 0 {
-            (cross_pos, flow_pos) = (cross_locked, 0);
+        if let Some(locked) = cross_locked {
+            (cross_pos, flow_pos) = (locked, 0);
         }
-        let flow_axis_locked = cross_locked < 0 && flow_locked >= 0;
-        if flow_axis_locked {
-            flow_pos = flow_locked;
+        let flow_axis_locked = cross_locked.is_none() && flow_locked.is_some();
+        if let Some(locked) = flow_locked.filter(|_| flow_axis_locked) {
+            flow_pos = locked;
             flow_extent = flow_extent.max(flow_pos + flow_span);
         }
         let max_occupied = if column_flow {
@@ -474,7 +538,7 @@ impl Placer<'_> {
         let cross_bound = max_occupied + cross_span + flow_extent + 2;
         while cross_pos <= cross_bound {
             if !flow_axis_locked && flow_pos + flow_span > flow_extent {
-                if cross_locked >= 0 {
+                if cross_locked.is_some() {
                     flow_extent = flow_pos + flow_span;
                 } else {
                     flow_pos = 0;
@@ -517,10 +581,10 @@ fn place_items(
     areas: &GridAreas,
     flow: &str,
 ) -> (Vec<GridArea>, i64, i64) {
+    let placements: Vec<GridPlacement> = placements.iter().map(|p| area_lines(p, areas)).collect();
     let mut placer = Placer {
         explicit_cols,
         explicit_rows,
-        areas,
         column_flow: matches!(flow, "column" | "column dense"),
         dense: matches!(flow, "row dense" | "column dense"),
         cols: explicit_cols.max(0),
@@ -536,7 +600,7 @@ fn place_items(
         placer.grow(*a);
         placer.occupancy.fill(*a);
     }
-    for (slot, p) in out.iter_mut().zip(placements) {
+    for (slot, p) in out.iter_mut().zip(&placements) {
         if slot.is_none() {
             let a = placer.auto_place(p);
             placer.occupancy.fill(a);
@@ -550,25 +614,26 @@ fn place_items(
     )
 }
 
-// ---- Layout (Go `grid.go`) ----
+// ---- Layout ----
 
-/// The explicit tracks, and the implicit tracks up to `n`: each has the
-/// first size of the `grid-auto-*` list (or `auto`). Go has the same
-/// result: its index into the list is always 0, because it reads the
-/// length of the slice that it appends to.
+/// The explicit tracks, and the implicit tracks up to `n`: the implicit
+/// tracks take the sizes of the `grid-auto-*` list in turn, from its first
+/// size (CSS Grid 2 §7.6), or `auto` for an empty list (rule
+/// grid-auto-tracks-cycle). The placement makes no implicit track before
+/// the explicit grid.
 fn extend_implicit(mut tracks: Vec<TrackSize>, n: i64, auto: &[TrackSize]) -> Vec<TrackSize> {
     let auto_fn = SizingFn {
         kind: TrackKind::Auto,
         ..Default::default()
     };
-    let implicit = auto.first().copied().unwrap_or(TrackSize {
+    let default = [TrackSize {
         min: auto_fn,
         max: auto_fn,
-    });
+    }];
+    let list = if auto.is_empty() { &default[..] } else { auto };
     let n = n.max(0) as usize;
-    if tracks.len() < n {
-        tracks.resize(n, implicit);
-    }
+    let explicit = tracks.len();
+    tracks.extend((explicit..n).map(|i| list[(i - explicit) % list.len()]));
     tracks
 }
 
@@ -630,32 +695,51 @@ impl<'a> Engine<'a> {
         content_w: f64,
         content_x: f64,
         _band: f64,
-        _fc: &mut FloatContext,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let rtl = effective_direction(b) == "rtl";
-        let items: Vec<&'a BoxNode> = b.children.iter().collect();
-        if items.is_empty() {
-            return Interior::default();
-        }
-        let col_gap = len_or_zero(s.column_gap, fs, 0.0).max(0.0);
-        let row_gap = len_or_zero(s.row_gap, fs, 0.0).max(0.0);
-        // The height of the container, if it is a length; 0 if not.
-        let own_height = self.height_of(b);
-        let row_avail = if auto_or_percent(own_height) {
-            0.0
-        } else {
-            len_or_zero(own_height, fs, 0.0).max(0.0)
-        };
+        // The absolutely positioned children are not items (CSS Grid 2 §9,
+        // rule grid-abspos-not-items): they are laid out after the flow in
+        // their containing block.
+        let FlowCtx {
+            pos_ctx, pos_cb, ..
+        } = flow;
+        let mut items: Vec<&'a BoxNode> = b.children.iter().collect();
+        // The children whose containing block is a grid area of this
+        // container: (the index in the deferred list, the child).
+        let mut in_areas: Vec<(usize, &'a BoxNode)> = Vec::new();
+        items.retain(|it| {
+            let cb = match it.position {
+                PositionKind::Absolute => pos_cb,
+                PositionKind::Fixed => PosCbOwner::PAGE,
+                _ => return true,
+            };
+            if it.position == PositionKind::Absolute && cb.is_node(b) {
+                in_areas.push((pos_ctx.deferred.len(), it));
+            }
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
+            false
+        });
+        // The content height of the container, if it is definite; 0 if not:
+        // the containing block height of the items, `cb_height`, which
+        // `layout_block` sets from the `height` after `box-sizing` and
+        // `min-height`/`max-height`.
+        let row_avail = self.cb_height.unwrap_or(0.0).max(0.0);
+        // A percentage gap is of the content box (CSS Box Alignment 3
+        // §8.1); of 0 if its height is not definite.
+        let col_gap = len_or_zero(s.column_gap, fs, content_w).max(0.0);
+        let row_gap = len_or_zero(s.row_gap, fs, row_avail).max(0.0);
         let col_tracks = s.grid_template_columns.expand_gap(content_w, col_gap);
         let row_tracks = s.grid_template_rows.expand_gap(row_avail, row_gap);
         let placements: Vec<&GridPlacement> =
             items.iter().map(|it| &it.style.grid_placement).collect();
+        let (explicit_cols, explicit_rows) = (col_tracks.len() as i64, row_tracks.len() as i64);
         let (areas, n_cols, n_rows) = place_items(
             &placements,
-            col_tracks.len() as i64,
-            row_tracks.len() as i64,
+            explicit_cols,
+            explicit_rows,
             &s.grid_template_areas,
             &s.grid_auto_flow,
         );
@@ -682,12 +766,16 @@ impl<'a> Engine<'a> {
             .map(|a| span_size(&col_sizes, a.col_start, a.col_span(), col_gap))
             .collect();
 
-        // The rows, from the heights of the items at their widths.
-        let mut frags: Vec<FragId> = items
-            .iter()
-            .zip(&item_w)
-            .map(|(it, w)| self.layout_item_block(it, *w, None))
-            .collect();
+        // The rows, from the heights of the items at their widths. The
+        // containing block of an item is its grid area, whose height is not
+        // known yet: a percentage height is `auto` here.
+        let mut frags: Vec<FragId> = self.with_cb_height(None, |e| {
+            items
+                .iter()
+                .zip(&item_w)
+                .map(|(it, w)| e.layout_item_block(it, *w, None))
+                .collect()
+        });
         let row_specs = track_specs(&row_tracks, row_avail, fs);
         let row_items: Vec<TrackItem> = areas
             .iter()
@@ -757,6 +845,18 @@ impl<'a> Engine<'a> {
         );
         let mut col_pos = track_positions(&col_sizes, col_gap, col_lead, col_between);
         let row_pos = track_positions(&row_sizes, row_gap, row_lead, row_between);
+        for &(d, it) in &in_areas {
+            let p = area_lines(&it.style.grid_placement, &s.grid_template_areas);
+            let cols = abs_lines(&p.col_start, &p.col_end, explicit_cols, n_cols);
+            let rows = abs_lines(&p.row_start, &p.row_end, explicit_rows, n_rows);
+            let (mut left, mut right) = area_edges(&col_pos, &col_sizes, cols);
+            if rtl {
+                let mirror = |v: Option<f64>| v.map(|v| content_w - v);
+                (left, right) = (mirror(right), mirror(left));
+            }
+            let (top, bottom) = area_edges(&row_pos, &row_sizes, rows);
+            pos_ctx.deferred[d].area = GridAreaCb([left, top, right, bottom]);
+        }
         if rtl {
             for (pos, size) in col_pos.iter_mut().zip(&col_sizes) {
                 *pos = content_w - *pos - size;
@@ -777,13 +877,19 @@ impl<'a> Engine<'a> {
             let ji = resolve_grid_align(&s.justify_items, &it.style.justify_self);
             let ai = resolve_grid_align(&s.align_items, &it.style.align_self);
             let auto_width = auto_or_percent(it.style.width);
+            // The grid area is the containing block of the item: a
+            // percentage height is of its height.
+            let in_area = |e: &mut Self, w: f64| {
+                e.with_cb_height(Some(ah), |e| e.layout_item_block(it, w, None))
+            };
+            let percent_height = it.style.height.unit == LengthUnit::Percent;
             let mut laid_out_again = false;
             let mut used_w = item_w[i];
             if ji != "stretch" && auto_width {
                 // An item that is not stretched has its content width.
                 used_w = self.measure_max_content(it).min(aw);
-                if (used_w - item_w[i]).abs() > 0.01 {
-                    frags[i] = self.layout_item_block(it, used_w, None);
+                if (used_w - item_w[i]).abs() > 0.01 || percent_height {
+                    frags[i] = in_area(self, used_w);
                     laid_out_again = true;
                 }
             } else if ji == "stretch" {
@@ -797,10 +903,14 @@ impl<'a> Engine<'a> {
                 ("center", _) => area_left + (aw - used_w) / 2.0,
                 _ => area_left,
             };
+            if percent_height && !laid_out_again {
+                frags[i] = in_area(self, used_w);
+                laid_out_again = true;
+            }
             let mut used_h = self.frags.0[frags[i]].h;
-            if ai == "stretch" && auto_or_percent(it.style.height) {
+            if ai == "stretch" && is_auto(it.style.height) {
                 if !laid_out_again {
-                    frags[i] = self.layout_item_block(it, used_w, None);
+                    frags[i] = in_area(self, used_w);
                 }
                 used_h = ah;
             }
@@ -868,7 +978,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveAxis and TestLineIndex.
     #[test]
     fn axes() {
         let (num, span, auto) = (LineKind::Num, LineKind::Span, LineKind::Auto);
@@ -884,7 +993,6 @@ mod tests {
         assert_eq!(line_index(-4, 3), 0);
     }
 
-    // Go TestPlaceItems*.
     #[test]
     fn auto_placement() {
         let auto = GridPlacement::default();
@@ -902,16 +1010,15 @@ mod tests {
         assert_eq!((cols, rows), (3, 2));
     }
 
-    // Go TestResolveTrackSizes*.
     #[test]
     fn track_sizes() {
         let px = |v: f64| TrackSpec {
             base_floor: v,
-            max_fixed: v,
+            max_fixed: Some(v),
             ..Default::default()
         };
         let fr = |v: f64| TrackSpec {
-            max_fixed: -1.0,
+            max_fixed: None,
             is_flex: true,
             fr: v,
             min_is_content: true,
@@ -922,7 +1029,7 @@ mod tests {
             [100.0, 100.0, 300.0]
         );
         let auto = TrackSpec {
-            max_fixed: -1.0,
+            max_fixed: None,
             min_is_content: true,
             max_is_content: true,
             ..Default::default()
@@ -937,5 +1044,27 @@ mod tests {
             resolve_track_sizes(&[auto, px(50.0)], &[item], 120.0, 0.0),
             [70.0, 50.0]
         );
+    }
+
+    // CSS Grid 2 §7.6: the implicit tracks after the explicit grid take the
+    // sizes of the `grid-auto-*` list in turn, from its first size.
+    #[test]
+    fn implicit_tracks_cycle_through_the_auto_list() {
+        let px = |v: f64| {
+            let f = SizingFn {
+                kind: TrackKind::Length,
+                len: Length {
+                    value: v,
+                    unit: LengthUnit::Px,
+                },
+                fr: 0.0,
+            };
+            TrackSize { min: f, max: f }
+        };
+        let tracks = extend_implicit(vec![px(1.0)], 6, &[px(10.0), px(20.0)]);
+        let sizes: Vec<f64> = tracks.iter().map(|t| t.min.len.value).collect();
+        assert_eq!(sizes, [1.0, 10.0, 20.0, 10.0, 20.0, 10.0]);
+        let auto = extend_implicit(Vec::new(), 2, &[]);
+        assert!(auto.iter().all(|t| t.min.kind == TrackKind::Auto));
     }
 }

@@ -4,28 +4,23 @@
 use std::sync::Arc;
 
 use omnidoc_layout::{Item, Page, Pages, VectorItem};
+use omnidoc_xml::escape::Escape;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 use crate::format::Format;
 use crate::gzip;
 use crate::image_config::decode_config;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-/// Go `strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")`.
+/// Appends `s` to `out` with `&`, `<` and `>` escaped: the text of the
+/// HTML that a reader builds.
 pub(crate) fn escape_into(out: &mut Vec<u8>, s: &[u8]) {
-    for &b in s {
-        match b {
-            b'&' => out.extend_from_slice(b"&amp;"),
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            _ => out.push(b),
-        }
-    }
+    Escape::MARKUP_TEXT.escape_bytes_into(out, s);
 }
 
-/// Go `strings.ToValidUTF8(s, "\u{FFFD}")`: each run of bytes that are not
-/// UTF-8 becomes one replacement character.
+/// `s` as valid UTF-8: each run of bytes that are not UTF-8 becomes one
+/// replacement character (U+FFFD).
 fn to_valid_utf8(s: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len());
     let mut invalid = false;
@@ -43,8 +38,8 @@ fn to_valid_utf8(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Go `textToHTML`: the text in a `<pre>`.
-pub fn text_to_html(data: &[u8]) -> Vec<u8> {
+/// An HTML document with the text in a `<pre>`.
+pub(crate) fn text_to_html(data: &[u8]) -> Vec<u8> {
     let s = data.strip_prefix(BOM).unwrap_or(data);
     let mut lf = Vec::with_capacity(s.len());
     let mut i = 0;
@@ -69,7 +64,7 @@ pub fn text_to_html(data: &[u8]) -> Vec<u8> {
     b
 }
 
-/// One line of Go `csv.Reader.readLine`: up to and with the `\n`, with
+/// One line of CSV input at `pos`: up to and with the `\n`, with
 /// `\r\n` as `\n`, and a `\r` at the end of the input dropped. `None` at the
 /// end.
 fn read_line<'a>(data: &'a [u8], pos: &mut usize) -> Option<std::borrow::Cow<'a, [u8]>> {
@@ -98,9 +93,11 @@ fn length_nl(b: &[u8]) -> usize {
     usize::from(b.last() == Some(&b'\n'))
 }
 
-/// Go `encoding/csv` with `LazyQuotes` and any number of fields: it has no
-/// error with these settings. Rows are padded to the widest.
-pub fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
+/// The rows of CSV text with `comma` as the separator (RFC 4180). The reader
+/// is lax and has no error: a quote in an unquoted field, or a lone quote in
+/// a quoted field, is kept as text. Empty lines are skipped. Rows can have
+/// different counts of fields; they are padded to the widest.
+pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
     let data = data.strip_prefix(BOM).unwrap_or(data);
     let mut pos = 0;
     let mut rows = Vec::new();
@@ -170,8 +167,8 @@ pub fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
     rows
 }
 
-/// Go `rowsToHTML`: a table with the first row as its head.
-pub fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
+/// An HTML document with a table with the first row as its head.
+pub(crate) fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
     let mut b = Vec::new();
     b.extend_from_slice(b"<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
     b.extend_from_slice(b"body { font-family: sans-serif; margin: 32px; }\n");
@@ -222,38 +219,28 @@ pub(crate) fn base64(data: &[u8]) -> String {
     out
 }
 
-/// Go `OpenImageBytes` up to the HTML: the format, the size, and a document
-/// of one page of the image's pixel size.
+/// The HTML of an image file: the format, the size, and a document of one
+/// page of the image's pixel size.
 pub(crate) fn image_html(data: &[u8]) -> Result<(Format, u32, u32, Vec<u8>), Error> {
-    let cfg =
-        decode_config(data).map_err(|e| Error::other(format!("omnidoc: decode image: {e}")))?;
+    let cfg = decode_config(data).map_err(Repr::ImageConfig)?;
     let (format, mime) = match cfg.kind {
         "png" => (Format::Png, "image/png"),
         "jpeg" => (Format::Jpeg, "image/jpeg"),
         "heif" => (Format::Heic, "image/heic"),
         "webp" => {
             if is_animated_webp(data) {
-                return Err(Error::other(
-                    "omnidoc: open image: webp: animated images are not supported",
-                ));
+                return Err(Repr::AnimatedWebp.into());
             }
             (Format::WebP, "image/webp")
         }
-        kind => {
-            return Err(Error::new(
-                ErrorKind::UnsupportedFormat,
-                format!(
-                    "omnidoc: image format {}: unsupported format",
-                    omnidoc_gostd::quote(kind)
-                ),
-            ));
-        }
+        kind => return Err(Repr::ImageFormat(kind).into()),
     };
     if cfg.width <= 0 || cfg.height <= 0 {
-        return Err(Error::other(format!(
-            "omnidoc: degenerate image size {}x{}",
-            cfg.width, cfg.height
-        )));
+        return Err(Repr::ImageSize {
+            width: cfg.width,
+            height: cfg.height,
+        }
+        .into());
     }
     let (w, h) = (cfg.width, cfg.height);
     let mut sb = String::new();
@@ -270,7 +257,7 @@ pub(crate) fn image_html(data: &[u8]) -> Result<(Format, u32, u32, Vec<u8>), Err
     Ok((format, w as u32, h as u32, sb.into_bytes()))
 }
 
-/// Go `webp.IsAnimated`: a VP8X container with the animation flag.
+/// Whether a WebP file is animated: a VP8X container with the animation flag.
 fn is_animated_webp(data: &[u8]) -> bool {
     data.len() > 20
         && &data[0..4] == b"RIFF"
@@ -281,29 +268,22 @@ fn is_animated_webp(data: &[u8]) -> bool {
 
 const SVGZ_MAX_SIZE: usize = 64 << 20;
 
-/// Go `OpenSVGBytes`: one page of the SVG viewport size, with the scene as
+/// The pages of an SVG file: one page of the SVG viewport size, with the scene as
 /// its only item. A gzip stream (`.svgz`) is read first.
-pub(crate) fn svg_pages(data: &[u8], logf: Option<crate::Logf>) -> Result<Pages, Error> {
+pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     let unzipped;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
-        unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(|e| {
-            let what = if e.header { "open" } else { "decompress" };
-            Error::other(format!("omnidoc: {what} svgz: {}", e.text))
-        })?;
+        unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(Repr::Svgz)?;
         if unzipped.len() > SVGZ_MAX_SIZE {
-            return Err(Error::other(format!(
-                "omnidoc: svgz decompresses to more than {SVGZ_MAX_SIZE} bytes"
-            )));
+            return Err(Repr::SvgzTooLarge(SVGZ_MAX_SIZE).into());
         }
         &unzipped[..]
     } else {
         data
     };
-    let logf: crate::Logf = logf.unwrap_or_else(|| Arc::new(|_: &str| {}));
-    let scene = omnidoc_svg::scene::Scene::parse(data, &*logf)
-        .map_err(|e| Error::other(format!("omnidoc: parse svg: {e}")))?;
+    let scene = omnidoc_svg::scene::Scene::parse(data).map_err(Repr::Svg)?;
     let (w, h) = (scene.width_pt, scene.height_pt);
-    let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene), logf);
+    let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene));
     Ok(Pages {
         pages: vec![Page {
             width_pt: w,

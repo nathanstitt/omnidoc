@@ -1,5 +1,4 @@
-//! The tile grid and the CTB scan conversions (H.265 §6.5.1). Port of Go
-//! `tiles.go`.
+//! The tile grid and the CTB scan conversions (H.265 §6.5.1).
 
 use crate::pps::Pps;
 use crate::sps::Sps;

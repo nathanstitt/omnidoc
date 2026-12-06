@@ -1,31 +1,27 @@
-//! `box-shadow`. Port of Go `boxshadow.go`.
+//! The `box-shadow` grammar: a list of shadows.
 
-use omnidoc_gostd::equal_fold;
 use omnidoc_render::Rgba8;
 
 use crate::color::parse_color_token;
-use crate::port::go_struct;
 use crate::token::{TokenKind, Tokenizer};
 use crate::value::{parse_length, Length, LengthUnit};
 
-go_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct BoxShadow {
-        pub offset_x: Length = "OffsetX",
-        pub offset_y: Length = "OffsetY",
-        pub blur: Length = "Blur",
-        pub spread: Length = "Spread",
-        pub color: Rgba8 = "Color",
-        /// The shadow has a colour; if not, it uses the text colour.
-        pub has_color: bool = "HasColor",
-        pub inset: bool = "Inset",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BoxShadow {
+    pub offset_x: Length,
+    pub offset_y: Length,
+    pub blur: Length,
+    pub spread: Length,
+    pub color: Rgba8,
+    /// The shadow has a colour; if not, it uses the text colour.
+    pub has_color: bool,
+    pub inset: bool,
 }
 
 /// The shadows of a `box-shadow` value. `None` for `none` and for a value
 /// that is not valid.
 pub(crate) fn parse_box_shadow(value: &str) -> Option<Vec<BoxShadow>> {
-    if equal_fold(value.trim(), "none") {
+    if value.trim().eq_ignore_ascii_case("none") {
         return None;
     }
     let mut tz = Tokenizer::new(value);
@@ -64,7 +60,7 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
                 lens.push(l);
                 continue;
             }
-            TokenKind::Ident if equal_fold(tok.text, "inset") => {
+            TokenKind::Ident if tok.text.eq_ignore_ascii_case("inset") => {
                 if saw_inset {
                     return None;
                 }
@@ -72,7 +68,7 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
                 continue;
             }
             // The text colour: the shadow has no colour of its own.
-            TokenKind::Ident if equal_fold(tok.text, "currentcolor") => {
+            TokenKind::Ident if tok.text.eq_ignore_ascii_case("currentcolor") => {
                 if saw_color {
                     return None;
                 }
@@ -108,7 +104,6 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
 mod tests {
     use super::*;
 
-    // Go TestParseBoxShadow*.
     #[test]
     fn shadows() {
         let s =

@@ -1,0 +1,2 @@
+extract: table detected via lattice strategy (10x4)
+markdown table: no header row; promoting first row to GFM header

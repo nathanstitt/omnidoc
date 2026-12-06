@@ -14,6 +14,7 @@ omnidoc-svg-filter = { path = "../svg-filter" }
 omnidoc-inline = { path = "../inline" }
 omnidoc-layout-font = { path = "../layout-font" }
 libm = "0.2"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

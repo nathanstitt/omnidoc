@@ -1,44 +1,39 @@
-//! Counters and generated content. Port of Go `counter_format.go`.
+//! Counters and generated content.
 
-use omnidoc_gostd::atoi;
-
-use crate::port::{go_enum, go_struct};
+use crate::number::parse_integer;
+use crate::token::Tokenizer;
 use crate::util::unquote;
 
-go_struct! {
-    /// One counter of `counter-reset`, `counter-increment` or `counter-set`.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct CounterOp {
-        pub name: String = "Name",
-        pub value: i64 = "Value",
-    }
+/// One counter of `counter-reset`, `counter-increment` or `counter-set`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CounterOp {
+    pub name: String,
+    pub value: i64,
 }
 
-go_enum! {
-    pub enum ContentKind {
-        /// A string.
-        String,
-        /// `counter(name, style)`.
-        Counter,
-        /// `counters(name, separator, style)`.
-        Counters,
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ContentKind {
+    /// A string.
+    #[default]
+    String,
+    /// `counter(name, style)`.
+    Counter,
+    /// `counters(name, separator, style)`.
+    Counters,
 }
 
-go_struct! {
-    /// One piece of a `content` value.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct ContentPart {
-        pub kind: ContentKind = "Kind",
-        /// The text of a string.
-        pub text: String = "Text",
-        /// The counter name.
-        pub name: String = "Name",
-        /// The separator of `counters()`.
-        pub sep: String = "Sep",
-        /// The counter style; `decimal` if none is given.
-        pub style: String = "Style",
-    }
+/// One piece of a `content` value.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContentPart {
+    pub kind: ContentKind,
+    /// The text of a string.
+    pub text: String,
+    /// The counter name.
+    pub name: String,
+    /// The separator of `counters()`.
+    pub sep: String,
+    /// The counter style; `decimal` if none is given.
+    pub style: String,
 }
 
 /// The counters of a value: names, each with an optional integer after it.
@@ -54,7 +49,7 @@ pub(crate) fn parse_counter_ops(value: &str, default_value: i64) -> Vec<CounterO
             continue;
         }
         let mut v = default_value;
-        if let Some(n) = fields.get(i).and_then(|f| atoi(f)) {
+        if let Some(n) = fields.get(i).and_then(|f| parse_integer(f)) {
             v = n;
             i += 1;
         }
@@ -84,15 +79,13 @@ pub(crate) fn parse_content(value: &str) -> Vec<ContentPart> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'"' || b[i] == b'\'' {
-            let end = b[i + 1..]
-                .iter()
-                .position(|&c| c == b[i])
-                .map_or(b.len(), |n| i + 1 + n);
+            let mut tz = Tokenizer::new(&s[i..]);
+            let tok = tz.next();
             parts.push(ContentPart {
-                text: s[i + 1..end].to_string(),
+                text: tok.value.into_owned(),
                 ..Default::default()
             });
-            i = end + 1;
+            i += tz.pos;
             continue;
         }
         let (kind, name_len) = if starts_with(i, b"counters(") {
@@ -238,7 +231,6 @@ fn alpha(mut v: i64) -> Option<String> {
 mod tests {
     use super::*;
 
-    // Go TestParseCounterOps.
     #[test]
     fn counter_ops() {
         let ops = |v: &str, d: i64| {
@@ -261,7 +253,6 @@ mod tests {
         assert_eq!(ops("", 0), []);
     }
 
-    // Go TestParseContent*.
     #[test]
     fn content() {
         let parts = parse_content("\"a b\" counter(x) 'c' COUNTERS(y, '.', lower-roman) attr(z) counter( n , upper-alpha )");
@@ -294,7 +285,6 @@ mod tests {
         assert_eq!(parse_content("é 'ü'")[0].text, "ü");
     }
 
-    // Go TestFormatCounter.
     #[test]
     fn formats() {
         assert_eq!(format_counter(4, "lower-roman"), "iv");

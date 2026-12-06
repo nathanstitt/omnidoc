@@ -12,6 +12,11 @@ omnidoc-layout = { path = "../layout" }
 omnidoc-layout-paint = { path = "../layout-paint" }
 omnidoc-font = { path = "../font" }
 miniz_oxide = "0.8"
+thiserror = "2.0.21"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
 
 [lints]
 workspace = true

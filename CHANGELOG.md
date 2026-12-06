@@ -27,16 +27,171 @@ A Rust workspace replaces the Go module. The record of the port is in
 ### Changed
 
 - The command `omnidoc` (crate `omnidoc-cli`) keeps its commands: `convert`, `rasterize`,
-  `version` and `help`, with the same flags. The first line of the usage is now
-  "omnidoc - pure-Rust document toolkit".
+  `version` and `help`, with the same flag names, defaults, meanings and exit codes. The first
+  line of the usage is now "omnidoc - pure-Rust document toolkit".
+- The flags of `convert` and `rasterize` are parsed by `clap`. **The flag syntax changes**:
+  - A long flag takes two dashes: `--dpi 72`, not `-dpi 72`. A long flag with one dash is an
+    error that names the two-dash form. `-v` (convert) and `-h` stay one letter with one dash.
+    `-help` is removed; use `-h` or `--help`.
+  - A bool flag takes no value: `--print=false` is an error; leave the flag out.
+  - Numbers are decimal: `0x10`, `0o17`, `0b101` and `1_000` are errors, and `010` is 10 (Go
+    `flag` read it as octal 8). A float flag must be finite (`inf` and `NaN` are errors).
+  - A value that starts with `-` and is not a number needs `=`: `--title=-draft`.
+  - `convert --verbose` is the long form of `-v` (`--v` still works).
+  - The help is the `clap` layout (`omnidoc convert -h`), and the text of a flag error is the
+    `clap` text. The help goes to stderr with exit code 0; a flag error has exit code 1.
 - The release archives are built by cargo-dist for Linux, macOS and Windows, on x86_64 and
   aarch64.
 - The HTTP(S) loader uses `ureq` with `rustls`. The TLS roots are the Mozilla roots
   (`webpki-roots`), not the roots of the operating system. A proxy must be an HTTP proxy.
 - Speed: on the armv7 dashboard board (Luckfox, 3 cores), one HTML frame (1920 × 480, with its
   SVG) takes 1268 ms in Rust and 4367 ms in Go. Peak memory is 147 MB in Rust and 218 MB in Go.
+- Logging goes through the `tracing` crate. The Go `Logf` callbacks are removed
+  (`OpenOptions::logf` and the `logf` fields of the options). Each degradation is a WARN event
+  with the Go message; the caller installs a subscriber to see it. Each call that works on a
+  document opens a span (`omnidoc.open`, `omnidoc.rasterize`, `omnidoc.rasterize_pages`,
+  `omnidoc.write`, `omnidoc.convert`) with fields such as the format and the page. The worker
+  threads of a call carry the dispatcher and the span of the caller
+  (`omnidoc_render::TraceContext`).
+- `omnidoc convert -v` reports the degradations of all the stages (the open, the render and
+  the writer), not only those of the open. The text lines are unchanged.
+- Errors are typed, and the error texts are not the Go texts (owner decision, 2026-12-05). Each
+  library crate that can fail has its own `thiserror` enum, with its data in the variants and
+  the cause in `source()`. A text is short and lower case, and does not repeat the text of its
+  cause. Changes to the public API:
+  - `omnidoc::Error` keeps `kind()`, and its `source()` gives the cause. It is no longer
+    `Clone`, `PartialEq` or `Eq`. `ErrorKind` is `#[non_exhaustive]`. Match on `kind()`, not
+    on the text.
+  - `omnidoc_docx`: `ErrorKind` is removed and `Error` is an enum; `Document::open` and
+    `Document::save` return `Error`, not `std::io::Error`.
+  - `omnidoc_raster::RasterError`, `omnidoc_xml::XmlError`, `omnidoc_xml::NumError`, the
+    PDF function error and `omnidoc_font::InvalidWoff` are enums, not structs that hold a
+    text.
+  - New error types: `omnidoc_pdf::{Malformed, Encryption, FilterSite}`, `omnidoc_cfb::Corrupt`,
+    `omnidoc_xls::Corrupt`, `omnidoc_filter::{StageError, CcittError}`,
+    `omnidoc_xlsx::{BadRef, NotXlsx}`, `omnidoc_pdfwrite::Error`,
+    `omnidoc_layout_css::ImageError`, `omnidoc_resource::{FetchError, Transport, DataUrlError,
+    CgiProxy}` and `omnidoc_resource::url::{ParseError, ParseErrorKind, AddrError}`. The variants
+    of the error enums of `zip`, `xlsx`, `xls`, `svg`, `heif` and `hevc` changed.
+  - Functions that returned `Result<_, String>` return the typed error:
+    `omnidoc_layout_css::decode_image_bytes`, `omnidoc_resource::url::{parse, parse_addr}`,
+    `Url::set_path` and `ProxyFunc::proxy_for`.
+  - The Go `os.PathError` texts are removed. `omnidoc_render::ErrorChain` writes an error and
+    its causes as `a: b: c`.
+  - Error and log texts quote a value with Rust `{:?}`, not with the Go `%q` form (for
+    example `"\u{5}"`, not `"\x05"`). A page number of `--pages` that does not parse gives
+    the Rust parse error text, not the `strconv.Atoi` text.
+- The crate `omnidoc-gostd` is removed. Its public items moved:
+  - `url` (`Url`, `Userinfo`, `parse`, `parse_addr` and the errors) to
+    `omnidoc_resource::url`. `Url::string()` and `Userinfo::string()` are replaced by
+    `Display`.
+  - `path` (`clean`, `join`, `dir`, `base`, `ext`) to `omnidoc_zip::path`.
+  - `ErrorChain` to `omnidoc_render::ErrorChain`.
+  - `time::Time` to `omnidoc_xlsx::DateTime`; `date(...)` is `DateTime::new(...)`.
+    `time::parse_date` is private to `omnidoc-xlsx`.
+  - `sniff::detect_content_type` is private to `omnidoc`.
+  - `parse_float`, `parse_float_lossy` and `format_g` to `omnidoc_xml::number` as
+    `parse_float`, `parse_float_or_inf` and `format_g`.
+  - `to_lower`, `to_upper` and `equal_fold` to `omnidoc_xml::case`.
+  - `atoi`, `atoi_go`, `format_f`, `quote` and `quote_bytes` are removed: use `str::parse`,
+    `{}` and `{:?}`.
+  - The command line writes `error: a: b: c` (the error and each cause) in place of
+    `omnidoc: <text>`. The exit codes are unchanged.
+- `omnidoc_resource::HttpLoader` owns its proxy settings and its connections; there is no
+  process-wide proxy or connection pool. `HttpLoader::new` reads the proxy environment
+  variables when it is called (Go read them one time for each process);
+  `HttpLoader::with_proxy` takes a `ProxyConfig`. A clone shares the connections.
+  `HttpLoader::max_bytes` is `Option<u64>` (`None` is `DEFAULT_MAX_BYTES`, not 0 or less);
+  `DEFAULT_MAX_BYTES` and `LoadError::TooLarge::limit` are `u64`.
+- An option that is not set is `None`, not 0, -1 or an empty string:
+  - `RasterOptions`: `dpi: Option<f64>` (150 if `None`; with a largest raster, `None` lets
+    the page fill it), `workers: Option<NonZeroUsize>` (the number of processors if `None`),
+    `max_width_px` and `max_height_px: Option<NonZeroU32>` (no limit if `None`).
+  - `PdfOptions`: `page_width_pt`, `page_height_pt` and `margin_pt: Option<f64>` (the margin is
+    36 if `None`, and `Some(0.0)` is no margin), `title: Option<String>`,
+    `workers: Option<NonZeroUsize>`. `DocxOptions` and `RtfOptions`: the page size and the
+    margin are `Option<f64>` (the margin is 72 if `None`). `PptxOptions`: the slide size is
+    `Option<f64>`.
+  - `SvgOptions`: `scale: Option<f64>`, `title: Option<String>`. `ImageOptions::quality` is
+    `Option<u8>` (90 if `None`; a value outside 1–100 is clamped). `MarkdownOptions`:
+    `max_bytes: Option<usize>`. `MarkdownOptions` and `HtmlWriteOptions`: `image_dir` and
+    `image_ref` are `Option<String>`. `EpubOptions::title` is `Option<String>`.
+  - `omnidoc_raster::Options::dpi` is `Option<f64>`; `omnidoc_content::Options::max_ops` is
+    `Option<usize>`; `omnidoc_pdfwrite::Options`: `page_width_pt` and `page_height_pt` are
+    `Option<f64>`, `title` is `Option<String>`, `workers` is `Option<NonZeroUsize>`.
+- `omnidoc_layout_css::BoxNode::heading_lvl` is `Option<u8>` (`None` for a box that is not a
+  heading, not 0). `BoxNode::heading_level()` gives the level when it is 1 to 6.
+- `omnidoc_docx`: `TableProps::width` is `Option<TableWidth>` (`TableWidth::Dxa` or
+  `TableWidth::Pct`) in place of `width_dxa` and `width_pct` with 0 for not set;
+  `CellProps::width_dxa` is `Option<Twips>`; `NumInstance::abstract_id` is `Option<i64>`, not
+  -1. A `w:num` with no `w:abstractNumId` is written without one (it was written with -1).
+- Crates with one user and no use alone are modules of that user:
+  - `omnidoc-function` is the private module `function` of `omnidoc-raster`. Its items
+    (`Function`, `Error`) are no longer public.
+  - `omnidoc-svgwrite` is the private module `svgwrite` of `omnidoc`. `SvgDevice`,
+    `Options` and `format_coord` are no longer public; `Document::write_svg` and `SvgOptions`
+    are the API of the SVG output.
+- Items that no other crate uses are `pub(crate)` or private. Removed from the public API of
+  the engine crates (the API of the `omnidoc`, `omnidoc-xlsx`, `omnidoc-docx` and
+  `omnidoc-xls` crates does not change):
+  - `omnidoc_font`: `Program`, `ColorBitmap`, `ColorLayer`, `standard::script_fallback`,
+    `Face::notdef_glyph`; `Face::v_metrics` is removed (no user).
+  - `omnidoc_hevc`: `split_annex_b`, `Frame::y_at` and `Frame::c_at` are removed (no user).
+  - `omnidoc_render`: `SeparableBlend`, `NonSeparableBlend`.
+  - `omnidoc_xml`: `Escape::XML_TEXT`, `Escape::XML_ATTR`, `Escape::ETREE` (now `DOM`; use
+    `escape::text` and `escape::attr`), `dom::Element::full_tag`.
+  - `omnidoc_pdf`: `Reference`, `Document::parse_with_limit`.
+  - `omnidoc_content`: `TintFn`.
+  - `omnidoc_svg_filter`: `MAX_BLUR_STD_DEVIATION`.
+  - `omnidoc_css`: the exports `BackgroundLayer`, `BackgroundPos`, `BackgroundRepeat`,
+    `BackgroundSize`, `BgList`, `BoxShadow`, `CustomProps`, `is_custom_property`,
+    `RadialExtent`, `RadialShape`, `ResolvedStop`, `TrackList`, `Import`, `MarginBoxRule`,
+    `PagePseudo`, `PageRule`, `UsedMarginBox`, `UnsupportedSelector`, `StringSetEntry` and
+    `Length::ZERO` (the fields of `ComputedStyle` and `Stylesheet` keep their types);
+    `Stylesheet::rules_for_media` is removed (no user).
+  - `omnidoc_inline`: `ELLIPSIS`, `QUARTER_TURN`, `cluster_start`, `upright_in_vertical` and
+    the `lead_edge_pt`, `trail_edge_pt` and `edge_pt` methods of `InlineBoxStyle`.
+  - `omnidoc_layout_css`: the exports `PositionKind`, `INLINE_SVG_ATTR`, `BoxTree`,
+    `ControlContent`, `BackgroundImageContent`, `BorderEdge`, `FragId`, `Frags`,
+    `GlyphFragment`, `ImageContent`, `LineFragment`, `PositionedInfo`, `ShadowSpec` and
+    `VectorContent` (the fields of `BoxNode` and `Fragment` keep their types),
+    `Engine::layout_tree` and `BoxKind::is_inline_level`.
+  - `omnidoc_svg`: the module `index` (`DocIndex`); `geom::{parse_path_data, shape_path,
+    parse_number_list, parse_angle, ViewBox, PX_PER_IN}`; `doc::{SVG_NS, MAX_ELEMENT_DEPTH,
+    ElId}`, `Element::is_svg`, `Document::ROOT`; `cascade::{PRESENTATION_ATTRS, CssNode}`;
+    `style::DEFAULT_FONT_SIZE_PT`, the `Style` methods `fill_rgba`, `stroke_rgba`,
+    `wants_viewport_clip`, `rebase_decorations` and `reset_baselines`; `scene::StopRamp`. The
+    `Style` methods `fill_server`, `stroke_server` and `with_opacity` are removed (no user).
+- `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
+  `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
+  `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where
+  0 or less was `auto`, are removed. `BgSizeKind` is no longer `Eq`.
+- The PDF writer writes each page to the output when it is painted, not the whole file at the
+  end. The painters stay at most two pages for each thread ahead of the writer. The objects of
+  the file are in the order that they are written (the page tree is last); each object is the
+  same. A 535-page document (2.2 MB of HTML) needs 709 MB of resident memory, not 1013 MB (the
+  laid-out document alone is 660 MB), and is written in 14.1 s, not 16.6 s.
+- The SVG writer writes the markup to the output while the page is painted; only the content
+  of an open group waits for the end of the group. A definition comes just before its first
+  use (a glyph outline in a `<defs>`; a `<clipPath>`, `<mask>` or gradient where it is), not in
+  one `<defs>` at the start. A mask image holds only the part of the mask that covers
+  something (with 2 pixels of margin), not the whole page. On an SVG page of 2000 × 2000 with
+  60 clipped and masked groups: 55 MB of resident memory, not 1060 MB; 0.48 s, not 9.1 s;
+  218 KB of output, not 3.5 MB. After a paint error, the output holds the start of the
+  document.
+- A PDF font is made one time for each page, not at each `Tf`; the log is the same. A page of
+  `cropped-rotated-scaled.pdf` rasters in 13.6 ms, not 39.0 ms; a 39-page PDF with large
+  embedded fonts in 0.41 s, not 55.3 s. A sampled function interpolates only over its inputs
+  with more than one sample (it took 2^m steps for m inputs). With 64 or more inputs, it now
+  reads its samples (it gave the lowest decode value).
+- A shading under a clip that is not a rectangle is sampled only near and inside the clip, not
+  in all of its bounds; the pixels do not change. `shading-pattern.pdf` at 300 dpi: 3.6 ms,
+  not 4.1 ms.
 
 ### Added
+
+- `omnidoc convert --log-format json`: with `-v`, one JSON object for each degradation, with
+  its level, target, fields and spans. The default is `text`.
 
 - **Legacy Excel `.xls` input** (`crates/xls`, `Format::Xls`). `omnidoc_xls::open` and
   `open_bytes` read BIFF8 (Excel 97–2003) and BIFF5/BIFF7 (Excel 5.0/95) workbooks into the
@@ -68,6 +223,252 @@ The port does not copy these Go defects. Each has a named rule in `docs/port/POR
 
 `docs/port/PORTING.md` also lists the Go defects that the port does not reproduce in the
 rasterizer, the filters and the RTF, DOCX and PPTX readers.
+
+The port first copied these Go defects; they are fixed after the port (`docs/port/PORTING.md`,
+"Fixed after the port"):
+
+- Structure writers: `writer-list-siblings` (a block next to a list item was dropped).
+- Structure writers: `writer-cell-blocks` (the blocks in a wrapper in a table cell were glued).
+- Structure writers: `writer-block-images` (an image at block level next to blocks was dropped).
+- Structure writers: `writer-grid-budget-log` (a table cell past the grid budget was dropped with
+  no log line).
+- DOCX layout: `docx-nested-list-block` (the nested levels of a numbered list were not drawn).
+- Rasterizer: `raster-smask-straight` (the colours of an image with an `/SMask` were divided by
+  the mask alpha and wrapped above 255; `/Matte` is now removed as ISO 32000-1 11.6.5.3 says).
+- Rasterizer: `raster-16bit` (a 16-bit image sample was its high byte divided by 65535, so a
+  16-bit image was almost black).
+- PDF writer: `pdfwrite-smask-straight` (a written PDF with a translucent image rendered back with
+  the wrong colours, because the rasterizer did not read the straight colours under the `/SMask`
+  as straight; a round-trip test now holds the writer and the reader to ISO 32000-1 11.6.5.3).
+- CSS: `css-rem` (`rem` was read as `em`; it is now the font size of the root element).
+- CSS: `css-declaration-split` (a declaration list was split at each `;`, also in `url(...)`, a
+  string or a block).
+- CSS: `css-keyword-ascii-case` (keywords matched with Unicode folding, so `in\u{17F}et` was
+  `inset`; they are now ASCII case-insensitive, and `page: Auto` is the keyword `auto`).
+- CSS: `css-number-grammar` (numbers followed the Go float syntax, so `1_000`, `0x1p3`, `inf`
+  and `nan` were numbers, and `1e3px` was not 1000 px; they now follow CSS Syntax 3).
+- CSS: `css-position-keywords` (`object-position: right 25%` gave x = 25 %; it is now x = right,
+  y = 25 %, and `background-position: top 5px` is invalid, as CSS Values 4 says).
+- CSS: `css-background-slash` (in the `background` shorthand all text after `/` was the size, so
+  `url(a) top / cover fixed` was invalid; the layer now follows CSS Backgrounds 3).
+- CSS: `css-auto-fill-count` (`repeat(auto-fill, 0.000000001px)` counted its repetitions one by
+  one with no limit; the count is now computed and limited to 100 000 tracks).
+- CSS: `css-shorthand-invalid` (`border: 1px bogus red` ignored `bogus`, and other shorthands set
+  part of their longhands from a bad value; such a declaration is now ignored as a whole).
+- CSS: `css-no-probe` (a declaration with `var()` whose value was equal to a probe value, such as
+  `z-index: 24415` or `font-weight: bold`, was dropped; a property now reports whether it
+  accepts a value).
+- CSS: `css-var-invalid-later` (after `color: var(--invalid)` a later `color: red` did not
+  apply; each declaration after an invalid `var()` now applies as usual).
+- CSS: `css-font-size-relative` (`font-size: 2em` was 2 px and `150%` was 150 px; `em`,
+  percentages, `larger` and `smaller` are now of the parent's font size, and a negative size is
+  invalid).
+- CSS: `css-integer-clamp` (`z-index: 99999999999999999999` wrapped to 7766279631452241919, and
+  the other integers out of range were invalid; CSS integers are now clamped to the supported
+  range, and counters and `:nth-*()` tests do not wrap).
+- CSS: `css-custom-ident-case` (page names, `string-set` names and running element names were
+  lower-cased, so `@page Chapter` matched `page: CHAPTER`; they are custom idents and now keep
+  their case).
+- CSS: `css-font-keywords` (`font-weight` and `font-style` accepted any value, so
+  `font-style: bogus` set upright text and `font-weight: bolder` set normal; they now follow CSS
+  Fonts 4, an invalid value is ignored, `bolder` is bold, and a weight above 500 is bold).
+- CSS: `css-escapes-url-token` (the tokenizer had no escapes and no url token, so
+  `content: "\201C"` showed `\201C`, `.\31 0px` matched nothing, and a comment or a quote in an
+  unquoted `url(...)` broke the value; escapes in idents, strings and hashes and the url token
+  now follow CSS Syntax 3).
+- CSS: `css-position-3-4` (positions of three and four components, such as
+  `right 10px bottom 20px`, were invalid; they now give offsets from an edge in
+  `background-position`, `object-position` and the `at` of a radial gradient).
+- CSS: `css-var-shorthand-unset` (an invalid `var()` unset only declarations with the same
+  property name; now it unsets each longhand of a shorthand, and a longhand of an earlier
+  shorthand, in its place in the cascade).
+- Layout: `table-grid-budget-log` (a table cell past the grid budget of the CSS table layout was
+  dropped with no log line).
+- Layout: `grid-auto-tracks-cycle` (each implicit grid track had the first size of
+  `grid-auto-rows` / `grid-auto-columns`; the implicit tracks now take the sizes of the list in
+  turn).
+- Layout: `grid-abspos-not-items` (an absolutely positioned child of a grid took a grid cell;
+  it is now out of the grid items and positioned in its containing block).
+- Layout: `percent-height` (a percentage `height`, `min-height` or `max-height` was of the width
+  of the containing block; it is now of its height, and `auto` when that height depends on the
+  content; the root and the body take the page area).
+- Layout: `background-layer-values` (each background layer used the repeat, position, size,
+  origin and clip of the first layer; the background longhands are now comma lists with one
+  value for each layer, which repeat when shorter than the list of images).
+- Layout: `inset-shadow-rounded` (a box with rounded corners painted no inset shadow; it is now
+  painted in the padding box with its radii).
+- Layout: `relative-offset-rules` (a relatively positioned box left its underlines, the borders
+  of its inline boxes and the origin of its transform in place; they now move with the box).
+- Layout: `caption-positioned` (a relatively positioned box in a table caption was not drawn; a
+  caption is now a block formatting context that paints its positioned descendants).
+- Layout: `anon-fragment-identity` (the content of an anonymous table cell was painted under a
+  zero matrix and was not drawn; an anonymous box now has the identity transform).
+- Layout: `bidi-l2` (a number or an embedding in right-to-left text was in the wrong visual
+  order; the line order is now the full rule L2 of UAX #9).
+- Layout: `fragment-own-background` (the background image or gradient of a box that a page break
+  splits was displaced; each part now paints its slice of the background).
+- Layout: `fragment-relative-split` (a relatively positioned block that a page break split was
+  painted whole on the page of its top; each part is now painted on its page).
+- Layout: `paginate-root-children-once` (a visible child of the root other than the body was
+  painted on each page, one page margin lower on each; it is now on the first page only).
+- SVG: `svg-use-of-use` (a `use` that named a `use` drew nothing; only a `use` on a real
+  circular reference is now in error, also when the cycle goes through its ancestor).
+- SVG: `svg-stop-style` (a `style` attribute or a stylesheet rule on a gradient `stop` had no
+  effect, and `currentColor` and `inherit` on a stop did not see its ancestors; `stop-color` and
+  `stop-opacity` now take the cascade).
+- SVG: `svg-stop-opacity-multiply` (`stop-opacity` replaced the alpha of `stop-color`, so a
+  stop colour such as `hsla(…, 0.5)` was opaque; the two now multiply).
+- SVG: `svg-mask-inherit` (the content of a `mask` skipped the `mask` element when it inherited,
+  so `<mask fill="white">` had no effect on its shapes; it now inherits from the `mask` element,
+  and `display: none` on the mask or its ancestors does not hide the content).
+- SVG: `svg-percent-lengths` (a percentage on a shape attribute, such as `width="50%"`, was 0;
+  it is now of the viewport width, height or normalized diagonal, and of the bounding box in
+  `objectBoundingBox` content).
+- SVG: `svg-mask-url-space` (a `mask="  url(#id)"` with white space before `url(` on a `mask`
+  element gave a wrong id, so a cycle of masks was not found; the white space is now skipped).
+- SVG: `svg-font-weight` (`bolder` and `lighter` stepped the weight by 100, so `bolder` text
+  in a normal parent was not bold, a weight from 501 to 599 was not bold, and a number in the
+  `font` shorthand was not a weight; SVG text now uses the CSS Fonts 4 parser of the CSS crate).
+- PDF filters: `ascii85-overflow-error` (an ASCII85 group above `s8W-!` wrapped to 32 bits; it
+  is now an error).
+- PDF filters: `predictor-params-error` (predictor parameters out of range wrapped as Go `int`
+  or were read as the default; they are now an error).
+- PDF filters: `zlib-ignore-checksum` (a zlib stream with a bad checksum or corrupt data was
+  decoded again as raw deflate; the data is now inflated one time and the checksum is not read).
+- PDF functions: `function-error-range` (a Type 4 program error gave zeros out of `/Range`; the
+  zeros are now clamped to the range and the error is logged).
+- PDF functions: `function-not` (Type 4 values had no type, so `1 not` gave 0; integers, reals
+  and booleans now have the PostScript types, and `not` is logical for a boolean and bitwise for
+  an integer).
+- PDF functions: `postscript-number-syntax` (Type 4 numbers followed the Go float syntax, so
+  `1_000`, `0x1p3`, `inf` and `nan` were numbers; they now follow ISO 32000-1 7.3.3, and an
+  unknown word is a parse error).
+- PDF: `pdf-empty-kids` (a page tree node with an empty `/Kids` and no `/Type` was a page; it is
+  now a page tree node with no pages).
+- PDF: `pdf-null-decodeparms` (each stream read the inline image key `/DP`, and a null
+  `/DecodeParms` hid it; `/DP` is now read for inline images only, where a null value is absent).
+- Rasterizer: `raster-decode-smask-indexed` (the `/Decode` of a soft mask, of an Indexed image
+  and of a gray JPEG was ignored; it now maps the samples as ISO 32000-1 8.9.5.2 says).
+- Fonts: `type1-cmap-standard-names` (the Type 1 character map took the last glyph of each
+  character, so `$` was `dollar.oldstyle`, and mapped U+0000 to a glyph; the standard glyph name
+  now wins, and a name with no character is not mapped).
+- Fonts: `sfnt-no-os2-metrics` (an SFNT with no OS/2 table got the default ascent, descent and
+  line gap; it now uses `hhea`).
+- PDF content: `content-text-softmask` (text under a soft mask was painted with no mask; it is now
+  masked as each other paint is).
+- PDF content: `content-pattern-sink` (a pattern fill did not go to the graphics sink, so the
+  structure extraction did not see the path).
+- PDF and fonts: `no-go-int-wrap-pdf` (object numbers, xref `/W` widths, object stream offsets,
+  LZW `EarlyChange`, font widths, ToUnicode ranges, CBDT, COLR and WOFF2 offsets no longer wrap
+  as Go integers; an out-of-range value is an error or is not used).
+- System fonts: `osfont-exact-family` (on macOS Go found "Arial Unicode MS" for `Arial`,
+  rejected it and used a bundled face; the installed family is now found by its exact name).
+- XLS: `xls-formula-string` (the string result of a formula was lost when a record other than
+  SHRFMLA, ARRAY or TABLE stood before its STRING record; it now belongs to the formula up to the
+  next cell).
+- XLS: `xls-codepage-encoding-rs` (BIFF5 text in a CJK code page lost the private use
+  characters and the GB18030-2022 GBK pairs, and Windows code pages gave U+FFFD for unmapped
+  bytes, as Go `x/text` did; the code pages that `encoding_rs` has now decode as the WHATWG
+  Encoding Standard says).
+- XLSX editor: `xlsx-pivot-ids` (a new relationship id or pivot `cacheId` after the largest id
+  wrapped to a negative number past `i64::MAX`, and a `cacheId` could pass `u32::MAX`; a new id
+  is now the next free id in the range).
+- XLSX editor: `xml-bom-not-text` (a leading byte order mark of a part was kept as a text node
+  and written back; it is now the encoding signature only, and a part written again has no
+  mark).
+- PDF structure extraction: `extract-list-kind` (a bulleted item followed by a numbered item was
+  one list with the tag of the first; a change of list kind now starts a new list).
+- PDF structure extraction: `extract-emphasis` (bold and italic text was never found; the style
+  of each font now comes from its name and descriptor, and a paragraph or list item keeps its
+  bold and italic runs).
+- PPTX: `pptx-xfrm-frame` (an extension list entry after the transform of a shape set its size
+  to 0; the frame now comes from the `xfrm` only).
+- PPTX: `pptx-field-text` (the text of a field, such as a slide number or a date, was dropped;
+  it is now a run).
+- PPTX: `pptx-line-break` (a run whose text was a line feed was a line break; only `a:br` is a
+  break now).
+- PPTX: `pptx-single-rels` (with two main parts, two layouts of a slide or two masters of a
+  layout, one was taken at random; such a package is now an error).
+- XLSX, XLS: `no-go-int-wrap-time` (a serial out of the date range -9999-01-01 to 9999-12-31 is
+  a number, not a meaningless date; `set_date` of such a time is an error, and a date after
+  about 2191 gets its correct serial).
+- XLSX: `no-go-int-wrap-xlsx` (a cell past column XFD or row 1048576 is a bad reference, a row or
+  column number out of the sheet is ignored, a shared formula moved out of the sheet gives
+  `#REF!`, the editor rejects cells, columns, notes and frozen panes out of the sheet, and new
+  sheet and format ids stay in `xsd:unsignedInt`; `set_col_width`, `clear_col_width` and
+  `set_frozen` now return `Result`).
+- CSS: `no-go-int-wrap-css` (`:left` and `:right` no longer compute the page number with
+  wrapping addition; no output changes).
+- CSS: `css-unit-ascii-case` (`1PX` and `2Em` were not lengths; units are ASCII
+  case-insensitive).
+- CSS: `css-id-hash` (`#123` was an id selector; only a hash whose name starts an identifier is).
+- HTML: `legacy-font-size` (`<font size="++1">` was size 4, and `size="+1x"` was ignored; the
+  HTML rules for parsing a legacy font size now apply).
+- HTML: `ua-small-big` (`<small>` and `<big>` did not change the font size).
+- CSS: `css-rule-tokens` (a `{` or `}` in a string broke the rules of a sheet, and an at-rule
+  with no block, such as `@import` or `@charset`, took the next rule with it; a sheet is now
+  read as tokens).
+- CSS: `css-em-computed-font-size` (`line-height: 2em; font-size: 20px` used the font size before
+  the `font-size` declaration; `em` in `line-height`, `font` and `transform` is now of the
+  computed font size of the element).
+- CSS: `css-object-position-lengths` (`object-position: 10px 2em` was invalid; it is now a
+  `<position>` with lengths; `ImageItem` has `pos_x_px` and `pos_y_px`).
+- CSS: `css-grid-area-lines` (`grid-area: main; grid-row: 1` ignored the `grid-row`, and
+  `grid-row: main` did not use the area; `grid-area: main` now sets the four lines to `main`;
+  `GridPlacement::area_name` is removed).
+- CSS: `css-font-weight-number` (the weight was a bool, so `bolder` in a parent of weight 300
+  was bold; `ComputedStyle::font_weight` is now the computed number, `bold()` and `set_bold`
+  replace the `bold` field, and `<b>` and `<strong>` are `bolder`).
+- Layout: `abs-cb-padding-box` (an absolutely positioned box used the content box of its
+  positioned ancestor as its containing block, not the padding box).
+- Layout: `rel-offset-percent-height` (a relative `top` or `bottom` percentage was 0 also with
+  a definite containing block height; with no definite height it is now `auto`).
+- Layout: `canvas-body-background` (the canvas took the background of the first block child of
+  the root, not of the `body` element; `BoxNode` has `is_body`).
+- Layout: `flex-grid-definite-height` (the height that flex and grid items fill ignored
+  `box-sizing`, `min-height` and `max-height` of the container).
+- Layout: `abs-stretched-definite-height` (an absolute box with `top`, `bottom` and an auto
+  height gave its children no definite height).
+- Layout: `replaced-percent-height-auto` (a percentage height of a replaced box with no
+  definite basis used the `height` attribute; it is now `auto`, with no log line).
+- Layout: `table-column-budget-log` (the columns of column boxes past the column limit were
+  dropped with no log line).
+- Layout: `vertical-extent-used-height` (the overflow check of a vertical writing-mode run read
+  a percentage or `em` height as points).
+- Layout: `outer-shadow-rounded` (the outer `box-shadow` of a rounded box was a rectangle; it
+  now has the radii of the border box grown by the spread; `CornerRadii::spread` is new).
+- CSS, layout: `background-repeat-style` (`background-repeat` had no `space`, no `round` and
+  no two-value form; `ComputedStyle::background_repeat` is a list of `BackgroundRepeat`, and
+  `BackgroundImageItem::repeat_x`/`repeat_y` are a `TileRepeat`).
+- CSS: `css-wide-keywords` (`inherit`, `initial` and `unset` were not valid values).
+- CSS: `border-line-width-currentcolor` (the initial border width was 0 and the colour
+  transparent; `thin`, `medium`, `thick` and `currentcolor` were not valid; a `currentcolor`
+  border now has the final `color` of the element; `ComputedStyle::border_current_color` is
+  new).
+- Layout: `table-col-width-no-cells` (a column of `col` boxes with a width and no cell had the
+  width 0).
+- HTML: `css-import-sheet-urls` (`@import` was not read; a URL in a linked sheet was resolved
+  against the document, not the sheet; `Stylesheet::imports`, `Stylesheet::map_urls` and
+  `omnidoc_css::Import` are new).
+- Layout: `grid-abspos-area-cb` (an absolutely positioned grid child with grid lines used the
+  padding box of the grid, not its grid area, as its containing block).
+- CSS: `css-selector-combinators` (a selector with `>`, `+` or `~` was dropped;
+  `Node::prev_sibling` and `ElementRef::prev_sibling` are new).
+- Layout: `gap-percent` (a percentage `column-gap` or `row-gap` was 0).
+- SVG: `svg-zero-viewbox` (a `viewBox` with a width or height of 0 was ignored; it now
+  disables rendering; `ViewBox::disables_rendering` is new).
+- Resources: `dir-loader-svg-type` (`DirLoader` gave a `.svg` file no content type, so an SVG
+  image from a file was not drawn).
+- Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
+  again on the first page, with its absolutely positioned children).
+- XLSX: `xlsx-rgb-hex` (security: a fill colour was checked only by its length, and the HTML of
+  a workbook wrote it into the `style` attribute with no escape, so a crafted workbook could put
+  markup into the HTML output; now a colour must be hex, and the attribute is escaped).
+- CLI: `cli-margin-zero` (`convert --margin 0` gave the default margin, not no margin; a
+  negative margin is now an error).
+- CSS: `css-absolute-units` (the `in`, `cm`, `mm`, `Q` and `pc` units were not read in
+  property values, and `pt` was the same as `px`; now 1in = 96px = 72pt, as CSS Values 4 §6.2
+  says).
 
 ## [1.1.2] — 2026-10-29
 

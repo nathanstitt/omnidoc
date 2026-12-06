@@ -1,12 +1,14 @@
-//! Masks. Port of Go `mask.go`.
+//! Masks.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::builder::{fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport};
+use super::builder::{
+    fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport, BBOX_VIEWPORT,
+};
 use super::{Mask, MaskKind, Units};
 use crate::doc::Element;
-use crate::style::MaskType;
+use crate::style::{MaskType, Style};
 
 /// The largest number of masks that mask one another in a chain.
 const MAX_MASK_CHAIN_DEPTH: usize = 64;
@@ -91,9 +93,21 @@ impl<'a> SceneBuilder<'a> {
         if !self_style.mask_ref.is_empty() && !self.mask_ref_cycles(&self_style.mask_ref, id) {
             mask = self.resolve_mask_ref_at(&self_style.mask_ref, depth + 1);
         }
-        // The content inherits from the ancestors of the mask, not from the
-        // mask: its `opacity` and `mask` are those of the mask (as in Go).
-        let kids = self.build_kids_group(&el.kids, &inherited, &ctx);
+        // The content inherits from the mask element, as the children of a
+        // container (CSS Masking 1 §7.1); `build_node` drops the properties
+        // that are not inherited, such as `opacity` and `mask`. `display`
+        // does not apply to a mask or its ancestors: the mask is drawn only
+        // where it is used.
+        let content_parent = Style {
+            display: true,
+            ..self_style.clone()
+        };
+        let saved_vp = self.vp;
+        if content_units == Units::ObjectBoundingBox {
+            self.vp = BBOX_VIEWPORT;
+        }
+        let kids = self.build_kids_group(&el.kids, &content_parent, &ctx);
+        self.vp = saved_vp;
         self.building_mask.remove(id);
         let m = Arc::new(Mask {
             units,

@@ -1,5 +1,4 @@
-//! The slice segment header of an intra slice (H.265 §7.3.6). Port of Go
-//! `sliceheader.go`.
+//! The slice segment header of an intra slice (H.265 §7.3.6).
 
 use crate::bits::BitReader;
 use crate::nal::NalUnit;
@@ -63,10 +62,10 @@ pub(crate) fn parse_slice_header(
         let addr_bits = ceil_log2(s.pic_size_ctbs as usize);
         h.segment_address = r.u(addr_bits) as usize;
         if h.segment_address >= s.pic_size_ctbs as usize {
-            return Err(Error::Invalid(format!(
-                "slice segment address {}",
-                h.segment_address
-            )));
+            return Err(Error::InvalidValue {
+                element: "slice segment address",
+                value: h.segment_address as i64,
+            });
         }
     }
     h.deblock_disabled = p.deblock_disabled;
@@ -78,9 +77,10 @@ pub(crate) fn parse_slice_header(
         }
         let slice_type = r.ue();
         if slice_type != SLICE_TYPE_I {
-            return Err(Error::Unsupported(format!(
-                "slice type {slice_type} (intra-only decoder)"
-            )));
+            return Err(Error::UnsupportedValue {
+                feature: "slice type (intra-only decoder)",
+                value: i64::from(slice_type),
+            });
         }
         if p.output_flag_present {
             r.flag();
@@ -99,7 +99,10 @@ pub(crate) fn parse_slice_header(
                 let num_sps = if s.num_long_term_sps > 0 { r.ue() } else { 0 };
                 let num_pics = r.ue();
                 if u64::from(num_sps) + u64::from(num_pics) > 64 {
-                    return Err(Error::Invalid("long-term picture count".into()));
+                    return Err(Error::InvalidValue {
+                        element: "long-term picture count",
+                        value: i64::from(num_sps) + i64::from(num_pics),
+                    });
                 }
                 for i in 0..num_sps + num_pics {
                     if i < num_sps {
@@ -125,7 +128,10 @@ pub(crate) fn parse_slice_header(
         }
         h.slice_qp = p.init_qp.wrapping_add(r.se());
         if h.slice_qp < -(6 * (s.bit_depth_luma - 8)) || h.slice_qp > 51 {
-            return Err(Error::Invalid(format!("slice QP {}", h.slice_qp)));
+            return Err(Error::InvalidValue {
+                element: "slice QP",
+                value: i64::from(h.slice_qp),
+            });
         }
         if p.slice_chroma_qp_offsets {
             h.cb_qp_offset = r.se();
@@ -148,14 +154,18 @@ pub(crate) fn parse_slice_header(
     if p.tiles_enabled || p.entropy_coding_sync {
         let n = r.ue();
         if i64::from(n) > i64::from(s.pic_size_ctbs) {
-            return Err(Error::Invalid(format!("{n} entry points")));
+            return Err(Error::InvalidValue {
+                element: "entry point count",
+                value: i64::from(n),
+            });
         }
         if n > 0 {
             let len_bits = u64::from(r.ue()) + 1;
             if len_bits > 32 {
-                return Err(Error::Invalid(format!(
-                    "entry point offset length {len_bits}"
-                )));
+                return Err(Error::InvalidValue {
+                    element: "entry point offset length",
+                    value: len_bits as i64,
+                });
             }
             h.entry_point_offsets = (0..n)
                 .map(|_| r.u(len_bits as usize).wrapping_add(1))
@@ -165,18 +175,21 @@ pub(crate) fn parse_slice_header(
     if p.slice_header_extension {
         let n = r.ue();
         if n > 256 {
-            return Err(Error::Invalid("slice header extension length".into()));
+            return Err(Error::InvalidValue {
+                element: "slice header extension length",
+                value: i64::from(n),
+            });
         }
         for _ in 0..n {
             r.u(8);
         }
     }
     if !r.flag() {
-        return Err(Error::Invalid("missing slice header alignment bit".into()));
+        return Err(Error::Invalid("missing slice header alignment bit"));
     }
     while !r.byte_aligned() {
         if r.u(1) != 0 {
-            return Err(Error::Invalid("nonzero slice header alignment bit".into()));
+            return Err(Error::Invalid("nonzero slice header alignment bit"));
         }
     }
     r.err()?;
