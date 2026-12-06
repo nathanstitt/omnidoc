@@ -190,6 +190,65 @@ fn predictor_params_are_not_read_with_no_predictor() {
     assert_eq!(&*got, &[0, 10, 2, 5]);
 }
 
+/// zlib of `data` as one stored block; the Adler-32 is 0 (it is not checked,
+/// rule `zlib-ignore-checksum`).
+fn stored_zlib(data: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(data.len()).unwrap();
+    let mut out = vec![0x78, 0x01, 0x01];
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(data);
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    out
+}
+
+// --- Rule `tiff-predictor-depths`: TIFF predictor 2 decodes components of
+// 1, 2, 4 and 16 bits, not only 8 (ISO 32000-1 7.4.4.4, TIFF 6.0 section
+// 14). ---
+
+/// The rows that TIFF predictor 2 decodes from `encoded`, with the
+/// `(Colors, BitsPerComponent, Columns)` of `geometry`.
+fn tiff_decode(geometry: (i64, i64, i64), encoded: &[u8]) -> Vec<u8> {
+    let (colors, bits, columns) = geometry;
+    let params = Params {
+        predictor: Some(2),
+        colors: Some(colors),
+        bits_per_component: Some(bits),
+        columns: Some(columns),
+        ..Default::default()
+    };
+    let data = stored_zlib(encoded);
+    decode(&data, &[stage("FlateDecode", params)])
+        .unwrap()
+        .into_owned()
+}
+
+#[test]
+fn tiff_predictor_all_depths() {
+    assert_eq!(tiff_decode((2, 8, 2), &[1, 2, 3, 4]), [1, 2, 4, 6]);
+    // 1 bit: each pixel is the XOR of the bits up to it; the pad bits of the
+    // row do not change.
+    assert_eq!(tiff_decode((1, 1, 6), &[0b1001_0011]), [0b1110_0011]);
+    // 2 bits, 2 colors: (1, 2), (3, 3) gives (1, 2), (0, 1).
+    assert_eq!(tiff_decode((2, 2, 2), &[0b0110_1111]), [0b0110_0001]);
+    // 4 bits: 1, 2, 15 gives 1, 3, 2 (modulo 16), each row on its own.
+    assert_eq!(
+        tiff_decode((1, 4, 3), &[0x12, 0xF0, 0x11, 0x10]),
+        [0x13, 0x20, 0x12, 0x30]
+    );
+    // 16 bits, big-endian: the carry goes to the high byte, the sum is modulo
+    // 65536.
+    assert_eq!(
+        tiff_decode((1, 16, 3), &[0x00, 0xFF, 0x00, 0x01, 0xFF, 0xFF]),
+        [0x00, 0xFF, 0x01, 0x00, 0x00, 0xFF]
+    );
+    // A partial last row passes through.
+    assert_eq!(
+        tiff_decode((1, 16, 2), &[0, 1, 0, 1, 0, 1]),
+        [0, 1, 0, 2, 0, 1]
+    );
+}
+
 #[test]
 fn unsupported_image_filter() {
     let err = decode(b"data", &[Stage::new("DCTDecode")]).unwrap_err();

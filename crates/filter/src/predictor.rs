@@ -10,6 +10,8 @@ struct Geometry {
     bytes_per_pixel: usize,
     /// The bytes of one row with no PNG filter-type byte (at least 1).
     row_len: usize,
+    /// The components of one row: `Colors` × `Columns`.
+    components: usize,
 }
 
 /// Reverses a PNG or TIFF predictor. An absent `Predictor`, or 1, is none.
@@ -56,11 +58,13 @@ fn geometry(p: &Params) -> Result<Geometry, StageError> {
     };
     // `bits` is below `row_bits`, so it cannot overflow when `row_bits` does
     // not.
-    let (Ok(bytes_per_pixel), Ok(row_len), Ok(colors), Ok(bpc)) = (
+    // The component count is below `row_bits` also.
+    let (Ok(bytes_per_pixel), Ok(row_len), Ok(colors), Ok(bpc), Ok(components)) = (
         usize::try_from((bits + 7) / 8),
         usize::try_from(row_bits / 8),
         usize::try_from(colors),
         usize::try_from(bpc),
+        usize::try_from(colors * columns),
     ) else {
         return too_large();
     };
@@ -72,6 +76,7 @@ fn geometry(p: &Params) -> Result<Geometry, StageError> {
         bpc,
         bytes_per_pixel,
         row_len,
+        components,
     })
 }
 
@@ -146,17 +151,42 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// TIFF predictor 2 (horizontal differencing). Only 8 bits for each component
-/// is decoded; other depths pass through. A partial last row passes through.
+/// TIFF predictor 2 (horizontal differencing): each component is the sum of
+/// its difference and the same component of the pixel to its left, modulo
+/// 2^`bpc` (TIFF 6.0, section 14). Each row starts on a byte; the pad bits at
+/// the end of a row and a partial last row pass through.
 fn tiff(mut out: Vec<u8>, g: &Geometry) -> Vec<u8> {
-    if g.bpc != 8 {
-        return out;
-    }
-    // With 8 bits a component is a byte, and the component to its left is
-    // `colors` bytes before it. The sum is modulo 256 (TIFF 6.0, section 14).
     for row in out.chunks_exact_mut(g.row_len) {
-        for i in g.colors..row.len() {
-            row[i] = row[i].wrapping_add(row[i - g.colors]);
+        match g.bpc {
+            8 => {
+                for i in g.colors..row.len() {
+                    row[i] = row[i].wrapping_add(row[i - g.colors]);
+                }
+            }
+            16 => {
+                // Big-endian samples (ISO 32000-1 7.4.4.4).
+                let step = 2 * g.colors;
+                for i in (step..row.len()).step_by(2) {
+                    let left = u16::from_be_bytes([row[i - step], row[i - step + 1]]);
+                    let cur = u16::from_be_bytes([row[i], row[i + 1]]);
+                    row[i..i + 2].copy_from_slice(&cur.wrapping_add(left).to_be_bytes());
+                }
+            }
+            bpc => {
+                // 1, 2 or 4 bits: the components are packed from the high
+                // bit.
+                let mask = (1u8 << bpc) - 1;
+                let get = |row: &[u8], k: usize| {
+                    let bit = k * bpc;
+                    (row[bit / 8] >> (8 - bpc - bit % 8)) & mask
+                };
+                for k in g.colors..g.components {
+                    let v = get(row, k).wrapping_add(get(row, k - g.colors)) & mask;
+                    let bit = k * bpc;
+                    let shift = 8 - bpc - bit % 8;
+                    row[bit / 8] = (row[bit / 8] & !(mask << shift)) | (v << shift);
+                }
+            }
         }
     }
     out
