@@ -171,6 +171,14 @@ A Rust workspace replaces the Go module. The record of the port is in
   the file are in the order that they are written (the page tree is last); each object is the
   same. A 535-page document (2.2 MB of HTML) needs 709 MB of resident memory, not 1013 MB (the
   laid-out document alone is 660 MB), and is written in 14.1 s, not 16.6 s.
+- The SVG writer writes the markup to the output while the page is painted; only the content
+  of an open group waits for the end of the group. A definition comes just before its first
+  use (a glyph outline in a `<defs>`; a `<clipPath>`, `<mask>` or gradient where it is), not in
+  one `<defs>` at the start. A mask image holds only the part of the mask that covers
+  something (with 2 pixels of margin), not the whole page. On an SVG page of 2000 × 2000 with
+  60 clipped and masked groups: 55 MB of resident memory, not 1060 MB; 0.48 s, not 9.1 s;
+  218 KB of output, not 3.5 MB. After a paint error, the output holds the start of the
+  document.
 
 ### Added
 

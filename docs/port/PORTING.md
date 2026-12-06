@@ -3301,9 +3301,21 @@ function with size-1 dimensions.
 
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
 - Sample a shading only in the exact clip, not its bounding box.
-- SVG writer memory: each mask is a PNG of the full page (the raster backend does not crop it),
-  and the markup of a page is held in memory (one `String` for the page, one for each open
-  group) before it is written. Crop the masks to their coverage; stream the page body.
+- Done (2026-12-06): SVG writer memory. Each mask was a PNG of the full page (the raster backend
+  does not crop it), and the markup of a page was held in memory (one `String` for the page,
+  one for each open group) before it was written. Now a mask is cut to the bounds of its
+  covered pixels, 2 pixels wider (`MASK_PAD`, so that a renderer that filters the image at
+  another scale reads the same edge); a mask that covers nothing hides its group, as before.
+  The page body is written to `out` as it is painted, and each definition just before its first
+  use. The content of an open group is still held until `end_group`, because the attributes of
+  the group element come at the end (see the `begin_group` item). Measured (release, median of
+  3, M4 Pro): a 2000 × 2000 SVG page with 60 clipped and masked groups, peak resident 1060 MB
+  before, 55 MB after; time 9.1 s before, 0.48 s after; output 3.45 MB before, 218 KB after.
+  `testdata/htmldoc/index.html` (7.1 MB of SVG, no masks): 80 MB before, 67 MB after (the open
+  alone: 65 MB); the time is the same within the noise. Evidence: for each of the 949 corpus
+  inputs, the SVG of pages 1 to 3 rasters to the same pixels before and after, at 96 and at 137
+  dpi; the masked page is the same at 50, 72, 96 and 137 dpi. The corpus SVGs are 0.04 % smaller
+  in total.
 - Go `TestHTMLDocShowcase` needs a loopback socket and fails in a sandbox without one.
 
 ## Verification (2026-12-01)

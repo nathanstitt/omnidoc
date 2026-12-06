@@ -22,9 +22,9 @@ use std::sync::Arc;
 use base64::Engine as _;
 use omnidoc_raster::RasterDevice;
 use omnidoc_render::{
-    AlphaKind, AlphaMask, BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, LineCap,
-    LineJoin, MaskPath, Matrix, Path, Pixmap, Rgba8, Segment, Shader, ShadingDesc, ShadingKind,
-    ShadingStop, SpreadMode, StrokePaint,
+    AlphaKind, AlphaMask, BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, IRect,
+    LineCap, LineJoin, MaskPath, Matrix, Path, Pixmap, Rgba8, Segment, Shader, ShadingDesc,
+    ShadingKind, ShadingStop, SpreadMode, StrokePaint,
 };
 use omnidoc_xml::escape::Escape;
 
@@ -90,12 +90,20 @@ struct GroupFrame {
     elem_base: usize,
 }
 
-/// A device that collects the markup of one page.
-pub(crate) struct SvgDevice {
-    root: String,
-    /// `<clipPath>`, `<mask>`, gradient and glyph definitions. They are for
-    /// the page, so an id resolves from anywhere.
-    defs: String,
+/// A device that writes the markup of one page to its output as it comes.
+///
+/// The content of an open group is held until the group ends, because
+/// [`Device::end_group`] gives the attributes of its element. The
+/// `<clipPath>`, `<mask>`, gradient and glyph definitions are written to the
+/// output when they are made, before the content that refers to them (also
+/// when that content is in a group that is still held). An id resolves from
+/// anywhere in the document.
+pub(crate) struct SvgDevice<'o> {
+    out: std::io::BufWriter<&'o mut dyn std::io::Write>,
+    /// The first error of the output; nothing more is written.
+    err: Option<std::io::Error>,
+    /// A `<defs>` element is open in the output.
+    defs_open: bool,
     w: u32,
     h: u32,
     elems: Vec<Elem>,
@@ -108,13 +116,16 @@ pub(crate) struct SvgDevice {
     warned: HashSet<&'static str>,
 }
 
-impl SvgDevice {
-    /// A device for a page of `w` by `h` user units. What SVG cannot hold
-    /// is a `tracing` warning, one time for each kind.
-    pub(crate) fn new(w: u32, h: u32) -> Self {
-        Self {
-            root: String::new(),
-            defs: String::new(),
+impl<'o> SvgDevice<'o> {
+    /// A device for a page of `w` by `h` user units that writes to `out`.
+    /// The document start (the root element, the title and the background)
+    /// is written now. What SVG cannot hold is a `tracing` warning, one
+    /// time for each kind.
+    pub(crate) fn new(out: &'o mut dyn std::io::Write, w: u32, h: u32, opts: &Options) -> Self {
+        let mut d = Self {
+            out: std::io::BufWriter::with_capacity(1 << 16, out),
+            err: None,
+            defs_open: false,
             w,
             h,
             elems: Vec::new(),
@@ -124,31 +135,14 @@ impl SvgDevice {
             empty_clip_defined: false,
             next_id: 0,
             warned: HashSet::new(),
-        }
-    }
-
-    /// Closes the open elements and returns the document.
-    pub(crate) fn finish(mut self, opts: &Options) -> String {
-        while !self.groups.is_empty() {
-            self.end_group(1.0, BlendMode::Normal, None, None);
-        }
-        while !self.elems.is_empty() {
-            self.pop_elem();
-        }
-        let (w, h) = (self.w, self.h);
-        let mut sb = String::with_capacity(self.root.len() + self.defs.len() + 256);
-        sb.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        };
+        let mut sb = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         let _ = writeln!(
             sb,
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">"
         );
         if let Some(title) = &opts.title {
             let _ = writeln!(sb, "<title>{}</title>", escape_text(title));
-        }
-        if !self.defs.is_empty() {
-            sb.push_str("<defs>\n");
-            sb.push_str(&self.defs);
-            sb.push_str("</defs>\n");
         }
         if let Some(bg) = opts.background {
             let (hex, alpha) = color_attr(bg);
@@ -158,17 +152,66 @@ impl SvgDevice {
                 sb.push_str("/>\n");
             }
         }
-        sb.push_str(&self.root);
-        sb.push_str("</svg>\n");
-        sb
+        d.emit(sb.as_bytes());
+        d
     }
 
-    /// The current output: the innermost open group, else the page.
-    fn buf(&mut self) -> &mut String {
-        match self.groups.last_mut() {
-            Some(g) => &mut g.scratch,
-            None => &mut self.root,
+    /// Closes the open elements, ends the document and flushes the output;
+    /// the first error of the output.
+    pub(crate) fn finish(mut self) -> std::io::Result<()> {
+        while !self.groups.is_empty() {
+            self.end_group(1.0, BlendMode::Normal, None, None);
         }
+        while !self.elems.is_empty() {
+            self.pop_elem();
+        }
+        self.close_defs();
+        self.emit(b"</svg>\n");
+        if self.err.is_none() {
+            if let Err(e) = std::io::Write::flush(&mut self.out) {
+                self.err = Some(e);
+            }
+        }
+        self.err.map_or(Ok(()), Err)
+    }
+
+    fn emit(&mut self, data: &[u8]) {
+        if self.err.is_some() {
+            return;
+        }
+        if let Err(e) = std::io::Write::write_all(&mut self.out, data) {
+            self.err = Some(e);
+        }
+    }
+
+    fn close_defs(&mut self) {
+        if self.defs_open {
+            self.defs_open = false;
+            self.emit(b"</defs>\n");
+        }
+    }
+
+    /// Writes markup to the current output: the innermost open group, else
+    /// the document.
+    fn write(&mut self, s: &str) {
+        if let Some(g) = self.groups.last_mut() {
+            g.scratch.push_str(s);
+            return;
+        }
+        self.close_defs();
+        self.emit(s.as_bytes());
+    }
+
+    /// Writes a definition to the document, before each use of it. An
+    /// element that is never rendered where it is (`<clipPath>`, `<mask>`,
+    /// a gradient) needs no `<defs>`; another one (a glyph `<path>`) is put
+    /// in a `<defs>` that the next content closes.
+    fn write_def(&mut self, s: &str, in_defs: bool) {
+        if in_defs && !self.defs_open {
+            self.defs_open = true;
+            self.emit(b"<defs>\n");
+        }
+        self.emit(s.as_bytes());
     }
 
     fn warn_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
@@ -183,8 +226,7 @@ impl SvgDevice {
     }
 
     fn open_elem(&mut self, tag: &'static str, attrs: &str, from_save: bool) {
-        let line = format!("<{tag}{attrs}>\n");
-        self.buf().push_str(&line);
+        self.write(&format!("<{tag}{attrs}>\n"));
         self.elems.push(Elem {
             tag: Some(tag),
             from_save,
@@ -199,8 +241,7 @@ impl SvgDevice {
             return false;
         };
         if let Some(tag) = e.tag {
-            let line = format!("</{tag}>\n");
-            self.buf().push_str(&line);
+            self.write(&format!("</{tag}>\n"));
         }
         self.clip_rect = e.clip;
         e.from_save
@@ -211,26 +252,28 @@ impl SvgDevice {
             return;
         }
         self.empty_clip_defined = true;
-        self.defs
-            .push_str("<clipPath id=\"empty-clip\"><path d=\"\"/></clipPath>\n");
+        self.write_def(
+            "<clipPath id=\"empty-clip\"><path d=\"\"/></clipPath>\n",
+            false,
+        );
     }
 
-    /// The mask as a `<mask>` definition, and its id.
-    fn mask_def(&mut self, m: Option<&GroupMask>) -> Option<String> {
-        let img = alpha_to_pixmap(m?)?;
+    /// The mask as a `<mask>` definition, and its id. The mask is cut to
+    /// `rect`, the part of it that covers something (see [`coverage`]).
+    fn mask_def(&mut self, m: Option<&GroupMask>, rect: Option<IRect>) -> Option<String> {
+        let img = alpha_to_pixmap(m?, rect?)?;
         let Some(href) = png_data_uri(&img) else {
             self.warn_once("mask", || {
                 "svgwrite: mask could not be encoded; group painted unmasked".into()
             });
             return None;
         };
-        let r = m?.rect;
+        let r = rect?;
         let (x, y, w, h) = (r.min_x, r.min_y, r.width(), r.height());
         let id = self.id("mask");
-        let _ = writeln!(
-            self.defs,
-            "<mask id=\"{id}\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"><image x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"none\" href=\"{href}\"/></mask>"
-        );
+        self.write_def(&format!(
+            "<mask id=\"{id}\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"><image x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" preserveAspectRatio=\"none\" href=\"{href}\"/></mask>\n"
+        ), false);
         Some(id)
     }
 
@@ -297,7 +340,7 @@ impl SvgDevice {
         def.push('>');
         write_stops(&mut def, &desc.stops);
         def.push_str(close);
-        self.defs.push_str(&def);
+        self.write_def(&def, false);
 
         let mut s = format!(
             "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"url(#{id})\"",
@@ -308,7 +351,7 @@ impl SvgDevice {
         );
         write_blend(&mut s, blend);
         s.push_str("/>\n");
-        self.buf().push_str(&s);
+        self.write(&s);
         true
     }
 
@@ -384,7 +427,7 @@ const FLIP: Matrix = Matrix {
     f: 1.0,
 };
 
-impl Device for SvgDevice {
+impl Device for SvgDevice<'_> {
     fn size(&self) -> (u32, u32) {
         (self.w, self.h)
     }
@@ -399,7 +442,7 @@ impl Device for SvgDevice {
         write_fill_attrs(&mut s, paint);
         write_blend(&mut s, paint.blend);
         s.push_str("/>\n");
-        self.buf().push_str(&s);
+        self.write(&s);
     }
 
     fn stroke(&mut self, path: &Path, paint: &StrokePaint) {
@@ -412,7 +455,7 @@ impl Device for SvgDevice {
         write_stroke_attrs(&mut s, paint);
         write_blend(&mut s, paint.blend);
         s.push_str("/>\n");
-        self.buf().push_str(&s);
+        self.write(&s);
     }
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, blend: BlendMode) {
@@ -433,7 +476,7 @@ impl Device for SvgDevice {
         write_opacity(&mut s, "opacity", alpha);
         write_blend(&mut s, blend);
         s.push_str("/>\n");
-        self.buf().push_str(&s);
+        self.write(&s);
     }
 
     fn fill_glyph(&mut self, outline: &Path, color: Rgba8, blend: BlendMode) {
@@ -462,7 +505,7 @@ impl Device for SvgDevice {
             Some(id) => id.clone(),
             None => {
                 let id = self.id("g");
-                let _ = writeln!(self.defs, "<path id=\"{id}\" d=\"{data}\"/>");
+                self.write_def(&format!("<path id=\"{id}\" d=\"{data}\"/>\n"), true);
                 self.glyph_ids.insert(data, id.clone());
                 id
             }
@@ -480,7 +523,7 @@ impl Device for SvgDevice {
         }
         write_blend(&mut s, g.blend);
         s.push_str("/>\n");
-        self.buf().push_str(&s);
+        self.write(&s);
     }
 
     fn fill_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
@@ -508,7 +551,7 @@ impl Device for SvgDevice {
             def.push_str(" clip-rule=\"evenodd\"");
         }
         def.push_str("/></clipPath>\n");
-        self.defs.push_str(&def);
+        self.write_def(&def, false);
         self.open_elem("g", &format!(" clip-path=\"url(#{id})\""), false);
         if let Some(r) = path.bounds() {
             let r = ClipBounds {
@@ -551,8 +594,8 @@ impl Device for SvgDevice {
             return;
         }
         // A mask that covers no area hides the group (rule svg-empty-mask).
-        let covers_nothing = |m: Option<&GroupMask>| m.is_some_and(|m| m.rect.is_empty());
-        if covers_nothing(clip_mask) || covers_nothing(soft_mask) {
+        let (clip_rect, soft_rect) = (clip_mask.map(coverage), soft_mask.map(coverage));
+        if matches!(clip_rect, Some(None)) || matches!(soft_rect, Some(None)) {
             return;
         }
         let mut attrs = String::new();
@@ -560,17 +603,18 @@ impl Device for SvgDevice {
         write_blend(&mut attrs, blend);
         // The two masks are two nested elements: one element has only one
         // mask attribute.
-        if let Some(id) = self.mask_def(clip_mask) {
+        if let Some(id) = self.mask_def(clip_mask, clip_rect.flatten()) {
             let _ = write!(attrs, " mask=\"url(#{id})\"");
         }
-        let soft = self.mask_def(soft_mask);
-        let out = self.buf();
+        let soft = self.mask_def(soft_mask, soft_rect.flatten());
         if let Some(id) = &soft {
-            let _ = writeln!(out, "<g mask=\"url(#{id})\">");
+            self.write(&format!("<g mask=\"url(#{id})\">\n"));
         }
-        let _ = write!(out, "<g{attrs}>\n{body}</g>\n");
+        self.write(&format!("<g{attrs}>\n"));
+        self.write(&body);
+        self.write("</g>\n");
         if soft.is_some() {
-            out.push_str("</g>\n");
+            self.write("</g>\n");
         }
     }
 
@@ -862,23 +906,64 @@ fn unpremultiply(p: [u8; 4]) -> [u8; 4] {
     [ch(p[0]), ch(p[1]), ch(p[2]), p[3]]
 }
 
-/// The coverage in the alpha channel of a white image,
-/// for a `<mask mask-type="alpha">`. `None` for a mask with no area.
-fn alpha_to_pixmap(m: &AlphaMask) -> Option<Pixmap> {
-    let (w, h) = (m.rect.width(), m.rect.height());
+/// The zero pixels that [`coverage`] keeps around the covered pixels, so
+/// that a renderer that filters the mask image at another scale reads the
+/// same values at the edge of the covered part as in the whole mask.
+const MASK_PAD: i32 = 2;
+
+/// The part of a mask that the `<mask>` holds: the bounds of the pixels
+/// that cover something, [`MASK_PAD`] wider on each side, inside the mask
+/// rectangle. Outside the `<mask>` region a mask hides, as a zero pixel
+/// does, so the cut does not change what shows. `None` if no pixel covers
+/// anything.
+fn coverage(m: &GroupMask) -> Option<IRect> {
+    let w = m.rect.width() as usize;
+    if w == 0 {
+        return None;
+    }
+    let mut b: Option<IRect> = None;
+    for (y, row) in m.data.chunks_exact(w).enumerate() {
+        let Some(first) = row.iter().position(|&a| a != 0) else {
+            continue;
+        };
+        let last = row.iter().rposition(|&a| a != 0).unwrap_or(first);
+        let (y, x0, x1) = (y as i32, first as i32, last as i32 + 1);
+        b = Some(match b {
+            None => IRect {
+                min_x: x0,
+                min_y: y,
+                max_x: x1,
+                max_y: y + 1,
+            },
+            Some(r) => IRect {
+                min_x: r.min_x.min(x0),
+                min_y: r.min_y,
+                max_x: r.max_x.max(x1),
+                max_y: y + 1,
+            },
+        });
+    }
+    let b = b?;
+    let r = m.rect;
+    Some(IRect {
+        min_x: (r.min_x + b.min_x - MASK_PAD).max(r.min_x),
+        min_y: (r.min_y + b.min_y - MASK_PAD).max(r.min_y),
+        max_x: (r.min_x + b.max_x + MASK_PAD).min(r.max_x),
+        max_y: (r.min_y + b.max_y + MASK_PAD).min(r.max_y),
+    })
+}
+
+/// The coverage of the mask in `rect` (device pixels) in the alpha channel
+/// of a white image, for a `<mask mask-type="alpha">`. `None` for a
+/// rectangle with no area.
+fn alpha_to_pixmap(m: &AlphaMask, rect: IRect) -> Option<Pixmap> {
+    let (w, h) = (rect.width(), rect.height());
     if w == 0 || h == 0 {
         return None;
     }
     let data = (0..h as i32)
         .flat_map(|y| (0..w as i32).map(move |x| (x, y)))
-        .flat_map(|(x, y)| {
-            [
-                255,
-                255,
-                255,
-                m.alpha_at(m.rect.min_x + x, m.rect.min_y + y),
-            ]
-        })
+        .flat_map(|(x, y)| [255, 255, 255, m.alpha_at(rect.min_x + x, rect.min_y + y)])
         .collect();
     Some(Pixmap {
         width: w,
@@ -916,23 +1001,73 @@ mod tests {
         assert_eq!(unpremultiply([9, 8, 7, 255]), [9, 8, 7, 255]);
     }
 
+    /// The document that `paint` writes on a device of `w` by `h`.
+    fn svg(w: u32, h: u32, paint: impl FnOnce(&mut SvgDevice<'_>)) -> String {
+        let mut out = Vec::new();
+        let mut d = SvgDevice::new(&mut out, w, h, &Options::default());
+        paint(&mut d);
+        d.finish().unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
     #[test]
     fn unbalanced_calls_close() {
-        let mut d = SvgDevice::new(10, 10);
-        d.restore();
-        d.end_group(1.0, BlendMode::Normal, None, None);
-        d.save();
-        let mut p = Path::new();
-        p.move_to(0.0, 0.0);
-        p.line_to(5.0, 5.0);
-        p.line_to(0.0, 5.0);
-        p.close();
-        d.push_clip(&p, FillRule::EvenOdd);
-        d.begin_group();
-        d.fill(&p, &FillPaint::default());
-        let out = d.finish(&Options::default());
+        let out = svg(10, 10, |d| {
+            d.restore();
+            d.end_group(1.0, BlendMode::Normal, None, None);
+            d.save();
+            d.push_clip(&tri(), FillRule::EvenOdd);
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+        });
         assert!(out.contains("clip-rule=\"evenodd\""));
         assert_eq!(out.matches("<g").count(), out.matches("</g>").count());
+        assert_eq!(
+            out.matches("<defs>").count(),
+            out.matches("</defs>").count()
+        );
+    }
+
+    #[test]
+    fn definitions_come_before_their_use_and_the_header_first() {
+        let mut out = Vec::new();
+        let opts = Options {
+            background: Some(Rgba8::new(255, 255, 255, 255)),
+            title: Some("t".into()),
+        };
+        let mut d = SvgDevice::new(&mut out, 10, 10, &opts);
+        d.push_clip(&tri(), FillRule::NonZero);
+        d.begin_group();
+        d.push_clip(&tri(), FillRule::NonZero);
+        d.fill(&tri(), &FillPaint::default());
+        d.end_group(0.5, BlendMode::Normal, None, None);
+        d.finish().unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} in {out}"));
+        assert!(at("<title>t</title>") < at("<rect width=\"10\""));
+        assert!(at("<rect width=\"10\"") < at("<clipPath"));
+        // A clip path is never rendered where it is: no `<defs>`.
+        assert!(!out.contains("<defs>"), "{out}");
+        assert!(at("id=\"clip1\"") < at("url(#clip1)"));
+        assert!(at("id=\"clip2\"") < at("url(#clip2)"));
+        assert!(at("<g opacity=\"0.5\">") < at("url(#clip2)"));
+        assert!(out.ends_with("</svg>\n"));
+    }
+
+    #[test]
+    fn output_error_is_the_result() {
+        struct Full;
+        impl std::io::Write for Full {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = Full;
+        let d = SvgDevice::new(&mut out, 10, 10, &Options::default());
+        assert!(d.finish().is_err());
     }
 
     fn tri() -> Path {
@@ -968,28 +1103,29 @@ mod tests {
 
     #[test]
     fn finish_closes_an_open_group() {
-        let mut d = SvgDevice::new(10, 10);
-        d.begin_group();
-        d.fill(&tri(), &FillPaint::default());
-        assert!(d.finish(&Options::default()).contains("<path"));
+        let out = svg(10, 10, |d| {
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+        });
+        assert!(out.contains("<path"));
     }
 
     #[test]
     fn glyphs_share_one_definition_and_trim_the_label() {
-        let mut d = SvgDevice::new(10, 10);
-        let (a, b) = (Face, Face);
-        for face in [&a as &dyn omnidoc_render::GlyphFace, &b] {
-            d.draw_glyph(&GlyphRef {
-                face,
-                gid: 7,
-                chars: &[' ', 'a', '\u{1}', ' '],
-                transform: Matrix::IDENTITY,
-                advance: 1.0,
-                color: Rgba8::new(0, 0, 0, 255),
-                blend: BlendMode::ColorDodge,
-            });
-        }
-        let out = d.finish(&Options::default());
+        let out = svg(10, 10, |d| {
+            let (a, b) = (Face, Face);
+            for face in [&a as &dyn omnidoc_render::GlyphFace, &b] {
+                d.draw_glyph(&GlyphRef {
+                    face,
+                    gid: 7,
+                    chars: &[' ', 'a', '\u{1}', ' '],
+                    transform: Matrix::IDENTITY,
+                    advance: 1.0,
+                    color: Rgba8::new(0, 0, 0, 255),
+                    blend: BlendMode::ColorDodge,
+                });
+            }
+        });
         assert_eq!(out.matches("<path id=").count(), 1);
         assert_eq!(out.matches(" aria-label=\"a\"").count(), 2, "{out}");
         assert!(out.contains("mix-blend-mode:color-dodge"));
@@ -1006,10 +1142,10 @@ mod tests {
             }],
             spread: SpreadMode::Pad,
         };
-        let mut d = SvgDevice::new(10, 10);
-        d.push_clip(&Path::new(), FillRule::NonZero);
-        d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal);
-        let out = d.finish(&Options::default());
+        let out = svg(10, 10, |d| {
+            d.push_clip(&Path::new(), FillRule::NonZero);
+            d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal);
+        });
         assert!(!out.contains("<rect") && !out.contains("<image"), "{out}");
     }
 
@@ -1026,9 +1162,9 @@ mod tests {
             }],
             spread: SpreadMode::Pad,
         };
-        let mut d = SvgDevice::new(4, 2);
-        d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal);
-        let out = d.finish(&Options::default());
+        let out = svg(4, 2, |d| {
+            d.fill_shading(&Centres(Some(desc)), Matrix::IDENTITY, BlendMode::Normal)
+        });
         assert!(!out.contains("radialGradient"));
         assert!(out.contains("transform=\"matrix(4 0 0 2 0 0)\""), "{out}");
         // No point painted: no image.
@@ -1038,18 +1174,21 @@ mod tests {
                 None
             }
         }
-        let mut d = SvgDevice::new(4, 2);
-        d.fill_shading(&Never, Matrix::IDENTITY, BlendMode::Normal);
-        assert!(!d.finish(&Options::default()).contains("<image"));
+        let out = svg(4, 2, |d| {
+            d.fill_shading(&Never, Matrix::IDENTITY, BlendMode::Normal)
+        });
+        assert!(!out.contains("<image"));
     }
 
     #[test]
     fn near_singular_shading_is_skipped() {
-        let mut d = SvgDevice::new(4, 4);
+        let mut out = String::new();
         let logs = omnidoc_testlog::lines(|| {
-            d.fill_shading(&Centres(None), Matrix::scale(1e-7, 1e-7), BlendMode::Normal)
+            out = svg(4, 4, |d| {
+                d.fill_shading(&Centres(None), Matrix::scale(1e-7, 1e-7), BlendMode::Normal)
+            })
         });
-        assert!(!d.finish(&Options::default()).contains("<image"));
+        assert!(!out.contains("<image"));
         assert_eq!(
             logs,
             ["svgwrite: shading has a singular transform; skipped"]
@@ -1098,41 +1237,91 @@ mod tests {
             max_y: 7,
         });
         m.data = vec![10, 20];
-        let pix = alpha_to_pixmap(&m).unwrap();
+        let pix = alpha_to_pixmap(&m, m.rect).unwrap();
         assert_eq!(pix.data, [255, 255, 255, 10, 255, 255, 255, 20]);
-        let mut d = SvgDevice::new(10, 10);
-        d.begin_group();
-        d.fill(&tri(), &FillPaint::default());
         let m = Arc::new(m);
-        d.end_group(1.0, BlendMode::Normal, None, Some(&m));
-        let out = d.finish(&Options::default());
+        let out = svg(10, 10, |d| {
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+            d.end_group(1.0, BlendMode::Normal, None, Some(&m));
+        });
         assert!(
             out.contains("x=\"5\" y=\"6\" width=\"2\" height=\"1\">"),
             "{out}"
         );
         // An empty soft mask hides the group.
-        let mut d = SvgDevice::new(10, 10);
-        d.begin_group();
-        d.fill(&tri(), &FillPaint::default());
-        d.end_group(
-            1.0,
-            BlendMode::Normal,
-            None,
-            Some(&Arc::new(AlphaMask::empty())),
+        let out = svg(10, 10, |d| {
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+            d.end_group(
+                1.0,
+                BlendMode::Normal,
+                None,
+                Some(&Arc::new(AlphaMask::empty())),
+            );
+        });
+        assert!(!out.contains("<path"));
+    }
+
+    #[test]
+    fn mask_is_cut_to_its_coverage() {
+        let rect = |min_x, min_y, max_x, max_y| omnidoc_render::IRect {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        };
+        let mut m = AlphaMask::new(rect(0, 0, 100, 50));
+        m.data[20 * 100 + 30] = 255;
+        m.data[22 * 100 + 40] = 9;
+        let m = Arc::new(m);
+        let r = MASK_PAD;
+        assert_eq!(coverage(&m), Some(rect(30 - r, 20 - r, 41 + r, 23 + r)));
+        // The pad stays inside the mask.
+        let mut edge = AlphaMask::new(rect(10, 10, 20, 20));
+        edge.data[0] = 1;
+        assert_eq!(
+            coverage(&Arc::new(edge)),
+            Some(rect(10, 10, 11 + r, 11 + r))
         );
-        assert!(!d.finish(&Options::default()).contains("<path"));
+        let out = svg(100, 50, |d| {
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+            d.end_group(1.0, BlendMode::Normal, Some(&m), None);
+        });
+        let (w, h) = (11 + 2 * r, 3 + 2 * r);
+        let want = format!(
+            "x=\"{}\" y=\"{}\" width=\"{w}\" height=\"{h}\"><image",
+            30 - r,
+            20 - r
+        );
+        assert!(out.contains(&want), "{out}");
     }
 
     #[test]
     fn empty_mask_hides_group() {
-        let mut d = SvgDevice::new(10, 10);
         let mut p = Path::new();
         p.move_to(0.0, 0.0);
         p.line_to(5.0, 5.0);
-        d.begin_group();
-        d.fill(&p, &FillPaint::default());
-        let empty = d.build_clip_mask(&[]);
-        d.end_group(1.0, BlendMode::Normal, Some(&empty), None);
-        assert!(!d.finish(&Options::default()).contains("<path"));
+        let out = svg(10, 10, |d| {
+            d.begin_group();
+            d.fill(&p, &FillPaint::default());
+            let empty = d.build_clip_mask(&[]);
+            d.end_group(1.0, BlendMode::Normal, Some(&empty), None);
+        });
+        assert!(!out.contains("<path"));
+        // A mask with an area and no coverage hides the group too.
+        let zero = Arc::new(AlphaMask::new(omnidoc_render::IRect {
+            min_x: 0,
+            min_y: 0,
+            max_x: 10,
+            max_y: 10,
+        }));
+        let out = svg(10, 10, |d| {
+            d.begin_group();
+            d.fill(&tri(), &FillPaint::default());
+            d.end_group(1.0, BlendMode::Normal, None, Some(&zero));
+        });
+        assert!(!out.contains("<path") && !out.contains("<mask"), "{out}");
     }
 }

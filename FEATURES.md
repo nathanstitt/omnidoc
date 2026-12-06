@@ -822,8 +822,13 @@ bullet's design rationale is in its PR:
 - `write_svg` paints a PDF page with `omnidoc_raster::run_page` and a reflow page with
   `paint_page`, so it is not reflow-only. `run_page` shares
   the PDF page matrix/resource setup between the raster and SVG backends, so a page rendered to
-  SVG and the same page rasterized cannot drift. A panic while painting is an error, and the
-  page is not written.
+  SVG and the same page rasterized cannot drift. A panic while painting is an error; the output
+  then holds the start of the document.
+- **Streamed.** The markup goes to the output while the page is painted; only the content of an
+  open group waits for the end of its group (the group element gets its opacity, blend mode and
+  masks there). Each definition comes just before its first use: a glyph outline in a
+  `<defs>`, a `<clipPath>`, `<mask>` or gradient where it is (they never render in place). A
+  mask image holds only the bounds of the pixels that it covers, plus 2 pixels, not the page.
 - **Text is glyph outlines, not `<text>`** — stated plainly rather than approximated. The pipeline
   carries enough identity for real text on the reflow path (a `GlyphRef` has the face, the glyph id and the runes),
   but the bundled substitutes are TeX Gyre Type1 `.pfb`, which browsers cannot load via

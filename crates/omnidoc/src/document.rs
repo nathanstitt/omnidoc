@@ -701,6 +701,9 @@ pub struct SvgOptions {
 impl Document {
     /// Writes page `index` as an SVG document of paths, clips,
     /// masks and gradients, with glyphs as outlines.
+    ///
+    /// The markup is written to `out` while the page is painted. After an
+    /// error of the paint, `out` holds the start of the document.
     pub fn write_svg(
         &self,
         out: &mut dyn std::io::Write,
@@ -723,7 +726,17 @@ impl Document {
             }
             .into());
         }
-        let mut dev = crate::svgwrite::SvgDevice::new(fw as u32, fh as u32);
+        let mut background = opts.background;
+        if let Renderer::Reflow { pages, .. } = &self.renderer {
+            if pages.canvas_background.a != 0 {
+                background = Some(pages.canvas_background);
+            }
+        }
+        let header = crate::svgwrite::Options {
+            background,
+            title: opts.title.clone(),
+        };
+        let mut dev = crate::svgwrite::SvgDevice::new(out, fw as u32, fh as u32, &header);
         // One bad page must not stop a batch, and an SVG that stops part way
         // looks like a correct sparse page: report the fault as an error.
         // The guard stays: `SvgDevice` rasterizes masks and offscreen groups
@@ -750,17 +763,7 @@ impl Document {
             }
             .into());
         }
-        let mut background = opts.background;
-        if let Renderer::Reflow { pages, .. } = &self.renderer {
-            if pages.canvas_background.a != 0 {
-                background = Some(pages.canvas_background);
-            }
-        }
-        let svg = dev.finish(&crate::svgwrite::Options {
-            background,
-            title: opts.title.clone(),
-        });
-        out.write_all(svg.as_bytes()).map_err(|source| {
+        dev.finish().map_err(|source| {
             Repr::Output {
                 format: Format::Svg,
                 source,
