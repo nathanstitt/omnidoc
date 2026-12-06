@@ -3,7 +3,7 @@
 //! and reuses an equal record when there is one, so the facets that the
 //! editor does not model stay.
 
-use super::sheet::{ensure_cell, find_cell, SheetEdit};
+use super::sheet::{check_cell, check_row, ensure_cell, find_cell, SheetEdit};
 use super::{next_free_id, next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
 use crate::dom::{equal, Element};
 use crate::parse::{on_off, StyleTable};
@@ -384,51 +384,41 @@ impl SheetEdit<'_> {
 
     /// The `s` of a cell, created when absent, and whether it had one.
     fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
-        if row < 1 || col < 1 {
-            return Err(Error::CellOutOfRange { row, col });
-        }
-        let Some(row_el) = self.ensure_row(row) else {
-            return Err(self.no_sheet_data());
-        };
+        check_cell(row, col)?;
+        let row_el = self.ensure_row(row)?;
         let c = ensure_cell(row_el, row, col);
         Ok((attr_int(c, "s"), c.has_attr("s")))
     }
 
-    fn set_cell_s(&mut self, row: i64, col: i64, s: i64) {
-        if let Some(row_el) = self.ensure_row(row) {
-            if let Some(i) = find_cell(row_el, row, col) {
-                super::found_mut(row_el, i).create_attr("s", &s.to_string());
-            }
+    fn set_cell_s(&mut self, row: i64, col: i64, s: i64) -> Result<(), Error> {
+        let row_el = self.ensure_row(row)?;
+        if let Some(i) = find_cell(row_el, row, col) {
+            super::found_mut(row_el, i).create_attr("s", &s.to_string());
         }
+        Ok(())
     }
 
-    fn no_sheet_data(&self) -> Error {
-        Error::NoSheetData(self.name().to_string())
-    }
-
-    /// Applies the patch over the style of a cell.
+    /// Applies the patch over the style of a cell. A cell out of the sheet
+    /// is an error.
     pub fn patch_cell_style(&mut self, row: i64, col: i64, p: &StylePatch) -> Result<(), Error> {
-        if row < 1 || col < 1 {
-            return Err(Error::CellOutOfRange { row, col });
-        }
+        check_cell(row, col)?;
         if p.is_empty() {
             return Ok(());
         }
         let (cur, has) = self.cell_style_index(row, col)?;
         let next = self.file.patch_xf(cur, p)?;
         if next != cur || !has {
-            self.set_cell_s(row, col, next);
+            self.set_cell_s(row, col, next)?;
         }
         Ok(())
     }
 
     /// Gives a cell exactly this style (the facets of the old style
-    /// that it does not have go).
+    /// that it does not have go). A cell out of the sheet is an error.
     pub fn set_cell_style(&mut self, row: i64, col: i64, st: &Style) -> Result<(), Error> {
         self.cell_style_index(row, col)?;
         let idx = self.file.xf_for_style(st)?;
-        self.set_cell_s(row, col, idx);
-        Ok(())
+        self.set_cell_s(row, col, idx)
     }
 
     /// The style of a row with `customFormat`; `None` for another row.
@@ -442,56 +432,48 @@ impl SheetEdit<'_> {
     }
 
     /// Applies the patch over the style of a row (the default style when
-    /// the row has no `customFormat`).
+    /// the row has no `customFormat`). A row out of the sheet is an error.
     pub fn patch_row_style(&mut self, row: i64, p: &StylePatch) -> Result<(), Error> {
-        if row < 1 {
-            return Err(Error::RowOutOfRange(row));
-        }
+        check_row(row)?;
         if p.is_empty() {
             return Ok(());
         }
-        let Some(el) = self.ensure_row(row) else {
-            return Err(self.no_sheet_data());
-        };
+        let el = self.ensure_row(row)?;
         let cur = if on_off(el.attr_or("customFormat", "")) {
             attr_int(el, "s")
         } else {
             0
         };
         let next = self.file.patch_xf(cur, p)?;
-        self.set_row_style_index(row, next);
-        Ok(())
+        self.set_row_style_index(row, next)
     }
 
-    /// Gives a row exactly this style, with `customFormat`.
+    /// Gives a row exactly this style, with `customFormat`. A row out of
+    /// the sheet is an error.
     pub fn set_row_style(&mut self, row: i64, st: &Style) -> Result<(), Error> {
-        if row < 1 {
-            return Err(Error::RowOutOfRange(row));
-        }
-        if self.ensure_row(row).is_none() {
-            return Err(self.no_sheet_data());
-        }
+        self.ensure_row(row)?;
         let idx = self.file.xf_for_style(st)?;
-        self.set_row_style_index(row, idx);
+        self.set_row_style_index(row, idx)
+    }
+
+    fn set_row_style_index(&mut self, row: i64, idx: i64) -> Result<(), Error> {
+        let el = self.ensure_row(row)?;
+        el.create_attr("s", &idx.to_string());
+        el.create_attr("customFormat", "1");
         Ok(())
     }
 
-    fn set_row_style_index(&mut self, row: i64, idx: i64) {
-        if let Some(el) = self.ensure_row(row) {
-            el.create_attr("s", &idx.to_string());
-            el.create_attr("customFormat", "1");
-        }
-    }
-
-    /// Removes the style and `customFormat` of a row.
-    pub fn clear_row_style(&mut self, row: i64) {
+    /// Removes the style and `customFormat` of a row. A row out of the
+    /// sheet is an error.
+    pub fn clear_row_style(&mut self, row: i64) -> Result<(), Error> {
+        check_row(row)?;
         if self.find_row(row).is_none() {
-            return;
+            return Ok(());
         }
-        if let Some(el) = self.ensure_row(row) {
-            el.remove_attr("s");
-            el.remove_attr("customFormat");
-        }
+        let el = self.ensure_row(row)?;
+        el.remove_attr("s");
+        el.remove_attr("customFormat");
+        Ok(())
     }
 }
 

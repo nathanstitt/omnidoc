@@ -84,6 +84,15 @@ pub(super) fn check_cell(row: i64, col: i64) -> Result<(), Error> {
     }
 }
 
+/// A row of the sheet: 1 to 1048576.
+pub(super) fn check_row(row: i64) -> Result<(), Error> {
+    if (1..=MAX_SHEET_ROWS).contains(&row) {
+        Ok(())
+    } else {
+        Err(Error::RowOutOfRange(row))
+    }
+}
+
 /// A column of the sheet: 1 to 16384.
 fn check_col(col: i64) -> Result<(), Error> {
     if (1..=MAX_SHEET_COLS).contains(&col) {
@@ -440,22 +449,26 @@ impl<'a> SheetEdit<'a> {
         parse_float(ht)
     }
 
-    /// Sets the explicit height of a row in points.
-    pub fn set_row_height(&mut self, row: i64, pts: f64) {
-        if let Some(el) = self.ensure_row(row) {
-            el.create_attr("ht", &numfmt::general(pts));
-            el.create_attr("customHeight", "1");
-        }
+    /// Sets the explicit height of a row in points. A row out of the sheet
+    /// is an error.
+    pub fn set_row_height(&mut self, row: i64, pts: f64) -> Result<(), Error> {
+        let el = self.ensure_row(row)?;
+        el.create_attr("ht", &numfmt::general(pts));
+        el.create_attr("customHeight", "1");
+        Ok(())
     }
 
-    /// Removes the explicit height of a row.
-    pub fn clear_row_height(&mut self, row: i64) {
+    /// Removes the explicit height of a row. A row out of the sheet is an
+    /// error.
+    pub fn clear_row_height(&mut self, row: i64) -> Result<(), Error> {
+        check_row(row)?;
         if self.find_row(row).is_some() {
             if let Some(el) = self.row_mut(row) {
                 el.remove_attr("ht");
                 el.remove_attr("customHeight");
             }
         }
+        Ok(())
     }
 
     /// True when the row is hidden.
@@ -467,17 +480,13 @@ impl<'a> SheetEdit<'a> {
     /// Hides or shows a row (1 <= row <= 1048576). Showing a row drops a row
     /// element that has nothing else.
     pub fn set_row_hidden(&mut self, row: i64, hidden: bool) -> Result<(), Error> {
-        if !(1..=MAX_SHEET_ROWS).contains(&row) {
-            return Err(Error::RowOutOfRange(row));
-        }
+        check_row(row)?;
         if self.row_hidden(row) == hidden {
             return Ok(());
         }
         self.doc_mut()?;
         if hidden {
-            if let Some(el) = self.ensure_row(row) {
-                el.create_attr("hidden", "1");
-            }
+            self.ensure_row(row)?.create_attr("hidden", "1");
             return Ok(());
         }
         let Some(sd) = self.sheet_data_mut() else {
@@ -629,14 +638,18 @@ impl<'a> SheetEdit<'a> {
         sd.element_at_mut(i)
     }
 
-    /// The row element, inserted in row order when absent.
-    pub(super) fn ensure_row(&mut self, row: i64) -> Option<&mut Element> {
-        let sd = self.sheet_data_mut()?;
+    /// The row element, inserted in row order when absent. A row out of the
+    /// sheet is an error, and so is a sheet part that does not parse.
+    pub(super) fn ensure_row(&mut self, row: i64) -> Result<&mut Element, Error> {
+        check_row(row)?;
+        let sd = self
+            .doc_mut()?
+            .ensure_child_in_order("sheetData", WORKSHEET_ORDER);
         let mut before = None;
         for i in sd.indices_named("row") {
             let n = int_or_limit(found(sd, i).attr_or("r", "0"));
             if n == row {
-                return sd.element_at_mut(i);
+                return Ok(found_mut(sd, i));
             }
             if n > row && before.is_none() {
                 before = Some(i);
@@ -644,7 +657,7 @@ impl<'a> SheetEdit<'a> {
         }
         let mut el = Element::new("row");
         el.create_attr("r", &row.to_string());
-        Some(match before {
+        Ok(match before {
             Some(i) => sd.insert_child_at(i, el),
             None => sd.add_child(el),
         })
@@ -653,11 +666,9 @@ impl<'a> SheetEdit<'a> {
     /// The cell element, created and cleared of its value.
     fn cell_for(&mut self, row: i64, col: i64) -> Result<&mut Element, Error> {
         check_cell(row, col)?;
-        if self.ensure_row(row).is_none() {
-            return Err(Error::NoSheetData(self.name.clone()));
-        }
+        self.ensure_row(row)?;
         self.file.invalidate_calc();
-        let row_el = self.ensure_row(row).expect("ensured above");
+        let row_el = self.ensure_row(row)?;
         let c = ensure_cell(row_el, row, col);
         reset_cell(c);
         Ok(c)
@@ -1282,5 +1293,44 @@ mod tests {
         assert!(sh.set_comment(note(1_048_576, 16_384)).is_ok());
         assert!(sh.set_comment(note(i64::MAX, 1)).is_err());
         assert!(sh.set_comment(note(1, 16_385)).is_err());
+    }
+
+    // The row setters and the style setters check the same limits as the
+    // cell setters: a row or column out of the sheet is an error, and no
+    // row element is written for it.
+    #[test]
+    fn row_and_style_setters_check_the_sheet_limits() {
+        use crate::edit::{FontPatch, StylePatch};
+        let mut f = File::new();
+        let mut sh = f.sheet("Sheet1").unwrap();
+        let patch = StylePatch {
+            font: Some(FontPatch {
+                bold: Some(true),
+                ..FontPatch::default()
+            }),
+            ..StylePatch::default()
+        };
+        let style = crate::Style::default();
+        for row in [0, -1, 1_048_577, i64::MIN, i64::MAX] {
+            assert!(sh.set_row_height(row, 20.0).is_err(), "{row}");
+            assert!(sh.clear_row_height(row).is_err(), "{row}");
+            assert!(sh.patch_row_style(row, &patch).is_err(), "{row}");
+            assert!(sh.set_row_style(row, &style).is_err(), "{row}");
+            assert!(sh.clear_row_style(row).is_err(), "{row}");
+            assert!(sh.patch_cell_style(row, 1, &patch).is_err(), "{row}");
+            assert!(sh.set_cell_style(row, 1, &style).is_err(), "{row}");
+            assert!(sh.find_row(row).is_none(), "{row}");
+        }
+        for col in [0, -1, 16_385, i64::MAX] {
+            assert!(sh.patch_cell_style(1, col, &patch).is_err(), "{col}");
+            assert!(sh.set_cell_style(1, col, &style).is_err(), "{col}");
+        }
+        assert!(sh.find_row(1).is_none());
+        assert!(sh.set_row_height(1_048_576, 20.0).is_ok());
+        assert_eq!(sh.row_height(1_048_576), Some(20.0));
+        assert!(sh.clear_row_height(1_048_576).is_ok());
+        assert_eq!(sh.row_height(1_048_576), None);
+        assert!(sh.patch_cell_style(1_048_576, 16_384, &patch).is_ok());
+        assert!(sh.cell_style(1_048_576, 16_384).font.bold);
     }
 }

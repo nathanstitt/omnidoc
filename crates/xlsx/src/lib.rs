@@ -116,9 +116,6 @@ pub enum Error {
         #[source]
         source: omnidoc_zip::Error,
     },
-    /// A worksheet with no `sheetData` element.
-    #[error("sheet {0:?} has no sheetData")]
-    NoSheetData(String),
     /// The styles part has no `cellXfs` element.
     #[error("styles part has no cellXfs")]
     NoCellXfs,
