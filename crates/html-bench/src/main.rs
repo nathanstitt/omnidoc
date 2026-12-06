@@ -66,7 +66,7 @@ fn main() -> Result<(), String> {
         let mut tree = build(&doc, Some(&*loader), Media::Screen);
         let canvas = propagate_canvas_background(&mut tree.root);
         let t2 = Instant::now();
-        // The fonts of the document are loaded for each frame, as in Go.
+        // The fonts of the document are loaded for each frame.
         let faces = Arc::new(FaceCache::with_fonts(
             &tree.faces,
             Some(loader.clone()),
