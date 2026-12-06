@@ -7,11 +7,11 @@ use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Resources, SoftMask, TintTransform,
 };
 use omnidoc_font::Provider;
-use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Object, Page};
 use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
+use crate::function::Function;
 use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};
 use crate::shading::{form_matrix, new_shader, shading_dict};
 use crate::RasterDevice;

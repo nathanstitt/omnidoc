@@ -97,7 +97,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
 | Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `clap` (derive); `convert.rs` `rel` | Replaced by `clap` in phase 4 (2026-12-06): `--name` only, decimal numbers (see "Command line") |
-| `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
+| `pkg/internal/function` (all files) | `crates/raster/src/function` (the crate `omnidoc-function` until phase 4; merged into `omnidoc-raster`, its one user) | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
 
@@ -2560,7 +2560,7 @@ Go defects that the port copied, then fixed. The tests are in
   with no log line. ISO 32000-1 7.10.5 defines no result for a program error, and each output
   of a Type 4 function is clamped to its range. The outputs are now zeros clamped to `/Range`,
   and the first error of each function is logged (a warning). Test:
-  `program_error_gives_zeros_clamped_to_the_range` in `crates/function/src/postscript.rs`. No
+  `program_error_gives_zeros_clamped_to_the_range` in `crates/raster/src/function/postscript.rs`. No
   snapshot changes: no corpus function has a program error.
 - `function-not`: the Type 4 stack held only `f64`, booleans were 1 and 0, and `not` was logical
   for 0 and 1 and bitwise for other values, so `1 not` gave 0 (PostScript: -2). ISO 32000-1
@@ -2575,7 +2575,7 @@ Go defects that the port copied, then fixed. The tests are in
   `not_is_logical_for_booleans_and_bitwise_for_integers`,
   `logic_operators_keep_the_operand_type`, `a_boolean_output_is_a_program_error` and the typed
   forms of the earlier tests (`integer_edges_do_not_panic` changed for `idiv`) in
-  `crates/function/src/postscript.rs`. No snapshot changes: the one corpus Type 4 program
+  `crates/raster/src/function/postscript.rs`. No snapshot changes: the one corpus Type 4 program
   (`pdf-gen/shading-function.pdf`, `{ 0 exch }`) has no boolean.
 - `postscript-number-syntax`: a Type 4 word was a number if Go `strconv.ParseFloat` accepted it
   (underscores between digits, hexadecimal floats, exponents, `inf`, `nan`), and each other word
@@ -2584,7 +2584,7 @@ Go defects that the port copied, then fixed. The tests are in
   A number now follows that syntax (an integer above the `i64` range is a real, PLRM 3.2.2), and
   a word that is neither a number nor an operator of Table 42 is a parse error of the function.
   Tests: `numbers_follow_the_pdf_syntax`, `an_unknown_word_is_a_parse_error` and
-  `each_operator_is_known_to_the_interpreter` in `crates/function/src/postscript.rs`;
+  `each_operator_is_known_to_the_interpreter` in `crates/raster/src/function/postscript.rs`;
   `program_error_gives_zeros_clamped_to_the_range` now fails with `add` on a short stack (its
   unknown word is now a parse error), and `integer_edges_do_not_panic` gives `cvi` a large
   integer, not `1e300`. No snapshot changes.

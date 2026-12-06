@@ -966,16 +966,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omnidoc-function"
-version = "0.0.0"
-dependencies = [
- "libm",
- "omnidoc-pdf",
- "thiserror",
- "tracing",
-]
-
-[[package]]
 name = "omnidoc-heif"
 version = "0.0.0"
 dependencies = [
@@ -1107,9 +1097,9 @@ name = "omnidoc-raster"
 version = "0.0.0"
 dependencies = [
  "hayro-jbig2",
+ "libm",
  "omnidoc-content",
  "omnidoc-font",
- "omnidoc-function",
  "omnidoc-pdf",
  "omnidoc-render",
  "thiserror",

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use omnidoc_pdf::{Document, Object};
 
-use crate::{clamp, clamp_to_range, require_float_array, Error};
+use super::{clamp, clamp_to_range, require_float_array, Error};
 
 /// Type 4: a PostScript calculator program.
 #[derive(Debug, Clone)]

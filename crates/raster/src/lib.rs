@@ -5,6 +5,7 @@
 //! sub-region device (`NewRegion`) is not ported.
 
 mod device;
+mod function;
 mod image;
 mod mesh;
 mod page;

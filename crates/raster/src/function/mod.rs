@@ -1,12 +1,10 @@
 //! PDF function objects (ISO 32000-1 §7.10): sampled (type 0), exponential
 //! (type 2), stitching (type 3) and PostScript calculator (type 4), and an
-//! array of single-output functions.
-//!
-//! Port of Go `pkg/internal/function`.
+//! array of single-output functions. The shadings and the tint transforms of
+//! the bitmap backend evaluate them.
 //!
 //! The transcendental functions come from the `libm` crate, not from the
-//! platform C library, so a result is the same on each platform. Go has its
-//! own implementations; a result can differ from Go in the last bits.
+//! platform C library, so a result is the same on each platform.
 
 mod postscript;
 mod sampled;
@@ -127,20 +125,6 @@ impl Function {
             Function::Exponential(f) => f.eval(input),
             Function::Stitching(f) => f.eval(input),
             Function::PostScript(f) => f.eval(input),
-        }
-    }
-
-    /// The number of output values.
-    pub fn num_outputs(&self) -> usize {
-        match self {
-            Function::Array(members) => members.len(),
-            Function::Sampled(f) => f.num_outputs(),
-            Function::Exponential(f) => f.c0.len(),
-            Function::Stitching(f) => match &f.range {
-                Some(r) => r.len() / 2,
-                None => f.functions[0].num_outputs(),
-            },
-            Function::PostScript(f) => f.num_outputs(),
         }
     }
 }
@@ -436,7 +420,6 @@ mod tests {
             "<< /FunctionType 3 /Domain [0 2] /Functions [{SUB}] /Bounds [] /Encode [1 0] >>"
         );
         let f = parse(&text).unwrap();
-        assert_eq!(f.num_outputs(), 2);
         // The domain [0 2] maps to the encode interval [1 0].
         assert_eq!(f.eval(&[0.0]), [0.8, 0.0]);
         assert_eq!(f.eval(&[2.0]), [0.2, 1.0]);

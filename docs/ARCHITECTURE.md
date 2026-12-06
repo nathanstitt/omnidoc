@@ -6,10 +6,10 @@ alone. Cargo does not permit cyclic dependencies between crates.
 
 ## The PDF layers
 
-`omnidoc-pdf` parse · `omnidoc-filter` stream decode · `omnidoc-function` PDF function
-objects · `omnidoc-content` content-stream interpreter · `omnidoc-render` the
-device-independent paint operations (the `Device` trait) and the geometry types ·
-`omnidoc-raster` bitmap backend (on `vello_cpu`) · `omnidoc-pdfwrite` PDF-writer
+`omnidoc-pdf` parse · `omnidoc-filter` stream decode · `omnidoc-content` content-stream
+interpreter · `omnidoc-render` the device-independent paint operations (the `Device` trait)
+and the geometry types · `omnidoc-raster` bitmap backend (on `vello_cpu`), with the PDF
+function objects (`function` module) of its shadings and tint transforms · `omnidoc-pdfwrite` PDF-writer
 backend · `omnidoc-svgwrite` SVG-writer backend · `omnidoc` public API ·
 `omnidoc-cli` thin CLI (binary `omnidoc`).
 

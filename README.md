@@ -262,7 +262,7 @@ The Cargo workspace is at the repository root (`Cargo.toml`, `crates/*`).
 
 | Area | Crates | Responsibility |
 |------|--------|----------------|
-| PDF | `omnidoc-pdf`, `omnidoc-filter`, `omnidoc-function`, `omnidoc-content`, `omnidoc` (`extract` module) | Parse, decode streams, interpret content, recover structure |
+| PDF | `omnidoc-pdf`, `omnidoc-filter`, `omnidoc-content`, `omnidoc` (`extract` module) | Parse, decode streams, interpret content, recover structure |
 | Frontends | `omnidoc-html` + `omnidoc-css`, `omnidoc-docx`, `omnidoc-xlsx`, `omnidoc-xls` + `omnidoc-cfb`, `omnidoc-heif` + `omnidoc-hevc`, `omnidoc-svg`; EPUB, PPTX, RTF and Markdown in `omnidoc` | Parse each format, lower it to the shared box tree |
 | Layout | `omnidoc-layout-css`, `omnidoc-inline`, `omnidoc-layout`, `omnidoc-layout-paint` | The box model and the CSS engine, shaping and line breaking, the laid-out pages, the paint of a page |
 | Fonts | `omnidoc-font`, `omnidoc-layout-font` | SFNT, WOFF, WOFF2, Type 1 and CFF parsing, system and bundled fonts, fallback for each script |

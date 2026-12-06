@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
-use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Stream};
 use omnidoc_render::{Rgba8, Shader};
 
+use crate::function::Function;
 use crate::image::{components_to_rgba, resolve_shading_cs, CsKind};
 use crate::shading::ShadingError;
 

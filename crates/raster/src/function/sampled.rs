@@ -1,6 +1,6 @@
 use omnidoc_pdf::{Document, Object};
 
-use crate::{
+use super::{
     clamp, clamp_to_range, dict_int, float_array, interp, object_int, require_float_array, Error,
 };
 
@@ -141,10 +141,6 @@ impl Sampled {
             max_val: ((1u64 << bps) - 1) as f64,
             strides,
         })
-    }
-
-    pub(crate) fn num_outputs(&self) -> usize {
-        self.n
     }
 
     pub(crate) fn eval(&self, input: &[f64]) -> Vec<f64> {

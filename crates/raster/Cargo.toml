@@ -11,8 +11,8 @@ omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 omnidoc-content = { path = "../content" }
 omnidoc-font = { path = "../font" }
-omnidoc-function = { path = "../function" }
 hayro-jbig2 = "0.4"
+libm = "0.2"
 zune-jpeg = "0.5"
 thiserror = "2.0.21"
 vello_cpu = { version = "0.4", default-features = false, features = ["std", "u8_pipeline"] }

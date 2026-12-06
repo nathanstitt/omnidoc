@@ -3,10 +3,10 @@
 
 use std::sync::{Arc, OnceLock};
 
-use omnidoc_function::Function;
 use omnidoc_pdf::{number, Dict, Document, Object};
 use omnidoc_render::{Matrix, Rgba8, Shader, ShadingDesc, ShadingKind, ShadingStop, SpreadMode};
 
+use crate::function::{self, Function};
 use crate::image::{components_to_rgba, resolve_shading_cs, CsKind, ImageError};
 
 /// A shading that cannot be used. `kind` names the shading type (axial,
@@ -33,7 +33,7 @@ pub(crate) enum ShadingError {
     Function {
         kind: &'static str,
         #[source]
-        source: omnidoc_function::Error,
+        source: function::Error,
     },
     #[error("{kind} /Coords has {len} numbers, want {want}")]
     Coords {
