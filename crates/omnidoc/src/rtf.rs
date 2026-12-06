@@ -282,24 +282,24 @@ fn drop_space(s: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Go `hex.DecodeString`: the bytes, or the Go error text.
-fn hex_decode(s: &[u8]) -> Result<Vec<u8>, String> {
-    let bad = |b: u8| {
-        let c = char::from(b);
-        let printable = matches!(b, 0x20..=0x7E | 0xA1..=0xAC | 0xAE..=0xFF);
-        if printable {
-            format!("encoding/hex: invalid byte: U+{:04X} '{c}'", b)
-        } else {
-            format!("encoding/hex: invalid byte: U+{:04X}", b)
-        }
-    };
+/// Picture data that is not hexadecimal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum HexError {
+    #[error("byte 0x{0:02X} is not a hex digit")]
+    Byte(u8),
+    #[error("odd number of hex digits")]
+    OddLength,
+}
+
+/// Go `hex.DecodeString`.
+fn hex_decode(s: &[u8]) -> Result<Vec<u8>, HexError> {
     let mut out = Vec::with_capacity(s.len() / 2);
     for pair in s.chunks(2) {
-        let hi = hex_val(pair[0]).ok_or_else(|| bad(pair[0]))?;
+        let hi = hex_val(pair[0]).ok_or(HexError::Byte(pair[0]))?;
         let Some(&q) = pair.get(1) else {
-            return Err("encoding/hex: odd length hex string".into());
+            return Err(HexError::OddLength);
         };
-        let lo = hex_val(q).ok_or_else(|| bad(q))?;
+        let lo = hex_val(q).ok_or(HexError::Byte(q))?;
         out.push(hi << 4 | lo);
     }
     Ok(out)
@@ -1099,8 +1099,11 @@ impl Converter<'_> {
         }
         let raw = match hex_decode(&p.hex) {
             Ok(raw) if !raw.is_empty() => raw,
-            other => {
-                let err = other.err().unwrap_or_else(|| "<nil>".into());
+            Ok(_) => {
+                tracing::warn!("rtf: skipping malformed picture data: no data");
+                return;
+            }
+            Err(err) => {
                 tracing::warn!("rtf: skipping malformed picture data: {err}");
                 return;
             }
