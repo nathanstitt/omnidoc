@@ -146,6 +146,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   turn).
 - Layout: `grid-abspos-not-items` (an absolutely positioned child of a grid took a grid cell;
   it is now out of the grid items and positioned in its containing block).
+- Layout: `percent-height` (a percentage `height`, `min-height` or `max-height` was of the width
+  of the containing block; it is now of its height, and `auto` when that height depends on the
+  content; the root and the body take the page area).
 
 ## [1.1.2] — 2026-10-29
 

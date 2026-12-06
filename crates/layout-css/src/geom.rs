@@ -214,12 +214,26 @@ pub(crate) fn child_width_for(b: &BoxNode, cb_width: f64) -> f64 {
     resolve_content_width(b, cb_width, &ed) + ed.insets_x()
 }
 
-pub(crate) fn is_height_auto(b: &BoxNode) -> bool {
-    is_anonymous(b) || is_auto(b.style.height)
+/// A vertical length (`height`, `min-height`, `max-height`) in points.
+/// A percentage is of `cb_h`, the height of the containing block (CSS 2.1
+/// §10.5, §10.7); `None` for `auto` and for a percentage of a height that
+/// is not definite (`cb_h` is `None`).
+pub(crate) fn resolve_height_len(l: Length, font_size_pt: f64, cb_h: Option<f64>) -> Option<f64> {
+    match (l.unit, cb_h) {
+        (LengthUnit::Percent, None) => None,
+        _ => resolve_len(l, font_size_pt, cb_h.unwrap_or(0.0)),
+    }
 }
 
-/// An `auto` content height in the limits of min-height and max-height.
-pub(crate) fn clamp_auto_height(b: &BoxNode, mut content_h: f64, cb_width: f64, ed: &Edges) -> f64 {
+/// Reports whether the `height` of a box is `auto`, or a percentage that is
+/// `auto` because the height of the containing block is not definite.
+pub(crate) fn is_height_auto(b: &BoxNode, cb_h: Option<f64>) -> bool {
+    is_anonymous(b) || resolve_height_len(b.style.height, b.style.font_size_pt, cb_h).is_none()
+}
+
+/// A content height in the limits of `min-height` and `max-height`. A
+/// percentage limit with no definite `cb_h` is `none` (max) or 0 (min).
+fn clamp_height(b: &BoxNode, mut h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
     let s = &*b.style;
     let fs = s.font_size_pt;
     let insets = if s.box_sizing == "border-box" {
@@ -227,55 +241,51 @@ pub(crate) fn clamp_auto_height(b: &BoxNode, mut content_h: f64, cb_width: f64, 
     } else {
         0.0
     };
-    if !is_auto(s.max_height) {
-        let max_h = (len_or_zero(s.max_height, fs, cb_width) - insets).max(0.0);
-        if content_h > max_h {
-            content_h = max_h;
-        }
+    if let Some(max_h) = resolve_height_len(s.max_height, fs, cb_h) {
+        h = h.min(max_h - insets);
     }
-    if !is_auto(s.min_height) {
-        let min_h = len_or_zero(s.min_height, fs, cb_width) - insets;
-        if content_h < min_h {
-            content_h = min_h;
-        }
-    }
-    content_h.max(0.0)
-}
-
-/// The content height of a box with a `height` that is not `auto`. A
-/// percentage is of `cb_width`, as in Go.
-pub(crate) fn resolve_fixed_height(b: &BoxNode, height: Length, cb_width: f64, ed: &Edges) -> f64 {
-    let s = &*b.style;
-    let fs = s.font_size_pt;
-    let insets = if s.box_sizing == "border-box" {
-        ed.insets_y()
-    } else {
-        0.0
-    };
-    let mut h = len_or_zero(height, fs, cb_width) - insets;
-    if !is_auto(s.max_height) {
-        let max_h = len_or_zero(s.max_height, fs, cb_width) - insets;
-        if h > max_h {
-            h = max_h;
-        }
-    }
-    let min_h = len_or_zero(s.min_height, fs, cb_width) - insets;
-    if h < min_h {
-        h = min_h;
+    if let Some(min_h) = resolve_height_len(s.min_height, fs, cb_h) {
+        h = h.max(min_h - insets);
     }
     h.max(0.0)
 }
 
+/// An `auto` content height in the limits of min-height and max-height.
+pub(crate) fn clamp_auto_height(b: &BoxNode, content_h: f64, cb_h: Option<f64>, ed: &Edges) -> f64 {
+    clamp_height(b, content_h, cb_h, ed)
+}
+
+/// The content height that the `height` of a box gives, in the limits of
+/// min-height and max-height; `None` if the height is `auto` (or a
+/// percentage of a height that is not definite).
+pub(crate) fn resolve_fixed_height(
+    b: &BoxNode,
+    height: Length,
+    cb_h: Option<f64>,
+    ed: &Edges,
+) -> Option<f64> {
+    let s = &*b.style;
+    let insets = if s.box_sizing == "border-box" {
+        ed.insets_y()
+    } else {
+        0.0
+    };
+    let h = resolve_height_len(height, s.font_size_pt, cb_h)? - insets;
+    Some(clamp_height(b, h, cb_h, ed))
+}
+
 /// The height of the band that a new block formatting context needs beside
-/// floats, before its layout.
-pub(crate) fn bfc_child_band_height(b: &BoxNode, cb_width: f64) -> f64 {
-    if !is_height_auto(b) {
-        let h = resolve_fixed_height(b, b.style.height, cb_width, &used_edges(b, cb_width));
-        if h > 0.0 {
-            return h;
-        }
+/// floats, before its layout. `cb_h` is the height of its containing block,
+/// if definite.
+pub(crate) fn bfc_child_band_height(b: &BoxNode, cb_width: f64, cb_h: Option<f64>) -> f64 {
+    if is_anonymous(b) {
+        return 1.0;
     }
-    1.0
+    let ed = used_edges(b, cb_width);
+    match resolve_fixed_height(b, b.style.height, cb_h, &ed) {
+        Some(h) if h > 0.0 => h,
+        _ => 1.0,
+    }
 }
 
 /// Adjoining margins collapse to the largest positive plus the most

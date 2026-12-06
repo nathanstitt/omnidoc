@@ -244,6 +244,7 @@ impl<'a> Engine<'a> {
         if page_h <= 0.0 {
             return self.layout(root, viewport_w);
         }
+        self.set_icb_height(page_h);
         let frag = self.layout_tree(root, viewport_w);
         let Some(body) = self.body_with_blocks(frag) else {
             return Pages {
@@ -284,6 +285,9 @@ impl<'a> Engine<'a> {
             return self.layout(root, cfg.fallback_w);
         }
         let g0 = cfg.resolve_page_geom(0, "");
+        // The initial containing block is the page area of the first page
+        // (CSS Paged Media 3 §3.3).
+        self.set_icb_height(g0.content_h);
         let base = self.layout_tree(root, g0.content_w);
         let Some(body) = self.body_with_blocks(base) else {
             let mut page = self.frags.page(base, g0.page_w, g0.page_h);

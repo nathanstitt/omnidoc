@@ -647,7 +647,6 @@ Quirks kept:
 - Each background layer uses the repeat, position, size, origin and clip of the box, not of
   the layer.
 - A rounded box paints no inset shadow.
-- A percentage `height` is a percentage of the width of the containing block.
 
 ## SVG filter primitives
 
@@ -2402,6 +2401,20 @@ Go defects that the port copied, then fixed. The tests are in
   padding box of the grid, as with `auto` lines. Test: `grid_abspos_child_is_not_an_item` in
   `crates/layout-css/tests/layout.rs`. No snapshot changes: the corpus has no absolutely
   positioned child of a grid.
+- `percent-height`: a percentage `height`, `min-height` and `max-height` was of the width of
+  the containing block (Go passed the width as the basis). CSS 2.1 §10.5 and §10.7: it is of
+  the height of the containing block; if that height depends on the content, `height` is `auto`,
+  `min-height` 0 and `max-height` `none`. `Engine::cb_height` is the definite content height
+  of the containing block of the flow that is laid out: a block gives its own (a length, a
+  flex or grid override, or a percentage of a definite basis) to its children; an anonymous
+  block passes the basis of its parent through; the containing block of an absolutely
+  positioned box is definite; a grid item's basis is its grid area (`auto` while the tracks are
+  sized); the initial containing block is the page area of a paged layout (CSS Paged Media 3
+  §3.3), a margin box for a running element, and not definite in one page of the height of the
+  content. A replaced box uses the same basis, and a flex or grid container with a percentage
+  height of a definite basis is definite. Test:
+  `percentage_height_is_of_the_containing_block_height` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes: the corpus has no percentage height.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2430,8 +2443,7 @@ Wrong output (fix):
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page; percentage `height` of the width; background
-  layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
+  children move again on each page; background layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
   offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a

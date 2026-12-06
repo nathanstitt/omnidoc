@@ -344,7 +344,10 @@ impl<'a> Engine<'a> {
     /// Lays out a running element at the width of a rectangle and paints
     /// it at the middle of the rectangle.
     fn place_running_element(&mut self, items: &mut Vec<Item>, node: &'a BoxNode, r: Rect) {
+        // The margin box is the containing block of the running element.
+        let icb = self.icb_height.replace(r.h);
         let frag = self.layout_tree(node, r.w);
+        self.icb_height = icb;
         let f = self.fr(frag);
         let x = if f.w < r.w {
             r.x + (r.w - f.w) / 2.0

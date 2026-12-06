@@ -12,7 +12,7 @@ use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
 use crate::engine::{DeferredAbs, Engine, FlowCtx, Interior, PosCbOwner};
 use crate::flex::content_offsets;
 use crate::fragment::FragId;
-use crate::geom::len_or_zero;
+use crate::geom::{is_auto, len_or_zero};
 use crate::inline_layout::effective_direction;
 
 /// A growth limit that is not set yet.
@@ -656,12 +656,14 @@ impl<'a> Engine<'a> {
         }
         let col_gap = len_or_zero(s.column_gap, fs, 0.0).max(0.0);
         let row_gap = len_or_zero(s.row_gap, fs, 0.0).max(0.0);
-        // The height of the container, if it is a length; 0 if not.
+        // The height of the container, if it is definite; 0 if not. For a
+        // percentage that is the containing block height of the content,
+        // `cb_height`.
         let own_height = self.height_of(b);
-        let row_avail = if auto_or_percent(own_height) {
-            0.0
-        } else {
-            len_or_zero(own_height, fs, 0.0).max(0.0)
+        let row_avail = match own_height.unit {
+            LengthUnit::Auto => 0.0,
+            LengthUnit::Percent => self.cb_height.unwrap_or(0.0),
+            _ => len_or_zero(own_height, fs, 0.0).max(0.0),
         };
         let col_tracks = s.grid_template_columns.expand_gap(content_w, col_gap);
         let row_tracks = s.grid_template_rows.expand_gap(row_avail, row_gap);
@@ -697,12 +699,16 @@ impl<'a> Engine<'a> {
             .map(|a| span_size(&col_sizes, a.col_start, a.col_span(), col_gap))
             .collect();
 
-        // The rows, from the heights of the items at their widths.
-        let mut frags: Vec<FragId> = items
-            .iter()
-            .zip(&item_w)
-            .map(|(it, w)| self.layout_item_block(it, *w, None))
-            .collect();
+        // The rows, from the heights of the items at their widths. The
+        // containing block of an item is its grid area, whose height is not
+        // known yet: a percentage height is `auto` here.
+        let mut frags: Vec<FragId> = self.with_cb_height(None, |e| {
+            items
+                .iter()
+                .zip(&item_w)
+                .map(|(it, w)| e.layout_item_block(it, *w, None))
+                .collect()
+        });
         let row_specs = track_specs(&row_tracks, row_avail, fs);
         let row_items: Vec<TrackItem> = areas
             .iter()
@@ -792,13 +798,19 @@ impl<'a> Engine<'a> {
             let ji = resolve_grid_align(&s.justify_items, &it.style.justify_self);
             let ai = resolve_grid_align(&s.align_items, &it.style.align_self);
             let auto_width = auto_or_percent(it.style.width);
+            // The grid area is the containing block of the item: a
+            // percentage height is of its height.
+            let in_area = |e: &mut Self, w: f64| {
+                e.with_cb_height(Some(ah), |e| e.layout_item_block(it, w, None))
+            };
+            let percent_height = it.style.height.unit == LengthUnit::Percent;
             let mut laid_out_again = false;
             let mut used_w = item_w[i];
             if ji != "stretch" && auto_width {
                 // An item that is not stretched has its content width.
                 used_w = self.measure_max_content(it).min(aw);
-                if (used_w - item_w[i]).abs() > 0.01 {
-                    frags[i] = self.layout_item_block(it, used_w, None);
+                if (used_w - item_w[i]).abs() > 0.01 || percent_height {
+                    frags[i] = in_area(self, used_w);
                     laid_out_again = true;
                 }
             } else if ji == "stretch" {
@@ -812,10 +824,14 @@ impl<'a> Engine<'a> {
                 ("center", _) => area_left + (aw - used_w) / 2.0,
                 _ => area_left,
             };
+            if percent_height && !laid_out_again {
+                frags[i] = in_area(self, used_w);
+                laid_out_again = true;
+            }
             let mut used_h = self.frags.0[frags[i]].h;
-            if ai == "stretch" && auto_or_percent(it.style.height) {
+            if ai == "stretch" && is_auto(it.style.height) {
                 if !laid_out_again {
-                    frags[i] = self.layout_item_block(it, used_w, None);
+                    frags[i] = in_area(self, used_w);
                 }
                 used_h = ah;
             }

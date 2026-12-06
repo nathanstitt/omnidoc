@@ -429,9 +429,14 @@ impl<'a> Engine<'a> {
         sz
     }
 
-    /// A `height` of the container that is a length, in points.
+    /// A `height` of the container that is a length, in points. A
+    /// percentage is definite if the height of its containing block is: it
+    /// is then the containing block height of the items, `cb_height`.
     fn flex_definite_height(&self, b: &BoxNode) -> Option<f64> {
         let h = self.height_of(b);
+        if h.unit == LengthUnit::Percent {
+            return self.cb_height;
+        }
         definite(h).then(|| len_or_zero(h, b.style.font_size_pt, 0.0))
     }
 

@@ -152,13 +152,14 @@ impl<'a> Engine<'a> {
     }
 
     /// The used content size of a replaced box (CSS 2.1 §10.3.2, §10.6.2).
-    /// A percentage width is of `pct_basis`.
+    /// A percentage width is of `pct_basis`; a percentage height is of the
+    /// height of the containing block, if it is definite.
     pub(crate) fn replaced_used_size(&mut self, b: &BoxNode, pct_basis: f64) -> (f64, f64) {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let spec_w = specified_len(b, s.width, "width", fs, Some(pct_basis));
         let height = self.height_of(b);
-        let spec_h = specified_len(b, height, "height", fs, None);
+        let spec_h = specified_len(b, height, "height", fs, self.cb_height);
         if spec_h.is_none() && height.unit == LengthUnit::Percent {
             self.log(
                 "css layout: percentage height on replaced element has no basis; treating as auto",
@@ -183,11 +184,11 @@ impl<'a> Engine<'a> {
         };
         let (max_w, max_h) = (
             max_len(s.max_width, fs, Some(pct_basis)),
-            max_len(s.max_height, fs, None),
+            max_len(s.max_height, fs, self.cb_height),
         );
         let (min_w, min_h) = (
             min_len(s.min_width, fs, Some(pct_basis)),
-            min_len(s.min_height, fs, None),
+            min_len(s.min_height, fs, self.cb_height),
         );
         if intrinsic.is_some() && (spec_w.is_none() || spec_h.is_none()) && w > 0.0 && h > 0.0 {
             return constrain_ratio(w, h, min_w, max_w, min_h, max_h);

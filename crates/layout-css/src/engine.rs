@@ -45,6 +45,13 @@ pub struct Engine<'a> {
     pub(crate) margin_base: Option<omnidoc_css::ComputedStyle>,
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
+    /// The content height of the containing block of the boxes in the flow
+    /// that is laid out, if it is definite: the basis of a percentage
+    /// height (CSS 2.1 §10.5).
+    pub(crate) cb_height: Option<f64>,
+    /// The height of the initial containing block: the page area in a
+    /// paged layout; `None` in one page of the height of the content.
+    pub(crate) icb_height: Option<f64>,
     pub frags: Frags<'a>,
 }
 
@@ -167,6 +174,8 @@ impl<'a> Engine<'a> {
             height_overrides: HashMap::new(),
             margin_base: None,
             root_font_size_pt: 0.0,
+            cb_height: None,
+            icb_height: None,
             frags: Frags::default(),
         }
     }
@@ -199,6 +208,25 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Sets the height of the initial containing block for the next layout
+    /// of a tree: the page area of a paged layout.
+    pub(crate) fn set_icb_height(&mut self, h: f64) {
+        self.icb_height = (h > 0.0).then_some(h);
+    }
+
+    /// Runs a layout with `h` as the height of the containing block of the
+    /// boxes that it lays out.
+    pub(crate) fn with_cb_height<T>(
+        &mut self,
+        h: Option<f64>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = std::mem::replace(&mut self.cb_height, h);
+        let out = f(self);
+        self.cb_height = saved;
+        out
+    }
+
     /// Runs a layout with the height of a box set to `h` points.
     pub(crate) fn with_definite_height<T>(
         &mut self,
@@ -222,6 +250,7 @@ impl<'a> Engine<'a> {
     /// Lays out a box tree as one page of the width of the viewport and
     /// the height of the content.
     pub fn layout(&mut self, root: &'a BoxNode, viewport_w: f64) -> Pages {
+        self.icb_height = None;
         let frag = self.layout_tree(root, viewport_w);
         let f = &self.frags.0[frag];
         let page = self.frags.page(frag, viewport_w, f.y + f.h);
@@ -234,6 +263,7 @@ impl<'a> Engine<'a> {
     /// Lays out a box tree; gives the fragment of the root.
     pub fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
         self.root_font_size_pt = root.style.font_size_pt;
+        self.cb_height = self.icb_height;
         let mut fc = FloatContext::new(0.0, viewport_w);
         let mut pos_ctx = PositionedContext::default();
         let flow = FlowCtx::page(&mut fc, &mut pos_ctx);
@@ -286,8 +316,24 @@ impl<'a> Engine<'a> {
             pos_ctx: &mut *pos_ctx,
             pos_cb: child_pos_cb,
         };
-        let mut inner =
-            self.layout_interior(b, content_w, content_x, child_band_origin, child_flow);
+        // The content height that `height` gives, if it is definite: the
+        // containing block height of the children. An anonymous box is not
+        // a basis of its own; its children use the basis of its parent.
+        let height = self.height_of(b);
+        let fixed_h = if is_anonymous(b) {
+            None
+        } else {
+            resolve_fixed_height(b, height, self.cb_height, &ed)
+        };
+        let child_cb_h = if is_anonymous(b) {
+            self.cb_height
+        } else {
+            fixed_h
+        };
+        let own_cb_h = self.cb_height;
+        let mut inner = self.with_cb_height(child_cb_h, |e| {
+            e.layout_interior(b, content_w, content_x, child_band_origin, child_flow)
+        });
         // A table and an inline grid shrink to their content.
         let shrinks =
             b.formatting == FormattingContext::Table || b.display == DisplayKind::InlineGrid;
@@ -309,11 +355,10 @@ impl<'a> Engine<'a> {
             leading_gap = 0.0;
         }
         let mut content_h = inner.content_height + leading_gap;
-        let height = self.height_of(b);
-        let height_auto = is_anonymous(b) || is_auto(height);
+        let height_auto = fixed_h.is_none();
         let mut margin_bottom = ed.mb;
-        if !height_auto {
-            content_h = resolve_fixed_height(b, height, cb_width, &ed);
+        if let Some(h) = fixed_h {
+            content_h = h;
         } else if !new_bfc && ed.bb == 0.0 && ed.pb == 0.0 {
             margin_bottom = collapse_margins(ed.mb, inner.trailing_margin);
         } else {
@@ -324,7 +369,7 @@ impl<'a> Engine<'a> {
             content_h = inner.floats_bottom;
         }
         if height_auto && !is_anonymous(b) {
-            content_h = clamp_auto_height(b, content_h, cb_width, &ed);
+            content_h = clamp_auto_height(b, content_h, own_cb_h, &ed);
         }
 
         let border_h = content_h + ed.insets_y();
@@ -568,7 +613,7 @@ impl<'a> Engine<'a> {
             // is narrower beside the float, or it goes below.
             let (mut child_origin_x, mut child_width) = (content_x, content_w);
             if establishes_new_bfc(child) {
-                let h = bfc_child_band_height(child, content_w);
+                let h = bfc_child_band_height(child, content_w, self.cb_height);
                 loop {
                     let left = fc.left_edge(band_origin_y + start_y, h);
                     let right = fc.right_edge(band_origin_y + start_y, h);
@@ -753,7 +798,11 @@ impl<'a> Engine<'a> {
                 pos_ctx: &mut *pos_ctx,
                 pos_cb: PosCbOwner::of(node),
             };
-            let res = self.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow);
+            // The containing block of an absolutely positioned box is a
+            // padding box, whose height is known (CSS 2.1 §10.5).
+            let res = self.with_cb_height(Some(cb.h), |e| {
+                e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow)
+            });
             for d in &mut pos_ctx.deferred[before..] {
                 if d.cb.is_node(node) && d.cb.frag.is_none() {
                     d.cb.frag = Some(res.frag);
@@ -763,10 +812,11 @@ impl<'a> Engine<'a> {
             self.frags.translate(res.frag, border.x - fx, border.y - fy);
             let s = &*node.style;
             let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
-            if is_height_auto(node) && !top_auto && !bottom_auto {
+            let height_auto = is_height_auto(node, Some(cb.h));
+            if height_auto && !top_auto && !bottom_auto {
                 self.frags.set_height(res.frag, border.h);
             }
-            if is_height_auto(node) && top_auto && !bottom_auto {
+            if height_auto && top_auto && !bottom_auto {
                 self.log("css layout: abs-pos bottom-only auto-height box positioned against a provisional height (approximate)");
             }
             if is_auto(s.left) && is_auto(s.right) {
