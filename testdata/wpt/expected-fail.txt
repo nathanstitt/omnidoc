@@ -276,7 +276,7 @@ css/css-backgrounds/background-size/vector/wide--cover--omitted-width-omitted-he
 css/css-backgrounds/background-size/vector/wide--cover--percent-width-nonpercent-height-viewbox.html 196608 pixels differ
 css/css-backgrounds/background-size/vector/wide--cover--percent-width-percent-height-viewbox.html 196608 pixels differ
 css/css-backgrounds/box-shadow-040.html 240 pixels differ
-css/css-backgrounds/box-shadow-border-radius-001.html 41190 pixels differ
+css/css-backgrounds/box-shadow-border-radius-001.html 41180 pixels differ
 css/css-backgrounds/box-shadow-invalid-001.html 10100 pixels differ
 css/css-break/abspos-001-print.html 1 pages, reference 2
 css/css-break/abspos-002-print.html 25000 pixels differ

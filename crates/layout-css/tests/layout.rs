@@ -251,6 +251,29 @@ fn rounded_box_paints_its_inset_shadow() {
     }
 }
 
+// CSS Backgrounds 3 §7.1 and §7.1.1: an outer shadow has the radii of the
+// border box, grown by the spread; it is painted only outside the rounded
+// border box.
+#[test]
+fn rounded_box_paints_a_rounded_outer_shadow() {
+    for shadow in ["0 0 0 5px rgb(255,0,0)", "0 0 2px 5px rgb(255,0,0)"] {
+        let html = format!(
+            r#"<html><body style="margin:0"><div style="margin:10px; width:40px; height:40px;
+                border-radius:20px; box-shadow:{shadow}"></div></body></html>"#
+        );
+        let p = raster(&pages(&html, 60.0, 0.0)[0], 60, 60);
+        // Beside the side of the box: the shadow.
+        let [r, g, _] = pixel(&p, 7, 30);
+        assert!(r > 200 && g < 80, "{shadow}: the side: {r} {g}");
+        // Out of the round corner of the shadow: the page.
+        let [_, g, _] = pixel(&p, 5, 5);
+        assert!(g > 200, "{shadow}: out of the corner: {g}");
+        // In the corner of the shadow, out of the round border box.
+        let [r, g, _] = pixel(&p, 14, 14);
+        assert!(r > 200 && g < 120, "{shadow}: in the corner: {r} {g}");
+    }
+}
+
 /// The X and Y of the first glyph and of each rule of a page.
 fn glyph_and_rules(page: &Page) -> ((f64, f64), Vec<(f64, f64)>) {
     let glyph = page

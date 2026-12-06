@@ -69,6 +69,23 @@ impl CornerRadii {
             bl: [sub(self.bl[0], left), sub(self.bl[1], bottom)],
         }
     }
+
+    /// The radii of a shadow shape that is larger than its box by `spread`
+    /// on each side (smaller for a negative spread), CSS Backgrounds 3
+    /// §7.1.1: each radius grows by the spread; a radius `r` below the
+    /// spread `s` grows by `s × (1 + (r/s − 1)³)`, so a square corner stays
+    /// square. A radius is not below 0.
+    pub fn spread(self, spread: f64) -> CornerRadii {
+        self.map(|c| {
+            c.map(|r| {
+                if spread < 0.0 || r >= spread {
+                    (r + spread).max(0.0)
+                } else {
+                    r + spread * (1.0 + (r / spread - 1.0).powi(3))
+                }
+            })
+        })
+    }
 }
 
 /// Appends a rectangle with rounded corners to a path as one closed
@@ -131,6 +148,16 @@ mod tests {
             br: [r, r],
             bl: [r, r],
         }
+    }
+
+    // CSS Backgrounds 3 §7.1.1: a radius grows by the spread; a radius below
+    // the spread grows less; a negative spread shrinks it to 0 at least.
+    #[test]
+    fn spread_radii() {
+        assert_eq!(all(20.0).spread(5.0), all(25.0));
+        assert_eq!(all(0.0).spread(5.0), all(0.0));
+        assert_eq!(all(5.0).spread(10.0), all(5.0 + 10.0 * (1.0 - 0.125)));
+        assert_eq!(all(20.0).spread(-25.0), all(0.0));
     }
 
     // Go TestCornerRadii*.

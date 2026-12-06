@@ -120,8 +120,8 @@ pub struct ShadowItem {
     pub spread: f64,
     pub color: Rgba8,
     pub inset: bool,
-    /// The radii of the padding box of a rounded box, for an inset shadow;
-    /// `None` for square corners. (Boxed: an item is small.)
+    /// The radii of the rectangle (the border box or the padding box) of a
+    /// rounded box; `None` for square corners. (Boxed: an item is small.)
     pub radii: Option<Box<CornerRadii>>,
 }
 

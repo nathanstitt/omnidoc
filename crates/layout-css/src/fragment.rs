@@ -247,16 +247,17 @@ impl Fragment<'_> {
     }
 
     fn shadow_item(&self, s: &ShadowSpec) -> ShadowItem {
+        // An outer shadow is of the border box, an inset shadow of the
+        // padding box, each with its radii (CSS Backgrounds 3 §7.1, rules
+        // inset-shadow-rounded and outer-shadow-rounded).
         let (mut x, mut y, mut w, mut h) = (self.x, self.y, self.w, self.h);
-        let mut radii = None;
+        let mut box_radii = self.radii.correct(w, h);
         if s.inset {
-            // The padding box, with its radii (CSS Backgrounds 3 §7.1, rule
-            // inset-shadow-rounded).
             let [t, r, b, l] = self.border.map(|e| e.width);
             (x, y, w, h) = (x + l, y + t, w - l - r, h - t - b);
-            let inner = self.radii.inset(t, r, b, l).correct(w, h);
-            radii = (!inner.is_zero()).then(|| Box::new(inner));
+            box_radii = self.radii.inset(t, r, b, l).correct(w, h);
         }
+        let radii = (!box_radii.is_zero()).then(|| Box::new(box_radii));
         ShadowItem {
             radii,
             x_pt: x,

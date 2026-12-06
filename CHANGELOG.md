@@ -292,6 +292,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   dropped with no log line).
 - Layout: `vertical-extent-used-height` (the overflow check of a vertical writing-mode run read
   a percentage or `em` height as points).
+- Layout: `outer-shadow-rounded` (the outer `box-shadow` of a rounded box was a rectangle; it
+  now has the radii of the border box grown by the spread; `CornerRadii::spread` is new).
 
 ## [1.1.2] — 2026-10-29
 

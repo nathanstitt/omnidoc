@@ -2905,6 +2905,16 @@ Go defects that the port copied, then fixed. The tests are in
   uses the used content height (`cb_height`). Test:
   `vertical_run_overflow_uses_the_used_height` in `crates/layout-css/tests/layout.rs`. No
   snapshot changes; no WPT test changes.
+- `outer-shadow-rounded`: the outer `box-shadow` of a rounded box was a rectangle, and it was
+  clipped out of the rectangle of the box. CSS Backgrounds 3 §7.1 and §7.1.1: the shadow has
+  the radii of the border box grown by the spread (a radius below the spread grows by
+  `s × (1 + (r/s − 1)³)`), and it is painted only outside the rounded border box. The
+  `ShadowItem` of an outer shadow now has the radii of the border box;
+  `CornerRadii::spread` gives the radii of the shape, also for an inset shadow with a negative
+  spread. Tests: `rounded_box_paints_a_rounded_outer_shadow` in
+  `crates/layout-css/tests/layout.rs`, `spread_radii` in `crates/layout/src/radii.rs`. No
+  snapshot changes; no WPT test passes or fails from it (`box-shadow-border-radius-001` has
+  10 fewer different pixels).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2956,7 +2966,6 @@ Wrong output (fix):
     against the specification).
 
 - Layout (found 2026-12-05):
-  - The outer `box-shadow` of a rounded box is painted rectangular.
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).
   - `background-repeat` has no two-value syntax and no `space` or `round`.
