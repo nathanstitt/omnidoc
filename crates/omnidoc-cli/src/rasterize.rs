@@ -3,143 +3,101 @@
 
 use std::num::{NonZeroU32, NonZeroUsize};
 
+use clap::Parser;
 use omnidoc::{Format, ImageOptions, OpenOptions, RasterOptions};
 
 use crate::convert::{open_input, render_pages};
 use crate::crop::crop_options;
-use crate::flag::{reorder_args, FlagSet, ParseError};
-use crate::{resolve_input, Io};
+use crate::{finite, parse_flags, resolve_input, write_help, Io};
 
-/// The "rasterize" flags that take the next argument as their value.
-const RASTERIZE_VALUE_FLAGS: &[&str] = &[
-    "-in",
-    "--in",
-    "-page",
-    "--page",
-    "-pages",
-    "--pages",
-    "-out",
-    "--out",
-    "-dpi",
-    "--dpi",
-    "-max-width",
-    "--max-width",
-    "-max-height",
-    "--max-height",
-    "-crop",
-    "--crop",
-    "-crop-size",
-    "--crop-size",
-    "-format",
-    "--format",
-    "-quality",
-    "--quality",
-    "-workers",
-    "--workers",
-    "-page-size",
-    "--page-size",
-];
+/// The resolution of an image output when `--dpi` is not given.
+const DEFAULT_DPI: f64 = 150.0;
 
 /// Go `runtime.GOMAXPROCS(0)`: the default of `--workers`.
 pub(crate) fn default_workers() -> i64 {
-    std::thread::available_parallelism().map_or(1, |n| n.get() as i64)
+    std::thread::available_parallelism().map_or(1, |n| i64::try_from(n.get()).unwrap_or(i64::MAX))
+}
+
+/// The flags of "rasterize".
+#[derive(Debug, Parser)]
+#[command(
+    name = "rasterize",
+    bin_name = "omnidoc rasterize",
+    about = "Renders pages of a document to images.",
+    long_about = "Renders pages of a document to images. The input is any supported format: pdf, docx, xlsx, xls, pptx, epub, rtf, html, md, txt, csv, tsv, images, svg, or an http(s) URL.",
+    allow_negative_numbers = true
+)]
+pub(crate) struct RasterizeFlags {
+    /// The input file or http(s) URL
+    #[arg(value_name = "INPUT")]
+    paths: Vec<String>,
+    /// Input document (alternative to the positional argument)
+    #[arg(long = "in", value_name = "FILE")]
+    input: Option<String>,
+    /// 1-based page number to render
+    #[arg(long, default_value_t = 1)]
+    page: i64,
+    /// Page range, e.g. 1-3,5 or "all" (overrides --page)
+    #[arg(long, value_name = "RANGE")]
+    pages: Option<String>,
+    /// Output file or pattern (use %d for page number when rendering a range)
+    #[arg(long, value_name = "FILE")]
+    out: Option<String>,
+    /// Render resolution in DPI (default 150; with --max-width/--max-height: a resolution ceiling)
+    #[arg(long, value_parser = finite)]
+    dpi: Option<f64>,
+    /// Fit the render within this many pixels wide, aspect preserved (0 = off)
+    #[arg(long, default_value_t = 0)]
+    max_width: i64,
+    /// Fit the render within this many pixels tall, aspect preserved (0 = off)
+    #[arg(long, default_value_t = 0)]
+    max_height: i64,
+    /// Crop to --crop-size: center, north, south, east, west, saliency (empty = off)
+    #[arg(long)]
+    crop: Option<String>,
+    /// Exact output size as WxH, e.g. 720x720 (required with --crop)
+    #[arg(long, value_name = "WxH")]
+    crop_size: Option<String>,
+    /// Output image format: png, jpg, or webp (default: from the --out extension, else png)
+    #[arg(long)]
+    format: Option<String>,
+    /// JPEG quality 1-100 (jpg only; webp is lossless)
+    #[arg(long, default_value_t = 90)]
+    quality: i64,
+    /// Max concurrent page renderers
+    #[arg(long, default_value_t = default_workers())]
+    workers: i64,
+    /// HTML page size: "letter" paginates onto US-Letter pages, "tall" renders one tall page (HTML only)
+    #[arg(long, default_value = "letter")]
+    page_size: String,
+    /// Use only the bundled substitute fonts (hermetic); default uses installed system fonts
+    #[arg(long)]
+    bundled_fonts: bool,
 }
 
 /// Go `rasterizeCmd`.
 pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
-    let mut fs = FlagSet::new(
-        "usage: omnidoc rasterize <input file or URL> [flags]\n       (any supported input format: pdf, docx, xlsx, xls, pptx, epub, rtf, html, md, txt, csv, tsv, images, svg)\n",
-    );
-    fs.string(
-        "in",
-        "",
-        "input document (alternative to the positional argument)",
-    );
-    fs.int("page", 1, "1-based page number to render");
-    fs.string(
-        "pages",
-        "",
-        "page range, e.g. 1-3,5 or \"all\" (overrides --page)",
-    );
-    fs.string(
-        "out",
-        "",
-        "output file or pattern (use %d for page number when rendering a range)",
-    );
-    fs.float(
-        "dpi",
-        150.0,
-        "render resolution in DPI (with --max-width/--max-height: a resolution ceiling)",
-    );
-    fs.int(
-        "max-width",
-        0,
-        "fit the render within this many pixels wide, aspect preserved (0 = off)",
-    );
-    fs.int(
-        "max-height",
-        0,
-        "fit the render within this many pixels tall, aspect preserved (0 = off)",
-    );
-    fs.string(
-        "crop",
-        "",
-        "crop to --crop-size: center, north, south, east, west, saliency (empty = off)",
-    );
-    fs.string(
-        "crop-size",
-        "",
-        "exact output size as WxH, e.g. 720x720 (required with --crop)",
-    );
-    fs.string(
-        "format",
-        "png",
-        "output image format: png, jpg, or webp (default: from the --out extension, else png)",
-    );
-    fs.int(
-        "quality",
-        90,
-        "JPEG quality 1-100 (jpg only; webp is lossless)",
-    );
-    fs.int(
-        "workers",
-        default_workers(),
-        "max concurrent page renderers",
-    );
-    fs.string(
-        "page-size",
-        "letter",
-        "HTML page size: \"letter\" paginates onto US-Letter pages (default), \"tall\" renders one tall page (HTML only)",
-    );
-    fs.bool(
-        "bundled-fonts",
-        false,
-        "use only the bundled substitute fonts (hermetic); default uses installed system fonts",
-    );
-    match fs.parse(reorder_args(args, RASTERIZE_VALUE_FLAGS), io.err) {
-        Ok(()) => {}
-        Err(ParseError::Help) => return Ok(()),
-        Err(ParseError::Failed(msg)) => return Err(msg),
-    }
-    let input = match resolve_input(fs.get_str("in"), fs.args()) {
+    let Some(flags) = parse_flags::<RasterizeFlags>(args, io)? else {
+        return Ok(());
+    };
+    let input = match resolve_input(flags.input.as_deref().unwrap_or_default(), &flags.paths) {
         Ok(i) => i,
         Err(e) => {
-            fs.usage(io.err);
+            write_help::<RasterizeFlags>(io);
             return Err(e);
         }
     };
-    let out = fs.get_str("out");
+    let out = flags.out.as_deref().unwrap_or_default();
     if out.is_empty() {
         return Err("--out is required".into());
     }
-    let dpi = fs.get_float("dpi");
-    if dpi <= 0.0 {
+    if let Some(dpi) = flags.dpi.filter(|&dpi| dpi <= 0.0) {
         return Err(format!(
             "--dpi must be positive, got {}",
             omnidoc_xml::number::format_g(dpi)
         ));
     }
-    let (max_width, max_height) = (fs.get_int("max-width"), fs.get_int("max-height"));
+    let (max_width, max_height) = (flags.max_width, flags.max_height);
     if max_width < 0 || max_height < 0 {
         return Err(format!(
             "--max-width/--max-height must be non-negative, got {max_width}/{max_height}"
@@ -147,15 +105,15 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
     }
     // An explicit --format wins; else the output extension chooses the
     // encoding, and an unknown extension keeps png.
-    let mut format = fs.get_str("format").to_string();
-    if !fs.is_set("format") {
-        match omnidoc_zip::path::ext(out).to_ascii_lowercase().as_str() {
-            ".jpg" | ".jpeg" => format = "jpg".into(),
-            ".webp" => format = "webp".into(),
-            _ => {}
-        }
-    }
-    let img_format = match format.as_str() {
+    let format = match &flags.format {
+        Some(format) => format.as_str(),
+        None => match omnidoc_zip::path::ext(out).to_ascii_lowercase().as_str() {
+            ".jpg" | ".jpeg" => "jpg",
+            ".webp" => "webp",
+            _ => "png",
+        },
+    };
+    let img_format = match format {
         "png" => Format::Png,
         "jpg" | "jpeg" => Format::Jpeg,
         "webp" => Format::WebP,
@@ -165,14 +123,14 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
             ))
         }
     };
-    let workers = fs.get_int("workers");
+    let workers = flags.workers;
     if workers < 1 {
         return Err(format!("--workers must be at least 1, got {workers}"));
     }
-    let page_size = fs.get_str("page-size");
+    let page_size = flags.page_size.as_str();
     check_page_size(page_size)?;
 
-    let bundled_fonts = fs.get_bool("bundled-fonts");
+    let bundled_fonts = flags.bundled_fonts;
     let doc = open_input(
         &input,
         Format::Unknown,
@@ -182,14 +140,21 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
         &[],
     )
     .map_err(|e| format!("open {input}: {e}"))?;
-    let indices = resolve_pages(fs.get_str("pages"), fs.get_int("page"), doc.page_count())?;
-    let crop = crop_options(fs.get_str("crop"), fs.get_str("crop-size"))?;
+    let indices = resolve_pages(
+        flags.pages.as_deref().unwrap_or_default(),
+        flags.page,
+        doc.page_count(),
+    )?;
+    let crop = crop_options(
+        flags.crop.as_deref().unwrap_or_default(),
+        flags.crop_size.as_deref().unwrap_or_default(),
+    )?;
     let opts = ImageOptions {
         format: img_format,
-        quality: quality(fs.get_int("quality")),
+        quality: quality(flags.quality),
         crop,
         raster: RasterOptions {
-            dpi: fit_dpi(&fs, dpi, max_width, max_height),
+            dpi: fit_dpi(flags.dpi, max_width, max_height),
             max_width_px: pixels(max_width),
             max_height_px: pixels(max_height),
             workers: usize::try_from(workers).ok().and_then(NonZeroUsize::new),
@@ -230,8 +195,11 @@ pub(crate) fn pixels(n: i64) -> Option<NonZeroU32> {
 /// Go `fitDPI`: with `--max-width` or `--max-height`, a DPI is a ceiling,
 /// so the default of `--dpi` must not become one: an unset `--dpi` is
 /// `None` (the page fills the box).
-pub(crate) fn fit_dpi(fs: &FlagSet, dpi: f64, max_width: i64, max_height: i64) -> Option<f64> {
-    ((max_width <= 0 && max_height <= 0) || fs.is_set("dpi")).then_some(dpi)
+pub(crate) fn fit_dpi(dpi: Option<f64>, max_width: i64, max_height: i64) -> Option<f64> {
+    match dpi {
+        None if max_width <= 0 && max_height <= 0 => Some(DEFAULT_DPI),
+        dpi => dpi,
+    }
 }
 
 /// Go `isHTTPURL`.
@@ -369,6 +337,38 @@ mod tests {
                     .into()
             )
         );
+    }
+
+    fn flags(args: &[&str]) -> Result<RasterizeFlags, clap::Error> {
+        RasterizeFlags::try_parse_from(std::iter::once("omnidoc").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn command() {
+        use clap::CommandFactory;
+        RasterizeFlags::command().debug_assert();
+    }
+
+    #[test]
+    fn syntax() {
+        let f = flags(&["--page", "2", "in.pdf", "--out=p.png", "--dpi", "72"]).unwrap();
+        assert_eq!(f.paths, ["in.pdf"]);
+        assert_eq!(
+            (f.page, f.out.as_deref(), f.dpi),
+            (2, Some("p.png"), Some(72.0))
+        );
+        let f = flags(&[]).unwrap();
+        assert_eq!((f.format, f.dpi, f.quality), (None, None, 90));
+        assert!(flags(&["-dpi", "72"]).is_err());
+        assert!(flags(&["--dpi", "x"]).is_err());
+    }
+
+    #[test]
+    fn dpi() {
+        assert_eq!(fit_dpi(None, 0, 0), Some(DEFAULT_DPI));
+        assert_eq!(fit_dpi(None, 100, 0), None);
+        assert_eq!(fit_dpi(Some(72.0), 100, 0), Some(72.0));
+        assert_eq!(fit_dpi(Some(72.0), 0, 0), Some(72.0));
     }
 
     #[test]

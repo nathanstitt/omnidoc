@@ -36,12 +36,13 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 | `ureq` 2.12 (features `tls`, `gzip`) | MIT OR Apache-2.0 | `resource` (optional feature `http`, on by default) | The HTTP(S) loader, with `rustls` and the Mozilla roots of `webpki-roots`. Replaces Go `net/http`. `ring` compiles C code. It brings `rustls` (Apache-2.0 OR ISC OR MIT), `ring` (Apache-2.0 AND ISC) and `webpki-roots` (CDLA-Permissive-2.0): ISC and CDLA-Permissive-2.0 are not in the list of accepted licences above (open: owner decision) |
 | `tracing` 0.1.44 (no default features; feature `std`) | MIT | the library crates that log, and `omnidoc-cli` | The log of what a call cannot render or convert: a WARN event for each degradation, and a span for each call that works on a document. The caller installs a subscriber. Replaces the Go log callbacks. It brings `tracing-core` (MIT), `pin-project-lite` (Apache-2.0 OR MIT) and `once_cell` (MIT OR Apache-2.0) |
 | `thiserror` 2.0.21 | MIT OR Apache-2.0 | the library crates that can fail (`cfb`, `docx`, `filter`, `font`, `function`, `heif`, `hevc`, `html`, `layout-css`, `omnidoc`, `pdf`, `pdfwrite`, `raster`, `resource`, `svg`, `xls`, `xlsx`, `xml`, `zip`) | The `Display`, `Error` and `source()` impls of the error enums. A derive macro only; it adds no runtime code. It brings `thiserror-impl`, `proc-macro2`, `quote` and `syn` (MIT OR Apache-2.0) and `unicode-ident` ((MIT OR Apache-2.0) AND Unicode-3.0), at build time only |
+| `clap` 4.6.10 (no default features; features `derive`, `error-context`, `help`, `std`, `suggestions`, `usage`) | MIT OR Apache-2.0 | `omnidoc-cli` only | The flags of `convert` and `rasterize`, from derive structs. Replaces the port of Go `flag`. No `color` feature, so no terminal detection. It brings `clap_builder`, `clap_derive`, `clap_lex`, `anstyle`, `heck` (MIT OR Apache-2.0) and `strsim` (MIT) |
 | `tracing-subscriber` 0.3.23 (no default features; features `fmt`, `json`, `registry`, `std`) | MIT | `omnidoc-cli` only (and `omnidoc-testlog`, with `registry` and `std` only) | The `-v` report of the command line: text lines, or JSON lines with `--log-format json`. It brings `sharded-slab` (MIT), `thread_local`, `lazy_static`, `cfg-if` (MIT OR Apache-2.0); and for `json`: `tracing-serde` (MIT), `serde`, `serde_core`, `serde_json`, `itoa` (MIT OR Apache-2.0), `zmij` (MIT) and `memchr` |
 
 Dev dependency only: `base64` 0.22 (MIT OR Apache-2.0), in the tests of `omnidoc`. The crate
 `omnidoc-testlog` (not published) collects the messages of the `tracing` events in tests.
 
-Planned, not added yet: `zip`, `wuff`, `moxcms`, `rayon`, `clap`.
+Planned, not added yet: `zip`, `wuff`, `moxcms`, `rayon`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
 Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower

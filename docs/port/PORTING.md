@@ -95,8 +95,8 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
 | `strconv.ParseFloat`, `strconv.FormatFloat` (`%g`), `strconv.Atoi`, `strings.ToLower`, `strings.ToUpper`, `strings.EqualFold`, `strconv.Quote` | `omnidoc_xml::number` (`parse_float`, `parse_float_or_inf`, `format_g`), `omnidoc_xml::case` (`to_lower`, `to_upper`, `equal_fold`), `str::parse::<i64>` (with `IntErrorKind` where the reader keeps the limit of an overflow), `{:?}` for quoting; in CSS, `crates/css/src/number.rs` and the ASCII case functions of `str` | The float grammar and the simple case mapping are reproduced where other crates use them. `str::parse::<i64>` has the `Atoi` grammar. Quoting is Rust `{:?}` (owner decision, 2026-12-05: error text need not match Go). CSS text no longer uses them: the CSS number grammar and ASCII case (rules `css-number-grammar`, `css-keyword-ascii-case`) |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
-| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
-| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
+| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
+| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `clap` (derive); `convert.rs` `rel` | Replaced by `clap` in phase 4 (2026-12-06): `--name` only, decimal numbers (see "Command line") |
 | `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
@@ -1880,11 +1880,11 @@ equal aspect gives the same window either way) and no skip of a weight of 0 (it 
 ## Command line
 
 `crates/omnidoc-cli` (Go `cmd/omnidoc`), the binary `omnidoc`: `convert`, `rasterize`, `version`,
-`help`. `flag.rs` is the part of Go `flag` that the command uses (`-name` and `--name`,
-`-name=value`, the next argument as the value of a flag that is not a bool, `--`, `-h` and
-`-help`, the Go error text, `PrintDefaults` with its type names and defaults), with Go
-`strconv.ParseInt(s, 0, 64)` (base prefixes, underscores) and `ParseBool`; `reorder_args` moves
-the positional arguments after the flags, as Go does. `convert.rs` has Go `filepath.Rel` for the
+`help`. The flags of `convert` and `rasterize` are `clap` derive structs (`ConvertFlags`,
+`RasterizeFlags`); the four commands are matched by hand, so that `-v` stays `version` and each
+error has exit code 1. Phase 4 (2026-12-06) replaced the port of Go `flag` (`flag.rs`) with
+`clap`. `clap` has no long flag with one dash, so `-name` is now an error with the hint
+`--name`; see `CHANGELOG.md` 2.0.0 for the other syntax changes. `convert.rs` has Go `filepath.Rel` for the
 links of `--images-dir`. The version comes from `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
 `OMNIDOC_DATE` at build time (Go: `-ldflags -X`).
 
@@ -3081,6 +3081,9 @@ Wrong output (fix):
   - Global state: the proxy settings and the connection pool of `HttpLoader` were process
     globals; each loader owns them now. The system font scan (`system_fonts()`) stays one
     process-wide cache: a font installed after the first scan is not seen.
+  - Own code where a crate exists (phase 4):
+    - The command line flags: done (2026-12-06). The port of Go `flag` is replaced by `clap`
+      (see "Command line").
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.
@@ -3104,7 +3107,7 @@ Wrong output (fix):
   - Extraction does not find synthetic bold (render mode 2) or a slanted text matrix, and does
     not keep emphasis in headings and table cells.
   - Wrapping arithmetic is still in `crates/docx` (parse.rs, write.rs), `omnidoc/src/docx.rs`,
-    `omnidoc/src/pptx.rs` (`level + 1`), `crates/zip` (offsets) and `omnidoc-cli` flag.rs.
+    `omnidoc/src/pptx.rs` (`level + 1`) and `crates/zip` (offsets).
   - `set_row_height` and `clear_row_height` accept a row past 1048576.
   - The paragraph that names `crates/xlsx/tests/reader.rs` (564 recorded workbooks) is stale:
     that folder does not exist.

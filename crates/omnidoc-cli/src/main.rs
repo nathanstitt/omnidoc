@@ -5,12 +5,14 @@
 
 mod convert;
 mod crop;
-mod flag;
 mod log;
 mod rasterize;
 
 use std::io::Write;
 use std::process::ExitCode;
+
+use clap::error::ErrorKind;
+use clap::Parser;
 
 /// The version, the commit and the date: set at build time by the
 /// environment variables `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
@@ -91,6 +93,63 @@ fn run(args: &[String], io: &mut Io) -> Result<(), String> {
                 "unknown command {other:?} (want convert, rasterize, version, or help)"
             ))
         }
+    }
+}
+
+/// The flags of a command. `Ok(None)` is `-h` or `--help`: the help is
+/// written to stderr. On an error, the usage goes to stderr and the error
+/// text is returned (exit code 1, as for each other error).
+pub(crate) fn parse_flags<T: Parser>(args: &[String], io: &mut Io) -> Result<Option<T>, String> {
+    // Up to 1.x a long flag could have one dash; say so, not "unexpected
+    // argument '-d'" for `-dpi`.
+    let command = T::command();
+    let shorts: Vec<char> = command
+        .get_arguments()
+        .filter_map(clap::Arg::get_short)
+        .chain(['h'])
+        .collect();
+    let single_dash = args.iter().take_while(|a| *a != "--").find(|a| {
+        a.strip_prefix('-').is_some_and(|name| {
+            name.len() > 1
+                && name.starts_with(|c: char| c.is_ascii_alphabetic())
+                && !name.chars().all(|c| shorts.contains(&c))
+        })
+    });
+    if let Some(a) = single_dash {
+        write_help::<T>(io);
+        return Err(format!("{a}: a long flag takes two dashes (-{a})"));
+    }
+    // The first argument is the program name, which clap skips.
+    let argv = std::iter::once("omnidoc").chain(args.iter().map(String::as_str));
+    let e = match T::try_parse_from(argv) {
+        Ok(flags) => return Ok(Some(flags)),
+        Err(e) => e,
+    };
+    let text = e.render().to_string();
+    if e.kind() == ErrorKind::DisplayHelp {
+        let _ = io.err.write_all(text.as_bytes());
+        return Ok(None);
+    }
+    let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
+    let rest = rest.trim_start();
+    if !rest.is_empty() {
+        let _ = io.err.write_all(rest.as_bytes());
+    }
+    Err(first.strip_prefix("error: ").unwrap_or(first).to_string())
+}
+
+/// The full help of a command, for an error in its arguments that clap
+/// does not check.
+pub(crate) fn write_help<T: clap::CommandFactory>(io: &mut Io) {
+    let _ = write!(io.err, "{}", T::command().render_help());
+}
+
+/// A float flag: a decimal number that is finite.
+pub(crate) fn finite(s: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        Ok(_) => Err("the number is not finite".into()),
+        Err(e) => Err(e.to_string()),
     }
 }
 

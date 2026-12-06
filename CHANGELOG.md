@@ -27,8 +27,19 @@ A Rust workspace replaces the Go module. The record of the port is in
 ### Changed
 
 - The command `omnidoc` (crate `omnidoc-cli`) keeps its commands: `convert`, `rasterize`,
-  `version` and `help`, with the same flags. The first line of the usage is now
-  "omnidoc - pure-Rust document toolkit".
+  `version` and `help`, with the same flag names, defaults, meanings and exit codes. The first
+  line of the usage is now "omnidoc - pure-Rust document toolkit".
+- The flags of `convert` and `rasterize` are parsed by `clap`. **The flag syntax changes**:
+  - A long flag takes two dashes: `--dpi 72`, not `-dpi 72`. A long flag with one dash is an
+    error that names the two-dash form. `-v` (convert) and `-h` stay one letter with one dash.
+    `-help` is removed; use `-h` or `--help`.
+  - A bool flag takes no value: `--print=false` is an error; leave the flag out.
+  - Numbers are decimal: `0x10`, `0o17`, `0b101` and `1_000` are errors, and `010` is 10 (Go
+    `flag` read it as octal 8). A float flag must be finite (`inf` and `NaN` are errors).
+  - A value that starts with `-` and is not a number needs `=`: `--title=-draft`.
+  - `convert --verbose` is the long form of `-v` (`--v` still works).
+  - The help is the `clap` layout (`omnidoc convert -h`), and the text of a flag error is the
+    `clap` text. The help goes to stderr with exit code 0; a flag error has exit code 1.
 - The release archives are built by cargo-dist for Linux, macOS and Windows, on x86_64 and
   aarch64.
 - The HTTP(S) loader uses `ureq` with `rustls`. The TLS roots are the Mozilla roots
