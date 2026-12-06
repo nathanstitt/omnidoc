@@ -1,8 +1,7 @@
-//! A reader of ZIP archives. Port of the reading part of Go `archive/zip`
-//! that omnidoc uses: `NewReader`, the file list, and `File.Open` read to
-//! the end (Go `io.ReadAll(io.LimitReader(rc, n))`). Stored and deflated
-//! entries; ZIP64; data descriptors; a prefix before the archive. Also the
-//! slash-separated paths of entry names ([`path`]).
+//! A reader of ZIP archives: the file list, and the content of an entry up
+//! to a limit. Stored and deflated entries; ZIP64; data descriptors; a
+//! prefix before the archive. Also the slash-separated paths of entry names
+//! ([`path`]).
 
 pub mod crc32;
 pub mod inflate;
@@ -63,7 +62,7 @@ const ZIP64_EXTRA_ID: u16 = 0x0001;
 /// One entry of the central directory.
 #[derive(Debug, Clone)]
 pub struct File {
-    /// The name: bytes, as in Go, because a name need not be UTF-8.
+    /// The name, as bytes, because a name need not be UTF-8.
     pub name: Vec<u8>,
     pub method: u16,
     pub flags: u16,
@@ -83,7 +82,7 @@ pub struct Archive<'a> {
     pub comment: Vec<u8>,
 }
 
-/// A little-endian reader of a slice (Go `readBuf`).
+/// A little-endian reader of a slice.
 struct Buf<'b>(&'b [u8]);
 
 impl<'b> Buf<'b> {
@@ -113,7 +112,7 @@ impl<'b> Buf<'b> {
     }
 }
 
-/// Go `ReaderAt.ReadAt` on a `bytes.Reader`: a full read, or `EOF`.
+/// The `n` bytes at `off`: all of them, or `Eof`.
 fn read_at(data: &[u8], off: i64, n: usize) -> Result<&[u8], Error> {
     if off < 0 {
         return Err(Error::NegativeOffset);
@@ -125,7 +124,8 @@ fn read_at(data: &[u8], off: i64, n: usize) -> Result<&[u8], Error> {
     }
 }
 
-/// Go `io.ReadFull` from a sequential reader.
+/// A sequential reader of full reads: `Eof` at the end of the data,
+/// `UnexpectedEof` when the data ends inside a read.
 struct Seq<'b> {
     data: &'b [u8],
     pos: usize,
@@ -219,7 +219,7 @@ fn read_directory_header(r: &mut Seq) -> Result<File, Error> {
     Ok(f)
 }
 
-/// Go `findSignatureInBlock`.
+/// The position of the last end-of-central-directory record in `b`.
 fn find_signature_in_block(b: &[u8]) -> Option<usize> {
     let last = b.len().checked_sub(DIRECTORY_END_LEN)?;
     (0..=last).rev().find_map(|i| {
@@ -228,7 +228,7 @@ fn find_signature_in_block(b: &[u8]) -> Option<usize> {
         }
         let n = usize::from(b[i + DIRECTORY_END_LEN - 2])
             | usize::from(b[i + DIRECTORY_END_LEN - 1]) << 8;
-        // A comment that runs past the block ends the search (Go returns -1).
+        // A comment that runs past the block ends the search with no result.
         Some((n + DIRECTORY_END_LEN + i <= b.len()).then_some(i))
     })?
 }
@@ -324,7 +324,7 @@ fn read_directory64_end(data: &[u8], offset: i64, d: &mut DirectoryEnd) -> Resul
 }
 
 impl<'a> Archive<'a> {
-    /// Go `zip.NewReader`.
+    /// Opens an archive: reads the end record and the central directory.
     pub fn new(data: &'a [u8]) -> Result<Archive<'a>, Error> {
         let (end, base) = read_directory_end(data)?;
         let start = (base + end.directory_offset as i64) as usize;
@@ -340,7 +340,8 @@ impl<'a> Archive<'a> {
                 Err(e) => return Err(e),
             }
         };
-        // Go compares only 16 bits of the count.
+        // Only the low 16 bits of the count are compared, so an archive of
+        // more than 65535 entries without ZIP64 opens.
         if files.len() as u16 != end.directory_records as u16 {
             return Err(err);
         }
@@ -351,18 +352,18 @@ impl<'a> Archive<'a> {
         })
     }
 
-    /// Go `File.Open` then `io.ReadAll(io.LimitReader(rc, limit))`.
+    /// The content of an entry, at most `limit` bytes. A read that stops
+    /// at the limit does not check the CRC.
     pub fn read(&self, f: &File, limit: u64) -> Result<Vec<u8>, Error> {
         read_partial(self.data, f, limit).map_err(|(_, e)| e)
     }
 
-    /// As `read`, and on an error the bytes read before it. (Go gives the
-    /// bytes of each completed `Read`; the bytes here can be more.)
+    /// As `read`, and on an error the bytes read before it.
     pub fn read_partial(&self, f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, Error)> {
         read_partial(self.data, f, limit)
     }
 
-    /// Go `File.OpenRaw`: the stored bytes of an entry, not decompressed.
+    /// The stored bytes of an entry, not decompressed.
     pub fn raw(&self, f: &File) -> Result<&'a [u8], Error> {
         raw(self.data, f)
     }
@@ -375,7 +376,7 @@ pub struct OwnedArchive {
 }
 
 impl OwnedArchive {
-    /// Go `zip.NewReader` over bytes that the archive keeps.
+    /// Opens an archive over bytes that the archive keeps.
     pub fn new(data: Vec<u8>) -> Result<OwnedArchive, Error> {
         let files = Archive::new(&data)?.files;
         Ok(OwnedArchive { data, files })
@@ -415,7 +416,8 @@ fn read_partial(data: &[u8], f: &File, limit: u64) -> Result<Vec<u8>, (Vec<u8>, 
     let size = f.compressed_size as i64;
     let body_data = section(data, start, size).map_err(|e| (Vec::new(), e))?;
     let u = f.uncompressed_size;
-    // Go stops reading at the limit, or one byte past the declared size.
+    // Stop at the limit, or one byte past the declared size, so that a body
+    // longer than its declared size is found.
     let want = limit.min(u.saturating_add(1));
     let (out, end) = if f.method == 0 {
         let n = (body_data.len() as u64).min(want) as usize;
@@ -463,7 +465,7 @@ fn find_body_offset(data: &[u8], f: &File) -> Result<i64, Error> {
     Ok(FILE_HEADER_LEN as i64 + name_len + extra_len)
 }
 
-/// Go `io.NewSectionReader(r, off, n)` read to the end. A size that
+/// The `n` bytes at `off`, cut at the end of the data. A size that
 /// overflows the end offset makes the section run to the end of the data.
 fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
     let limit = if off <= i64::MAX.wrapping_sub(n) {
@@ -482,8 +484,8 @@ fn section(data: &[u8], off: i64, n: i64) -> Result<&[u8], Error> {
     Ok(&data[start..clamp(limit).max(start)])
 }
 
-/// Go `readDataDescriptor`: the CRC of the descriptor must be the CRC of the
-/// central directory.
+/// Reads a data descriptor, with or without its signature. The CRC of the
+/// descriptor must be the CRC of the central directory.
 fn read_data_descriptor(desc: &[u8], f: &File) -> Result<(), Error> {
     let mut r = Seq { data: desc, pos: 0 };
     let first = Buf(r.read_full(4).map_err(eof_unexpected)?).u32();

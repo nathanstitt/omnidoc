@@ -1,7 +1,6 @@
-//! A writer of ZIP archives: the part of Go `archive/zip` `Writer` that the
-//! XLSX editor uses (`CreateHeader` with deflate, `Copy`, `Close`). The
-//! bytes are not the Go bytes; the entries, their order and their content
-//! are the same.
+//! A writer of ZIP archives, with the operations that the XLSX editor uses:
+//! add a deflated or stored entry, copy an entry from an archive, and write
+//! the central directory. There is no ZIP64 and no extra field.
 
 use crate::{crc32, Error, File};
 
@@ -41,7 +40,7 @@ fn put32(b: &mut Vec<u8>, v: u32) {
     b.extend_from_slice(&v.to_le_bytes());
 }
 
-/// The MS-DOS time and date of a moment (Go `timeToMsDosTime`).
+/// The MS-DOS time and date of a moment. A year before 1980 counts as 1980.
 pub fn dos_time(year: u16, month: u16, day: u16, hour: u16, min: u16, sec: u16) -> (u16, u16) {
     let date = day + (month << 5) + (year.saturating_sub(1980) << 9);
     let time = sec / 2 + (min << 5) + (hour << 11);
@@ -53,7 +52,8 @@ impl Writer {
         Writer::default()
     }
 
-    /// Go `CreateHeader` with `Deflate`, then `Write(data)`.
+    /// Adds an entry with `data` deflated. A name that is UTF-8 and not
+    /// ASCII sets the UTF-8 flag.
     pub fn add_deflated(
         &mut self,
         name: &[u8],
@@ -82,8 +82,8 @@ impl Writer {
         )
     }
 
-    /// Go `CreateHeader` with `Store`, then `Write(data)`: the entry with
-    /// its bytes as they are (the EPUB `mimetype` entry).
+    /// Adds an entry with `data` stored as it is (the EPUB `mimetype`
+    /// entry).
     pub fn add_stored(
         &mut self,
         name: &[u8],
@@ -111,8 +111,9 @@ impl Writer {
         )
     }
 
-    /// Go `Copy`: the entry with its stored bytes (from `Archive::raw` or
-    /// `OwnedArchive::raw`), not decompressed.
+    /// Adds the entry `f` with its stored bytes (from `Archive::raw` or
+    /// `OwnedArchive::raw`), not decompressed. The data descriptor flag is
+    /// cleared, because the header holds the sizes and the CRC.
     pub fn copy(&mut self, f: &File, raw: &[u8]) -> Result<(), Error> {
         self.entry(
             &Entry {
@@ -168,7 +169,8 @@ impl Writer {
         Ok(())
     }
 
-    /// Go `Close`: the central directory and its end record.
+    /// Writes the central directory and its end record, and returns the
+    /// archive bytes.
     pub fn finish(mut self) -> Result<Vec<u8>, Error> {
         let offset = self.out.len() as u64;
         let size = self.directory.len() as u64;
