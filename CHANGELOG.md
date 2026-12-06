@@ -192,6 +192,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   or were read as the default; they are now an error).
 - PDF filters: `zlib-ignore-checksum` (a zlib stream with a bad checksum or corrupt data was
   decoded again as raw deflate; the data is now inflated one time and the checksum is not read).
+- PDF functions: `function-error-range` (a Type 4 program error gave zeros out of `/Range`; the
+  zeros are now clamped to the range and the error is logged).
 
 ## [1.1.2] — 2026-10-29
 

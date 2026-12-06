@@ -234,8 +234,7 @@ that `crates/pdf/src/differential.rs` compares.
   function with one sub-function (an accepted Go defect).
 - Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
   between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
-- Function: a program error gives zeros that are not clamped to `/Range`; a short stack is
-  right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
+- Function: a short stack is right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
   not 0 or 1 is the bitwise complement.
 - Function: a float goes to an integer with saturation, NaN to 0 (in Go it depends on the CPU).
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
@@ -2576,6 +2575,12 @@ Go defects that the port copied, then fixed. The tests are in
   far. Tests: `zlib_bad_checksum_is_ignored` (was an error) and
   `zlib_corrupt_data_is_not_read_again_as_raw_deflate` (was decoded as "A") in
   `crates/filter/tests/filter.rs`. No snapshot changes: the corpus zlib streams are valid.
+- `function-error-range`: a Type 4 program error gave zeros that were not clamped to `/Range`,
+  with no log line. ISO 32000-1 7.10.5 defines no result for a program error, and each output
+  of a Type 4 function is clamped to its range. The outputs are now zeros clamped to `/Range`,
+  and the first error of each function is logged (a warning). Test:
+  `program_error_gives_zeros_clamped_to_the_range` in `crates/function/src/postscript.rs`. No
+  snapshot changes: no corpus function has a program error.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2640,8 +2645,7 @@ Wrong output (fix):
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
-- PDF functions: zeros after a program error are not clamped to `/Range`; `not` of a value other
-  than 0 or 1 is the bitwise complement.
+- PDF functions: `not` of a value other than 0 or 1 is the bitwise complement.
 - PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.

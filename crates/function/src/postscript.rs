@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use omnidoc_pdf::{Document, Object};
@@ -10,6 +11,9 @@ pub struct PostScript {
     domain: Vec<f64>,
     range: Vec<f64>,
     program: Arc<[Token]>,
+    /// A program error was logged. A shading evaluates its function for
+    /// each pixel, so the error is logged one time for each function.
+    reported: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +60,7 @@ impl PostScript {
             domain,
             range,
             program: program.into(),
+            reported: Arc::default(),
         })
     }
 
@@ -73,14 +78,17 @@ impl PostScript {
             .enumerate()
             .map(|(i, d)| clamp(input.get(i).copied().unwrap_or(d[0]), d[0], d[1]))
             .collect();
-        // A program error gives zeros, and they are not clamped to the range.
-        if exec_body(&self.program, &mut stack, &mut Vec::new()).is_err() {
-            return vec![0.0; n];
-        }
-        // The outputs are the top n values. A short stack is right-aligned.
         let mut out = vec![0.0; n];
-        let take = stack.len().min(n);
-        out[n - take..].copy_from_slice(&stack[stack.len() - take..]);
+        if exec_body(&self.program, &mut stack, &mut Vec::new()).is_ok() {
+            // The outputs are the top n values. A short stack is
+            // right-aligned.
+            let take = stack.len().min(n);
+            out[n - take..].copy_from_slice(&stack[stack.len() - take..]);
+        } else if !self.reported.swap(true, Ordering::Relaxed) {
+            // ISO 32000-1 7.10.5 defines no result for a program error. The
+            // result is zeros, clamped to /Range as each output is.
+            tracing::warn!("function: Type 4 program error; the outputs are 0 clamped to /Range");
+        }
         clamp_to_range(&mut out, Some(&self.range));
         out
     }
@@ -378,6 +386,29 @@ mod tests {
             run("{ 5 0 idiv 5 0 mod 5 0 div }", &[]),
             Some(vec![0.0, 0.0, 0.0])
         );
+    }
+
+    /// A type 4 function with the domain [0 1] and the given range.
+    fn function(range: &str, program: &str) -> PostScript {
+        use omnidoc_pdf::{ContentItem, ContentScanner, Stream};
+        let text = format!("<< /FunctionType 4 /Domain [0 1] /Range {range} >>");
+        let Ok(Some(ContentItem::Operand(Object::Dict(dict)))) =
+            ContentScanner::new(text.as_bytes()).next_item()
+        else {
+            panic!("not a dictionary: {text}");
+        };
+        let stream = Object::Stream(Arc::new(Stream {
+            dict,
+            raw: program.as_bytes().to_vec(),
+        }));
+        PostScript::parse(&Document::empty(), &stream).unwrap()
+    }
+
+    // Rule `function-error-range`.
+    #[test]
+    fn program_error_gives_zeros_clamped_to_the_range() {
+        let f = function("[0.25 1 -1 -0.5 -1 1]", "{ pop bogus }");
+        assert_eq!(f.eval(&[0.5]), [0.25, -0.5, 0.0]);
     }
 
     #[test]

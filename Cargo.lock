@@ -916,6 +916,7 @@ dependencies = [
  "libm",
  "omnidoc-gostd",
  "omnidoc-pdf",
+ "tracing",
 ]
 
 [[package]]

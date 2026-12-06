@@ -10,6 +10,7 @@ description = "PDF function objects (types 0, 2, 3 and 4)."
 omnidoc-pdf = { path = "../pdf" }
 omnidoc-gostd = { path = "../gostd" }
 libm = "0.2"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true
