@@ -30,6 +30,10 @@ impl Viewport {
     }
 }
 
+/// The viewport of content in `objectBoundingBox` units: a percentage there
+/// is of the bounding box, which is 1 by 1 in those units.
+pub(super) const BBOX_VIEWPORT: Viewport = Viewport { w: 1.0, h: 1.0 };
+
 pub(super) struct SceneBuilder<'a> {
     pub doc: &'a Document,
     pub idx: &'a DocIndex,
@@ -275,7 +279,7 @@ impl<'a> SceneBuilder<'a> {
     /// The outline of a shape element.
     pub fn shape_path(&self, id: ElId) -> Option<Path> {
         let el = self.el(id);
-        shape_path(&el.local, &|name| el.attr(name))
+        shape_path(&el.local, &|name| el.attr(name), (self.vp.w, self.vp.h))
     }
 
     /// The gradient or the pattern with this id, for a shape with this

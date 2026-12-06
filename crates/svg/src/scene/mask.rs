@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::builder::{fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport};
+use super::builder::{
+    fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport, BBOX_VIEWPORT,
+};
 use super::{Mask, MaskKind, Units};
 use crate::doc::Element;
 use crate::style::{MaskType, Style};
@@ -100,7 +102,12 @@ impl<'a> SceneBuilder<'a> {
             display: true,
             ..self_style.clone()
         };
+        let saved_vp = self.vp;
+        if content_units == Units::ObjectBoundingBox {
+            self.vp = BBOX_VIEWPORT;
+        }
         let kids = self.build_kids_group(&el.kids, &content_parent, &ctx);
+        self.vp = saved_vp;
         self.building_mask.remove(id);
         let m = Arc::new(Mask {
             units,

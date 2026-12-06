@@ -2524,6 +2524,16 @@ Go defects that the port copied, then fixed. The tests are in
   the content any more. Test: `mask_content_inherits_from_the_mask` in
   `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus mask sets an inherited
   property on the `mask` element.
+- `svg-percent-lengths`: Go resolved a percentage on a shape attribute against 0, with a log
+  line, so `width="50%"` drew nothing. SVG 2 §8.9: a percentage is of the width of the viewport
+  for `x`, `width`, `rx`, `cx`, `x1`, `x2`, of its height for the vertical ones, and of the
+  normalized diagonal sqrt((w² + h²) / 2) for `r`. `shape_path` now takes the viewport; the
+  log line is gone. In clip path, mask and pattern content with `objectBoundingBox` units the
+  viewport is 1 by 1 (`BBOX_VIEWPORT`), so 50 % is half of the bounding box. Tests:
+  `percentages_resolve_against_the_viewport` in `crates/svg/src/shapes.rs`,
+  `percentages_in_bounding_box_units` in `crates/svg/src/scene/mod.rs`. No snapshot changes:
+  the corpus has no percentage on a shape (the resvg files with one were not vendored; see
+  `testdata/svg/resvg/README.md`).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2574,8 +2584,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: a percentage shape attribute is 0; a
-  `url()` with leading white space in a mask gives a wrong id.
+- SVG: a `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
@@ -2621,7 +2630,6 @@ function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 
-- A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
 - A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:

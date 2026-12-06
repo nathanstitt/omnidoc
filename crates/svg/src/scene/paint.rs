@@ -8,7 +8,7 @@ use omnidoc_css::parse_color_value;
 use omnidoc_raster::Shading;
 use omnidoc_render::{Matrix, Path, Rgba8, ShadingStop, SpreadMode};
 
-use super::builder::{fragment_id, gradient_coord, SceneBuilder, Viewport};
+use super::builder::{fragment_id, gradient_coord, SceneBuilder, Viewport, BBOX_VIEWPORT};
 use super::{GradientPaint, PatternPaint};
 use crate::cascade::CascadeCtx;
 use crate::doc::{Document, ElId};
@@ -440,6 +440,7 @@ impl<'a> SceneBuilder<'a> {
 
         // A viewBox replaces `patternContentUnits`.
         let mut content_m = Matrix::IDENTITY;
+        let saved_vp = self.vp;
         if let Some(vb_attr) = ps.attr("viewBox") {
             match ViewBox::parse(vb_attr) {
                 Some(vb) => {
@@ -452,12 +453,14 @@ impl<'a> SceneBuilder<'a> {
             }
         } else if content_units_bbox {
             content_m = Matrix::scale(bbox_w, bbox_h);
+            self.vp = BBOX_VIEWPORT;
         }
 
         self.building_pattern.insert(id.to_string());
         let ctx = self.plain_ctx();
         let tile = self.build_kids_group(&ps.kids, &Style::default(), &ctx);
         self.building_pattern.remove(id);
+        self.vp = saved_vp;
         if tile.kids.is_empty() {
             return None;
         }

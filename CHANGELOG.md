@@ -178,6 +178,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - SVG: `svg-mask-inherit` (the content of a `mask` skipped the `mask` element when it inherited,
   so `<mask fill="white">` had no effect on its shapes; it now inherits from the `mask` element,
   and `display: none` on the mask or its ancestors does not hide the content).
+- SVG: `svg-percent-lengths` (a percentage on a shape attribute, such as `width="50%"`, was 0;
+  it is now of the viewport width, height or normalized diagonal, and of the bounding box in
+  `objectBoundingBox` content).
 
 ## [1.1.2] — 2026-10-29
 

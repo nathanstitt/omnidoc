@@ -560,6 +560,31 @@ mod tests {
             .collect()
     }
 
+    // Rule `svg-percent-lengths`: in content with `objectBoundingBox`
+    // units a percentage is of the bounding box, so 50% is 0.5 (SVG 2 §8.9,
+    // CSS Masking 1 §6.1, §7.1).
+    #[test]
+    fn percentages_in_bounding_box_units() {
+        fn first_shape(g: &Group) -> Option<&Shape> {
+            g.kids.iter().find_map(|k| match k {
+                Node::Group(g) => first_shape(g),
+                Node::Shape(s) => Some(s),
+                Node::Text(_) => None,
+            })
+        }
+        let src = format!(
+            r#"<svg {NS} width="200" height="100"><clipPath id="c" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath><mask id="m" maskContentUnits="objectBoundingBox"><rect width="50%" height="25%" fill="white"/></mask><rect width="10" height="10" clip-path="url(#c)" mask="url(#m)"/></svg>"#
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shape = first_shape(&scene.root).unwrap();
+        let clip = shape.clip_path.as_ref().unwrap();
+        let b = clip.kids[0].path.as_ref().unwrap().bounds().unwrap();
+        assert_eq!([b.max_x, b.max_y], [0.5, 1.0]);
+        let mask = shape.mask.as_ref().unwrap();
+        let b = first_shape(&mask.kids).unwrap().path.bounds().unwrap();
+        assert_eq!([b.max_x, b.max_y], [0.5, 0.25]);
+    }
+
     // Rule `svg-mask-inherit`: the content of a mask inherits from the
     // `mask` element and its ancestors, not from the element that uses the
     // mask (CSS Masking 1 §7.1, SVG 2 §8.3: a `mask` is a container). The

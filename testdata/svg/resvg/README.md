@@ -67,6 +67,9 @@ relevant source to confirm a mismatch with the ships list, and were dropped:
   documented, logged degradation), so e.g. `width="80%"` silently becomes a
   zero-width shape. Excluded `shapes/rect/percentage-values-{1,2}.svg`,
   `shapes/line/percent-units.svg`, `shapes/ellipse/percent-values*.svg`.
+  Fixed in the Rust port (rule `svg-percent-lengths`, 2026-12-05): these
+  percentages now resolve against the viewport (the bounding box in
+  `objectBoundingBox` content). The excluded fixtures are still not vendored.
 - **Percentage `stroke-width`** — same root cause via `parseLength(val, 0)`;
   `stroke-width="10%"` resolves to a zero-width (invisible) stroke instead of
   10% of the viewport diagonal. Excluded `painting/stroke-width/percentage.svg`.
