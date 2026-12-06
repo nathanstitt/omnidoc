@@ -1,11 +1,7 @@
 //! `data:` URLs (RFC 2397). Port of the data URL code of Go `http.go`,
 //! with the parts of Go `net/url` that decide what such a URL means.
 
-use crate::{LoadError, Resource};
-
-fn not_found(what: &str) -> LoadError {
-    LoadError::NotFound(what.to_string())
-}
+use crate::{DataUrlError, LoadError, Resource};
 
 /// Decodes a `data:` URL: `data:[<media type>][;base64],<data>`. With no
 /// media type the type is `text/plain;charset=US-ASCII`.
@@ -15,7 +11,9 @@ fn not_found(what: &str) -> LoadError {
 pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
     match omnidoc_gostd::url::parse(raw_url) {
         Ok(u) if u.scheme == "data" => decode_data_url(&u.opaque),
-        _ => Err(LoadError::NotFound(format!("{raw_url:?}: not a data URI"))),
+        _ => Err(LoadError::DataUrl(DataUrlError::NotDataUrl(
+            raw_url.to_string(),
+        ))),
     }
 }
 
@@ -25,7 +23,7 @@ pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
 pub(crate) fn decode_data_url(opaque: &str) -> Result<Resource, LoadError> {
     let (meta, payload) = opaque
         .split_once(',')
-        .ok_or_else(|| not_found("data URI: missing comma"))?;
+        .ok_or(LoadError::DataUrl(DataUrlError::NoComma))?;
     let (media_type, is_base64) = match meta.rfind(";base64") {
         Some(i) => (&meta[..i], true),
         None => (meta, false),
@@ -37,9 +35,9 @@ pub(crate) fn decode_data_url(opaque: &str) -> Result<Resource, LoadError> {
     }
     .to_string();
     let data = if is_base64 {
-        decode_base64(payload.as_bytes()).ok_or_else(|| not_found("data URI base64"))?
+        decode_base64(payload.as_bytes()).ok_or(LoadError::DataUrl(DataUrlError::Base64))?
     } else {
-        percent_decode(payload).ok_or_else(|| not_found("data URI payload"))?
+        percent_decode(payload).ok_or(LoadError::DataUrl(DataUrlError::Escape))?
     };
     Ok(Resource { data, content_type })
 }

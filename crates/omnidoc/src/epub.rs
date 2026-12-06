@@ -414,9 +414,10 @@ pub(crate) struct EpubLoader(pub(crate) std::sync::Arc<Book>);
 
 impl ResourceLoader for EpubLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
-        let data = self.0.resource(reference).ok_or_else(|| {
-            LoadError::NotFound(format!("epub resource {}", omnidoc_gostd::quote(reference)))
-        })?;
+        let data = self
+            .0
+            .resource(reference)
+            .ok_or_else(|| LoadError::NotFound(reference.to_string()))?;
         Ok(Resource {
             data: data.to_vec(),
             content_type: content_type(reference).to_string(),

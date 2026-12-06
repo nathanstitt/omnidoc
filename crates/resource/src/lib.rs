@@ -10,12 +10,11 @@ mod http;
 pub mod proxy;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::path::PathBuf;
 
 pub use dataurl::load_data_url;
 #[cfg(feature = "http")]
-pub use http::{redact, HttpLoader, DEFAULT_MAX_BYTES, REQUEST_TIMEOUT};
+pub use http::{redact, FetchError, HttpLoader, Transport, DEFAULT_MAX_BYTES, REQUEST_TIMEOUT};
 
 /// A resource: its bytes and its MIME type (empty if not known).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -24,32 +23,77 @@ pub struct Resource {
     pub content_type: String,
 }
 
-/// A resource cannot be loaded.
-#[derive(Debug)]
+/// A resource cannot be loaded. URLs in the variants are redacted (see
+/// `redact`): they hold no user information, query or fragment.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoadError {
-    /// There is no such resource, or the reference is not permitted.
+    /// There is no resource with this reference, or the reference is not
+    /// permitted.
+    #[error("resource {0:?} not found")]
     NotFound(String),
+    /// A `data:` URL that is not valid.
+    #[error("invalid data URL")]
+    DataUrl(#[source] DataUrlError),
+    /// A reference with a scheme that the loader does not support.
+    #[error("unsupported scheme {scheme:?} in {reference:?}")]
+    Scheme { reference: String, scheme: String },
+    /// A fetch with a status that is not 2xx.
+    #[error("fetch {url}: status {status}")]
+    Status { url: String, status: u16 },
+    /// A response body larger than the limit.
+    #[error("{url}: response larger than {limit} bytes")]
+    TooLarge { url: String, limit: i64 },
     /// The resource is there and cannot be read.
-    Io(String, std::io::Error),
-    /// The resource cannot be fetched (a network error, a cut response).
-    Other(String),
+    #[error("read {reference:?}")]
+    Io {
+        reference: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// A fetch that failed (a network error, a bad redirect).
+    #[cfg(feature = "http")]
+    #[error("fetch {url}")]
+    Fetch {
+        url: String,
+        #[source]
+        source: http::FetchError,
+    },
+    /// The body of a response that could not be read (a cut response).
+    #[error("read {url}")]
+    Body {
+        url: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LoadError::NotFound(what) => write!(f, "{what}: resource not found"),
-            LoadError::Io(what, e) => write!(f, "read {what:?}: {e}"),
-            LoadError::Other(text) => f.write_str(text),
-        }
-    }
+/// Why a `data:` URL is not valid.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DataUrlError {
+    #[error("{0:?} is not a data URL")]
+    NotDataUrl(String),
+    #[error("missing comma")]
+    NoComma,
+    #[error("invalid base64 data")]
+    Base64,
+    #[error("invalid percent escape")]
+    Escape,
 }
-
-impl std::error::Error for LoadError {}
 
 impl LoadError {
+    /// The resource is not there: the same for a local file and a remote
+    /// resource (a status that is not 2xx, a body that is too large).
     pub fn is_not_found(&self) -> bool {
-        matches!(self, LoadError::NotFound(_))
+        matches!(
+            self,
+            LoadError::NotFound(_)
+                | LoadError::DataUrl(_)
+                | LoadError::Scheme { .. }
+                | LoadError::Status { .. }
+                | LoadError::TooLarge { .. }
+        )
     }
 }
 
@@ -68,7 +112,7 @@ impl ResourceLoader for MapLoader {
         self.0
             .get(reference)
             .cloned()
-            .ok_or_else(|| LoadError::NotFound(format!("{reference:?}")))
+            .ok_or_else(|| LoadError::NotFound(reference.to_string()))
     }
 }
 
@@ -80,14 +124,17 @@ pub struct DirLoader {
 
 impl ResourceLoader for DirLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
-        let not_found = || LoadError::NotFound(format!("{reference:?}"));
+        let not_found = || LoadError::NotFound(reference.to_string());
+        let io = |source| LoadError::Io {
+            reference: reference.to_string(),
+            source,
+        };
         // Go defect not copied (rule `dir-relative-base`): Go tests a
         // relative base as text. The base `.` then takes no reference (a
         // cleaned relative path has no `./` prefix), and the base `..` takes
         // `../../x`, which is outside it. The test is on the absolute path,
         // as Go gives for the absolute form of the base.
-        let base =
-            std::path::absolute(&self.base).map_err(|e| LoadError::Io(reference.to_string(), e))?;
+        let base = std::path::absolute(&self.base).map_err(io)?;
         let base = separators(&base.to_string_lossy());
         let reference_path = separators(reference);
         let (volume, base) = split_volume(&base);
@@ -118,7 +165,7 @@ impl ResourceLoader for DirLoader {
                 content_type: content_type_by_ext(reference).to_string(),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
-            Err(e) => Err(LoadError::Io(reference.to_string(), e)),
+            Err(e) => Err(io(e)),
         }
     }
 }

@@ -42,8 +42,8 @@ impl ProxyConfig {
     pub fn proxy_func(&self) -> ProxyFunc {
         let mut f = ProxyFunc {
             cgi: self.cgi,
-            http_proxy: parse_proxy(&self.http_proxy).ok().flatten(),
-            https_proxy: parse_proxy(&self.https_proxy).ok().flatten(),
+            http_proxy: parse_proxy(&self.http_proxy),
+            https_proxy: parse_proxy(&self.https_proxy),
             ip_matchers: Vec::new(),
             domain_matchers: Vec::new(),
             all: false,
@@ -99,10 +99,11 @@ impl ProxyConfig {
     }
 }
 
-/// Go `parseProxy`: a proxy with no scheme is an HTTP proxy.
-fn parse_proxy(proxy: &str) -> Result<Option<Url>, String> {
+/// Go `parseProxy`: a proxy with no scheme is an HTTP proxy. A value that
+/// is not a URL is no proxy.
+fn parse_proxy(proxy: &str) -> Option<Url> {
     if proxy.is_empty() {
-        return Ok(None);
+        return None;
     }
     let parsed = url::parse(proxy);
     if parsed
@@ -110,13 +111,17 @@ fn parse_proxy(proxy: &str) -> Result<Option<Url>, String> {
         .map_or(true, |u| u.scheme.is_empty() || u.host.is_empty())
     {
         if let Ok(u) = url::parse(&format!("http://{proxy}")) {
-            return Ok(Some(u));
+            return Some(u);
         }
     }
-    parsed
-        .map(Some)
-        .map_err(|e| format!("invalid proxy address {}: {e}", omnidoc_gostd::quote(proxy)))
+    parsed.ok()
 }
+
+/// A program that runs as CGI (`REQUEST_METHOD` is set) does not use
+/// `HTTP_PROXY`: a request header can set that variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("refusing to use HTTP_PROXY in a CGI environment")]
+pub struct CgiProxy;
 
 /// Go `net.ParseIP`: an address with no zone.
 fn parse_ip(s: &str) -> Option<IpAddr> {
@@ -229,12 +234,12 @@ pub struct ProxyFunc {
 
 impl ProxyFunc {
     /// Go `proxyForURL`: the proxy of a request, or none.
-    pub fn proxy_for(&self, request: &Url) -> Result<Option<Url>, String> {
+    pub fn proxy_for(&self, request: &Url) -> Result<Option<Url>, CgiProxy> {
         let proxy = match request.scheme.as_str() {
             "https" => self.https_proxy.as_ref(),
             "http" => {
                 if self.http_proxy.is_some() && self.cgi {
-                    return Err("refusing to use HTTP_PROXY value in CGI environment; see golang.org/s/cgihttpproxy".into());
+                    return Err(CgiProxy);
                 }
                 self.http_proxy.as_ref()
             }

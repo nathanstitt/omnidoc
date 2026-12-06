@@ -84,7 +84,7 @@ fn page_and_image_from_server() {
     assert_eq!(
         e.to_string(),
         format!(
-            "omnidoc: open url \"http://{addr}/none.html\": fetch http://{addr}/none.html: status 404: resource not found"
+            "omnidoc: open url \"http://{addr}/none.html\": fetch http://{addr}/none.html: status 404"
         )
     );
 }

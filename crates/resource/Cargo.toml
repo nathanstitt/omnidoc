@@ -13,6 +13,7 @@ http = ["dep:ureq"]
 
 [dependencies]
 omnidoc-gostd = { path = "../gostd" }
+thiserror = "2.0.21"
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"], optional = true }
 
 [lints]

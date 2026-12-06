@@ -18,11 +18,10 @@ use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use omnidoc_gostd::quote;
 use omnidoc_gostd::url::{self, Url};
 
 use crate::dataurl::decode_data_url;
-use crate::proxy::{ProxyConfig, ProxyFunc};
+use crate::proxy::{CgiProxy, ProxyConfig, ProxyFunc};
 use crate::{LoadError, Resource, ResourceLoader};
 
 /// The largest body of a response (32 MiB), when the loader gives none.
@@ -57,16 +56,16 @@ impl HttpLoader {
 
 impl ResourceLoader for HttpLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
-        let parsed = url::parse(reference).map_err(|_| LoadError::NotFound(quote(reference)))?;
+        let parsed =
+            url::parse(reference).map_err(|_| LoadError::NotFound(reference.to_string()))?;
         let u = self.base.resolve_reference(&parsed);
         match u.scheme.as_str() {
             "data" => decode_data_url(&u.opaque),
             "http" | "https" => fetch(&u, self.max_bytes),
-            scheme => Err(LoadError::NotFound(format!(
-                "{}: unsupported scheme {}",
-                quote(reference),
-                quote(scheme)
-            ))),
+            scheme => Err(LoadError::Scheme {
+                reference: reference.to_string(),
+                scheme: scheme.to_string(),
+            }),
         }
     }
 }
@@ -96,13 +95,13 @@ fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
         pair.extend(user.password.unwrap_or_default());
         format!("Basic {}", base64(&pair))
     });
-    let response = get(&outbound, auth.as_deref())
-        .map_err(|e| LoadError::Other(format!("fetch {shown}: {e}")))?;
+    let response = get(&outbound, auth.as_deref()).map_err(|source| LoadError::Fetch {
+        url: shown.clone(),
+        source,
+    })?;
     let status = response.status();
     if !(200..=299).contains(&status) {
-        return Err(LoadError::NotFound(format!(
-            "fetch {shown}: status {status}"
-        )));
+        return Err(LoadError::Status { url: shown, status });
     }
     let max = if max_bytes <= 0 {
         DEFAULT_MAX_BYTES
@@ -119,38 +118,84 @@ fn fetch(u: &Url, max_bytes: i64) -> Result<Resource, LoadError> {
         .into_reader()
         .take(max as u64 + 1)
         .read_to_end(&mut data)
-        .map_err(|e| LoadError::Other(format!("read {shown}: {}", io_text(&e))))?;
+        .map_err(|source| LoadError::Body {
+            url: shown.clone(),
+            source,
+        })?;
     if data.len() as u64 > max as u64 {
-        return Err(LoadError::NotFound(format!(
-            "{shown}: response exceeds {max} bytes"
-        )));
+        return Err(LoadError::TooLarge {
+            url: shown,
+            limit: max,
+        });
     }
     Ok(Resource { data, content_type })
 }
 
-/// The text of a read error: a cut body has the Go text.
-fn io_text(e: &std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::UnexpectedEof {
-        "unexpected EOF".into()
-    } else {
-        e.to_string()
+/// Why a fetch failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FetchError {
+    /// A redirect to a URL that is not HTTP(S).
+    #[error("unsupported protocol scheme {0:?}")]
+    Scheme(String),
+    #[error("no host in request URL")]
+    NoHost,
+    /// The request failed: no connection, TLS, a timeout.
+    #[error(transparent)]
+    Transport(Transport),
+    /// A redirect with a `Location` that is not a URL.
+    #[error("invalid Location header {location:?}")]
+    Location {
+        location: String,
+        #[source]
+        source: Box<url::ParseError>,
+    },
+    #[error("stopped after {0} redirects")]
+    Redirects(usize),
+    #[error(transparent)]
+    CgiProxy(#[from] CgiProxy),
+    /// A proxy URL that the HTTP client does not accept.
+    #[error("invalid proxy {proxy}")]
+    Proxy {
+        proxy: String,
+        #[source]
+        source: Box<ureq::Error>,
+    },
+}
+
+/// A transport error of the HTTP client. Its text is the kind and the
+/// message of the client, without the URL (the URL can hold a secret in
+/// its query); the cause is its source.
+#[derive(Debug)]
+pub struct Transport(Box<ureq::Transport>);
+
+impl std::fmt::Display for Transport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0.kind())?;
+        if let Some(m) = self.0.message() {
+            write!(f, ": {m}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Transport {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        std::error::Error::source(&*self.0)
     }
 }
 
 /// Go `http.Client.Do` of a GET: the response, after the redirects.
-fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, String> {
+fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
     let mut target = first.clone();
     let mut referer: Option<String> = None;
     let mut requests = 0;
     loop {
         if !matches!(target.scheme.as_str(), "http" | "https") {
-            return Err(format!(
-                "unsupported protocol scheme {}",
-                quote(&target.scheme)
-            ));
+            return Err(FetchError::Scheme(target.scheme.clone()));
         }
         if target.host.is_empty() {
-            return Err("http: no Host in request URL".into());
+            return Err(FetchError::NoHost);
         }
         let mut request = agent(&target)?.get(&request_url(&target));
         if let Some(auth) = auth.filter(|_| same_origin(first, &target)) {
@@ -161,7 +206,9 @@ fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, String> {
         }
         let response = match request.call() {
             Ok(r) | Err(ureq::Error::Status(_, r)) => r,
-            Err(ureq::Error::Transport(t)) => return Err(transport_text(&t)),
+            Err(ureq::Error::Transport(t)) => {
+                return Err(FetchError::Transport(Transport(Box::new(t))))
+            }
         };
         requests += 1;
         let redirect = matches!(response.status(), 301 | 302 | 303 | 307 | 308);
@@ -171,9 +218,12 @@ fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, String> {
         }
         let next = url::parse(location)
             .map(|loc| target.resolve_reference(&loc))
-            .map_err(|e| format!("failed to parse Location header {}: {e}", quote(location)))?;
+            .map_err(|e| FetchError::Location {
+                location: location.to_string(),
+                source: Box::new(e),
+            })?;
         if requests >= MAX_REDIRECTS {
-            return Err(format!("stopped after {MAX_REDIRECTS} redirects"));
+            return Err(FetchError::Redirects(MAX_REDIRECTS));
         }
         // Go `refererForURL`, with no fragment (RFC 9110 10.1.3).
         referer = (!(target.scheme == "https" && next.scheme == "http")).then(|| {
@@ -210,20 +260,6 @@ fn same_origin(a: &Url, b: &Url) -> bool {
     a.scheme == b.scheme && port(a) == port(b)
 }
 
-/// The text of a transport error, with no URL.
-fn transport_text(t: &ureq::Transport) -> String {
-    let mut text = t.kind().to_string();
-    if let Some(m) = t.message() {
-        text.push_str(": ");
-        text.push_str(m);
-    }
-    if let Some(source) = std::error::Error::source(t) {
-        text.push_str(": ");
-        text.push_str(&source.to_string());
-    }
-    text
-}
-
 /// The proxy settings of the environment, read one time (as Go
 /// `http.ProxyFromEnvironment`).
 fn proxies() -> &'static ProxyFunc {
@@ -233,7 +269,7 @@ fn proxies() -> &'static ProxyFunc {
 
 /// The agent of a request: one for each proxy, which keeps its
 /// connections.
-fn agent(target: &Url) -> Result<ureq::Agent, String> {
+fn agent(target: &Url) -> Result<ureq::Agent, FetchError> {
     static AGENTS: OnceLock<Mutex<HashMap<String, ureq::Agent>>> = OnceLock::new();
     let proxy = proxies()
         .proxy_for(target)?
@@ -251,7 +287,10 @@ fn agent(target: &Url) -> Result<ureq::Agent, String> {
         .redirects(0)
         .try_proxy_from_env(false);
     if !proxy.is_empty() {
-        let p = ureq::Proxy::new(&proxy).map_err(|e| format!("proxyconnect: {e}"))?;
+        let p = ureq::Proxy::new(&proxy).map_err(|e| FetchError::Proxy {
+            proxy: proxy.clone(),
+            source: Box::new(e),
+        })?;
         builder = builder.proxy(p);
     }
     let agent = builder.build();

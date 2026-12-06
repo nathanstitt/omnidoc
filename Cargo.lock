@@ -1081,6 +1081,7 @@ name = "omnidoc-resource"
 version = "0.0.0"
 dependencies = [
  "omnidoc-gostd",
+ "thiserror",
  "ureq",
 ]
 

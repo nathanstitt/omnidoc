@@ -39,7 +39,7 @@ struct WptLoader {
 
 impl ResourceLoader for WptLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
-        let not_found = || LoadError::NotFound(format!("{reference:?}"));
+        let not_found = || LoadError::NotFound(reference.to_string());
         let path = reference.split(['?', '#']).next().unwrap_or_default();
         if path.is_empty() || path.contains("://") || path.starts_with("data:") {
             return Err(not_found());
