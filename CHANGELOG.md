@@ -204,6 +204,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   now a page tree node with no pages).
 - PDF: `pdf-null-decodeparms` (each stream read the inline image key `/DP`, and a null
   `/DecodeParms` hid it; `/DP` is now read for inline images only, where a null value is absent).
+- Rasterizer: `raster-decode-smask-indexed` (the `/Decode` of a soft mask, of an Indexed image
+  and of a gray JPEG was ignored; it now maps the samples as ISO 32000-1 8.9.5.2 says).
 
 ## [1.1.2] — 2026-10-29
 

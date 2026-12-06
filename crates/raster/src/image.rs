@@ -298,10 +298,23 @@ pub(crate) fn decode_raw_image(
         };
         for x in 0..w {
             let color = if cs.kind == CsKind::Indexed {
-                cs.palette
-                    .get(bits.next() as usize)
-                    .copied()
-                    .unwrap_or_default()
+                let sample = bits.next();
+                // ISO 32000-1 8.9.5.2: `/Decode` maps the sample range to
+                // [Dmin, Dmax], whose default is [0, 2^bpc - 1]; the index is
+                // the nearest integer.
+                let index = match cs.decode.as_ref().and_then(|d| d.get(..2)) {
+                    Some(&[lo, hi]) => {
+                        let v = (lo + f64::from(sample) * (hi - lo) / max_val).round();
+                        // A negative or NaN value is past the palette also.
+                        if v >= 0.0 {
+                            v as usize
+                        } else {
+                            usize::MAX
+                        }
+                    }
+                    _ => sample as usize,
+                };
+                cs.palette.get(index).copied().unwrap_or_default()
             } else {
                 for (c, slot) in comps.iter_mut().enumerate() {
                     *slot = f64::from(bits.next()) / max_val;
@@ -318,15 +331,22 @@ pub(crate) fn decode_raw_image(
     Ok(img)
 }
 
-/// The numbers of a `/Decode` array. `None` if it is absent or the identity.
+/// The numbers of a `/Decode` array of a colour image. `None` if it is
+/// absent or the identity ([0 1 0 1 ...]).
 fn decode_array(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
-    let arr = doc.get_array(o).filter(|a| !a.is_empty())?;
-    let out: Vec<f64> = arr
-        .iter()
-        .map(|e| number(&doc.resolve(e)).unwrap_or(0.0))
-        .collect();
+    let out = decode_numbers(doc, o)?;
     let identity = out.iter().enumerate().all(|(i, &v)| v == (i % 2) as f64);
     (!identity).then_some(out)
+}
+
+/// The numbers of a `/Decode` array. `None` if it is absent or empty.
+fn decode_numbers(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>> {
+    let arr = doc.get_array(o).filter(|a| !a.is_empty())?;
+    Some(
+        arr.iter()
+            .map(|e| number(&doc.resolve(e)).unwrap_or(0.0))
+            .collect(),
+    )
 }
 
 /// Decodes a JPEG to RGBA. `/Decode` remaps the samples before the colour
@@ -379,12 +399,13 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, String>
             px.copy_from_slice(&[ch(v[0]), ch(v[1]), ch(v[2]), 255]);
         }
     } else {
-        let step = if gray { 1 } else { 3 };
-        let dec = decode.filter(|d| d.len() == 6);
+        // A gray image has one Dmin, Dmax pair (ISO 32000-1 Table 90).
+        let (step, pairs) = if gray { (1, 1) } else { (3, 3) };
+        let dec = decode.filter(|d| d.len() == 2 * pairs);
         for (px, s) in img.pix.chunks_exact_mut(4).zip(samples.chunks_exact(step)) {
             let mut v = if gray { [s[0]; 3] } else { [s[0], s[1], s[2]] };
             if let Some(dec) = dec {
-                v = std::array::from_fn(|c| remap(v[c], c, dec));
+                v = std::array::from_fn(|c| remap(v[c], c % pairs, dec));
             }
             px.copy_from_slice(&[v[0], v[1], v[2], 255]);
         }
@@ -604,14 +625,21 @@ fn apply_soft_mask(doc: &Document, s: &Stream, base: &mut RgbaImage) {
     if mw == 0 || mh == 0 {
         return;
     }
+    // The soft mask is a DeviceGray image; its `/Decode` maps the samples as
+    // for any image (ISO 32000-1 8.9.5.2, 11.6.5.2).
+    let decode = decode_array(doc, sm.dict.get("Decode"));
     let mask = match filter.as_deref() {
-        Some("DCTDecode") => decode_jpeg(&data, None),
+        Some("DCTDecode") => decode_jpeg(&data, decode.as_deref()),
         None => {
             let bpc = doc
                 .get_int(sm.dict.get("BitsPerComponent"))
                 .filter(|&b| b != 0)
                 .unwrap_or(8);
-            decode_raw_image(&data, mw, mh, bpc, &ImageCs::of(CsKind::Gray))
+            let cs = ImageCs {
+                decode,
+                ..ImageCs::of(CsKind::Gray)
+            };
+            decode_raw_image(&data, mw, mh, bpc, &cs)
         }
         Some(_) => return,
     };
@@ -703,9 +731,13 @@ pub(crate) fn decode_image_xobject(
                 .filter(|&b| b != 0)
                 .unwrap_or(8);
             let mut cs = resolve_image_cs(doc, s.dict.get("ColorSpace"))?;
-            if cs.kind != CsKind::Indexed {
-                cs.decode = decode_array(doc, s.dict.get("Decode"));
-            }
+            cs.decode = if cs.kind == CsKind::Indexed {
+                // The identity of an Indexed image is [0 2^bpc-1], so [0 1]
+                // is not the identity here.
+                decode_numbers(doc, s.dict.get("Decode"))
+            } else {
+                decode_array(doc, s.dict.get("Decode"))
+            };
             decode_raw_image(&data, w, h, bpc, &cs)?
         }
         Some(other) => return Err(format!("unsupported image filter {other}")),
@@ -877,6 +909,139 @@ mod tests {
         // A colour past the range that the matte permits is cut to 0..255.
         let pix = smask_image([200, 0, 0], 64, Some([0.0; 3]));
         assert_eq!(pix.data, [255, 0, 0, 64]);
+    }
+
+    // Rule `raster-decode-smask-indexed` (ISO 32000-1 8.9.5.2).
+    #[test]
+    fn smask_decode_is_read() {
+        let mask = image_stream(
+            vec![
+                ("Width", Object::Integer(2)),
+                ("Height", Object::Integer(1)),
+                ("ColorSpace", name("DeviceGray")),
+                ("BitsPerComponent", Object::Integer(8)),
+                (
+                    "Decode",
+                    Object::Array(std::sync::Arc::new(vec![
+                        Object::Integer(1),
+                        Object::Integer(0),
+                    ])),
+                ),
+            ],
+            vec![0, 64],
+        );
+        let base = image_stream(
+            vec![
+                ("Width", Object::Integer(2)),
+                ("Height", Object::Integer(1)),
+                ("ColorSpace", name("DeviceGray")),
+                ("BitsPerComponent", Object::Integer(8)),
+                ("SMask", Object::Stream(mask)),
+            ],
+            vec![100, 100],
+        );
+        let pix = decode_image_xobject(&Document::empty(), &base, Rgba8::default()).unwrap();
+        assert_eq!(pix.data, [100, 100, 100, 255, 100, 100, 100, 191]);
+    }
+
+    /// A 1x1 gray JPEG of the value 64 (quality 100).
+    const GRAY_64_JPEG: &[u8] = &[
+        0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00,
+        0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xff,
+        0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00,
+        0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b,
+        0xff, 0xc4, 0x00, 0xb5, 0x10, 0x00, 0x02, 0x01, 0x03, 0x03, 0x02, 0x04, 0x03, 0x05, 0x05,
+        0x04, 0x04, 0x00, 0x00, 0x01, 0x7d, 0x01, 0x02, 0x03, 0x00, 0x04, 0x11, 0x05, 0x12, 0x21,
+        0x31, 0x41, 0x06, 0x13, 0x51, 0x61, 0x07, 0x22, 0x71, 0x14, 0x32, 0x81, 0x91, 0xa1, 0x08,
+        0x23, 0x42, 0xb1, 0xc1, 0x15, 0x52, 0xd1, 0xf0, 0x24, 0x33, 0x62, 0x72, 0x82, 0x09, 0x0a,
+        0x16, 0x17, 0x18, 0x19, 0x1a, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x34, 0x35, 0x36, 0x37,
+        0x38, 0x39, 0x3a, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x53, 0x54, 0x55, 0x56,
+        0x57, 0x58, 0x59, 0x5a, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x73, 0x74, 0x75,
+        0x76, 0x77, 0x78, 0x79, 0x7a, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0x8a, 0x92, 0x93,
+        0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9,
+        0xaa, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6,
+        0xc7, 0xc8, 0xc9, 0xca, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, 0xda, 0xe1, 0xe2,
+        0xe3, 0xe4, 0xe5, 0xe6, 0xe7, 0xe8, 0xe9, 0xea, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
+        0xf8, 0xf9, 0xfa, 0xff, 0xda, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0xfe, 0x7f,
+        0xeb, 0xff, 0xd9,
+    ];
+
+    #[test]
+    fn gray_jpeg_smask_decode_is_read() {
+        let decode = |d: [i64; 2]| {
+            Object::Array(std::sync::Arc::new(
+                d.iter().map(|&v| Object::Integer(v)).collect(),
+            ))
+        };
+        let alpha = |mask_decode: Option<[i64; 2]>| {
+            let mut entries = vec![
+                ("Width", Object::Integer(1)),
+                ("Height", Object::Integer(1)),
+                ("ColorSpace", name("DeviceGray")),
+                ("BitsPerComponent", Object::Integer(8)),
+                ("Filter", name("DCTDecode")),
+            ];
+            if let Some(d) = mask_decode {
+                entries.push(("Decode", decode(d)));
+            }
+            let mask = image_stream(entries, GRAY_64_JPEG.to_vec());
+            let base = image_stream(
+                vec![
+                    ("Width", Object::Integer(1)),
+                    ("Height", Object::Integer(1)),
+                    ("ColorSpace", name("DeviceGray")),
+                    ("BitsPerComponent", Object::Integer(8)),
+                    ("SMask", Object::Stream(mask)),
+                ],
+                vec![100],
+            );
+            decode_image_xobject(&Document::empty(), &base, Rgba8::default())
+                .unwrap()
+                .data[3]
+        };
+        let plain = alpha(None);
+        assert!(plain.abs_diff(64) <= 1, "{plain}");
+        assert_eq!(alpha(Some([1, 0])), 255 - plain);
+    }
+
+    #[test]
+    fn indexed_decode_is_read() {
+        let indexed = |decode: Vec<Object>| {
+            let cs = Object::Array(std::sync::Arc::new(vec![
+                name("Indexed"),
+                name("DeviceRGB"),
+                Object::Integer(2),
+                Object::String(vec![255, 0, 0, 0, 255, 0, 0, 0, 255]),
+            ]));
+            let s = image_stream(
+                vec![
+                    ("Width", Object::Integer(3)),
+                    ("Height", Object::Integer(1)),
+                    ("ColorSpace", cs),
+                    ("BitsPerComponent", Object::Integer(2)),
+                    ("Decode", Object::Array(std::sync::Arc::new(decode))),
+                ],
+                vec![0b0001_1000],
+            );
+            decode_image_xobject(&Document::empty(), &s, Rgba8::default())
+                .unwrap()
+                .data
+        };
+        let (red, green, blue) = ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]);
+        // The samples are 0, 1 and 2. The default Decode is [0 3].
+        let int = Object::Integer;
+        assert_eq!(indexed(vec![int(0), int(3)]), [red, green, blue].concat());
+        // [3 0] maps a sample s to the index 3 - s; 3 is past the palette,
+        // which is black.
+        let black = [0, 0, 0, 255];
+        assert_eq!(indexed(vec![int(3), int(0)]), [black, blue, green].concat());
+        // [0 1] maps 0, 1 and 2 to 0, 1/3 and 2/3, which round to 0, 0, 1.
+        assert_eq!(indexed(vec![int(0), int(1)]), [red, red, green].concat());
     }
 
     // Rule `pdf-null-decodeparms`: a null value is an absent key (ISO

@@ -2617,6 +2617,15 @@ Go defects that the port copied, then fixed. The tests are in
   is read. Tests: `dp_is_not_a_stream_key` in `crates/pdf/src/resolve.rs` and
   `inline_image_null_decode_parms` in `crates/raster/src/image.rs`. No snapshot changes: no
   corpus stream has `/DP`.
+- `raster-decode-smask-indexed`: the `/Decode` array of an `/SMask` image was not read, the
+  `/Decode` of an Indexed image was ignored, and the `/Decode` of a gray JPEG (two numbers) was
+  ignored because the JPEG path took only six. ISO 32000-1 8.9.5.2 and Table 90: each image,
+  the soft mask also, maps its samples through `/Decode`; for an Indexed image the default is
+  [0 2^bpc-1] and the result is rounded to an index (an index past the palette stays black). The
+  soft mask (raw and DCT) and the Indexed path now read `/Decode`, and a gray JPEG takes one
+  pair. Tests: `smask_decode_is_read`, `gray_jpeg_smask_decode_is_read` and
+  `indexed_decode_is_read` in `crates/raster/src/image.rs`. No snapshot changes: no corpus
+  soft mask or Indexed image has a `/Decode`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2676,8 +2685,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
-  image is ignored (ISO 32000-1 8.9.5.2).
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
