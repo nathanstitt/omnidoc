@@ -107,19 +107,19 @@ impl DocIndex {
 }
 
 /// True if the `type` of a `<style>` is CSS: empty, or `text/css` with no
-/// regard to case and to parameters (`;charset=...`).
+/// regard to ASCII case and to parameters (`;charset=...`).
 fn is_css_type(t: &str) -> bool {
     if t.is_empty() {
         return true;
     }
     let t = t.split(';').next().unwrap_or_default();
-    omnidoc_xml::case::equal_fold(t.trim(), "text/css")
+    t.trim().eq_ignore_ascii_case("text/css")
 }
 
-/// True if the text contains `@import`, also in a comment or a string: the
-/// result decides a warning only.
+/// True if the text contains `@import` in any ASCII case, also in a comment
+/// or a string: the result decides a warning only.
 fn has_import_rule(src: &str) -> bool {
-    omnidoc_xml::case::to_lower(src).contains("@import")
+    src.to_ascii_lowercase().contains("@import")
 }
 
 #[cfg(test)]
@@ -163,5 +163,16 @@ mod tests {
         assert_eq!(idx.sheets.len(), 2);
         assert_eq!(idx.sheets[0].rules.len(), 1);
         assert_eq!(keys, ["svg-style-type", "svg-style-import"]);
+    }
+
+    // A MIME type and a CSS at-rule name are ASCII case-insensitive (RFC
+    // 2045 §5.1, CSS Syntax 3 §2.1): `ſ` (U+017F) is not `s`, and `İ`
+    // (U+0130) is not `i`.
+    #[test]
+    fn style_type_and_import_are_ascii_case_insensitive() {
+        assert!(is_css_type("TEXT/Css ; charset=utf-8"));
+        assert!(!is_css_type("text/c\u{17F}s"));
+        assert!(has_import_rule("@ImPoRt url(a.css);"));
+        assert!(!has_import_rule("@\u{130}mport url(a.css);"));
     }
 }

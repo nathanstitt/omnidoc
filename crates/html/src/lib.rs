@@ -202,10 +202,10 @@ impl Document {
                 }
             }
             "link"
-                if omnidoc_xml::case::equal_fold(
-                    el.attr("rel").unwrap_or_default(),
-                    "stylesheet",
-                ) =>
+                if el
+                    .attr("rel")
+                    .unwrap_or_default()
+                    .eq_ignore_ascii_case("stylesheet") =>
             {
                 if let Some(href) = el.attr("href").filter(|h| !h.is_empty()) {
                     self.link_refs.push(href.to_string());
@@ -522,7 +522,8 @@ mod tests {
     fn sheets_and_links() {
         let doc = parse(
             "<style>p { color: red }</style><style> </style><link rel=StyleSheet href=a.css><link rel=icon href=b>\
-             <link rel=stylesheet><body><style>q{}</style><svg><style>r{}</style></svg>",
+             <link rel=stylesheet><link rel=\u{17F}tylesheet href=c.css>\
+             <body><style>q{}</style><svg><style>r{}</style></svg>",
         );
         assert_eq!(
             (doc.style_sheets.len(), doc.link_refs.as_slice()),
