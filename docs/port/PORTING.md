@@ -2800,6 +2800,10 @@ Go defects that the port copied, then fixed. The tests are in
   space, one optional sign, then ASCII digits (at least one); the text after the digits is
   ignored. `++1` and `+ 1` are now ignored, `+1x` is 4. Test: `legacy_values` in
   `crates/css/src/hints.rs`. No snapshot changes; no WPT test changes.
+- `ua-small-big`: `ua.css` had no rules for `small` and `big`, so they did not change the font
+  size. HTML §15.3.4: `small { font-size: smaller }`, `big { font-size: larger }` (ratio 1.2,
+  rule `css-font-size-relative`). Test: `small_and_big_change_the_font_size` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2878,7 +2882,6 @@ Wrong output (fix):
     (`content: "}"`) breaks the rule.
   - `line-height` and `transform` resolve `em` with the font size at that point of the
     declaration order (`line-height: 2em; font-size: 20px` uses the old size).
-  - `ua.css` has no rules for `small` and `big`.
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
     an unset of one grid line also clears the area name.

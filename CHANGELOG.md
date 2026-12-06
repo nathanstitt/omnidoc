@@ -261,6 +261,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-id-hash` (`#123` was an id selector; only a hash whose name starts an identifier is).
 - HTML: `legacy-font-size` (`<font size="++1">` was size 4, and `size="+1x"` was ignored; the
   HTML rules for parsing a legacy font size now apply).
+- HTML: `ua-small-big` (`<small>` and `<big>` did not change the font size).
 
 ## [1.1.2] — 2026-10-29
 

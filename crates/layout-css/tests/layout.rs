@@ -424,3 +424,23 @@ fn root_child_is_on_its_page_once() {
     assert_eq!(red[0], [(10.0, 10.0, 180.0, 10.0)]);
     assert!(red[1..].iter().all(Vec::is_empty), "{red:?}");
 }
+
+/// The font size of the first text box with the text `text`.
+fn text_font_size(node: &omnidoc_layout_css::BoxNode, text: &str) -> Option<f64> {
+    if node.text == text {
+        return Some(node.style.font_size_pt);
+    }
+    node.children.iter().find_map(|c| text_font_size(c, text))
+}
+
+// HTML §15.3.4: `small` is `font-size: smaller` and `big` is
+// `font-size: larger` in the user-agent sheet.
+#[test]
+fn small_and_big_change_the_font_size() {
+    let doc =
+        Document::parse(b"<p style='font-size:24px'><small>s</small><big>b</big></p>").unwrap();
+    let tree = build(&doc, None, Media::Screen);
+    let size = |t| text_font_size(&tree.root, t).unwrap();
+    assert!((size("s") - 20.0).abs() < 1e-9, "{}", size("s"));
+    assert!((size("b") - 28.8).abs() < 1e-9, "{}", size("b"));
+}
