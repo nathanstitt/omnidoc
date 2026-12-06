@@ -1,5 +1,4 @@
-//! An HTML parser and DOM for the CSS cascade and box generation. Port of
-//! Go `pkg/internal/html`.
+//! An HTML parser and DOM for the CSS cascade and box generation.
 //!
 //! The parser is `html5ever` (the HTML tree construction algorithm). The
 //! document is one arena of nodes; an element is a handle
@@ -19,9 +18,9 @@ use omnidoc_css::{SiblingIndex, Stylesheet};
 
 use sink::{Id, NestingCounter, RawKind, RawNode, Sink, NO_PARENT};
 
-/// The limit of tag nesting. The Go parser stops at 512 open elements; the
-/// limit keeps the same answer for the same input, and it bounds the depth
-/// of each recursive walk of the tree.
+/// The limit of tag nesting. Above it the tree builder gets no more tokens.
+/// The limit keeps the same answer for the same input, and it bounds the
+/// depth of each recursive walk of the tree.
 const MAX_NESTING_DEPTH: usize = 510;
 
 /// The limit of the depth of the element tree.
@@ -459,7 +458,6 @@ mod tests {
         Document::parse(src.as_bytes()).unwrap()
     }
 
-    // Go TestParse*.
     #[test]
     fn tree() {
         let doc = parse(
@@ -485,7 +483,6 @@ mod tests {
         assert_eq!(parse("").root().tag(), "html");
     }
 
-    // Go TestSiblingIndex.
     #[test]
     fn sibling_indexes() {
         let doc = parse("<body><p>a</p>text<div></div><p>b</p><p>c</p>");
@@ -521,7 +518,6 @@ mod tests {
         assert!(doc.root().prev_sibling().is_none());
     }
 
-    // Go TestParseStyleAndLink*.
     #[test]
     fn sheets_and_links() {
         let doc = parse(
@@ -535,7 +531,6 @@ mod tests {
         assert!(ua_stylesheet().rules.len() > 10);
     }
 
-    // Go TestForeignSource*.
     #[test]
     fn inline_svg() {
         let doc = parse(
@@ -566,7 +561,6 @@ mod tests {
         assert!(p.foreign_source().is_none());
     }
 
-    // Go TestNesting*.
     #[test]
     fn nesting_limit() {
         let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));

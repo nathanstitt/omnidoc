@@ -1,6 +1,6 @@
-//! The markup of an inline `<svg>` subtree, for the SVG parser. The form is
-//! that of the Go serializer (`x/net/html` `Render`), so that the SVG parser
-//! gets the same text.
+//! The markup of an inline `<svg>` subtree, for the SVG parser. The form
+//! (void elements as `<name/>`, the escapes below) does not change, so that
+//! the SVG parser gets the same text as in earlier versions.
 
 use html5ever::ns;
 use omnidoc_xml::escape::Escape;
