@@ -32,28 +32,95 @@ pub const MAX_GRID_CELLS: usize = 1 << 23;
 /// The cap on the size of a file that [`open`] reads.
 pub const MAX_FILE_SIZE: u64 = 256 << 20;
 
-/// The errors of the reader. The text is the Go error text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The errors of the reader.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// Not a compound file, or a compound file with no Workbook or Book
-    /// stream (a .doc, a .ppt, an encrypted .xlsx). The text is the detail,
-    /// or "".
-    NotXls(String),
+    /// The data is not a compound file.
+    #[error("not an xls workbook")]
+    NotCfb,
+    /// The compound file holds an encrypted OOXML package (an encrypted
+    /// .xlsx).
+    #[error("not an xls workbook: compound file holds an encrypted OOXML package")]
+    EncryptedPackage,
+    /// The compound file has no Workbook or Book stream (a .doc, a .ppt).
+    #[error("not an xls workbook: compound file has no Workbook or Book stream")]
+    NoWorkbookStream,
+    /// The compound file is broken.
+    #[error("corrupt workbook")]
+    Container(#[source] omnidoc_cfb::Error),
     /// A workbook with a password to open (a FILEPASS record). The reader
     /// does not decrypt.
+    #[error("workbook is encrypted")]
     Encrypted,
-    /// BIFF2, BIFF3, BIFF4 (Excel 2.x–4.0) or an unknown BOF version.
-    UnsupportedVersion(String),
-    /// A broken container or record stream: a truncated record, a sheet
-    /// offset outside the stream, a broken compound file.
-    Corrupt(String),
-    /// A sheet whose used range is more than [`MAX_GRID_CELLS`], or a file
-    /// larger than [`MAX_FILE_SIZE`].
-    TooLarge(String),
+    /// BIFF2, BIFF3 or BIFF4 (Excel 2.x–4.0). The number is the version.
+    #[error("unsupported BIFF version {0}")]
+    UnsupportedBiff(u8),
+    /// A BOF record with a version that is not BIFF5 or BIFF8.
+    #[error("unsupported BOF version {0:#06x}")]
+    UnsupportedBof(u16),
+    /// The record stream is broken.
+    #[error("corrupt workbook")]
+    Corrupt(#[source] Corrupt),
+    /// The used range of a sheet has more than [`MAX_GRID_CELLS`] cells.
+    #[error(
+        "used range of {rows}x{cols} cells is more than the limit of {} cells",
+        MAX_GRID_CELLS
+    )]
+    GridTooLarge { rows: usize, cols: usize },
+    /// The file is larger than [`MAX_FILE_SIZE`].
+    #[error("{} is {size} bytes, more than the limit of {} bytes", path.display(), MAX_FILE_SIZE)]
+    FileTooLarge { path: std::path::PathBuf, size: u64 },
     /// The file could not be read.
-    Io(String),
+    #[error("{}", path.display())]
+    Io {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     /// An error in the substream of one sheet.
-    Sheet { name: String, source: Box<Error> },
+    #[error("sheet {name:?}")]
+    Sheet {
+        name: String,
+        #[source]
+        source: Box<Error>,
+    },
+}
+
+/// A broken record stream.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum Corrupt {
+    /// The workbook stream is too short to hold a BOF record.
+    #[error("workbook stream of {0} bytes is too short")]
+    ShortStream(usize),
+    /// The workbook stream does not start with a BOF record.
+    #[error("workbook stream starts with record {0:#06x}, not BOF")]
+    NoBof(u16),
+    /// The globals substream has no EOF record.
+    #[error("workbook globals have no EOF record")]
+    NoGlobalsEof,
+    /// A record is shorter than its fields. The text names the record.
+    #[error("{0} record too short")]
+    ShortRecord(&'static str),
+    /// The offset of a sheet is not in the stream.
+    #[error("sheet offset {offset} outside the {len}-byte stream")]
+    SheetOffset { offset: u32, len: usize },
+    /// The offset of a sheet does not point at a BOF record.
+    #[error("sheet offset {0} does not point at a BOF record")]
+    SheetNoBof(u32),
+    /// A record runs past the end of the stream.
+    #[error("record {id:#06x} at offset {offset} runs past the end of the stream")]
+    Record { id: u16, offset: usize },
+    /// A CONTINUE record runs past the end of the stream.
+    #[error("CONTINUE at offset {0} runs past the end of the stream")]
+    Continue(usize),
+}
+
+impl From<Corrupt> for Error {
+    fn from(e: Corrupt) -> Error {
+        Error::Corrupt(e)
+    }
 }
 
 impl Error {
@@ -67,51 +134,21 @@ impl Error {
     }
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let detail = |f: &mut std::fmt::Formatter<'_>, what: &str, d: &str| {
-            if d.is_empty() {
-                f.write_str(what)
-            } else {
-                write!(f, "{what}: {d}")
-            }
-        };
-        match self {
-            Error::NotXls(d) => detail(f, "xls: not an xls workbook", d),
-            Error::Encrypted => f.write_str("xls: workbook is encrypted"),
-            Error::UnsupportedVersion(d) => detail(f, "xls: unsupported BIFF version", d),
-            Error::Corrupt(d) => detail(f, "xls: corrupt workbook", d),
-            Error::TooLarge(d) => detail(f, "xls: sheet too large", d),
-            Error::Io(d) => write!(f, "xls: {d}"),
-            Error::Sheet { name, source } => {
-                write!(f, "sheet {}: {source}", omnidoc_gostd::quote(name))
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::Sheet { source, .. } => Some(source.as_ref()),
-            _ => None,
-        }
-    }
-}
-
 /// Reads and parses the .xls file at `path`.
 pub fn open(path: impl AsRef<std::path::Path>) -> Result<Workbook, Error> {
     let path = path.as_ref();
-    let size = std::fs::metadata(path)
-        .map_err(|e| Error::Io(e.to_string()))?
-        .len();
+    let io = |source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    };
+    let size = std::fs::metadata(path).map_err(io)?.len();
     if size > MAX_FILE_SIZE {
-        return Err(Error::TooLarge(format!(
-            "{} is {size} bytes (cap {MAX_FILE_SIZE})",
-            path.display()
-        )));
+        return Err(Error::FileTooLarge {
+            path: path.to_path_buf(),
+            size,
+        });
     }
-    let data = std::fs::read(path).map_err(|e| Error::Io(e.to_string()))?;
+    let data = std::fs::read(path).map_err(io)?;
     open_bytes(&data)
 }
 
@@ -134,25 +171,19 @@ pub fn is_xls(data: &[u8]) -> bool {
 /// from some writers) or "Book" (BIFF5).
 fn workbook_stream(data: &[u8]) -> Result<Vec<u8>, Error> {
     if !omnidoc_cfb::is_cfb(data) {
-        return Err(Error::NotXls(String::new()));
+        return Err(Error::NotCfb);
     }
     let f = omnidoc_cfb::File::open(data).map_err(|e| match e {
-        omnidoc_cfb::Error::NotCfb => Error::NotXls(String::new()),
-        e => Error::Corrupt(e.to_string()),
+        omnidoc_cfb::Error::NotCfb => Error::NotCfb,
+        e => Error::Container(e),
     })?;
     for name in ["Workbook", "Book"] {
         if f.has_stream(&[name]) {
-            return f
-                .read_stream(&[name])
-                .map_err(|e| Error::Corrupt(e.to_string()));
+            return f.read_stream(&[name]).map_err(Error::Container);
         }
     }
     if f.has_stream(&["EncryptedPackage"]) {
-        return Err(Error::NotXls(
-            "compound file holds an encrypted OOXML package".into(),
-        ));
+        return Err(Error::EncryptedPackage);
     }
-    Err(Error::NotXls(
-        "compound file has no Workbook or Book stream".into(),
-    ))
+    Err(Error::NoWorkbookStream)
 }

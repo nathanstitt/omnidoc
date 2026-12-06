@@ -11,6 +11,7 @@ omnidoc-cfb = { path = "../cfb" }
 omnidoc-gostd = { path = "../gostd" }
 omnidoc-xlsx = { path = "../xlsx" }
 encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

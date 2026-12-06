@@ -1157,6 +1157,7 @@ dependencies = [
  "omnidoc-cfb",
  "omnidoc-gostd",
  "omnidoc-xlsx",
+ "thiserror",
 ]
 
 [[package]]

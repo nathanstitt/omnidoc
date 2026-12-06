@@ -1,7 +1,7 @@
 //! BIFF records: the record reader, which joins CONTINUE records, and the
 //! cursor that reads fields and strings from one record.
 
-use crate::Error;
+use crate::{Corrupt, Error};
 
 pub(crate) const FORMULA: u16 = 0x0006;
 pub(crate) const EOF: u16 = 0x000A;
@@ -90,10 +90,11 @@ impl<'a> RecordReader<'a> {
         let n = le16(b, self.pos + 2) as usize;
         let start = self.pos + 4;
         if start + n > b.len() {
-            return Err(Error::Corrupt(format!(
-                "record {id:#06x} at offset {} runs past the end of the stream",
-                self.pos
-            )));
+            return Err(Corrupt::Record {
+                id,
+                offset: self.pos,
+            }
+            .into());
         }
         let mut rec = Record {
             id,
@@ -105,10 +106,7 @@ impl<'a> RecordReader<'a> {
             let m = le16(b, self.pos + 2) as usize;
             let cs = self.pos + 4;
             if cs + m > b.len() {
-                return Err(Error::Corrupt(format!(
-                    "CONTINUE at offset {} runs past the end of the stream",
-                    self.pos
-                )));
+                return Err(Corrupt::Continue(self.pos).into());
             }
             let data = rec.data.to_mut();
             rec.breaks.push(data.len());

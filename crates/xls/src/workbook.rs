@@ -5,7 +5,7 @@ use omnidoc_xlsx::{Sheet, Visibility, Workbook};
 use crate::codepage::Decoder;
 use crate::record::{self as rec, le16, Cursor, Record, RecordReader};
 use crate::styles::{FontRec, StyleTable, XfRec};
-use crate::Error;
+use crate::{Corrupt, Error};
 
 /// BOUNDSHEET sheet kinds.
 pub(crate) const SHEET_KIND_CHART: u8 = 0x02;
@@ -44,23 +44,18 @@ pub(crate) struct WbParser<'a> {
 /// The BIFF version from the BOF record at the start of the stream.
 fn biff_version(stream: &[u8]) -> Result<Biff, Error> {
     if stream.len() < 8 {
-        return Err(Error::Corrupt(format!(
-            "workbook stream is {} bytes",
-            stream.len()
-        )));
+        return Err(Corrupt::ShortStream(stream.len()).into());
     }
     match le16(stream, 0) {
         rec::BOF => match le16(stream, 4) {
             0x0600 => Ok(Biff::V8),
             0x0500 => Ok(Biff::V5),
-            v => Err(Error::UnsupportedVersion(format!("BOF version {v:#06x}"))),
+            v => Err(Error::UnsupportedBof(v)),
         },
-        rec::BOF2 => Err(Error::UnsupportedVersion("BIFF2".into())),
-        rec::BOF3 => Err(Error::UnsupportedVersion("BIFF3".into())),
-        rec::BOF4 => Err(Error::UnsupportedVersion("BIFF4".into())),
-        id => Err(Error::Corrupt(format!(
-            "workbook stream starts with record {id:#06x}, not BOF"
-        ))),
+        rec::BOF2 => Err(Error::UnsupportedBiff(2)),
+        rec::BOF3 => Err(Error::UnsupportedBiff(3)),
+        rec::BOF4 => Err(Error::UnsupportedBiff(4)),
+        id => Err(Corrupt::NoBof(id).into()),
     }
 }
 
@@ -118,7 +113,7 @@ impl WbParser<'_> {
         rr.next_record()?;
         loop {
             let Some(r) = rr.next_record()? else {
-                return Err(Error::Corrupt("workbook globals have no EOF record".into()));
+                return Err(Corrupt::NoGlobalsEof.into());
             };
             match r.id {
                 rec::EOF => return Ok(()),
@@ -152,7 +147,7 @@ impl WbParser<'_> {
             Biff::V5 => self.byte_string(&mut c, 1),
         };
         if c.bad {
-            return Err(Error::Corrupt("BOUNDSHEET record too short".into()));
+            return Err(Corrupt::ShortRecord("BOUNDSHEET").into());
         }
         self.sheets.push(BoundSheet {
             offset,
@@ -217,7 +212,7 @@ impl WbParser<'_> {
             Biff::V5 => self.byte_string(&mut c, 1),
         };
         if c.bad {
-            return Err(Error::Corrupt("FONT record too short".into()));
+            return Err(Corrupt::ShortRecord("FONT").into());
         }
         self.styles.fonts.push(FontRec {
             height_twips,
@@ -300,7 +295,7 @@ impl WbParser<'_> {
             }
         }
         if c.bad {
-            return Err(Error::Corrupt("XF record too short".into()));
+            return Err(Corrupt::ShortRecord("XF").into());
         }
         self.styles.xfs.push(x);
         Ok(())

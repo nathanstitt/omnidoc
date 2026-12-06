@@ -6,7 +6,7 @@ use omnidoc_xlsx::{numfmt, Cell, Merge, Sheet, Value};
 
 use crate::record::{self as rec, le16, le32, le64, Cursor, Record, RecordReader};
 use crate::workbook::{BoundSheet, WbParser};
-use crate::{Error, MAX_GRID_CELLS};
+use crate::{Corrupt, Error, MAX_GRID_CELLS};
 
 /// The BIFF8 and BIFF5 sheet limits.
 const MAX_ROWS: usize = 65536;
@@ -85,18 +85,15 @@ impl WbParser<'_> {
     pub(crate) fn parse_sheet(&self, bs: &BoundSheet, sheet: &mut Sheet) -> Result<(), Error> {
         let offset = bs.offset as usize;
         if offset >= self.stream.len() {
-            return Err(Error::Corrupt(format!(
-                "sheet offset {} outside the {}-byte stream",
-                bs.offset,
-                self.stream.len()
-            )));
+            return Err(Corrupt::SheetOffset {
+                offset: bs.offset,
+                len: self.stream.len(),
+            }
+            .into());
         }
         let mut rr = RecordReader::new(self.stream, offset);
         if !rr.next_record()?.is_some_and(|r| r.id == rec::BOF) {
-            return Err(Error::Corrupt(format!(
-                "sheet offset {} does not point at a BOF record",
-                bs.offset
-            )));
+            return Err(Corrupt::SheetNoBof(bs.offset).into());
         }
         let mut p = SheetParser {
             w: self,
@@ -406,11 +403,10 @@ impl SheetParser<'_, '_> {
         };
         let max_col = self.cells.iter().map(|c| c.col).max().unwrap_or(0);
         if (max_row + 1) * (max_col + 1) > MAX_GRID_CELLS {
-            return Err(Error::TooLarge(format!(
-                "used range is {}×{} cells (cap {MAX_GRID_CELLS})",
-                max_row + 1,
-                max_col + 1
-            )));
+            return Err(Error::GridTooLarge {
+                rows: max_row + 1,
+                cols: max_col + 1,
+            });
         }
         let mut grid: Vec<Vec<Cell>> = (0..=max_row)
             .map(|i| {
