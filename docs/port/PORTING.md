@@ -237,8 +237,6 @@ that `crates/pdf/src/differential.rs` compares.
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
 - PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
   out of the integer range saturates (in Go the result depends on the CPU).
-- PDF: an empty `/Kids` array counts as no array (it is a nil slice in Go), so such a node with
-  `/Contents` or `/MediaBox` and no `/Type` is a page.
 - PDF: `/DP` is read only if `/DecodeParms` is absent; a null `/DecodeParms` hides `/DP`.
 - PDF: a lexer error in the two tokens after an integer, or in the token after `>>`, fails the
   object.
@@ -2604,6 +2602,14 @@ Go defects that the port copied, then fixed. The tests are in
   `program_error_gives_zeros_clamped_to_the_range` now fails with `add` on a short stack (its
   unknown word is now a parse error), and `integer_edges_do_not_panic` gives `cvi` a large
   integer, not `1e300`. No snapshot changes.
+- `pdf-empty-kids`: an empty `/Kids` array counted as no array (a nil slice in Go), so a page
+  tree node with `/Kids []`, no `/Type`, and `/Contents` or `/MediaBox` was a page. ISO 32000-1
+  7.7.3.2: a node with `/Kids` is a page tree node, and its `/Kids` can be empty. A `/Kids`
+  array of any length now makes such a node a page tree node; a node with a `/Type` is decided
+  by its `/Type`, as before, and a node with no `/Type` and no `/Kids` but with content or a
+  media box is still a page (a repair for producers that omit `/Type`, as pdf.js and MuPDF
+  do). Test: `an_empty_kids_array_is_a_page_tree_node` in `crates/pdf/src/page.rs`. No
+  snapshot changes: no corpus file has an empty `/Kids`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2668,7 +2674,7 @@ Wrong output (fix):
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
 - Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
   with no OS/2 table gets default metrics.
-- PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
+- PDF: a null `/DecodeParms` hides `/DP`.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the

@@ -104,12 +104,12 @@ impl Document {
         match typ {
             b"Page" => pages.push(new_page(node, &inh)),
             b"Pages" | b"" => {
-                // An empty `/Kids` array counts as no array (in Go it is a nil
-                // slice).
-                let kids = self.get_array(node.get("Kids")).filter(|k| !k.is_empty());
+                // A `/Kids` array, also an empty one, makes the node a page
+                // tree node (ISO 32000-1 7.7.3.2).
+                let kids = self.get_array(node.get("Kids"));
                 let Some(kids) = kids else {
-                    // Some pages have no `/Type`. A node with content or a
-                    // media box is a page.
+                    // Some pages have no `/Type`. A node with no `/Kids`, and
+                    // with content or a media box, is a page.
                     if typ.is_empty()
                         && (node.contains_key("Contents") || node.contains_key("MediaBox"))
                     {
@@ -255,6 +255,35 @@ fn type_name(o: &Object) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::normalize_rotate;
+    use crate::Document;
+
+    /// A PDF with the given objects 3 and 4 as the kids of the page tree
+    /// root. The file has no cross-reference table, so the parser scans the
+    /// objects.
+    fn two_kids(kid3: &str, kid4: &str) -> Document {
+        let text = format!(
+            "%PDF-1.7\n\
+             1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >> endobj\n\
+             3 0 obj {kid3} endobj\n\
+             4 0 obj {kid4} endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n"
+        );
+        Document::parse(text.into_bytes()).unwrap()
+    }
+
+    // Rule `pdf-empty-kids`.
+    #[test]
+    fn an_empty_kids_array_is_a_page_tree_node() {
+        let page = "<< /Type /Page /MediaBox [0 0 100 100] >>";
+        let doc = two_kids("<< /Kids [] /Contents 5 0 R /MediaBox [0 0 50 50] >>", page);
+        assert_eq!(doc.page_count(), 1);
+        assert_eq!(doc.pages()[0].media_box.urx, 100.0);
+        // With no `/Kids` key, a node with no `/Type` and with content is
+        // still a page.
+        let doc = two_kids("<< /Contents 5 0 R /MediaBox [0 0 50 50] >>", page);
+        assert_eq!(doc.page_count(), 2);
+    }
 
     #[test]
     fn rotate() {

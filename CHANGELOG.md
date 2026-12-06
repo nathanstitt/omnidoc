@@ -200,6 +200,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - PDF functions: `postscript-number-syntax` (Type 4 numbers followed the Go float syntax, so
   `1_000`, `0x1p3`, `inf` and `nan` were numbers; they now follow ISO 32000-1 7.3.3, and an
   unknown word is a parse error).
+- PDF: `pdf-empty-kids` (a page tree node with an empty `/Kids` and no `/Type` was a page; it is
+  now a page tree node with no pages).
 
 ## [1.1.2] — 2026-10-29
 
