@@ -2895,6 +2895,11 @@ Go defects that the port copied, then fixed. The tests are in
   specified behaviour, so the log line is removed. Test:
   `replaced_percentage_height_with_no_basis_is_auto` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes; no WPT test changes.
+- `table-column-budget-log`: `add_column_hint` stopped at `MAX_GRID_COLS` with no log line,
+  so the columns of column boxes past the limit were lost silently. It now gives the number
+  that it did not make, and the table logs one line with the total. Test:
+  `column_hints_stop_at_the_limit` in `crates/layout-css/src/table.rs`. No snapshot changes;
+  no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2949,7 +2954,6 @@ Wrong output (fix):
   - The outer `box-shadow` of a rounded box is painted rectangular.
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).
-  - `add_column_hint` stops at `MAX_GRID_COLS` with no log line.
   - In a vertical writing mode, `own_height` uses the raw value.
   - `background-repeat` has no two-value syntax and no `space` or `round`.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a

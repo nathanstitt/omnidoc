@@ -97,7 +97,9 @@ fn pct_width_of(b: &BoxNode) -> Option<f64> {
 }
 
 impl<'a> TableGrid<'a> {
-    fn add_column_hint(&mut self, node: &'a BoxNode, n: usize) {
+    /// Adds `n` columns of a column box; gives the number of columns that
+    /// are past `MAX_GRID_COLS`, which are not made.
+    fn add_column_hint(&mut self, node: &'a BoxNode, n: usize) -> usize {
         let mut col = GridCol {
             node: Some(node),
             ..GridCol::IMPLICIT
@@ -108,8 +110,9 @@ impl<'a> TableGrid<'a> {
         if let Some(pct) = pct_width_of(node) {
             col.pct = pct;
         }
-        let n = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
-        self.cols.extend(std::iter::repeat_n(col, n));
+        let made = n.min(MAX_GRID_COLS.saturating_sub(self.cols.len()));
+        self.cols.extend(std::iter::repeat_n(col, made));
+        n - made
     }
 
     /// Reports whether slot (r, c) is in the budget of the grid.
@@ -161,10 +164,11 @@ impl<'a> TableGrid<'a> {
                 .filter(|c| c.display == DisplayKind::TableRow)
                 .map(move |c| (c, Some(group)))
         };
+        let mut dropped_cols = 0;
         for c in &table.children {
             match c.display {
                 DisplayKind::TableCaption => g.caption = g.caption.or(Some(c)),
-                DisplayKind::TableColumn => g.add_column_hint(c, span_of(c)),
+                DisplayKind::TableColumn => dropped_cols += g.add_column_hint(c, span_of(c)),
                 DisplayKind::TableColumnGroup => {
                     let start = g.cols.len();
                     let cols: Vec<&BoxNode> = c
@@ -173,10 +177,10 @@ impl<'a> TableGrid<'a> {
                         .filter(|cc| cc.display == DisplayKind::TableColumn)
                         .collect();
                     for cc in &cols {
-                        g.add_column_hint(cc, span_of(cc));
+                        dropped_cols += g.add_column_hint(cc, span_of(cc));
                     }
                     if cols.is_empty() {
-                        g.add_column_hint(c, span_of(c));
+                        dropped_cols += g.add_column_hint(c, span_of(c));
                     }
                     if g.cols.len() > start {
                         g.col_groups.push(GridSpan {
@@ -192,6 +196,11 @@ impl<'a> TableGrid<'a> {
                 DisplayKind::TableRow => body.push((c, None)),
                 _ => {}
             }
+        }
+        if dropped_cols > 0 {
+            tracing::warn!(
+                "css layout: table: {dropped_cols} columns of column boxes are past the limit of {MAX_GRID_COLS} columns; dropped"
+            );
         }
         g.header_rows = head.len();
         let visual: Rows = head.into_iter().chain(body).chain(foot).collect();
@@ -1031,7 +1040,14 @@ mod tests {
         };
         let mut t = table(vec![vec![1]]);
         t.children.splice(0..0, std::iter::repeat_n(col, 200));
-        let g = TableGrid::build(&t);
+        let (g, log) = omnidoc_testlog::messages(|| TableGrid::build(&t));
+        assert_eq!(
+            log,
+            [format!(
+                "css layout: table: {} columns of column boxes are past the limit of 65536 columns; dropped",
+                200_000 - MAX_GRID_COLS
+            )]
+        );
         assert_eq!(g.cols.len(), MAX_GRID_COLS);
         assert_eq!(g.cells.len(), 1);
     }

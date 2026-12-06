@@ -288,6 +288,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   height gave its children no definite height).
 - Layout: `replaced-percent-height-auto` (a percentage height of a replaced box with no
   definite basis used the `height` attribute; it is now `auto`, with no log line).
+- Layout: `table-column-budget-log` (the columns of column boxes past the column limit were
+  dropped with no log line).
 
 ## [1.1.2] — 2026-10-29
 
