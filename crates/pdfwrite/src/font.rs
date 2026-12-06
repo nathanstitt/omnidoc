@@ -383,7 +383,7 @@ fn utf16_be_hex(runes: &[char]) -> String {
 /// Go `pfbToType1`: the Type 1 program that `/FontFile` holds, and its
 /// clear-text, binary and trailer lengths. A PFB container is unwrapped;
 /// a raw program is split at `eexec` and at the trailing zeros.
-fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     if data.len() >= 2 && data[0] == 0x80 {
         decode_pfb_segments(data)
     } else {
@@ -391,8 +391,30 @@ fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
     }
 }
 
+/// A Type 1 program that cannot be split into its three parts. The offsets
+/// are byte offsets in the data.
+#[derive(Debug, thiserror::Error)]
+enum PfbError {
+    #[error("bad PFB segment marker at {0}")]
+    Marker(usize),
+    #[error("cut PFB segment header at {0}")]
+    Header(usize),
+    #[error("PFB segment of {len} bytes at {start} runs past the end of the {total}-byte data")]
+    Overrun {
+        start: usize,
+        len: usize,
+        total: usize,
+    },
+    #[error("unknown PFB segment type {0}")]
+    SegmentType(u8),
+    #[error("PFB has no header or eexec segment")]
+    MissingSegment,
+    #[error("Type 1 program has no eexec marker")]
+    NoEexec,
+}
+
 /// Go `decodePFBSegments`.
-fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     let mut out = Vec::with_capacity(data.len());
     let (mut l1, mut l2, mut l3) = (0, 0, 0);
     // 0: the clear-text header, 1: the binary part, 2: the trailer.
@@ -400,22 +422,23 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
     let mut i = 0;
     while i + 2 <= data.len() {
         if data[i] != 0x80 {
-            return Err(format!("pdfwrite: bad PFB segment marker at {i}"));
+            return Err(PfbError::Marker(i));
         }
         let seg_type = data[i + 1];
         if seg_type == 3 {
             break;
         }
         let Some(head) = data.get(i + 2..i + 6) else {
-            return Err(format!("pdfwrite: truncated PFB segment header at {i}"));
+            return Err(PfbError::Header(i));
         };
         let n = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let start = i + 6;
         let Some(seg) = start.checked_add(n).and_then(|end| data.get(start..end)) else {
-            return Err(format!(
-                "pdfwrite: PFB segment overruns data ({start}+{n} > {})",
-                data.len()
-            ));
+            return Err(PfbError::Overrun {
+                start,
+                len: n,
+                total: data.len(),
+            });
         };
         match seg_type {
             1 => {
@@ -432,13 +455,13 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
                 phase = 1;
                 l2 += n;
             }
-            t => return Err(format!("pdfwrite: unknown PFB segment type {t}")),
+            t => return Err(PfbError::SegmentType(t)),
         }
         out.extend_from_slice(seg);
         i = start + n;
     }
     if l1 == 0 || l2 == 0 {
-        return Err("pdfwrite: PFB missing header or eexec segment".into());
+        return Err(PfbError::MissingSegment);
     }
     if l3 == 0 {
         let t = type1_trailer();
@@ -449,9 +472,9 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
 }
 
 /// Go `splitRawType1`.
-fn split_raw_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+fn split_raw_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     let Some(idx) = find(data, b"eexec") else {
-        return Err("pdfwrite: raw Type1 has no eexec marker".into());
+        return Err(PfbError::NoEexec);
     };
     let mut h = idx + 5;
     while h < data.len() && matches!(data[h], b'\r' | b'\n' | b' ' | b'\t') {
@@ -630,8 +653,18 @@ mod tests {
         assert_eq!(l[..2], [3, 2]);
         assert_eq!(l[2], type1_trailer().len());
         assert_eq!(&prog[..5], b"abc\x09\x09");
-        assert!(pfb_to_type1(&[0x80, 1, 9, 0, 0, 0]).is_err());
-        assert!(pfb_to_type1(&[0x80, 7, 0, 0, 0, 0]).is_err());
+        assert!(matches!(
+            pfb_to_type1(&[0x80, 1, 9, 0, 0, 0]),
+            Err(PfbError::Overrun {
+                start: 6,
+                len: 9,
+                total: 6
+            })
+        ));
+        assert!(matches!(
+            pfb_to_type1(&[0x80, 7, 0, 0, 0, 0]),
+            Err(PfbError::SegmentType(7))
+        ));
     }
 
     #[test]
@@ -641,7 +674,7 @@ mod tests {
         raw.extend_from_slice(b"cleartomark");
         let (_, l) = pfb_to_type1(&raw).unwrap();
         assert_eq!(l, [12, 3, 43]);
-        assert!(pfb_to_type1(b"no marker").is_err());
+        assert!(matches!(pfb_to_type1(b"no marker"), Err(PfbError::NoEexec)));
     }
 
     #[test]

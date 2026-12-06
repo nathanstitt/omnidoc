@@ -98,13 +98,13 @@ impl Writer {
 
     /// The whole file: header, body, cross-reference table and trailer.
     /// An id that was allocated and never filled is an error of the writer.
-    pub(crate) fn serialize(&self) -> Result<Vec<u8>, String> {
+    pub(crate) fn serialize(&self) -> Result<Vec<u8>, crate::Error> {
         let mut b: Vec<u8> = b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n".to_vec();
         let mut offsets = Vec::with_capacity(self.objs.len());
         for (i, obj) in self.objs.iter().enumerate() {
             let id = i + 1;
             let Some(obj) = obj else {
-                return Err(format!("pdfwrite: object {id} allocated but never put"));
+                return Err(crate::Error::Unfilled(id));
             };
             offsets.push(b.len());
             b.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
@@ -257,6 +257,6 @@ mod tests {
     fn unfilled_object_is_an_error() {
         let mut w = Writer::default();
         w.alloc();
-        assert!(w.serialize().is_err());
+        assert!(matches!(w.serialize(), Err(crate::Error::Unfilled(1))));
     }
 }

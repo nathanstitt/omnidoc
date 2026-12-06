@@ -24,6 +24,7 @@ zune-jpeg = "0.5"
 gif = "0.14"
 image-webp = "0.2"
 omnidoc-heif = { path = "../heif" }
+thiserror = "2.0.21"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]

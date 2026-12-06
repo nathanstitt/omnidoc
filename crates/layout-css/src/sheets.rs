@@ -40,7 +40,11 @@ pub(crate) fn add_author_sheet(
         let data = match loader.load(&import.url) {
             Ok(resource) => resource.data,
             Err(e) => {
-                tracing::warn!("css: @import {:?}: {e} (skipped)", import.url);
+                tracing::warn!(
+                    "css: @import {:?}: {} (skipped)",
+                    import.url,
+                    omnidoc_gostd::ErrorChain(&e)
+                );
                 continue;
             }
         };

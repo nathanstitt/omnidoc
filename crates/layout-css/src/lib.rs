@@ -42,6 +42,7 @@ pub use boxtree::{
 };
 pub use build::{build, BoxTree};
 pub use control::ControlContent;
+pub use decode_errors::ImageError;
 pub use engine::{propagate_canvas_background, Engine};
 pub use fragment::{
     BackgroundImageContent, BorderEdge, FragId, Fragment, Frags, GlyphFragment, ImageContent,

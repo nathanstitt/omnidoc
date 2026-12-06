@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use omnidoc_css::FontFace;
 use omnidoc_font::{Face, Style};
-use omnidoc_gostd::to_lower;
+use omnidoc_gostd::{to_lower, ErrorChain};
 use omnidoc_resource::ResourceLoader;
 
 use crate::system::{extension, SystemFontProvider, FONT_EXTS};
@@ -298,12 +298,21 @@ impl FaceCache {
                 if !FONT_EXTS.contains(&ext.as_str()) {
                     continue;
                 }
-                let loaded = std::fs::read(dir.join(&name))
-                    .map_err(|e| e.to_string())
-                    .and_then(|data| Face::load_sfnt(&data).map_err(|e| e.to_string()));
-                match loaded {
+                let data = match std::fs::read(dir.join(&name)) {
+                    Ok(data) => data,
+                    Err(e) => {
+                        self.log(|| format!("font: fallback directory {shown:?}: {name}: {e}"));
+                        continue;
+                    }
+                };
+                match Face::load_sfnt(&data) {
                     Ok(face) => faces.push(Arc::new(face)),
-                    Err(e) => self.log(|| format!("font: fallback directory {shown:?}: {name}: {e}")),
+                    Err(e) => self.log(|| {
+                        format!(
+                            "font: fallback directory {shown:?}: {name}: {}",
+                            ErrorChain(&e)
+                        )
+                    }),
                 }
             }
             faces
@@ -336,7 +345,10 @@ impl FaceCache {
             Ok(face) => Some(Arc::new(face)),
             Err(e) => {
                 self.log(|| {
-                    format!("font provider {family:?}: decode failed (non-sfnt program?): {e}")
+                    format!(
+                        "font provider {family:?}: decode failed (non-sfnt program?): {}",
+                        ErrorChain(&e)
+                    )
                 });
                 None
             }
@@ -359,8 +371,9 @@ impl FaceCache {
                             Err(e) => {
                                 self.log(|| {
                                     format!(
-                                        "@font-face {family:?}: fetch {:?} failed: {e}",
-                                        src.url
+                                        "@font-face {family:?}: fetch {:?} failed: {}",
+                                        src.url,
+                                        ErrorChain(&e)
                                     )
                                 });
                                 None
@@ -372,7 +385,9 @@ impl FaceCache {
                 let Some(raw) = raw else { continue };
                 match Face::load_sfnt(&raw) {
                     Ok(face) => return Some(Arc::new(face)),
-                    Err(e) => self.log(|| format!("@font-face {family:?}: decode failed: {e}")),
+                    Err(e) => self.log(|| {
+                        format!("@font-face {family:?}: decode failed: {}", ErrorChain(&e))
+                    }),
                 }
             }
         }

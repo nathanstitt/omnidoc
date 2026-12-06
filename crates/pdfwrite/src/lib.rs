@@ -46,6 +46,19 @@ mod shading;
 
 pub use page::write_document;
 
+/// Why a PDF could not be written.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The output did not take the data.
+    #[error("write")]
+    Write(#[source] std::io::Error),
+    /// The writer allocated an object number and gave the object no value.
+    /// A defect of the writer.
+    #[error("object {0} allocated but never written")]
+    Unfilled(usize),
+}
+
 /// Go `Options`: the geometry of the PDF pages.
 ///
 /// When the page size is not set (0 or less), each PDF page has the size

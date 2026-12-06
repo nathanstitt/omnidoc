@@ -692,7 +692,12 @@ impl Document {
                 workers: opts.workers,
             },
         )
-        .map_err(|e| Error::other(format!("omnidoc: write pdf: {e}")))
+        .map_err(|e| {
+            Error::other(format!(
+                "omnidoc: write pdf: {}",
+                omnidoc_gostd::ErrorChain(&e)
+            ))
+        })
     }
 }
 

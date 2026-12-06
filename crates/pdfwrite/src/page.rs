@@ -10,7 +10,7 @@ use omnidoc_render::Matrix;
 use crate::device::{EncodedImage, PageDevice, PendingForm, Resources};
 use crate::font::FontEmbedder;
 use crate::object::{dict, format_real, Dict, Obj, Ref, Writer};
-use crate::Options;
+use crate::{Error, Options};
 
 /// Go `band`: a vertical slice of a layout page on one PDF page.
 struct Band<'p> {
@@ -40,7 +40,7 @@ pub fn write_document(
     out: &mut dyn std::io::Write,
     pages: &Pages,
     opts: &Options,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let margin = opts.margin_pt.max(0.0);
     let pinned = opts.page_height_pt > 0.0;
     let mut bands = Vec::new();
@@ -126,8 +126,7 @@ pub fn write_document(
 
     let rendered = render_parallel(&bands, &embed, opts);
     let data = assemble(&rendered, &embed, opts)?;
-    out.write_all(&data)
-        .map_err(|e| format!("pdfwrite: write: {e}"))
+    out.write_all(&data).map_err(Error::Write)
 }
 
 /// Go `renderBandsParallel`: the bands on a pool of threads, in band
@@ -210,7 +209,7 @@ fn assemble(
     rendered: &[Option<Rendered>],
     embed: &FontEmbedder,
     opts: &Options,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Error> {
     let mut w = Writer::default();
     let pages_ref = w.alloc();
     let fonts = embed.emit_all(&mut w);

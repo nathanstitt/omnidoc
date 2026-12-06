@@ -54,7 +54,8 @@ pub(crate) fn decode_config(data: &[u8]) -> Result<ImageConfig, String> {
 pub(crate) fn transcode_to_png(data: &[u8]) -> Result<(Vec<u8>, ImageConfig), String> {
     let cfg = decode_config(data)?;
     // The decoders give pixels that are not premultiplied.
-    let pix = decode_image_bytes(data, "")?;
+    let pix =
+        decode_image_bytes(data, "").map_err(|e| omnidoc_gostd::ErrorChain(&e).to_string())?;
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, pix.width, pix.height);
     enc.set_color(png::ColorType::Rgba);

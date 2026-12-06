@@ -1001,6 +1001,7 @@ dependencies = [
  "omnidoc-svg-draw",
  "omnidoc-testlog",
  "png",
+ "thiserror",
  "tracing",
  "zune-jpeg",
 ]
@@ -1053,6 +1054,7 @@ dependencies = [
  "omnidoc-layout-paint",
  "omnidoc-render",
  "omnidoc-testlog",
+ "thiserror",
  "tracing",
 ]
 
