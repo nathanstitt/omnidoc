@@ -34,7 +34,7 @@ func newType0Font(doc *pdf.Document, fontDict pdf.Dict) (*type0Font, error) {
 		return nil, ErrUnsupportedFontType
 	}
 
-	prog, err := embeddedCIDProgram(doc, cidFont)
+	prog, raw, err := embeddedCIDProgram(doc, cidFont)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +46,14 @@ func newType0Font(doc *pdf.Document, fontDict pdf.Dict) (*type0Font, error) {
 	f.w = parseCIDWidths(doc, doc.GetArray(cidFont["W"]))
 	f.toUni = parseToUnicode(doc, fontDict)
 	f.cidToGID = buildCIDToGID(doc, cidFont, prog.numGlyphs())
+	// A CIDFontType0 over a CID-keyed CFF program selects glyphs by CID through
+	// the program's charset (ISO 32000-2 §9.7.4.2); /CIDToGIDMap applies to Type 2
+	// only. A name-keyed program keeps CIDs as GIDs.
+	if st, _ := doc.GetName(cidFont["Subtype"]); st == "CIDFontType0" {
+		if gidToCID, ok := CFFGIDToCID(raw); ok {
+			f.cidToGID = charsetCIDToGID(gidToCID)
+		}
+	}
 	return f, nil
 }
 
@@ -58,33 +66,48 @@ func firstDescendant(doc *pdf.Document, fontDict pdf.Dict) pdf.Dict {
 	return doc.GetDict(arr[0])
 }
 
-// embeddedCIDProgram parses the embedded program for a CIDFont. CIDFontType2
-// uses FontFile2 (TrueType); CIDFontType0 uses FontFile3 (bare CFF/CIDFontType0C,
-// or an OpenType wrapper).
-func embeddedCIDProgram(doc *pdf.Document, cidFont pdf.Dict) (*program, error) {
+// embeddedCIDProgram parses the embedded program for a CIDFont, returning it with
+// its decoded bytes. CIDFontType2 uses FontFile2 (TrueType); CIDFontType0 uses
+// FontFile3 (bare CFF/CIDFontType0C, or an OpenType wrapper).
+func embeddedCIDProgram(doc *pdf.Document, cidFont pdf.Dict) (*program, []byte, error) {
 	desc := doc.GetDict(cidFont["FontDescriptor"])
 	if desc == nil {
-		return nil, ErrNoEmbeddedProgram
+		return nil, nil, ErrNoEmbeddedProgram
 	}
 	if s := doc.GetStream(desc["FontFile2"]); s != nil {
 		b, _, derr := doc.DecodedStream(s)
 		if derr != nil {
-			return nil, ErrUnsupportedFontProgram
+			return nil, nil, ErrUnsupportedFontProgram
 		}
-		return parseProgram(withCmap(b), progTrueType)
+		p, err := parseProgram(withCmap(b), progTrueType)
+		return p, b, err
 	}
 	if s := doc.GetStream(desc["FontFile3"]); s != nil {
 		b, _, derr := doc.DecodedStream(s)
 		if derr != nil {
-			return nil, ErrUnsupportedFontProgram
+			return nil, nil, ErrUnsupportedFontProgram
 		}
 		sub, _ := doc.GetName(s.Dict["Subtype"])
 		if sub == "OpenType" {
-			return parseProgram(withCmap(b), progTrueType)
+			p, err := parseProgram(withCmap(b), progTrueType)
+			return p, b, err
 		}
-		return parseProgram(b, progCFF)
+		p, err := parseProgram(b, progCFF)
+		return p, b, err
 	}
-	return nil, ErrNoEmbeddedProgram
+	return nil, nil, ErrNoEmbeddedProgram
+}
+
+// charsetCIDToGID inverts a CID-keyed CFF charset into the CID→GID lookup. A CID
+// the charset does not list draws .notdef, as in other readers.
+func charsetCIDToGID(gidToCID []uint16) func(int) fonts.GID {
+	m := make(map[int]fonts.GID, len(gidToCID))
+	for g, c := range gidToCID {
+		if _, dup := m[int(c)]; !dup {
+			m[int(c)] = fonts.GID(g)
+		}
+	}
+	return func(cid int) fonts.GID { return m[cid] }
 }
 
 // buildCIDToGID returns the CID→GID mapping function from /CIDToGIDMap: the name

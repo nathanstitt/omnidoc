@@ -2,9 +2,13 @@ package pdfwrite
 
 import (
 	"bytes"
+	"fmt"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/nathanstitt/omnidoc/pkg/internal/font"
+	"github.com/nathanstitt/omnidoc/testdata/gen"
 )
 
 // serializeWithFont emits fe's face tree, keeps it reachable, and serializes.
@@ -154,5 +158,117 @@ func TestPFBToType1(t *testing.T) {
 	}
 	if !bytes.HasPrefix(prog, []byte("%!")) {
 		t.Fatalf("Type1 program should start with %%! header")
+	}
+}
+
+// embedRunes records each rune of s against face and returns the codes used.
+func embedRunes(t *testing.T, fe *fontEmbedder, face *font.Face, s string) []uint16 {
+	t.Helper()
+	var codes []uint16
+	for _, r := range s {
+		gid, ok := face.GID(r)
+		if !ok {
+			t.Fatalf("no glyph for %q", r)
+		}
+		code, embedded := fe.use(face, gid, []rune{r})
+		if !embedded {
+			t.Fatalf("glyph %d for %q not embeddable", gid, r)
+		}
+		codes = append(codes, code)
+	}
+	return codes
+}
+
+// A CFF-flavoured OpenType face goes out as a CIDFontType0 with its CFF table in
+// /FontFile3 /Subtype /CIDFontType0C (ISO 32000-2 Table 124) — not as a CIDFontType2
+// with /FontFile2, which declares a TrueType program and is what made poppler
+// warn "Mismatch between font type and embedded font file". It is named after
+// its PostScript name, untagged because the whole program is embedded, and the
+// Type0 name carries the CMap suffix Table 119 asks for.
+func TestEmbedCFFOpenTypeAsCIDFontType0(t *testing.T) {
+	face, err := font.LoadSFNT(gen.SourceSansOTF())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := newFontEmbedder()
+	for i, code := range embedRunes(t, fe, face, "AB") {
+		if gid, _ := face.GID(rune('A' + i)); code != gid {
+			t.Errorf("name-keyed CFF code = %d, want the GID %d", code, gid)
+		}
+	}
+	w := newWriter()
+	out := serializeWithFont(t, w, fe.emit(w, face))
+	for _, want := range []string{"/Subtype /CIDFontType0", "/FontFile3", "/Subtype /CIDFontType0C",
+		"/FontName /SourceSans3-Regular", "/BaseFont /SourceSans3-Regular-Identity-H"} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("output missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"/CIDFontType2", "/FontFile2", "/CIDToGIDMap", "DTACUL", "/OpenType"} {
+		if bytes.Contains(out, []byte(unwanted)) {
+			t.Errorf("output contains %q", unwanted)
+		}
+	}
+}
+
+// A CID-keyed CFF program reaches its glyphs through its charset, so the codes
+// (and the /W keys) are CIDs, not GIDs.
+func TestEmbedCIDKeyedCFFEmitsCIDs(t *testing.T) {
+	face, err := font.LoadSFNT(gen.SourceSansCIDKeyedOTF())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fe := newFontEmbedder()
+	codes := embedRunes(t, fe, face, "A")
+	gid, _ := face.GID('A')
+	want := gid + gen.CIDKeyedCIDOffset
+	if codes[0] != want {
+		t.Fatalf("CID-keyed code = %d, want CID %d (GID %d + offset)", codes[0], want, gid)
+	}
+	w := newWriter()
+	out := serializeWithFont(t, w, fe.emit(w, face))
+	if !bytes.Contains(out, []byte(fmt.Sprintf("/W [%d [", want))) {
+		t.Errorf("/W is not keyed by CID %d", want)
+	}
+}
+
+// A subset is tagged (§9.6.4) and two subsets in one file never share a tag,
+// even of the same font with the same glyphs; a whole Type1 program is not.
+func TestEmbeddedFontNames(t *testing.T) {
+	fe := newFontEmbedder()
+	var names []string
+	for range 2 {
+		face, _ := font.LoadStandard("Courier", font.Style{}) // a fresh Inconsolata face each time
+		embedRunes(t, fe, face, "AB")
+		w := newWriter()
+		out := serializeWithFont(t, w, fe.emit(w, face))
+		m := regexp.MustCompile(`/FontName /([A-Z]{6})\+Inconsolata-Regular`).FindSubmatch(out)
+		if m == nil {
+			t.Fatalf("TrueType subset not named TAG+Inconsolata-Regular:\n%s", out)
+		}
+		names = append(names, string(m[1]))
+	}
+	if names[0] == names[1] {
+		t.Errorf("two subsets share the tag %s", names[0])
+	}
+
+	t1, _ := font.LoadStandard("Helvetica", font.Style{})
+	embedRunes(t, fe, t1, "H")
+	w := newWriter()
+	if out := serializeWithFont(t, w, fe.emit(w, t1)); !bytes.Contains(out, []byte("/BaseFont /TeXGyreHeros-Regular")) {
+		t.Errorf("Type1 font not named after its /FontName:\n%s", out)
+	}
+}
+
+func TestPostScriptNameSanitized(t *testing.T) {
+	for in, want := range map[string]string{
+		"Source Sans 3/Bold(x)": "SourceSans3Boldx",
+		"":                      "Embedded",
+		"\x00\x01":              "Embedded",
+		strings.Repeat("A", 80): strings.Repeat("A", 63),
+	} {
+		if got := postScriptName(in); got != want {
+			t.Errorf("postScriptName(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
