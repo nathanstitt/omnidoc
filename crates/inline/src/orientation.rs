@@ -1,10 +1,10 @@
-//! Glyph orientation in vertical text. Port of Go `orientation.go`.
+//! Glyph orientation in vertical text.
 
 use crate::tables::UPRIGHT;
 use crate::Glyph;
 
 /// A quarter turn clockwise, in radians.
-pub const QUARTER_TURN: f64 = std::f64::consts::FRAC_PI_2;
+pub(crate) const QUARTER_TURN: f64 = std::f64::consts::FRAC_PI_2;
 
 /// The rotation of a glyph in a vertical line for a `text-orientation`
 /// value, and whether the glyph is sideways. With `mixed` (and each value
@@ -21,7 +21,7 @@ pub fn glyph_rotation(orient: &str, runes: &[char]) -> (f64, bool) {
 
 /// Reports whether each character is upright in vertical text. `false` for
 /// no character.
-pub fn upright_in_vertical(runes: &[char]) -> bool {
+pub(crate) fn upright_in_vertical(runes: &[char]) -> bool {
     !runes.is_empty()
         && runes
             .iter()
@@ -50,7 +50,6 @@ pub fn vertical_advance_pt(g: &Glyph) -> f64 {
 mod tests {
     use super::*;
 
-    // Go TestGlyphRotation*, TestUprightInVertical.
     #[test]
     fn rotation() {
         assert_eq!(glyph_rotation("mixed", &['中']), (0.0, false));

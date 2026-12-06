@@ -1,5 +1,5 @@
-//! The visual order of a line (UAX #9). Port of Go `bidi.go`; the levels
-//! come from the `unicode-bidi` crate.
+//! The visual order of a line (UAX #9). The levels come from the
+//! `unicode-bidi` crate.
 
 use unicode_bidi::{bidi_class, BidiClass, BidiInfo, Level};
 
@@ -58,9 +58,8 @@ fn line_text(glyphs: &[Glyph]) -> (Vec<char>, Vec<usize>) {
 /// logical order is the visual order already.
 ///
 /// The levels are those of rules L1 and the order is that of rule L2 of
-/// UAX #9 (rule bidi-l2; Go reversed only runs of one direction, which is
-/// wrong for levels above 1). A glyph at an odd level is mirrored (rule
-/// L4).
+/// UAX #9 (rule bidi-l2), also for levels above 1. A glyph at an odd level
+/// is mirrored (rule L4).
 pub fn reorder(glyphs: &[Glyph], dir: ParagraphDirection) -> Option<Vec<Glyph>> {
     if glyphs.len() < 2 {
         return None;
@@ -71,7 +70,7 @@ pub fn reorder(glyphs: &[Glyph], dir: ParagraphDirection) -> Option<Vec<Glyph>> 
     }
     // The levels are those of the text before the first paragraph
     // separator (a carriage return is one). The last run goes on to the end
-    // of the line, with its direction. That is what the Go library gives.
+    // of the line, with its direction.
     let prefix = text
         .iter()
         .position(|&c| bidi_class(c) == BidiClass::B)
@@ -155,7 +154,6 @@ mod tests {
             .map(|g| g.iter().flat_map(|g| g.runes.as_slice().to_vec()).collect())
     }
 
-    // Go TestReorder*.
     #[test]
     fn order() {
         use ParagraphDirection::*;

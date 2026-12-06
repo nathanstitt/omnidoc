@@ -149,6 +149,8 @@ A Rust workspace replaces the Go module. The record of the port is in
     `PagePseudo`, `PageRule`, `UsedMarginBox`, `UnsupportedSelector`, `StringSetEntry` and
     `Length::ZERO` (the fields of `ComputedStyle` and `Stylesheet` keep their types);
     `Stylesheet::rules_for_media` is removed (no user).
+  - `omnidoc_inline`: `ELLIPSIS`, `QUARTER_TURN`, `cluster_start`, `upright_in_vertical` and
+    the `lead_edge_pt`, `trail_edge_pt` and `edge_pt` methods of `InlineBoxStyle`.
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

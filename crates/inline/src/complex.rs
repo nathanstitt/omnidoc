@@ -1,5 +1,5 @@
-//! The OpenType shaper, for the scripts that need it. Port of Go
-//! `complex.go`; `harfrust` replaces the Go HarfBuzz port.
+//! The OpenType shaper, for the scripts that need it. The shaper is
+//! `harfrust`.
 
 use omnidoc_font::{Face, Runes};
 

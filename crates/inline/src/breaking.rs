@@ -1,4 +1,4 @@
-//! Glyphs to lines. Port of Go `break.go` and `line.go`.
+//! Glyphs to lines.
 
 use crate::bidi::{reorder, ParagraphDirection};
 use crate::grapheme::cluster_start;
@@ -267,7 +267,6 @@ mod tests {
             .collect()
     }
 
-    // Go TestBreak*.
     #[test]
     fn breaks() {
         assert_eq!(
@@ -295,7 +294,6 @@ mod tests {
         );
     }
 
-    // Go TestBreakNext*, TestVisibleWidth, TestCountSpaces, TestPlace.
     #[test]
     fn next_line_and_measures() {
         let g = glyphs("aa bb cc");

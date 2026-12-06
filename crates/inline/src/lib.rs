@@ -1,5 +1,5 @@
 //! Inline text layout: text runs to positioned glyphs, glyphs to lines, and
-//! the visual order of a line. Port of Go `pkg/internal/layout/inline`.
+//! the visual order of a line.
 //!
 //! Text is shaped one character at a time through the character map of its
 //! face. Only the scripts that need it (Arabic and its relatives) go
@@ -27,9 +27,8 @@ pub use breaking::{
     visible_width,
 };
 pub use breaking::{Align, Line, Placement};
-pub use ellipsis::{append_ellipsis, shape_ellipsis, truncate_with_ellipsis, ELLIPSIS};
-pub use grapheme::cluster_start;
-pub use orientation::{glyph_rotation, upright_in_vertical, vertical_advance_pt, QUARTER_TURN};
+pub use ellipsis::{append_ellipsis, shape_ellipsis, truncate_with_ellipsis};
+pub use orientation::{glyph_rotation, vertical_advance_pt};
 pub use shape::shape;
 
 /// CSS `word-break` and `overflow-wrap`, as one mode.
@@ -99,15 +98,15 @@ impl InlineBoxStyle {
     }
 
     /// The width that the start of the box takes: padding and border.
-    pub fn lead_edge_pt(&self) -> f64 {
+    pub(crate) fn lead_edge_pt(&self) -> f64 {
         self.padding_left_pt + self.border_pt()
     }
 
-    pub fn trail_edge_pt(&self) -> f64 {
+    pub(crate) fn trail_edge_pt(&self) -> f64 {
         self.padding_right_pt + self.border_pt()
     }
 
-    pub fn edge_pt(&self, edge: InlineEdge) -> f64 {
+    pub(crate) fn edge_pt(&self, edge: InlineEdge) -> f64 {
         match edge {
             InlineEdge::Lead => self.lead_edge_pt(),
             InlineEdge::Trail => self.trail_edge_pt(),

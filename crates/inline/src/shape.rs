@@ -1,4 +1,4 @@
-//! Text runs to glyphs. Port of Go `shape.go`.
+//! Text runs to glyphs.
 
 use std::collections::HashSet;
 
@@ -34,7 +34,7 @@ fn invisible(r: u32) -> bool {
     )
 }
 
-/// `a` modulo `m` by subtraction, as Go does it; 0 if `m` is 0 or less.
+/// `a` modulo `m` by repeated subtraction, not by `%`; 0 if `m` is 0 or less.
 fn modulo(mut a: f64, m: f64) -> f64 {
     if m <= 0.0 {
         return 0.0;
