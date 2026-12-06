@@ -144,6 +144,12 @@ fn line_width(value: &str) -> Option<Length> {
     valid.then_some(l)
 }
 
+/// A `<line-style>` (CSS Backgrounds 3 §3.2), in lower case; `None` if the
+/// value is not one.
+fn border_style(value: &str) -> Option<Text> {
+    keyword(value.trim(), &BORDER_STYLES)
+}
+
 /// A border colour; `Some(None)` for `currentcolor`, `None` if it is not
 /// valid.
 fn border_color(value: &str) -> Option<Option<Rgba8>> {
@@ -511,32 +517,27 @@ fn apply_known(
         "border-right-color" => set_border_color(cs, 1, border_color(value)?),
         "border-bottom-color" => set_border_color(cs, 2, border_color(value)?),
         "border-left-color" => set_border_color(cs, 3, border_color(value)?),
-        "border-top-style" => cs.border_top_style = raw(value),
-        "border-right-style" => cs.border_right_style = raw(value),
-        "border-bottom-style" => cs.border_bottom_style = raw(value),
-        "border-left-style" => cs.border_left_style = raw(value),
+        "border-top-style" => cs.border_top_style = border_style(value)?,
+        "border-right-style" => cs.border_right_style = border_style(value)?,
+        "border-bottom-style" => cs.border_bottom_style = border_style(value)?,
+        "border-left-style" => cs.border_left_style = border_style(value)?,
         "border-width" => {
             (
                 cs.border_top_width,
                 cs.border_right_width,
                 cs.border_bottom_width,
                 cs.border_left_width,
-            ) = box_lengths(value, length_not_auto)?.into();
+            ) = box_lengths(value, line_width)?.into();
         }
         "border-style" => {
             let sides = expand_box(&split_components(value))?;
-            if !sides
-                .iter()
-                .all(|s| BORDER_STYLES.contains(&s.to_ascii_lowercase().as_str()))
-            {
-                return None;
-            }
+            let [top, right, bottom, left] = sides.map(|s| border_style(&s));
             (
                 cs.border_top_style,
                 cs.border_right_style,
                 cs.border_bottom_style,
                 cs.border_left_style,
-            ) = sides.map(|s| raw(&s)).into();
+            ) = (top?, right?, bottom?, left?);
         }
         "border-color" => {
             let sides = expand_box(&split_components(value))?;
@@ -681,8 +682,8 @@ fn border_side(value: &str) -> Option<BorderSide> {
     for comp in comps {
         if let Some(l) = line_width(&comp) {
             set_once(&mut width, l)?;
-        } else if BORDER_STYLES.contains(&comp.to_ascii_lowercase().as_str()) {
-            set_once(&mut style, raw(&comp))?;
+        } else if let Some(s) = border_style(&comp) {
+            set_once(&mut style, s)?;
         } else {
             set_once(&mut color, border_color(&comp)?)?;
         }
@@ -1748,6 +1749,35 @@ mod tests {
         assert_eq!(cs.flex_basis.unit, LengthUnit::Content);
         let cs = style(&[("display", "INLINE-Block")]);
         assert_eq!(cs.display.as_str(), "inline-block");
+    }
+
+    // Rule `css-border-longhands`: a `border-*-style` value must be a
+    // `<line-style>` and a `border-width` side a `<line-width>` (CSS
+    // Backgrounds 3 §3.2, §3.3); a value that is not valid is dropped.
+    #[test]
+    fn border_longhands_are_validated() {
+        let cs = style(&[
+            ("border-top-style", "dotted"),
+            ("border-top-style", "wavy"),
+            ("border-left-style", "SOLID"),
+            ("border-right-style", "solid"),
+            ("border-right-style", "solid solid"),
+            ("border-width", "1px 2px 3px 4px"),
+            ("border-width", "10%"),
+            ("border-width", "-1px"),
+            ("border-bottom-style", "ridge"),
+            ("border-style", "solid bogus"),
+        ]);
+        assert_eq!(cs.border_top_style.as_str(), "dotted");
+        assert_eq!(cs.border_left_style.as_str(), "solid");
+        assert_eq!(cs.border_right_style.as_str(), "solid");
+        assert_eq!(cs.border_bottom_style.as_str(), "ridge");
+        assert_eq!(cs.border_left_width, px(4.0));
+        let cs = style(&[("border-style", "solid"), ("border-width", "thin THICK")]);
+        assert_eq!(
+            (cs.border_top_width, cs.border_right_width),
+            (px(1.0), px(5.0))
+        );
     }
 
     // Rule `css-single-token`: a value with tokens after its grammar is not
