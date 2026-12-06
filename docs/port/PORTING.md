@@ -2794,6 +2794,20 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- Office formats and fonts (found 2026-12-05):
+  - `OsFontProvider::load_styled` returns the whole TTC file and ignores the face index of
+    fontdb: a bold Helvetica (`Helvetica.ttc`) loads face 0 (regular).
+  - The PDF writer (`crates/pdfwrite/src/font.rs`) writes each font as BaseFont
+    `DTACUL+Embedded`, Flags 4 and ItalicAngle 0: bold and italic are lost when a written PDF is
+    extracted again.
+  - Extraction does not find synthetic bold (render mode 2) or a slanted text matrix, and does
+    not keep emphasis in headings and table cells.
+  - Wrapping arithmetic is still in `crates/docx` (parse.rs, write.rs), `omnidoc/src/docx.rs`,
+    `omnidoc/src/pptx.rs` (`level + 1`), `crates/zip` (offsets) and `omnidoc-cli` flag.rs.
+  - `set_row_height` and `clear_row_height` accept a row past 1048576.
+  - The paragraph that names `crates/xlsx/tests/reader.rs` (564 recorded workbooks) is stale:
+    that folder does not exist.
+
 - PDF (found 2026-12-05):
   - The TIFF predictor 2 decodes only 8-bit components; other depths pass through unchanged.
   - PostScript `round` rounds half away from zero (PLRM: half up). `sqrt` of a negative number
