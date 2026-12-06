@@ -691,12 +691,19 @@ impl<'a> SheetEdit<'a> {
 
     /// Go `SetDate`: the serial of `t` (UTC) in the date system of the
     /// workbook, and a date format (builtin 14, or 22 with a time) unless
-    /// the cell format already shows a date.
+    /// the cell format already shows a date. A time out of the date range
+    /// of the workbook (-9999-01-01 to 9999-12-31) is an error.
     pub fn set_date(&mut self, row: i64, col: i64, t: DateTime) -> Result<(), Error> {
         let date1904 = self.file.date1904();
+        let Some(serial) = time_to_serial(&t, date1904) else {
+            return Err(Error::Other(format!(
+                "xlsx: date out of range: {}",
+                t.format_date()
+            )));
+        };
         self.cell_for(row, col)?
             .create_element("v")
-            .set_text(&numfmt::general(time_to_serial(&t, date1904)));
+            .set_text(&numfmt::general(serial));
         self.ensure_date_num_fmt(row, col, &t)
     }
 
@@ -819,11 +826,7 @@ impl<'a> SheetEdit<'a> {
                 match omnidoc_gostd::parse_float(raw) {
                     None => Value::String(raw.to_string()),
                     Some(f) if numfmt::is_date(&self.num_fmt_code_for(out.style_id)) => {
-                        let date1904 = self.file.date1904();
-                        Value::Date {
-                            serial: f,
-                            time: numfmt::serial_to_time(f, date1904),
-                        }
+                        numfmt::date_value(f, self.file.date1904())
                     }
                     Some(f) => Value::Number(f),
                 }
@@ -1188,10 +1191,59 @@ pub(crate) fn format_cell_number(v: f64) -> String {
     }
 }
 
-/// Go `timeToSerial`: days since the epoch of the date system.
-pub(crate) fn time_to_serial(t: &DateTime, date1904: bool) -> f64 {
+/// Go `timeToSerial`: days since the epoch of the date system, or `None`
+/// when the time is out of the date range (ECMA-376 Part 1 18.17.4.1).
+/// (Go `Sub` stopped at about 292 years, so a later date got a wrong
+/// serial.)
+pub(crate) fn time_to_serial(t: &DateTime, date1904: bool) -> Option<f64> {
     let d = t.sub(&numfmt::epoch(date1904));
-    const HOUR: i64 = 3_600_000_000_000;
+    const HOUR: i128 = 3_600_000_000_000;
     let hours = (d / HOUR) as f64 + (d % HOUR) as f64 / (60.0 * 60.0 * 1e9);
-    hours / 24.0
+    let serial = hours / 24.0;
+    numfmt::date_serials(date1904)
+        .contains(&serial)
+        .then_some(serial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn date(y: i64, m: i64, d: i64, h: i64) -> DateTime {
+        DateTime::date(y, m, d, h, 0, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn date_serials() {
+        let mut f = File::new();
+        let mut sh = f.sheet("Sheet1").unwrap();
+        sh.set_date(1, 1, date(2023, 3, 15, 12)).unwrap();
+        assert_eq!(
+            sh.cell(1, 1).value,
+            Value::Date {
+                serial: 45000.5,
+                time: date(2023, 3, 15, 12)
+            }
+        );
+        // More than 292 years after the epoch.
+        sh.set_date(1, 2, date(9999, 12, 31, 0)).unwrap();
+        assert_eq!(
+            sh.cell(1, 2).value,
+            Value::Date {
+                serial: 2_958_465.0,
+                time: date(9999, 12, 31, 0)
+            }
+        );
+    }
+
+    // A time out of the date range has no serial: it is an error, not a
+    // serial that no reader shows as a date.
+    #[test]
+    fn date_out_of_the_range_is_an_error() {
+        let mut f = File::new();
+        let mut sh = f.sheet("Sheet1").unwrap();
+        assert!(sh.set_date(1, 1, date(10000, 1, 1, 0)).is_err());
+        assert!(sh.set_date(1, 1, date(-10000, 12, 31, 0)).is_err());
+        assert_eq!(sh.cell(1, 1).value, Value::Empty);
+    }
 }

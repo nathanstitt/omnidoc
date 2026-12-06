@@ -53,20 +53,44 @@ pub fn builtin_display(id: i64) -> Option<&'static str> {
 /// Serial 0 of the date system: 1899-12-30 (so that each serial from
 /// 1900-03-01 is correct, with the Lotus leap day of 1900) or 1904-01-01.
 pub fn epoch(date1904: bool) -> Time {
-    if date1904 {
-        Time::date(1904, 1, 1, 0, 0, 0, 0)
+    let (y, m, d) = if date1904 {
+        (1904, 1, 1)
     } else {
-        Time::date(1899, 12, 30, 0, 0, 0, 0)
+        (1899, 12, 30)
+    };
+    Time::date(y, m, d, 0, 0, 0, 0).expect("the epoch is in the range of a time")
+}
+
+/// The serials of a date, from -9999-01-01 to before 10000-01-01
+/// (ECMA-376 Part 1 18.17.4.1).
+pub(crate) fn date_serials(date1904: bool) -> std::ops::Range<f64> {
+    if date1904 {
+        -4_347_480.0..2_957_004.0
+    } else {
+        -4_346_018.0..2_958_466.0
+    }
+}
+
+/// The value of a number with a date format: a date, or a number when the
+/// serial is out of the date range.
+pub fn date_value(serial: f64, date1904: bool) -> crate::Value {
+    match serial_to_time(serial, date1904) {
+        Some(time) => crate::Value::Date { serial, time },
+        None => crate::Value::Number(serial),
     }
 }
 
 /// A serial as a UTC time: whole days, then the fraction rounded to a
-/// second. The conversions to an integer saturate (Go on arm64).
-pub fn serial_to_time(serial: f64, date1904: bool) -> Time {
+/// second. `None` for a serial out of the date range (it is a number).
+pub fn serial_to_time(serial: f64, date1904: bool) -> Option<Time> {
+    if !date_serials(date1904).contains(&serial) {
+        return None;
+    }
+    // In the range, the conversions are exact.
     let days = serial as i64;
     let frac = serial - days as f64;
     let secs = (frac * 86400.0 + 0.5) as i64;
-    epoch(date1904).add_days(days).add_seconds(secs)
+    epoch(date1904).add_days(days)?.add_seconds(secs)
 }
 
 /// Excel General: an integer up to 1e15 in plain digits, else the
@@ -146,8 +170,11 @@ fn is_elapsed_token(s: &[u8]) -> bool {
 }
 
 /// A serial as `2006-01-02`, `2006-01-02 15:04` or `15:04:05`.
+/// A serial out of the date range shows General.
 fn format_serial_date(serial: f64, code: &str, date1904: bool) -> String {
-    let t = serial_to_time(serial, date1904);
+    let Some(t) = serial_to_time(serial, date1904) else {
+        return general(serial);
+    };
     let stripped = strip_literals(code.as_bytes()).to_ascii_lowercase();
     let has = |c: u8| stripped.contains(&c);
     let has_date = has(b'y') || has(b'd');
@@ -198,5 +225,27 @@ mod tests {
         assert!(is_date("[h]:mm"));
         assert!(!is_date("[Red]0"));
         assert!(!is_date("\"day\"0"));
+    }
+
+    // ECMA-376 Part 1 18.17.4.1: a serial is a date from -9999-01-01 to
+    // 9999-12-31 23:59:59. Go converted any serial with wrapping
+    // arithmetic, so a far serial gave a meaningless date.
+    #[test]
+    fn serial_out_of_the_date_range_is_a_number() {
+        assert_eq!(format(2_958_465.5, "yyyy-mm-dd", false), "9999-12-31");
+        assert_eq!(format(2_958_466.0, "yyyy-mm-dd", false), "2958466");
+        assert_eq!(format(2_957_003.0, "yyyy-mm-dd", true), "9999-12-31");
+        assert_eq!(format(2_957_004.0, "yyyy-mm-dd", true), "2957004");
+        assert_eq!(format(1e300, "yyyy-mm-dd", false), "1e+300");
+        assert_eq!(format(-1e300, "yyyy-mm-dd", false), "-1e+300");
+        assert_eq!(format(f64::NAN, "yyyy-mm-dd", false), "NaN");
+        assert_eq!(
+            serial_to_time(-1.0, false).map(|t| t.format_date()),
+            Some("1899-12-29".into())
+        );
+        assert!(serial_to_time(-4_346_018.0, false).is_some());
+        assert_eq!(serial_to_time(-4_346_019.0, false), None);
+        assert!(serial_to_time(-4_347_480.0, true).is_some());
+        assert_eq!(serial_to_time(-4_347_481.0, true), None);
     }
 }

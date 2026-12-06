@@ -461,10 +461,7 @@ impl WbParser<'_> {
             Raw::Number { num, date } => {
                 let text = numfmt::format(num, self.styles.display_code(xf), self.date1904);
                 let value = if date {
-                    Value::Date {
-                        serial: num,
-                        time: numfmt::serial_to_time(num, self.date1904),
-                    }
+                    numfmt::date_value(num, self.date1904)
                 } else {
                     Value::Number(num)
                 };

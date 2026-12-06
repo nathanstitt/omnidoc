@@ -246,6 +246,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   break now).
 - PPTX: `pptx-single-rels` (with two main parts, two layouts of a slide or two masters of a
   layout, one was taken at random; such a package is now an error).
+- XLSX, XLS: `no-go-int-wrap-time` (a serial out of the date range -9999-01-01 to 9999-12-31 is
+  a number, not a meaningless date; `set_date` of such a time is an error, and a date after
+  about 2191 gets its correct serial).
 
 ## [1.1.2] — 2026-10-29
 

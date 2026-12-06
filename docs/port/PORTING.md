@@ -72,7 +72,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | Go `net/http.DetectContentType` | `omnidoc_gostd::sniff::detect_content_type` | Ported |
 | Go `xml.Decoder.Token` (the checks over `RawToken`) | `omnidoc_xml::decoder::Decoder` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
-| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
+| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Rewritten: the proleptic Gregorian calendar with checked arithmetic (rule `no-go-int-wrap-time`) |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
@@ -2750,6 +2750,17 @@ Go defects that the port copied, then fixed. The tests are in
   decision of 2026-12-05 to reject malformed input). Test:
   `two_relationships_of_a_single_type_are_an_error` in `crates/omnidoc/src/pptx.rs`. No snapshot
   changes (the corpus has no PPTX).
+- `no-go-int-wrap-time`: `crates/gostd/src/time.rs` copied the Go calendar code with the
+  wraparound of Go `int`, so a far Excel serial gave a meaningless date, and Go `Sub` stopped at
+  about 292 years, so `set_date` of a date after about 2191 wrote a wrong serial. The calendar
+  is now the proleptic Gregorian calendar with `i128` arithmetic; `Time::date`, `add_days` and
+  `add_seconds` give `None` out of the range of the type, and `sub` is exact. A serial is a date
+  only from -9999-01-01 to 9999-12-31 (ECMA-376 Part 1 18.17.4.1): out of that range a cell with
+  a date format is a number with General text (`numfmt::date_value`, `format_serial_date`), and
+  `set_date` gives an error. Tests: `fields_out_of_range_move_on` and `far_times_do_not_wrap` in
+  `time.rs`, `serial_out_of_the_date_range_is_a_number` in `crates/xlsx/src/numfmt.rs`,
+  `date_serials` and `date_out_of_the_range_is_an_error` in `crates/xlsx/src/edit/sheet.rs`. No
+  snapshot changes (the corpus has no date out of the range).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

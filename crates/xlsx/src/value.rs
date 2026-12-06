@@ -59,10 +59,7 @@ pub(crate) fn typed_value(
             };
             let code = resolve_num_fmt(styles.num_fmt_id(c.style_idx), &styles.custom_fmt);
             if numfmt::is_date(&code) {
-                Value::Date {
-                    serial: f,
-                    time: numfmt::serial_to_time(f, date1904),
-                }
+                numfmt::date_value(f, date1904)
             } else {
                 Value::Number(f)
             }
