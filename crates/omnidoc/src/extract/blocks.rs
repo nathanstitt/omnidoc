@@ -6,6 +6,7 @@
 //! paragraph.
 
 use finl_unicode::categories::CharacterCategories;
+use omnidoc_content::FontStyle;
 
 use super::words::{line_left, line_right, median, Line, Word};
 
@@ -312,6 +313,53 @@ impl Block {
         }
         parts.join(" ")
     }
+
+    /// [`Block::text`] in runs of one font style. The space between two
+    /// words is bold or italic when both words are, so that a run of bold
+    /// words is one run.
+    pub(crate) fn runs(&self) -> Vec<(String, FontStyle)> {
+        let mut words: Vec<(&str, FontStyle)> = self
+            .lines
+            .iter()
+            .flat_map(|l| &l.words)
+            .map(|w| (w.text.as_str(), w.style))
+            .collect();
+        if self.kind == BlockKind::ListItem {
+            // The marker is a prefix of the text of the first line (the
+            // words joined by one space): drop as many bytes of the words.
+            let first = self.lines[0].text();
+            let mut cut = first.len() - strip_leading_marker(&first).len();
+            while cut > 0 && !words.is_empty() {
+                let n = words[0].0.len();
+                if n <= cut {
+                    words.remove(0);
+                    // The word and the space after it.
+                    cut = cut.saturating_sub(n + 1);
+                } else {
+                    words[0].0 = &words[0].0[cut..];
+                    cut = 0;
+                }
+            }
+        }
+        let mut runs: Vec<(String, FontStyle)> = Vec::new();
+        let mut push = |s: &str, style: FontStyle| match runs.last_mut() {
+            Some((text, last)) if *last == style => text.push_str(s),
+            _ => runs.push((s.to_string(), style)),
+        };
+        let mut prev: Option<FontStyle> = None;
+        for (text, style) in words {
+            if let Some(p) = prev {
+                let space = FontStyle {
+                    bold: p.bold && style.bold,
+                    italic: p.italic && style.italic,
+                };
+                push(" ", space);
+            }
+            push(text, style);
+            prev = Some(style);
+        }
+        runs
+    }
 }
 
 /// Go `stripLeadingMarker`.
@@ -348,6 +396,7 @@ mod tests {
                 x1,
                 y,
                 size,
+                ..Word::default()
             }],
         }
     }
@@ -377,6 +426,7 @@ mod tests {
             x1: 520.0,
             y: 100.0,
             size: 10.0,
+            ..Word::default()
         });
         l.x1 = 520.0;
         let parts = split_at_gutters(&l, 612.0);
@@ -390,6 +440,7 @@ mod tests {
             x1: 70.0,
             y: 100.0,
             size: 10.0,
+            ..Word::default()
         });
         assert_eq!(split_at_gutters(&p, 612.0).len(), 1);
     }
@@ -442,5 +493,67 @@ mod tests {
         assert_eq!(strip_leading_marker("•item"), "item");
         assert_eq!(strip_leading_marker("-"), "");
         assert_eq!(strip_leading_marker("plain"), "plain");
+    }
+
+    #[test]
+    fn runs_of_one_style() {
+        const B: FontStyle = FontStyle {
+            bold: true,
+            italic: false,
+        };
+        const I: FontStyle = FontStyle {
+            bold: false,
+            italic: true,
+        };
+        const N: FontStyle = FontStyle {
+            bold: false,
+            italic: false,
+        };
+        let styled = |words: &[(&str, FontStyle)]| {
+            let mut l = line("", 0.0, 1.0, 0.0, 10.0);
+            l.words = words
+                .iter()
+                .map(|&(t, style)| Word {
+                    text: t.into(),
+                    style,
+                    ..Word::default()
+                })
+                .collect();
+            l
+        };
+        let block = |kind, lines| Block {
+            kind,
+            lines,
+            level: 0,
+            marker: String::new(),
+        };
+        let b = block(
+            BlockKind::Paragraph,
+            vec![
+                styled(&[("one", N), ("two", B)]),
+                styled(&[("three", B), ("four", I)]),
+            ],
+        );
+        assert_eq!(
+            b.runs(),
+            [
+                ("one ".to_string(), N),
+                ("two three".to_string(), B),
+                (" ".to_string(), N),
+                ("four".to_string(), I),
+            ]
+        );
+        // The marker of a list item is not in the runs: a marker word, or
+        // a bullet joined to the word.
+        for (words, want) in [
+            (vec![("1.", N), ("x", B)], "x"),
+            (vec![("•x", B), ("y", B)], "x y"),
+            (vec![("-", N)], ""),
+        ] {
+            let b = block(BlockKind::ListItem, vec![styled(&words), styled(&[])]);
+            let text: String = b.runs().iter().map(|(t, _)| t.as_str()).collect();
+            assert_eq!(text, want);
+            assert_eq!(text, b.text());
+        }
     }
 }

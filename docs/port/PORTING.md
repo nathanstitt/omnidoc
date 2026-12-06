@@ -1790,9 +1790,7 @@ Differences from Go (named rules in `tests/extract.rs`):
 Go behaviour kept: one table for each page (the stream strategy looks at all the lines of the
 page); a cell that a span covers keeps its text in the grid (the box is not written); a page
 with `/Rotate` is read in the rotated frame, so text that the content does not turn reads down
-the page; the glyph sinks of the content interpreter never set bold or italic, so a paragraph is
-never bold or italic (Go `blockEmphasis` reads flags that are always false; Rust does not carry
-them).
+the page. (Bold and italic, which Go never found: fixed, rule `extract-emphasis`.)
 
 `tests/extract.rs` against `TestRecordExtract` (`pkg/omnidoc/portextract_test.go`): 340
 documents (crafted raw PDFs for the parts that the files do not reach: a clip that hides or crops
@@ -2718,6 +2716,20 @@ Go defects that the port copied, then fixed. The tests are in
   a new list where the kind changes (a bullet, or a marker that ends in `.` or `)`). Tests:
   `page_shape`, `list_runs_are_split_by_other_blocks_and_by_list_kind` in `lower.rs`. No snapshot
   changes (all snapshots written again are equal in bytes).
+- `extract-emphasis`: the glyph sinks of the content interpreter had no weight or slant, so the
+  PDF structure extraction never found bold or italic text (Go `blockEmphasis` read flags that
+  were always false). `GlyphSource::style` (`crates/content/src/font.rs`) gives the style of a
+  font, and `TextGlyph` carries it. A PDF font is bold for a base font name with `bold`, the
+  ForceBold flag or a `/FontWeight` of 600 or more, and italic for a name with `italic` or
+  `oblique`, the Italic flag or an `/ItalicAngle` other than 0 (ISO 32000-1 9.8.2;
+  `font_style` in `crates/font/src/pdf_font.rs`). A word is bold or italic when each of its
+  glyphs is; a paragraph or a list item is a text box for each run of one style
+  (`Block::runs`), so the writers mark it (`one **two three** four` in Markdown). Not covered:
+  synthetic styles (fill-and-stroke text, a slanted text matrix), and the text of headings and
+  table cells (one style for the box). Tests: `crates/omnidoc/tests/pdf_emphasis.rs` (raw PDFs
+  built in the test), `runs_of_one_style` in `crates/omnidoc/src/extract/blocks.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes; the bold text of the corpus PDFs is in
+  headings and table cells).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2791,7 +2803,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PDF extraction: text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
   the text "\n" is a line break; `firstRelOfType` order.
 

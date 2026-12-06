@@ -72,6 +72,10 @@ fn glyph(g: &TextGlyph) -> Glyph {
         x1: g.x + g.advance,
         size: g.size_pt,
         is_space: is_whitespace_glyph(g),
+        style: omnidoc_content::FontStyle {
+            bold: g.bold,
+            italic: g.italic,
+        },
     }
 }
 
@@ -508,6 +512,8 @@ mod tests {
             size_pt: 10.0,
             advance: 5.0,
             font_id: 0,
+            bold: false,
+            italic: false,
         };
         assert!(is_whitespace_glyph(&g(0, true)));
         assert!(is_whitespace_glyph(&g(' ' as u32, true)));

@@ -10,7 +10,7 @@ mod resources;
 mod sink;
 mod state;
 
-pub use font::{Glyph, GlyphSource};
+pub use font::{FontStyle, Glyph, GlyphSource};
 pub use interp::{Interpreter, Options};
 pub use resources::{ExtGStateParams, Form, Resources, SoftMask, TintFn, TintTransform};
 pub use sink::{TextGlyph, VectorKind, VectorOp};

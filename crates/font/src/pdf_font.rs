@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use omnidoc_content::{Glyph, GlyphSource};
+use omnidoc_content::{FontStyle, Glyph, GlyphSource};
 use omnidoc_pdf::{int_value, number, Dict, Document, Object};
 
 use crate::encoding::{glyph_name_to_rune, rune_to_glyph_name, BaseEncoding};
@@ -150,16 +150,11 @@ fn standard_substitute_program(
         .get_name(font_dict.get("BaseFont"))
         .unwrap_or_default()
         .to_string();
-    // The style comes from the name and from the descriptor flags.
-    let canonical = standard::canonical(&name);
     let flags = doc
         .get_dict(font_dict.get("FontDescriptor"))
         .and_then(|d| doc.get_int(d.get("Flags")))
         .unwrap_or(0);
-    let bold = canonical.contains("bold") || flags & FONT_FLAG_FORCE_BOLD != 0;
-    let italic = canonical.contains("italic")
-        || canonical.contains("oblique")
-        || flags & FONT_FLAG_ITALIC != 0;
+    let FontStyle { bold, italic } = name_and_flags_style(&name, flags);
     let family = strip_style_suffix(&name);
 
     if let Some(data) = provider.and_then(|p| p.load_styled(family, bold, italic)) {
@@ -205,6 +200,35 @@ fn parse_provider_program(data: &[u8]) -> Result<Program, FontError> {
     }
 }
 
+/// The style of a base font name (`Helvetica-BoldOblique`,
+/// `Arial,Italic`) and of the descriptor flags ForceBold and Italic.
+fn name_and_flags_style(base_font: &str, flags: i64) -> FontStyle {
+    let canonical = standard::canonical(base_font);
+    FontStyle {
+        bold: canonical.contains("bold") || flags & FONT_FLAG_FORCE_BOLD != 0,
+        italic: canonical.contains("italic")
+            || canonical.contains("oblique")
+            || flags & FONT_FLAG_ITALIC != 0,
+    }
+}
+
+/// The style of a font for text extraction: the base font name and the
+/// descriptor (ISO 32000-1 9.8.2: the flags, a `/FontWeight` of 600 or
+/// more, an `/ItalicAngle` other than 0).
+fn font_style(doc: &Document, base_font: &str, desc: Option<&Dict>) -> FontStyle {
+    let desc_number = |key: &str| {
+        desc.and_then(|d| doc.resolve_opt(d.get(key)))
+            .as_ref()
+            .and_then(number)
+    };
+    let flags = desc.and_then(|d| doc.get_int(d.get("Flags"))).unwrap_or(0);
+    let style = name_and_flags_style(base_font, flags);
+    FontStyle {
+        bold: style.bold || desc_number("FontWeight").is_some_and(|w| w >= 600.0),
+        italic: style.italic || desc_number("ItalicAngle").is_some_and(|a| a != 0.0),
+    }
+}
+
 /// The name with no subset tag and no style suffix (`-Bold`, `,Italic`).
 fn strip_style_suffix(base_font: &str) -> &str {
     let s = match base_font.find('+') {
@@ -232,6 +256,7 @@ struct SimpleFont {
     to_unicode: Option<HashMap<u32, u32>>,
     /// `/MissingWidth` in em units.
     missing: f64,
+    style: FontStyle,
 }
 
 impl SimpleFont {
@@ -333,9 +358,14 @@ impl SimpleFont {
                 .unwrap_or(if c < program.num_glyphs() { c } else { 0 })
         });
 
+        let base_font = doc
+            .get_name(font_dict.get("BaseFont"))
+            .unwrap_or_default()
+            .to_string();
         SimpleFont {
             to_unicode: parse_to_unicode(doc, font_dict),
             missing: desc_number("MissingWidth").map_or(0.0, |w| w / 1000.0),
+            style: font_style(doc, &base_font, desc.as_deref()),
             program,
             to_gid,
             to_rune,
@@ -345,6 +375,10 @@ impl SimpleFont {
 }
 
 impl GlyphSource for SimpleFont {
+    fn style(&self) -> FontStyle {
+        self.style
+    }
+
     fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
         s.iter()
             .map(|&c| {
@@ -379,6 +413,7 @@ struct Type0Font {
     to_unicode: Option<HashMap<u32, u32>>,
     /// The `/CIDToGIDMap` stream; `None` is the identity.
     cid_to_gid: Option<Vec<u8>>,
+    style: FontStyle,
 }
 
 impl Type0Font {
@@ -409,12 +444,19 @@ impl Type0Font {
                 .ok()
                 .map(|(data, _)| data.into_owned())
         });
+        // The base font name of the Type 0 font is the CIDFont name with
+        // the CMap name after it.
+        let base_font = doc
+            .get_name(font_dict.get("BaseFont"))
+            .unwrap_or_default()
+            .to_string();
         Ok(Type0Font {
             program,
             default_width,
             widths: parse_cid_widths(doc, w.as_deref().map_or(&[], |w| w.as_slice())),
             to_unicode: parse_to_unicode(doc, font_dict),
             cid_to_gid,
+            style: font_style(doc, &base_font, Some(&desc)),
         })
     }
 
@@ -480,6 +522,10 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
 }
 
 impl GlyphSource for Type0Font {
+    fn style(&self) -> FontStyle {
+        self.style
+    }
+
     fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
         s.chunks_exact(2)
             .map(|pair| {

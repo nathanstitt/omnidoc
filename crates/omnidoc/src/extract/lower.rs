@@ -158,21 +158,37 @@ fn lower_block(b: &Block) -> BoxNode {
             if size > 0.0 {
                 st.font_size_pt = size;
             }
-            bx.children = vec![text_box(&b.marker, &st), text_box(&b.text(), &st)];
+            bx.children = vec![text_box(&b.marker, &st)];
+            bx.children.extend(run_boxes(b, &st));
         }
         BlockKind::Paragraph => {
             bx.sem_tag = "p";
             if size > 0.0 {
                 st.font_size_pt = size;
             }
-            // Go `blockEmphasis` reads the bold and italic of the glyphs,
-            // which its interpreter never sets: a paragraph is not bold or
-            // italic.
-            bx.children = vec![text_box(&b.text(), &st)];
+            bx.children = run_boxes(b, &st);
         }
     }
     bx.style = Arc::new(st);
     bx
+}
+
+/// The text of a block as one text box for each run of one font style
+/// (bold and italic from the fonts of the glyphs). A block with no text
+/// has one empty text box.
+fn run_boxes(b: &Block, parent: &ComputedStyle) -> Vec<BoxNode> {
+    let runs = b.runs();
+    if runs.is_empty() {
+        return vec![text_box("", parent)];
+    }
+    runs.iter()
+        .map(|(text, style)| {
+            let mut st = parent.clone();
+            st.bold |= style.bold;
+            st.italic |= style.italic;
+            text_box(text, &st)
+        })
+        .collect()
 }
 
 const HEADING_TAGS: [&str; 6] = ["h1", "h2", "h3", "h4", "h5", "h6"];

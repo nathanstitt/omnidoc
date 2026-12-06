@@ -3,18 +3,21 @@
 //! the font size, or a space glyph, ends a word; a baseline shift wider than
 //! a part of the font size ends a line.
 
+use omnidoc_content::FontStyle;
+
 use super::bidi::reorder_words_to_logical;
 use super::Glyph;
 
 /// A run of glyphs with no gap, on one baseline. `size` is the size of the
-/// first glyph.
-#[derive(Debug, Clone, PartialEq)]
+/// first glyph; `style` is bold or italic when each glyph is.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Word {
     pub text: String,
     pub x0: f64,
     pub x1: f64,
     pub y: f64,
     pub size: f64,
+    pub style: FontStyle,
 }
 
 /// The words of one baseline, left to right. `size` is the median glyph
@@ -76,9 +79,11 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     let mut words = Vec::new();
     let mut text = String::new();
     let (mut wx0, mut wx1, mut wy, mut wsize) = (0.0, 0.0, 0.0, 0.0);
+    // A word is bold or italic when each of its glyphs is.
+    let mut wstyle = FontStyle::default();
     let mut started = false;
     let mut prev_x1 = 0.0;
-    let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size| {
+    let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size, style| {
         if *started && !text.is_empty() {
             words.push(Word {
                 text: std::mem::take(text),
@@ -86,6 +91,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
                 x1,
                 y,
                 size,
+                style,
             });
         }
         text.clear();
@@ -94,23 +100,26 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     for g in &glyphs {
         if g.is_space {
             // A space is a hard word break.
-            end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+            end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
             prev_x1 = g.x1;
             continue;
         }
         let gap = g.x - prev_x1;
         if started && gap > WORD_GAP_FRAC * g.size.max(wsize) {
-            end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+            end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
         }
-        if !started {
-            (wx0, wy, wsize) = (g.x, g.y, g.size);
+        if started {
+            wstyle.bold &= g.style.bold;
+            wstyle.italic &= g.style.italic;
+        } else {
+            (wx0, wy, wsize, wstyle) = (g.x, g.y, g.size, g.style);
             started = true;
         }
         text.push(rune_or_placeholder(g.rune));
         wx1 = g.x1;
         prev_x1 = g.x1;
     }
-    end_word(&mut text, &mut started, wx0, wx1, wy, wsize);
+    end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
 
     // The words are in visual order; right-to-left text is put back in
     // reading order.
@@ -198,6 +207,7 @@ pub(crate) mod tests {
             x1: x + advance,
             size: 10.0,
             is_space: false,
+            style: FontStyle::default(),
         }
     }
 
@@ -277,7 +287,8 @@ pub(crate) mod tests {
                     x0: 0.0,
                     x1: 1.0,
                     y: 0.0,
-                    size
+                    size,
+                    ..Word::default()
                 };
                 n
             ],

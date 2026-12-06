@@ -378,6 +378,7 @@ mod tests {
             x1: cx + 5.0,
             y,
             size: 10.0,
+            ..Word::default()
         }
     }
 
@@ -586,6 +587,7 @@ mod tests {
             x1,
             y,
             size,
+            ..Word::default()
         }
     }
 

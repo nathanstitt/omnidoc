@@ -17,6 +17,9 @@ pub struct TextGlyph {
     /// An identity for the font, to group runs: the address of the glyph
     /// source. 0 if there is no font.
     pub font_id: usize,
+    /// The font is bold or italic ([`GlyphSource::style`](crate::GlyphSource::style)).
+    pub bold: bool,
+    pub italic: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

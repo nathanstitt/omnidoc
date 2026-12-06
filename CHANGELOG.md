@@ -235,6 +235,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   mark).
 - PDF structure extraction: `extract-list-kind` (a bulleted item followed by a numbered item was
   one list with the tag of the first; a change of list kind now starts a new list).
+- PDF structure extraction: `extract-emphasis` (bold and italic text was never found; the style
+  of each font now comes from its name and descriptor, and a paragraph or list item keeps its
+  bold and italic runs).
 
 ## [1.1.2] — 2026-10-29
 

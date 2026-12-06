@@ -44,6 +44,8 @@ pub(crate) struct Glyph {
     pub size: f64,
     /// A space that breaks a word.
     pub is_space: bool,
+    /// The weight and slant of the font.
+    pub style: omnidoc_content::FontStyle,
 }
 
 /// A ruling line: horizontal (at y = `a`, from x `b0` to `b1`) or vertical

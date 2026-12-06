@@ -86,6 +86,7 @@ mod tests {
                 x1: i as f64 * 10.0 + 8.0,
                 y: 0.0,
                 size: 10.0,
+                ..Word::default()
             })
             .collect()
     }

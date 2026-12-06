@@ -773,12 +773,9 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let (ox, oy) = trm.apply(0.0, 0.0);
         let (sx, sy) = trm.apply(0.0, 1.0);
         let (ax, ay) = trm.apply(g.width, 0.0);
-        let font_id = self
-            .gs
-            .text
-            .font
-            .as_ref()
-            .map_or(0, |f| Arc::as_ptr(f) as *const () as usize);
+        let font = self.gs.text.font.as_ref();
+        let font_id = font.map_or(0, |f| Arc::as_ptr(f) as *const () as usize);
+        let style = font.map(|f| f.style()).unwrap_or_default();
         let glyph = TextGlyph {
             rune: g.rune,
             x: ox,
@@ -787,6 +784,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             advance: (ax - ox).hypot(ay - oy),
             is_space: g.is_space,
             font_id,
+            bold: style.bold,
+            italic: style.italic,
         };
         if let Some(sink) = self.text_sink.as_mut() {
             sink(glyph);
