@@ -299,8 +299,12 @@ pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     } else {
         data
     };
-    let scene = omnidoc_svg::scene::Scene::parse(data)
-        .map_err(|e| Error::other(format!("omnidoc: parse svg: {e}")))?;
+    let scene = omnidoc_svg::scene::Scene::parse(data).map_err(|e| {
+        Error::other(format!(
+            "omnidoc: parse svg: {}",
+            omnidoc_gostd::ErrorChain(&e)
+        ))
+    })?;
     let (w, h) = (scene.width_pt, scene.height_pt);
     let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene));
     Ok(Pages {

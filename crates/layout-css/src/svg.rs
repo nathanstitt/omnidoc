@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use omnidoc_gostd::ErrorChain;
 use omnidoc_layout::VectorScene;
 use omnidoc_render::{Device, Matrix};
 use omnidoc_resource::{load_data_url, ResourceLoader};
@@ -128,7 +129,7 @@ fn parse_svg_bytes(data: &[u8], reference: &str, host: Option<&HostContext>) -> 
     match Scene::parse_with_host(data, host) {
         Ok(scene) => Some(Arc::new(scene)),
         Err(e) => {
-            tracing::warn!("css layout: parse {place} failed: {e}");
+            tracing::warn!("css layout: parse {place} failed: {}", ErrorChain(&e));
             None
         }
     }

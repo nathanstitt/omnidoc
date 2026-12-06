@@ -31,41 +31,22 @@ pub const MAX_ELEMENT_DEPTH: usize = 1024;
 pub type ElId = usize;
 
 /// Why a document did not parse.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// The document has no root element, or the root is not `<svg>` in the
-    /// SVG namespace. The string is the name of the root.
+    /// The document has no root element.
+    #[error("not an SVG document: no root element")]
+    NoRoot,
+    /// The root element is not `<svg>` in the SVG namespace. The string is
+    /// the name of the root.
+    #[error("not an SVG document: root element is <{0}>")]
     NotSvg(String),
     /// The text before the root element is not XML.
-    Xml(quick_xml::Error),
+    #[error("malformed XML before the root element")]
+    Xml(#[source] quick_xml::Error),
     /// The text before the root element is not UTF-8.
-    Utf8(std::str::Utf8Error),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotSvg(name) if name.is_empty() => write!(f, "svg: not an SVG document"),
-            Error::NotSvg(name) => {
-                write!(
-                    f,
-                    "svg: root element is <{name}>, not <svg>: not an SVG document"
-                )
-            }
-            Error::Xml(e) => write!(f, "svg: {e}"),
-            Error::Utf8(e) => write!(f, "svg: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::NotSvg(_) => None,
-            Error::Xml(e) => Some(e),
-            Error::Utf8(e) => Some(e),
-        }
-    }
+    #[error("text before the root element is not UTF-8")]
+    Utf8(#[source] std::str::Utf8Error),
 }
 
 /// One entry of the content of an element, in document order.
@@ -227,9 +208,7 @@ impl Document {
                     break match bad_utf8 {
                         Some(e) if doc.elements.is_empty() => return Err(Error::Utf8(e)),
                         Some(e) => Some(format!("after byte {}: {e}", text.len())),
-                        None if doc.elements.is_empty() => {
-                            return Err(Error::NotSvg(String::new()))
-                        }
+                        None if doc.elements.is_empty() => return Err(Error::NoRoot),
                         None => None,
                     };
                 }
@@ -409,7 +388,7 @@ mod tests {
     fn root_must_be_svg() {
         assert!(matches!(parse("<html/>"), Err(Error::NotSvg(n)) if n == "html"));
         assert!(matches!(parse("<svg/>"), Err(Error::NotSvg(n)) if n == "svg"));
-        assert!(matches!(parse(""), Err(Error::NotSvg(n)) if n.is_empty()));
+        assert!(matches!(parse(""), Err(Error::NoRoot)));
         assert!(matches!(parse("<svg"), Err(Error::Xml(_))));
         assert!(matches!(Document::parse(b"\xff\xfe"), Err(Error::Utf8(_))));
     }

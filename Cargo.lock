@@ -1102,6 +1102,7 @@ dependencies = [
  "omnidoc-svg-filter",
  "omnidoc-testlog",
  "quick-xml",
+ "thiserror",
  "tracing",
 ]
 
