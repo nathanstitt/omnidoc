@@ -2804,6 +2804,22 @@ Go defects that the port copied, then fixed. The tests are in
   size. HTML §15.3.4: `small { font-size: smaller }`, `big { font-size: larger }` (ratio 1.2,
   rule `css-font-size-relative`). Test: `small_and_big_change_the_font_size` in
   `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
+- `css-rule-tokens`: the rule scanner of `crates/css/src/parse.rs` read bytes and counted
+  braces, so a `{` or `}` in a string (`content: "}"`) ended or opened a block; and an at-rule
+  with no block (`@import "a";`, `@charset "x";`, `@layer a, b;`) took the text up to the next
+  block, so the next rule was lost. CSS Syntax 3 §5.4.1 to §5.4.3: the list of rules is read as
+  tokens; a block is a `{}`, `()` or `[]` simple block, so a brace in a string, a comment, a
+  function or brackets does not count; an at-rule ends at a `;` at its top level or at its
+  block; and an at-keyword is `@` and an ident sequence (`@-1import` is a delimiter and a
+  number, so it starts a qualified rule with a bad selector). The block text keeps its
+  comments; the declaration parser removes them. Tests: `rules_are_read_as_tokens` and
+  `sheets` in `crates/css/src/parse.rs`. No snapshot changes. WPT: 10 tests now pass. 5 tests
+  passed before only by error and fail now; each needs a feature that is not there:
+  `css-page/layers-003-print` and `layers-004-print` (cascade layers: `@layer a, b;` took the
+  next `@page` rule with it, so the test and the reference had the same default margins);
+  `CSS2/visudet/inline-block-baseline-010`, `-012`, `-014` (XHTML: the `<![CDATA[` of the style
+  sheet is text in the HTML syntax, and its `[` opens a block that takes the whole sheet, as
+  CSS Syntax 3 says; the old scanner dropped only the first rule).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2878,8 +2894,6 @@ Wrong output (fix):
     makes a wrapper higher but not its `clip_rect`.
 
 - CSS (found 2026-12-05, second batch):
-  - The rule scanner of `parse.rs` is not token-based: a `{` or `}` in a string
-    (`content: "}"`) breaks the rule.
   - `line-height` and `transform` resolve `em` with the font size at that point of the
     declaration order (`line-height: 2em; font-size: 20px` uses the old size).
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.

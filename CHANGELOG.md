@@ -262,6 +262,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - HTML: `legacy-font-size` (`<font size="++1">` was size 4, and `size="+1x"` was ignored; the
   HTML rules for parsing a legacy font size now apply).
 - HTML: `ua-small-big` (`<small>` and `<big>` did not change the font size).
+- CSS: `css-rule-tokens` (a `{` or `}` in a string broke the rules of a sheet, and an at-rule
+  with no block, such as `@import` or `@charset`, took the next rule with it; a sheet is now
+  read as tokens).
 
 ## [1.1.2] — 2026-10-29
 

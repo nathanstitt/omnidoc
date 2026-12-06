@@ -7,7 +7,9 @@ use crate::selector::{parse_selector_list, Selector};
 use std::borrow::Cow;
 
 use crate::number::number_len;
-use crate::token::{serialize_hash_name, serialize_ident, serialize_string, TokenKind, Tokenizer};
+use crate::token::{
+    serialize_hash_name, serialize_ident, serialize_string, starts_ident, TokenKind, Tokenizer,
+};
 use crate::util::has_fold_prefix;
 
 /// One `property: value` of a rule body. The value is text; the cascade
@@ -73,7 +75,7 @@ impl Stylesheet {
             if prelude.is_empty() {
                 continue;
             }
-            if !prelude.starts_with('@') {
+            if !starts_at_keyword(prelude) {
                 let (selectors, diag) = parse_selector_list(prelude);
                 sheet.add_unsupported(diag.into_iter().map(|(construct, selector)| {
                     UnsupportedSelector {
@@ -156,76 +158,101 @@ fn at_keyword<'a>(prelude: &'a str, keyword: &str) -> Option<&'a str> {
     }
 }
 
-/// Gives the (prelude, body) of each top-level `{...}` block. Comments are
-/// removed from the two, so a brace in a comment has no effect.
+/// Gives the (prelude, body) of each rule of a list of rules, read as
+/// tokens (CSS Syntax 3 §5.4.1, §5.4.2, §5.4.3): a brace in a string or a
+/// comment has no effect. The prelude has no comments; the body is the
+/// text of the block. An at-rule with no block ends at its `;` and has an
+/// empty body.
 pub(crate) struct RuleScanner<'a> {
     pub src: &'a str,
     pub pos: usize,
 }
 
+/// The prelude starts with an at-keyword token: `@` and an ident sequence
+/// (CSS Syntax 3 §4.3.1). `@-1import` is a delimiter and a dimension, so
+/// it starts a qualified rule.
+fn starts_at_keyword(prelude: &str) -> bool {
+    prelude
+        .trim_start()
+        .strip_prefix('@')
+        .is_some_and(starts_ident)
+}
+
+/// The token that closes a block that `tok` opens.
+fn closer(tok: &crate::token::Token) -> Option<&'static str> {
+    match tok.kind {
+        TokenKind::LParen => Some(")"),
+        TokenKind::LBrace => Some("}"),
+        TokenKind::Delim if tok.text == "[" => Some("]"),
+        _ => None,
+    }
+}
+
+/// The token closes the innermost open block of `open`.
+fn closes(tok: &crate::token::Token, open: &[&str]) -> bool {
+    matches!(
+        tok.kind,
+        TokenKind::RParen | TokenKind::RBrace | TokenKind::Delim
+    ) && open.last() == Some(&tok.text)
+}
+
 impl RuleScanner<'_> {
-    fn at(&self, c: u8) -> bool {
-        self.src.as_bytes().get(self.pos) == Some(&c)
-    }
-
-    fn at_comment(&self) -> bool {
-        self.src.as_bytes().get(self.pos..self.pos + 2) == Some(b"/*")
-    }
-
-    /// A comment with no end goes to the end of the input.
-    fn skip_comment(&mut self) {
-        self.pos = match self.src[self.pos + 2..].find("*/") {
-            Some(i) => self.pos + 2 + i + 2,
-            None => self.src.len(),
-        };
-    }
-
     pub fn next_rule(&mut self) -> Option<(String, String)> {
+        let mut tz = Tokenizer::new(self.src);
+        tz.pos = self.pos;
         let mut prelude = String::new();
-        let mut span = self.pos;
-        while self.pos < self.src.len() {
-            if self.at_comment() {
-                prelude.push_str(&self.src[span..self.pos]);
-                self.skip_comment();
-                span = self.pos;
-            } else if self.at(b'{') {
-                prelude.push_str(&self.src[span..self.pos]);
-                self.pos += 1;
-                return Some((prelude, self.read_body()));
-            } else {
-                self.pos += 1;
+        // The closing tokens of the blocks open in the prelude.
+        let mut open: Vec<&str> = Vec::new();
+        loop {
+            let tok = tz.next();
+            if tok.kind == TokenKind::Eof {
+                // A rule with no block is dropped.
+                self.pos = self.src.len();
+                return None;
             }
+            if open.is_empty() {
+                if tok.kind == TokenKind::LBrace {
+                    self.pos = tz.pos;
+                    return Some((prelude, self.read_body()));
+                }
+                if tok.kind == TokenKind::Semicolon && starts_at_keyword(&prelude) {
+                    self.pos = tz.pos;
+                    return Some((prelude, String::new()));
+                }
+            }
+            if let Some(c) = closer(&tok) {
+                open.push(c);
+            } else if closes(&tok, &open) {
+                open.pop();
+            }
+            prelude.push_str(&self.src[tz.start..tz.pos]);
         }
-        None
     }
 
-    /// The text up to the closing brace of the block. Nested braces are
-    /// counted, so the block of an at-rule is consumed whole.
+    /// The text up to the `}` that closes the block. Nested blocks are
+    /// counted, so the block of an at-rule is consumed whole; a block with
+    /// no end goes to the end of the input.
     fn read_body(&mut self) -> String {
-        let mut body = String::new();
-        let mut span = self.pos;
-        let mut depth = 0u32;
-        while self.pos < self.src.len() {
-            if self.at_comment() {
-                body.push_str(&self.src[span..self.pos]);
-                self.skip_comment();
-                span = self.pos;
-                continue;
+        let mut tz = Tokenizer::new(self.src);
+        tz.pos = self.pos;
+        let start = self.pos;
+        let mut open: Vec<&str> = Vec::new();
+        loop {
+            let tok = tz.next();
+            if tok.kind == TokenKind::Eof {
+                self.pos = self.src.len();
+                return self.src[start..].to_string();
             }
-            if self.at(b'{') {
-                depth += 1;
-            } else if self.at(b'}') {
-                if depth == 0 {
-                    body.push_str(&self.src[span..self.pos]);
-                    self.pos += 1;
-                    return body;
-                }
-                depth -= 1;
+            if tok.kind == TokenKind::RBrace && open.is_empty() {
+                self.pos = tz.pos;
+                return self.src[start..tz.start].to_string();
             }
-            self.pos += 1;
+            if let Some(c) = closer(&tok) {
+                open.push(c);
+            } else if closes(&tok, &open) {
+                open.pop();
+            }
         }
-        body.push_str(&self.src[span..self.pos]); // a body with no end
-        body
     }
 }
 
@@ -474,15 +501,23 @@ mod tests {
              @supports (x) { r { a: b } } @PAGE-break { } s { ",
         );
         let media: Vec<_> = sheet.rules.iter().map(|r| r.media).collect();
-        // `@import url(x); div` is the prelude of one at-rule that is not
-        // known, so the `div` block is consumed with it.
-        assert_eq!(media, [Media::All, Media::Print, Media::Screen, Media::All]);
+        // `@import url(x);` ends at its `;`, so the `div` rule follows it.
+        assert_eq!(
+            media,
+            [
+                Media::All,
+                Media::All,
+                Media::Print,
+                Media::Screen,
+                Media::All
+            ]
+        );
         assert_eq!(sheet.rules[0].selectors.len(), 1);
         assert_eq!(sheet.unsupported.len(), 1);
         assert_eq!(sheet.unsupported[0].construct, "child combinator (>)");
         assert_eq!((sheet.font_faces.len(), sheet.pages.len()), (1, 1));
-        assert_eq!(sheet.rules_for_media(Media::Screen).len(), 3);
-        assert_eq!(sheet.rules[3].declarations, []);
+        assert_eq!(sheet.rules_for_media(Media::Screen).len(), 4);
+        assert_eq!(sheet.rules[4].declarations, []);
         // Deep nesting does not use the stack without limit.
         let deep = format!(
             "{}p {{ color: red }}{}",
@@ -496,6 +531,39 @@ mod tests {
             "}".repeat(10)
         );
         assert_eq!(Stylesheet::parse(&nested).rules.len(), 1);
+    }
+
+    // CSS Syntax 3 §5.4: a list of rules is read as tokens, so a brace in a
+    // string or a comment does not open or close a block, and an at-rule
+    // with no block ends at its `;`.
+    #[test]
+    fn rules_are_read_as_tokens() {
+        let sheet = Stylesheet::parse(
+            "p { content: \"}\"; color: red } q { content: '{' } /* } */ r { color: blue }\
+             @charset \"x\"; s { margin: 0 } @media screen { t { content: \"{\" } }",
+        );
+        let props: Vec<Vec<&str>> = sheet
+            .rules
+            .iter()
+            .map(|r| r.declarations.iter().map(|d| d.property.as_str()).collect())
+            .collect();
+        assert_eq!(
+            props,
+            [
+                vec!["content", "color"],
+                vec!["content"],
+                vec!["color"],
+                vec!["margin"],
+                vec!["content"]
+            ]
+        );
+        assert_eq!(sheet.rules[0].declarations[0].value, "\"}\"");
+        assert_eq!(sheet.rules[4].media, Media::Screen);
+        // `@-1import` is no at-keyword: the prelude up to the next block is
+        // one qualified rule with a bad selector.
+        let sheet = Stylesheet::parse("@-1import \"a\"; div { color: red } p { color: blue }");
+        assert_eq!(sheet.rules.len(), 1);
+        assert_eq!(sheet.rules[0].declarations[0].value, "blue");
     }
 
     #[test]
