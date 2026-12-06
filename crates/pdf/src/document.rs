@@ -45,7 +45,7 @@ pub struct Document {
 impl Document {
     /// A document with no objects and no pages. Each reference resolves to
     /// `Null`. It is for code that takes a document and gets direct objects
-    /// only (Go passes a nil document there).
+    /// only.
     pub fn empty() -> Document {
         Document {
             data: Vec::new(),
@@ -69,9 +69,11 @@ impl Document {
     }
 
     /// As [`Document::parse`], with a limit on the decoded size of each
-    /// stream. (Go has the limit in a package variable of the filter package
-    /// that a test hook changes.)
-    pub fn parse_with_limit(data: Vec<u8>, max_decoded_size: u64) -> Result<Document, Error> {
+    /// stream.
+    pub(crate) fn parse_with_limit(
+        data: Vec<u8>,
+        max_decoded_size: u64,
+    ) -> Result<Document, Error> {
         let mut d = Document {
             data,
             xref: HashMap::new(),

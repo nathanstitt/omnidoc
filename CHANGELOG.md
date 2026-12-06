@@ -140,6 +140,9 @@ A Rust workspace replaces the Go module. The record of the port is in
   - `omnidoc_render`: `SeparableBlend`, `NonSeparableBlend`.
   - `omnidoc_xml`: `Escape::XML_TEXT`, `Escape::XML_ATTR`, `Escape::ETREE` (now `DOM`; use
     `escape::text` and `escape::attr`), `dom::Element::full_tag`.
+  - `omnidoc_pdf`: `Reference`, `Document::parse_with_limit`.
+  - `omnidoc_content`: `TintFn`.
+  - `omnidoc_svg_filter`: `MAX_BLUR_STD_DEVIATION`.
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

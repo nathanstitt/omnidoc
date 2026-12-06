@@ -250,7 +250,7 @@ fn hash_2b(password: &[u8], salt: &[u8], r: i64) -> Vec<u8> {
 impl Encrypter {
     /// Decrypts the bytes of a string or stream of the indirect object
     /// `(num, gen)`.
-    pub fn decrypt<'a>(&self, num: i64, gen: i64, input: &'a [u8]) -> Cow<'a, [u8]> {
+    pub(crate) fn decrypt<'a>(&self, num: i64, gen: i64, input: &'a [u8]) -> Cow<'a, [u8]> {
         if input.is_empty() {
             return Cow::Borrowed(input);
         }
@@ -263,7 +263,7 @@ impl Encrypter {
     }
 
     /// Decrypts each string of an object tree and the raw bytes of a stream.
-    pub fn decrypt_object(&self, o: Object, num: i64, gen: i64) -> Object {
+    pub(crate) fn decrypt_object(&self, o: Object, num: i64, gen: i64) -> Object {
         let dict = |d: &Dict| -> Arc<Dict> {
             Arc::new(
                 d.iter()
@@ -306,7 +306,7 @@ impl Encrypter {
 }
 
 /// RC4. A key that is empty or longer than 256 bytes gives the data back
-/// unchanged (Go `rc4.NewCipher` gives an error there).
+/// unchanged.
 fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
     if key.is_empty() || key.len() > 256 {
         return data.to_vec();
@@ -329,7 +329,7 @@ fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
 }
 
 /// AES-CBC with the IV in the first block and PKCS#7 padding. Input that is
-/// not well formed comes back as it is (less the IV block), as in Go.
+/// not well formed comes back as it is (less the IV block).
 fn aes_cbc_decrypt<'a>(key: &[u8], input: &'a [u8]) -> Cow<'a, [u8]> {
     if input.len() < BLOCK {
         return Cow::Borrowed(input);

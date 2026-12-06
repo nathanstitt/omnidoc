@@ -26,8 +26,8 @@ impl Rectangle {
 
 /// One page, with its inherited attributes resolved.
 ///
-/// (The Go `Page` holds a pointer to its document. Here the methods that
-/// need the document take it as an argument.)
+/// A page does not hold its document. The methods that need the document
+/// take it as an argument.
 #[derive(Debug, Clone)]
 pub struct Page {
     dict: Arc<Dict>,

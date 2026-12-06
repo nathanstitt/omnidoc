@@ -20,7 +20,7 @@ pub(crate) struct ObjParser<'a> {
 }
 
 impl<'a> ObjParser<'a> {
-    pub fn new(src: &'a [u8]) -> Self {
+    pub(crate) fn new(src: &'a [u8]) -> Self {
         ObjParser {
             lex: Lexer::new(src),
             buffered: VecDeque::new(),
@@ -36,7 +36,7 @@ impl<'a> ObjParser<'a> {
         Ok(&self.buffered[0])
     }
 
-    pub fn take(&mut self) -> Result<Token<'a>, Error> {
+    pub(crate) fn take(&mut self) -> Result<Token<'a>, Error> {
         match self.buffered.pop_front() {
             Some(t) => Ok(t),
             None => self.lex.next_token(),
@@ -45,7 +45,7 @@ impl<'a> ObjParser<'a> {
 
     /// Parses one object value. An integer that `G R` does not follow is an
     /// `Integer`.
-    pub fn parse_object(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_object(&mut self) -> Result<Object, Error> {
         let t = self.take()?;
         self.parse_from_token(t)
     }
@@ -97,7 +97,7 @@ impl<'a> ObjParser<'a> {
         Ok(Object::Integer(first.int()))
     }
 
-    pub fn parse_array(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_array(&mut self) -> Result<Object, Error> {
         if self.depth >= MAX_OBJECT_DEPTH {
             return malformed(Malformed::Nesting {
                 what: "array",
@@ -122,7 +122,7 @@ impl<'a> ObjParser<'a> {
         }
     }
 
-    pub fn parse_dict_or_stream(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_dict_or_stream(&mut self) -> Result<Object, Error> {
         if self.depth >= MAX_OBJECT_DEPTH {
             return malformed(Malformed::Nesting {
                 what: "dictionary",

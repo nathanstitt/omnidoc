@@ -41,13 +41,13 @@ impl<'a> Token<'a> {
         }
     }
 
-    pub fn is_keyword(&self, word: &str) -> bool {
+    pub(crate) fn is_keyword(&self, word: &str) -> bool {
         self.kind == TokenKind::Keyword && *self.val == *word.as_bytes()
     }
 
-    /// The integer value. Numbers go through `f64` as in Go, so an integer
-    /// above 2^53 loses precision; a value out of range saturates.
-    pub fn int(&self) -> i64 {
+    /// The integer value. The lexer keeps each number as an `f64`, so an
+    /// integer above 2^53 loses precision; a value out of range saturates.
+    pub(crate) fn int(&self) -> i64 {
         self.num as i64
     }
 }
@@ -84,7 +84,7 @@ fn hex_digit(b: u8) -> Option<u8> {
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(src: &'a [u8]) -> Self {
+    pub(crate) fn new(src: &'a [u8]) -> Self {
         Lexer { src, pos: 0 }
     }
 
@@ -93,7 +93,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Advances past whitespace and comments (`%` to the end of the line).
-    pub fn skip_space(&mut self) {
+    pub(crate) fn skip_space(&mut self) {
         while let Some(b) = self.peek_at(0) {
             if is_whitespace(b) {
                 self.pos += 1;
@@ -108,7 +108,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// The next token. At the end of the input it is an `Eof` token.
-    pub fn next_token(&mut self) -> Result<Token<'a>, Error> {
+    pub(crate) fn next_token(&mut self) -> Result<Token<'a>, Error> {
         self.skip_space();
         let start = self.pos;
         let Some(b) = self.peek_at(0) else {
@@ -345,7 +345,7 @@ impl<'a> Lexer<'a> {
 /// syntax in real files is loose, so a lone sign or dot is 0.
 ///
 /// `None` if the text has more than one dot, or if the value is too large for
-/// a float (Go `strconv.ParseFloat` gives a range error there).
+/// a finite `f64`.
 pub(crate) fn parse_number(text: &[u8]) -> Option<f64> {
     let s = std::str::from_utf8(text).ok()?;
     if s.is_empty() {

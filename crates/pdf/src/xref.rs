@@ -95,8 +95,8 @@ impl Document {
         // The entries go into a local list first: the lexer borrows the data.
         let mut entries = Vec::new();
         let result = parse_xref_table(&self.data[off..], &mut entries);
-        // Go adds each entry when it reads it, so the entries before an error
-        // stay.
+        // The entries that were read before an error stay, and the rebuild
+        // adds to them.
         for (num, offset) in entries {
             self.xref.entry(num).or_insert(XrefEntry::Offset(offset));
         }
