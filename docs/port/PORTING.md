@@ -2990,6 +2990,22 @@ Go defects that the port copied, then fixed. The tests are in
   pixels. Most of the other `css-grid/abspos` tests use `#grid > div`: the child combinator
   is not supported, so the positions do not apply. `subgrid/abs-pos-002` differs in more
   pixels: subgrid is not supported, so the area comes from wrong tracks. No snapshot changes.
+- `css-selector-combinators` (found with the WPT set): a selector with `>`, `+` or `~` was
+  dropped, so its rule never applied. Selectors 4 §16: `>` takes the parent, `+` the previous
+  element sibling, `~` a previous element sibling. `Selector` now has a combinator between each
+  two compound selectors; matching tries each candidate of a descendant or general-sibling
+  combinator (the nearest ancestor is enough when only descendant combinators come before).
+  `Node::prev_sibling` is new (HTML: `ElementRef::prev_sibling`; SVG: the previous child of the
+  parent). A combinator with no compound selector on one side makes the selector invalid.
+  Tests: `combinators` and `dropped_selectors` (`crates/css/src/selector.rs`),
+  `sibling_indexes` (`crates/html/src/lib.rs`). No snapshot changes. WPT: 19 now pass. 38 tests
+  that passed by error now fail: their test and reference both lost the `>` rules and showed
+  the same wrong page. With the rules they show other gaps: an SVG background image (8,
+  `background-size/vector`), multicol (5), print fragmentation of a flex column (1), writing
+  modes (6), the static position and self-alignment of an absolutely positioned child of a
+  grid or flex container (10), `flex-wrap: balance` (3), `border-image` (1), a percentage
+  `gap` (2), a column flex container that wraps at its `max-height` (1), and named lines in
+  `repeat(auto-fill, …)` (1).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

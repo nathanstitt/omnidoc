@@ -48,11 +48,26 @@ pub(crate) struct SimpleSelector {
     nths: Vec<NthTest>,
 }
 
+/// A combinator between two compound selectors (Selectors 4 §16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Combinator {
+    /// White space: an ancestor.
+    Descendant,
+    /// `>`: the parent.
+    Child,
+    /// `+`: the previous element sibling.
+    Adjacent,
+    /// `~`: a previous element sibling.
+    GeneralSibling,
+}
+
 /// Compound selectors from the ancestor to the subject. The last one is
-/// the element that the selector matches.
+/// the element that the selector matches; `combinators[i]` joins
+/// `parts[i]` and `parts[i + 1]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Selector {
     parts: Vec<SimpleSelector>,
+    combinators: Vec<Combinator>,
 }
 
 impl Selector {
@@ -67,27 +82,45 @@ impl Selector {
         sp
     }
 
-    /// Reports whether the selector matches the element. Each earlier part
-    /// must match an ancestor, in order; each takes the nearest ancestor
-    /// that matches.
+    /// Reports whether the selector matches the element.
     pub fn matches<'a, N: Node<'a>>(&self, n: N) -> bool {
-        let Some((subject, ancestors)) = self.parts.split_last() else {
-            return false;
-        };
-        if !subject.matches(n) {
+        !self.parts.is_empty() && self.matches_from(self.parts.len() - 1, n)
+    }
+
+    /// Reports whether `parts[..=i]` match with `parts[i]` on `n`. A
+    /// descendant or general-sibling combinator tries each candidate, so
+    /// that a later combinator can still match (`a > b c` with a `b`
+    /// whose parent is not `a` between).
+    fn matches_from<'a, N: Node<'a>>(&self, i: usize, n: N) -> bool {
+        if !self.parts[i].matches(n) {
             return false;
         }
-        let mut cur = n.parent();
-        for part in ancestors.iter().rev() {
-            loop {
-                let Some(node) = cur else { return false };
-                cur = node.parent();
-                if part.matches(node) {
-                    break;
+        if i == 0 {
+            return true;
+        }
+        let rest = |m: N| self.matches_from(i - 1, m);
+        match self.combinators[i - 1] {
+            Combinator::Child => n.parent().is_some_and(rest),
+            Combinator::Adjacent => n.prev_sibling().is_some_and(rest),
+            Combinator::Descendant => {
+                let mut ancestors = std::iter::successors(n.parent(), |m| m.parent());
+                // With only descendant combinators before, the nearest
+                // ancestor that matches is the best one: no search.
+                if self.combinators[..i - 1]
+                    .iter()
+                    .all(|c| *c == Combinator::Descendant)
+                {
+                    ancestors
+                        .find(|m| self.parts[i - 1].matches(*m))
+                        .is_some_and(rest)
+                } else {
+                    ancestors.any(rest)
                 }
             }
+            Combinator::GeneralSibling => {
+                std::iter::successors(n.prev_sibling(), |m| m.prev_sibling()).any(rest)
+            }
         }
-        true
     }
 }
 
@@ -146,9 +179,6 @@ fn match_pseudo_class<'a, N: Node<'a>>(p: &str, n: N) -> bool {
 /// uses it is dropped, so its rule never matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Unsupported {
-    Child,
-    Adjacent,
-    GeneralSibling,
     Attribute,
     Namespace,
 }
@@ -157,9 +187,6 @@ impl Unsupported {
     /// The name in the log message.
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Unsupported::Child => "child combinator (>)",
-            Unsupported::Adjacent => "adjacent-sibling combinator (+)",
-            Unsupported::GeneralSibling => "general-sibling combinator (~)",
             Unsupported::Attribute => "attribute selector ([...])",
             Unsupported::Namespace => "namespace selector (|)",
         }
@@ -199,8 +226,7 @@ fn selector_groups(src: &str) -> Vec<Vec<SelToken<'_>>> {
 }
 
 /// The first unsupported construct of a selector. Tokens in parentheses
-/// are not examined: `:nth-child(2n+1)` has a `+` that is not a
-/// combinator.
+/// are not examined.
 fn unsupported_construct_in(tokens: &[SelToken]) -> Option<Unsupported> {
     let mut depth = 0u32;
     for t in tokens {
@@ -208,9 +234,6 @@ fn unsupported_construct_in(tokens: &[SelToken]) -> Option<Unsupported> {
             TokenKind::LParen => depth += 1,
             TokenKind::RParen => depth = depth.saturating_sub(1),
             TokenKind::Delim if depth == 0 => match t.tok.text {
-                ">" => return Some(Unsupported::Child),
-                "+" => return Some(Unsupported::Adjacent),
-                "~" => return Some(Unsupported::GeneralSibling),
                 "[" => return Some(Unsupported::Attribute),
                 "|" => return Some(Unsupported::Namespace),
                 _ => {}
@@ -251,8 +274,12 @@ pub(crate) fn parse_selector_list(src: &str) -> (Vec<Selector>, Vec<(&'static st
 /// pseudo-class other than `:nth-*()` make the selector invalid.
 fn parse_one_selector(tokens: &[SelToken]) -> Option<Selector> {
     let mut parts = Vec::new();
+    let mut combinators = Vec::new();
     // The compound selector that is being read; `None` between two.
     let mut cur: Option<SimpleSelector> = None;
+    // The combinator after the last compound selector, if it is not white
+    // space.
+    let mut pending: Option<Combinator> = None;
     let mut i = 0;
     while let Some(t) = tokens.get(i) {
         i += 1;
@@ -260,6 +287,24 @@ fn parse_one_selector(tokens: &[SelToken]) -> Option<Selector> {
         if kind == TokenKind::Whitespace {
             parts.extend(cur.take());
             continue;
+        }
+        let combinator = match (kind, t.tok.text) {
+            (TokenKind::Delim, ">") => Some(Combinator::Child),
+            (TokenKind::Delim, "+") => Some(Combinator::Adjacent),
+            (TokenKind::Delim, "~") => Some(Combinator::GeneralSibling),
+            _ => None,
+        };
+        if let Some(c) = combinator {
+            parts.extend(cur.take());
+            // A combinator needs a compound selector on each side.
+            if parts.is_empty() || pending.is_some() {
+                return None;
+            }
+            pending = Some(c);
+            continue;
+        }
+        if cur.is_none() && !parts.is_empty() {
+            combinators.push(pending.take().unwrap_or(Combinator::Descendant));
         }
         let start = cur.is_none();
         let ss = cur.get_or_insert_with(SimpleSelector::default);
@@ -310,7 +355,7 @@ fn parse_one_selector(tokens: &[SelToken]) -> Option<Selector> {
         }
     }
     parts.extend(cur);
-    (!parts.is_empty()).then_some(Selector { parts })
+    (!parts.is_empty() && pending.is_none()).then_some(Selector { parts, combinators })
 }
 
 fn parse_nth_pseudo(name: &str, arg: &str) -> Option<NthTest> {
@@ -374,6 +419,7 @@ mod tests {
         parent: Option<Box<El>>,
         pos: i64,
         href: Option<&'static str>,
+        prev: Option<Box<El>>,
     }
 
     impl<'a> Node<'a> for &'a El {
@@ -391,6 +437,9 @@ mod tests {
         }
         fn attr(&self, key: &str) -> Option<&'a str> {
             (key == "href").then_some(self.href).flatten()
+        }
+        fn prev_sibling(&self) -> Option<&'a El> {
+            self.prev.as_deref()
         }
         fn sibling_index(&self) -> Option<SiblingIndex> {
             Some(SiblingIndex {
@@ -416,6 +465,7 @@ mod tests {
             parent: parent.map(Box::new),
             pos,
             href: None,
+            prev: None,
         }
     }
 
@@ -481,19 +531,52 @@ mod tests {
         // White space in `:nth-child(2n + 1)` is valid (Go split the
         // selector there, and dropped it).
         let (sels, diag) = parse_selector_list("a > b, p, li:nth-child(2n+1), x[y], q::before, r:not(.a), s+t, u~v, w|x, :nth-child(2n + 1)");
-        assert_eq!(sels.len(), 3);
+        assert_eq!(sels.len(), 6);
         let names: Vec<_> = diag.iter().map(|d| d.0).collect();
         assert_eq!(
             names,
-            [
-                "child combinator (>)",
-                "attribute selector ([...])",
-                "adjacent-sibling combinator (+)",
-                "general-sibling combinator (~)",
-                "namespace selector (|)"
-            ]
+            ["attribute selector ([...])", "namespace selector (|)"]
         );
-        assert_eq!(diag[0].1, "a > b");
+        assert_eq!(diag[0].1, "x[y]");
+        // A combinator needs a compound selector on each side.
+        for bad in ["> a", "a >", "a > > b", "a + ~ b", "+"] {
+            let (sels, _) = parse_selector_list(bad);
+            assert!(sels.is_empty(), "{bad}");
+        }
+    }
+
+    // Selectors 4 §16: `>` takes the parent, `+` the previous element
+    // sibling, `~` a previous element sibling; a descendant combinator
+    // before them tries each ancestor.
+    #[test]
+    fn combinators() {
+        // body > div#main > (h1, p.x, p.y). The test `El` keeps its parent
+        // and its sibling by value: each element gets its own copy.
+        let parent = || {
+            let body = el("body", "", &[], 1, None);
+            Some(el("div", "main", &[], 1, Some(body)))
+        };
+        let px = || {
+            let mut p = el("p", "", &["x"], 2, parent());
+            p.prev = Some(Box::new(el("h1", "", &[], 1, parent())));
+            p
+        };
+        let p = px();
+        let mut py = el("p", "", &["y"], 3, parent());
+        py.prev = Some(Box::new(px()));
+        assert!(sel("body > div > p").matches(&p) && sel("div>p.x").matches(&p));
+        assert!(!sel("body > p").matches(&p) && sel("body p").matches(&p));
+        assert!(sel("h1 + p").matches(&p) && !sel("h1 + p").matches(&py));
+        assert!(sel("h1 ~ p").matches(&py) && sel("h1 ~ p.y").matches(&py));
+        assert!(sel("body > div > h1 + p ~ p").matches(&py));
+        assert!(!sel("p ~ h1").matches(&p));
+        let section = el("section", "", &[], 1, None);
+        let c = el("div", "", &["c"], 1, Some(section));
+        let inner = el("div", "", &[], 1, Some(c));
+        let deep = el("p", "", &[], 1, Some(inner));
+        // The nearest `div` is not the child of `section`; the next one is.
+        assert!(sel("section > div p").matches(&deep));
+        assert!(!sel("section > div > p").matches(&deep));
     }
 
     // Selectors 4 §16 and CSS Syntax 3 §4.3.9: only a hash of type "id"

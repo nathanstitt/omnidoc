@@ -175,6 +175,21 @@ impl<'a> Node<'a> for CssNode<'a> {
         }
     }
 
+    fn prev_sibling(&self) -> Option<Self> {
+        // An element of the host document has no siblings here.
+        let CssNode::Svg { doc, id, host } = *self else {
+            return None;
+        };
+        let kids = &doc.elements[doc.elements[id].parent?].kids;
+        let i = kids.iter().position(|&k| k == id)?;
+        let prev = *kids.get(i.checked_sub(1)?)?;
+        Some(CssNode::Svg {
+            doc,
+            id: prev,
+            host,
+        })
+    }
+
     fn sibling_index(&self) -> Option<SiblingIndex> {
         match *self {
             // Go gives no structural position for an SVG element.

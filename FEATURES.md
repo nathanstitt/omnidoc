@@ -1957,11 +1957,11 @@ read+write vocabulary for the tinycld text adoption path):
   variants, opacity, fill-rule, linecap/linejoin/miterlimit, dasharray/dashoffset, display,
   visibility, and color. `transform` and shape geometry stay XML-attribute-only, matching SVG 1's
   separation of presentation from geometry.
-- Known gaps that fail safe rather than mismatch. Attribute selectors (`[foo]`) and the
-  combinators (`>`, `+`, `~`) parse without erroring but never match, because the selector engine
-  handles neither and they parse into an inert simple selector. `@import` is recognized and skipped
-  with a debug log rather than fetched. The selector gaps are shared with HTML (`crates/css`) and
-  tracked as planned work — see [docs/CSS-LAYOUT.md](docs/CSS-LAYOUT.md), "Selectors".
+- Known gaps that fail safe rather than mismatch. Attribute selectors (`[foo]`) parse without
+  erroring but never match. The combinators (`>`, `+`, `~`) match since 2026-12-05 (rule
+  `css-selector-combinators`). `@import` in an SVG `<style>` is skipped; in HTML it is read since
+  2026-12-05 (rule `css-import-sheet-urls`). The selector gaps are shared with HTML
+  (`crates/css`) — see [docs/CSS-LAYOUT.md](docs/CSS-LAYOUT.md), "Selectors".
 - Two shared `crates/css` rules also apply to HTML: `!important` is recognized with
   no preceding whitespace (`red!important`), and `/* */` comments inside a `style=""` attribute value
   are stripped before parsing, as in a `<style>` sheet's rule body.

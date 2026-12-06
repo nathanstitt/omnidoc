@@ -15,6 +15,12 @@ pub trait Node<'a>: Copy {
     fn classes(&self) -> &'a [String];
     /// The parent; `None` at the root.
     fn parent(&self) -> Option<Self>;
+    /// The previous element sibling, for the `+` and `~` combinators;
+    /// `None` for the first child. With the default, no sibling
+    /// combinator matches.
+    fn prev_sibling(&self) -> Option<Self> {
+        None
+    }
     /// The value of an attribute.
     fn attr(&self, key: &str) -> Option<&'a str>;
     /// The positions of the element for the structural pseudo-classes

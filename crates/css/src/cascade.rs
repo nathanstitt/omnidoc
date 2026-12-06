@@ -835,7 +835,7 @@ mod tests {
 
     #[test]
     fn logs_and_margin_boxes() {
-        let sheet = Stylesheet::parse("a > b { x: y } c > d { x: y } e[f] { x: y } @font-face { font-family: F; src: url(f); font-display: swap }");
+        let sheet = Stylesheet::parse("a|b { x: y } c|d { x: y } e[f] { x: y } @font-face { font-family: F; src: url(f); font-display: swap }");
         let logs = omnidoc_testlog::lines(|| {
             let r = Resolver::new(vec![OriginSheet {
                 sheet,
@@ -844,7 +844,7 @@ mod tests {
             r.compute_root(&el("p", "", "", &[("dir", " AUTO ")]));
         });
         assert_eq!(logs.len(), 4);
-        assert!(logs[0].contains("child combinator") && logs[0].contains("a > b"));
+        assert!(logs[0].contains("namespace selector") && logs[0].contains("a|b"));
         assert!(logs[2].contains("descriptor has no effect") && logs[3].contains("dir=\"auto\""));
 
         let decls = parse_declarations("color: red; font-size: 9px");

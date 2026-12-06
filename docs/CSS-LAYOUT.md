@@ -10,18 +10,14 @@ gracefully.
 ## Selectors
 
 8. **CSS selector coverage** (`crates/css/src/selector.rs`) — the engine supports type, class, id,
-  universal, descendant, grouping, and the structural pseudo-classes, but has NO child (`>`),
-  adjacent-sibling (`+`), general-sibling (`~`), attribute (`[foo]`, `[foo=bar]`), `:not()`/`:is()`/
-  `:where()`, or namespace (`svg|rect`) selectors. `parse_one_selector` splits on whitespace
-  (`split_whitespace`), so `>` and `[attr]` cannot be represented. These **fail safe** (a rule with an
-  unsupported selector is dropped, never mis-matched). The **silent** half is now CLOSED: a dropped
-  selector is recorded on `Stylesheet::unsupported` and reported warn-once per construct by
-  `Resolver::new` (HTML/DOCX) and the index of `crates/svg` (`src/index.rs`, SVG-internal `<style>`) — see FEATURES.md. This
-  affects **HTML as much as SVG**, since `crates/css` is shared. Two resvg fixtures were excluded from
-  the SVG corpus for this reason (the corpus was in `testdata/`, which was deleted at cut-over). Still wanted, roughly in
-  value order: `>` (common in hand-authored SVG and real stylesheets), attribute selectors, then the
-  sibling combinators. Related and unfixed: the whitespace split of `parse_one_selector` also drops the
-  valid spaced `An+B` form (`:nth-last-child(2n + 1)`), which the same parser rework would fix.
+  universal, grouping, the structural pseudo-classes, and the four combinators (descendant, child
+  `>`, adjacent-sibling `+`, general-sibling `~`), but has NO attribute (`[foo]`, `[foo=bar]`),
+  `:not()`/`:is()`/`:where()`, or namespace (`svg|rect`) selectors. These **fail safe** (a rule with
+  an unsupported selector is dropped, never mis-matched). A dropped selector is recorded on
+  `Stylesheet::unsupported` and reported warn-once per construct by `Resolver::new` (HTML/DOCX) and
+  the index of `crates/svg` (`src/index.rs`, SVG-internal `<style>`) — see FEATURES.md. This
+  affects **HTML as much as SVG**, since `crates/css` is shared. Still wanted, roughly in value
+  order: attribute selectors, then `:not()`/`:is()`/`:where()`.
 
 
 ## Layout

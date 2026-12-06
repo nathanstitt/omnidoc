@@ -64,6 +64,8 @@ struct ElementData {
     /// The markup of an inline `<svg>`; empty for each other element.
     foreign_src: String,
     sibling: SiblingIndex,
+    /// The previous element sibling; `NO_PARENT` if there is none.
+    prev_element: Id,
 }
 
 enum NodeKind {
@@ -261,6 +263,7 @@ impl Document {
                 positions.push((child, total, *type_total));
             }
         }
+        let mut prev = NO_PARENT;
         for (child, pos, type_pos) in positions {
             if let NodeKind::Element(e) = &mut self.nodes[child as usize].kind {
                 let type_total = type_totals[&e.tag];
@@ -270,7 +273,9 @@ impl Document {
                     type_pos,
                     type_last: type_total - type_pos + 1,
                 };
+                e.prev_element = prev;
             }
+            prev = child;
         }
     }
 }
@@ -311,6 +316,7 @@ impl ElementData {
                 type_pos: 1,
                 type_last: 1,
             },
+            prev_element: NO_PARENT,
         }
     }
 
@@ -364,6 +370,15 @@ impl<'a> ElementRef<'a> {
         })
     }
 
+    /// The previous element sibling; `None` for the first element child.
+    pub fn prev_sibling(&self) -> Option<ElementRef<'a>> {
+        let prev = self.data().prev_element;
+        (prev != NO_PARENT).then_some(ElementRef {
+            doc: self.doc,
+            id: prev,
+        })
+    }
+
     /// The element and text children, in order.
     pub fn children(&self) -> impl Iterator<Item = Child<'a>> + 'a {
         let doc = self.doc;
@@ -409,6 +424,9 @@ impl<'a> omnidoc_css::Node<'a> for ElementRef<'a> {
     }
     fn parent(&self) -> Option<Self> {
         ElementRef::parent(self)
+    }
+    fn prev_sibling(&self) -> Option<Self> {
+        ElementRef::prev_sibling(self)
     }
     fn attr(&self, key: &str) -> Option<&'a str> {
         ElementRef::attr(self, key)
@@ -499,6 +517,16 @@ mod tests {
             (root.pos, root.last, root.type_pos, root.type_last),
             (1, 1, 1, 1)
         );
+        // The previous element sibling skips the text.
+        let prev: Vec<_> = body
+            .children()
+            .filter_map(|c| match c {
+                Child::Element(e) => Some(e.prev_sibling().map(|p| p.tag())),
+                Child::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(prev, [None, Some("p"), Some("div"), Some("p")]);
+        assert!(doc.root().prev_sibling().is_none());
     }
 
     // Go TestParseStyleAndLink*.

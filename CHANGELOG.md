@@ -309,6 +309,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `omnidoc_css::Import` are new).
 - Layout: `grid-abspos-area-cb` (an absolutely positioned grid child with grid lines used the
   padding box of the grid, not its grid area, as its containing block).
+- CSS: `css-selector-combinators` (a selector with `>`, `+` or `~` was dropped;
+  `Node::prev_sibling` and `ElementRef::prev_sibling` are new).
 
 ## [1.1.2] — 2026-10-29
 

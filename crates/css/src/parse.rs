@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn sheets() {
         let sheet = Stylesheet::parse(
-            "p, a > b { color: red } /* { */ @import url(x); div{margin:0}\
+            "p, a|b { color: red } /* { */ @import url(x); div{margin:0}\
              @media print { p { color: blue } @media screen { q { x: y } } }\
              @font-face { font-family: F; src: url(f.woff2) } @page :first { margin: 1in }\
              @supports (x) { r { a: b } } @PAGE-break { } s { ",
@@ -531,7 +531,7 @@ mod tests {
         );
         assert_eq!(sheet.rules[0].selectors.len(), 1);
         assert_eq!(sheet.unsupported.len(), 1);
-        assert_eq!(sheet.unsupported[0].construct, "child combinator (>)");
+        assert_eq!(sheet.unsupported[0].construct, "namespace selector (|)");
         assert_eq!((sheet.font_faces.len(), sheet.pages.len()), (1, 1));
         assert_eq!(sheet.rules_for_media(Media::Screen).len(), 4);
         assert_eq!(sheet.rules[4].declarations, []);
