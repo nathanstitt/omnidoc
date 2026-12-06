@@ -144,6 +144,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Layout: `grid-auto-tracks-cycle` (each implicit grid track had the first size of
   `grid-auto-rows` / `grid-auto-columns`; the implicit tracks now take the sizes of the list in
   turn).
+- Layout: `grid-abspos-not-items` (an absolutely positioned child of a grid took a grid cell;
+  it is now out of the grid items and positioned in its containing block).
 
 ## [1.1.2] — 2026-10-29
 

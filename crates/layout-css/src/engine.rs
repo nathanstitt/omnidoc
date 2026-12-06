@@ -490,7 +490,12 @@ impl<'a> Engine<'a> {
                 self.layout_flex(b, content_w, content_x, child_band, flow)
             }
             FormattingContext::Grid => {
-                self.layout_grid(b, content_w, content_x, child_band, child_fc)
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_grid(b, content_w, content_x, child_band, flow)
             }
         };
         if new_bfc {

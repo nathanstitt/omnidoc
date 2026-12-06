@@ -8,10 +8,9 @@ use omnidoc_css::{
     TrackSize,
 };
 
-use crate::boxtree::{BoxNode, DisplayKind};
-use crate::engine::{Engine, Interior};
+use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
+use crate::engine::{DeferredAbs, Engine, FlowCtx, Interior, PosCbOwner};
 use crate::flex::content_offsets;
-use crate::floats::FloatContext;
 use crate::fragment::FragId;
 use crate::geom::len_or_zero;
 use crate::inline_layout::effective_direction;
@@ -631,12 +630,27 @@ impl<'a> Engine<'a> {
         content_w: f64,
         content_x: f64,
         _band: f64,
-        _fc: &mut FloatContext,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let rtl = effective_direction(b) == "rtl";
-        let items: Vec<&'a BoxNode> = b.children.iter().collect();
+        // The absolutely positioned children are not items (CSS Grid 2 §9,
+        // rule grid-abspos-not-items): they are laid out after the flow in
+        // their containing block.
+        let FlowCtx {
+            pos_ctx, pos_cb, ..
+        } = flow;
+        let mut items: Vec<&'a BoxNode> = b.children.iter().collect();
+        items.retain(|it| {
+            let cb = match it.position {
+                PositionKind::Absolute => pos_cb,
+                PositionKind::Fixed => PosCbOwner::PAGE,
+                _ => return true,
+            };
+            pos_ctx.deferred.push(DeferredAbs { node: it, cb });
+            false
+        });
         if items.is_empty() {
             return Interior::default();
         }

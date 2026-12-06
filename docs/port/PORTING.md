@@ -536,7 +536,6 @@ Quirks kept:
   its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
   position in the header band; a strip of height 0 at the band edge repeats too.
-- A grid container does not take its absolutely positioned children out of its items.
 - The visual order is that of the Go library: runs where the level direction changes, in
   logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
   text) this is not the full rule L2 of UAX #9. A follow-up.
@@ -2394,6 +2393,15 @@ Go defects that the port copied, then fixed. The tests are in
   no implicit track before the explicit grid, so the backward cycle of the specification has no
   case. Test: `implicit_tracks_cycle_through_the_auto_list` in `crates/layout-css/src/grid.rs`.
   No snapshot changes: the corpus has no `grid-auto-*` list of two or more sizes.
+- `grid-abspos-not-items`: a grid container placed its absolutely positioned children as grid
+  items, so each took a cell and moved the items after it, and was laid out in its cell. CSS
+  Grid 2 §9: such a child is not a grid item. `layout_grid` now gives it to the positioned
+  context, as the flex layout does, and it is laid out after the flow in its containing block
+  (the padding box of the nearest positioned ancestor, or the page for `fixed`). The grid area
+  of §9.1 as a containing block (a child with grid lines) is not done: such a child uses the
+  padding box of the grid, as with `auto` lines. Test: `grid_abspos_child_is_not_an_item` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes: the corpus has no absolutely
+  positioned child of a grid.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2421,8 +2429,8 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- Layout: a grid keeps absolute children as items; split blocks share displaced backgrounds, a relative split block is painted
-  whole, root children move again on each page; percentage `height` of the width; background
+- Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
+  children move again on each page; percentage `height` of the width; background
   layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
   offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
@@ -2485,8 +2493,6 @@ SVG scene (Go quirks kept):
 
 - Pagination: give each part of a split block its own background layers; paginate a relatively
   positioned block that is split; do not move the shared children of the root for each page.
-
-- Grid: take absolutely positioned children out of the grid items.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
