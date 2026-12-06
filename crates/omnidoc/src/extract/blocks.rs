@@ -299,25 +299,8 @@ fn is_alpha_marker(body: &str) -> bool {
 }
 
 impl Block {
-    /// The lines joined by spaces. The marker of a list item
-    /// is not in the text.
-    pub(crate) fn text(&self) -> String {
-        let mut parts = Vec::new();
-        for (i, l) in self.lines.iter().enumerate() {
-            let mut t = l.text();
-            if i == 0 && self.kind == BlockKind::ListItem {
-                t = strip_leading_marker(&t);
-            }
-            if !t.is_empty() {
-                parts.push(t);
-            }
-        }
-        parts.join(" ")
-    }
-
-    /// [`Block::text`] in runs of one font style. The space between two
-    /// words is bold or italic when both words are, so that a run of bold
-    /// words is one run.
+    /// The words of the lines joined by spaces, in runs of one font style
+    /// ([`style_runs`]). The marker of a list item is not in the runs.
     pub(crate) fn runs(&self) -> Vec<(String, FontStyle)> {
         let mut words: Vec<(&str, FontStyle)> = self
             .lines
@@ -342,25 +325,34 @@ impl Block {
                 }
             }
         }
-        let mut runs: Vec<(String, FontStyle)> = Vec::new();
-        let mut push = |s: &str, style: FontStyle| match runs.last_mut() {
-            Some((text, last)) if *last == style => text.push_str(s),
-            _ => runs.push((s.to_string(), style)),
-        };
-        let mut prev: Option<FontStyle> = None;
-        for (text, style) in words {
-            if let Some(p) = prev {
-                let space = FontStyle {
-                    bold: p.bold && style.bold,
-                    italic: p.italic && style.italic,
-                };
-                push(" ", space);
-            }
-            push(text, style);
-            prev = Some(style);
-        }
-        runs
+        style_runs(words)
     }
+}
+
+/// Words joined by spaces, in runs of one font style. The space between
+/// two words is bold or italic when both words are, so that a run of bold
+/// words is one run.
+pub(crate) fn style_runs<'a>(
+    words: impl IntoIterator<Item = (&'a str, FontStyle)>,
+) -> Vec<(String, FontStyle)> {
+    let mut runs: Vec<(String, FontStyle)> = Vec::new();
+    let mut push = |s: &str, style: FontStyle| match runs.last_mut() {
+        Some((text, last)) if *last == style => text.push_str(s),
+        _ => runs.push((s.to_string(), style)),
+    };
+    let mut prev: Option<FontStyle> = None;
+    for (text, style) in words {
+        if let Some(p) = prev {
+            let space = FontStyle {
+                bold: p.bold && style.bold,
+                italic: p.italic && style.italic,
+            };
+            push(" ", space);
+        }
+        push(text, style);
+        prev = Some(style);
+    }
+    runs
 }
 
 /// The text without its leading list marker: a lone bullet or an ordered
@@ -404,7 +396,9 @@ mod tests {
     }
 
     fn texts(bs: &[Block]) -> Vec<String> {
-        bs.iter().map(Block::text).collect()
+        bs.iter()
+            .map(|b| b.runs().into_iter().map(|(text, _)| text).collect())
+            .collect()
     }
 
     #[test]
@@ -555,7 +549,6 @@ mod tests {
             let b = block(BlockKind::ListItem, vec![styled(&words), styled(&[])]);
             let text: String = b.runs().iter().map(|(t, _)| t.as_str()).collect();
             assert_eq!(text, want);
-            assert_eq!(text, b.text());
         }
     }
 }

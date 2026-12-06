@@ -135,6 +135,48 @@ fn written_pdf_keeps_bold_and_italic() {
     }
 }
 
+// Rule `extract-synthetic-emphasis`: fill and stroke text (render mode 2)
+// is bold, and a text matrix that slants the glyphs is italic; producers
+// make bold and italic of a regular font this way.
+#[test]
+fn synthetic_bold_and_slant() {
+    let md = markdown(pdf(
+        &[("Helvetica", "")],
+        "BT /F0 12 Tf 72 700 Td (Plain words here) Tj ET\n\
+         q BT /F0 12 Tf 2 Tr 0.4 w 72 660 Td (Stroked words here) Tj ET Q\n\
+         BT /F0 12 Tf 1 0 0.25 1 72 620 Tm (Slanted words here) Tj ET\n\
+         BT /F0 12 Tf 1 Tr 72 580 Td (Outline words here) Tj ET\n",
+    ));
+    assert!(md.contains("\nPlain words here\n"), "{md}");
+    assert!(md.contains("\n**Stroked words here**\n"), "{md}");
+    assert!(md.contains("\n_Slanted words here_\n"), "{md}");
+    assert!(md.contains("\nOutline words here\n"), "{md}");
+}
+
+// Rule `extract-emphasis-blocks`: a heading and a table cell keep the bold
+// and italic runs of their words.
+#[test]
+fn emphasis_in_headings_and_cells() {
+    let md = markdown(pdf(
+        &[
+            ("Helvetica", ""),
+            ("Helvetica-Oblique", ""),
+            ("Helvetica-Bold", ""),
+        ],
+        "BT /F0 24 Tf 72 720 Td (Title with ) Tj /F1 24 Tf (slanted words) Tj ET\n\
+         BT /F0 12 Tf 72 680 Td (A paragraph of plain words under the title.) Tj ET\n\
+         0.5 w 60 610 m 400 610 l S 60 595 m 400 595 l S 60 580 m 400 580 l S\n\
+         60 565 m 400 565 l S 60 565 m 60 610 l S 260 565 m 260 610 l S\n\
+         400 565 m 400 610 l S\n\
+         BT /F0 12 Tf 72 600 Td (Name) Tj 200 0 Td (Value) Tj ET\n\
+         BT /F2 12 Tf 72 585 Td (alpha) Tj /F0 12 Tf 200 0 Td (one) Tj ET\n\
+         BT /F0 12 Tf 72 570 Td (beta) Tj /F1 12 Tf 200 0 Td (two) Tj ET\n",
+    ));
+    assert!(md.contains("# Title with _slanted words_"), "{md}");
+    assert!(md.contains("**alpha**"), "{md}");
+    assert!(md.contains("_two_"), "{md}");
+}
+
 // Bold words in a line of plain words are a bold run.
 #[test]
 fn bold_run_in_a_line() {

@@ -8,12 +8,17 @@
 //!   word across them. Each line is a row. Prose is not a table: it needs 2
 //!   columns with text and 3 rows.
 
+use omnidoc_content::FontStyle;
+
 use super::words::{nearly, Line, Word};
 use super::Rule;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Cell {
+    /// The words joined by spaces.
     pub text: String,
+    /// The words and the font style of each, for the bold and italic runs.
+    pub words: Vec<(String, FontStyle)>,
     pub col_span: u32,
     pub row_span: u32,
     /// False for a cell that a spanning cell covers.
@@ -21,12 +26,34 @@ pub(crate) struct Cell {
 }
 
 impl Cell {
-    fn new(text: String) -> Cell {
+    fn new() -> Cell {
         Cell {
-            text,
+            text: String::new(),
+            words: Vec::new(),
             col_span: 1,
             row_span: 1,
             occupied: true,
+        }
+    }
+
+    /// Adds a word after the others, with a space. The spaces around the
+    /// word are not kept: a word can end with the space glyph after it.
+    fn push(&mut self, text: &str, style: FontStyle) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if !self.text.is_empty() {
+            self.text.push(' ');
+        }
+        self.text.push_str(text);
+        self.words.push((text.to_string(), style));
+    }
+
+    /// Adds the words of a cell that this cell spans over.
+    fn absorb(&mut self, other: &Cell) {
+        for (text, style) in &other.words {
+            self.push(text, *style);
         }
     }
 }
@@ -94,17 +121,13 @@ fn detect_lattice(lines: &[Line], rules: &[Rule]) -> Option<Table> {
     let (top, bottom) = (row_lines[0], row_lines[nrows]);
     let (left, right) = (col_lines[0], col_lines[ncols]);
 
-    let mut buckets: Vec<Vec<&str>> = vec![Vec::new(); nrows * ncols];
+    let mut grid: Vec<Vec<Cell>> = vec![vec![Cell::new(); ncols]; nrows];
     for w in words_in_region(lines, top, bottom, left, right) {
         let cx = (w.x0 + w.x1) / 2.0;
         if let (Some(ri), Some(ci)) = (track_index(&row_lines, w.y), track_index(&col_lines, cx)) {
-            buckets[ri * ncols + ci].push(&w.text);
+            grid[ri][ci].push(&w.text, w.style);
         }
     }
-    let mut grid: Vec<Vec<Cell>> = buckets
-        .chunks(ncols)
-        .map(|row| row.iter().map(|b| Cell::new(b.join(" "))).collect())
-        .collect();
     let cov = rule_coverage(rules, &row_lines, &col_lines);
     apply_spans(&mut grid, &cov);
     Some(Table {
@@ -153,13 +176,6 @@ fn rule_coverage(rules: &[Rule], row_lines: &[f64], col_lines: &[f64]) -> Covera
     cov
 }
 
-/// Appends `more` to `text` with a space, then trims.
-fn join_text(text: &mut String, more: &str) {
-    if !more.is_empty() {
-        *text = format!("{text} {more}").trim().to_string();
-    }
-}
-
 /// Sets the column spans over absent vertical rules, then row spans
 /// over absent horizontal rules.
 fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
@@ -174,9 +190,8 @@ fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
             }
             let mut span = 1;
             while ci + span < ncols && !cov.vert[ri][ci + span] {
-                let more = std::mem::take(&mut grid[ri][ci + span].text);
-                join_text(&mut grid[ri][ci].text, &more);
-                grid[ri][ci + span].text = more;
+                let more = grid[ri][ci + span].clone();
+                grid[ri][ci].absorb(&more);
                 grid[ri][ci + span].occupied = false;
                 span += 1;
             }
@@ -193,9 +208,8 @@ fn apply_spans(grid: &mut [Vec<Cell>], cov: &Coverage) {
             }
             let mut span = 1;
             while ri + span < nrows && !cov.horiz[ri + span][ci] && grid[ri + span][ci].occupied {
-                let more = std::mem::take(&mut grid[ri + span][ci].text);
-                join_text(&mut grid[ri][ci].text, &more);
-                grid[ri + span][ci].text = more;
+                let more = grid[ri + span][ci].clone();
+                grid[ri][ci].absorb(&more);
                 grid[ri + span][ci].occupied = false;
                 span += 1;
             }
@@ -222,16 +236,12 @@ fn detect_stream(lines: &[Line]) -> Option<Table> {
     let mut grid = Vec::with_capacity(ls.len());
     let mut non_empty_rows = 0;
     for l in &ls {
-        let mut row = vec![Cell::new(String::new()); ncols];
+        let mut row = vec![Cell::new(); ncols];
         for w in &l.words {
             let cx = (w.x0 + w.x1) / 2.0;
             // The first boundary at or after cx.
             let ci = bounds.partition_point(|&b| b < cx);
-            let t = &mut row[ci].text;
-            if !t.is_empty() {
-                t.push(' ');
-            }
-            t.push_str(&w.text);
+            row[ci].push(&w.text, w.style);
         }
         if !l.words.is_empty() {
             non_empty_rows += 1;

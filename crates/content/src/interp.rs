@@ -16,6 +16,10 @@ const MAX_FORM_DEPTH: usize = 16;
 /// The operand stack keeps the last 64 operands.
 const MAX_OPERANDS: usize = 64;
 
+/// The tangent of the slant above which text is italic: about 6 degrees.
+/// The italic fonts lean 9 to 15 degrees, and a synthetic oblique about 12.
+const SYNTHETIC_SLANT: f64 = 0.1;
+
 /// Options of an [`Interpreter`].
 #[derive(Default)]
 pub struct Options<'a> {
@@ -774,6 +778,16 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let font = self.gs.text.font.as_ref();
         let font_id = font.map_or(0, |f| Arc::as_ptr(f) as *const () as usize);
         let style = font.map(|f| f.style()).unwrap_or_default();
+        // A producer makes bold of a regular font with fill and stroke
+        // (render mode 2, or 6 with the clip), and italic with a text
+        // matrix that slants the glyphs: the vertical of the glyph leans to
+        // the right of the perpendicular of its baseline.
+        let synthetic_bold = matches!(self.gs.text.render_mode, 2 | 6);
+        let (bx, by) = trm.apply(1.0, 0.0);
+        let (base, up) = ((bx - ox, by - oy), (sx - ox, sy - oy));
+        let along = base.0 * up.0 + base.1 * up.1;
+        let across = (base.0 * up.1 - base.1 * up.0).abs();
+        let slanted = across > 0.0 && along / across > SYNTHETIC_SLANT;
         let glyph = TextGlyph {
             rune: g.rune,
             x: ox,
@@ -782,8 +796,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             advance: (ax - ox).hypot(ay - oy),
             is_space: g.is_space,
             font_id,
-            bold: style.bold,
-            italic: style.italic,
+            bold: style.bold || synthetic_bold,
+            italic: style.italic || slanted,
         };
         if let Some(sink) = self.text_sink.as_mut() {
             sink(glyph);

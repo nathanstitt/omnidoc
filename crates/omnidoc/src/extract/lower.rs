@@ -5,11 +5,12 @@
 
 use std::sync::Arc;
 
+use omnidoc_content::FontStyle;
 use omnidoc_css::ComputedStyle;
 use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, MarkerContent};
 use omnidoc_pdf::Document;
 
-use super::blocks::{order_blocks, Block, BlockKind};
+use super::blocks::{order_blocks, style_runs, Block, BlockKind};
 use super::collect::{collect, ImageBudget, PageContent};
 use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
 use super::log;
@@ -146,8 +147,9 @@ fn lower_block(b: &Block) -> BoxNode {
             bx.heading_lvl = Some(b.level).filter(|l| (1..=6).contains(l));
             st.font_size_pt = size;
             // A heading is bold: the writers read the bold of the style.
+            // Its italic runs are kept.
             st.set_bold(true);
-            bx.children = vec![text_box(&b.text(), &st)];
+            bx.children = run_boxes(b.runs(), &st);
         }
         BlockKind::ListItem => {
             bx.display = DisplayKind::ListItem;
@@ -160,25 +162,23 @@ fn lower_block(b: &Block) -> BoxNode {
                 st.font_size_pt = size;
             }
             bx.children = vec![text_box(&b.marker, &st)];
-            bx.children.extend(run_boxes(b, &st));
+            bx.children.extend(run_boxes(b.runs(), &st));
         }
         BlockKind::Paragraph => {
             bx.sem_tag = "p";
             if size > 0.0 {
                 st.font_size_pt = size;
             }
-            bx.children = run_boxes(b, &st);
+            bx.children = run_boxes(b.runs(), &st);
         }
     }
     bx.style = Arc::new(st);
     bx
 }
 
-/// The text of a block as one text box for each run of one font style
-/// (bold and italic from the fonts of the glyphs). A block with no text
-/// has one empty text box.
-fn run_boxes(b: &Block, parent: &ComputedStyle) -> Vec<BoxNode> {
-    let runs = b.runs();
+/// One text box for each run of one font style (bold and italic from the
+/// fonts of the glyphs). No runs give one empty text box.
+fn run_boxes(runs: Vec<(String, FontStyle)>, parent: &ComputedStyle) -> Vec<BoxNode> {
     if runs.is_empty() {
         return vec![text_box("", parent)];
     }
@@ -222,7 +222,10 @@ fn lower_table(t: &Table) -> BoxNode {
                     style: cell_style.clone(),
                     col_span: i64::from(c.col_span),
                     row_span: i64::from(c.row_span),
-                    children: vec![text_box(c.text.trim(), &cell_style)],
+                    children: run_boxes(
+                        style_runs(c.words.iter().map(|(t, s)| (t.as_str(), *s))),
+                        &cell_style,
+                    ),
                     ..BoxNode::default()
                 })
                 .collect(),
