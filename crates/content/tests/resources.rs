@@ -8,11 +8,11 @@ mod recorder;
 use std::sync::Arc;
 
 use omnidoc_content::{
-    ExtGStateParams, Form, GlyphSource, Interpreter, Options, Resources, SoftMask, TintTransform,
-    VectorKind, VectorOp,
+    ExtGStateParams, Form, Glyph, GlyphSource, Interpreter, Options, Resources, SoftMask,
+    TintTransform, VectorKind, VectorOp,
 };
 use omnidoc_pdf::Dict;
-use omnidoc_render::{AlphaKind, BlendMode, Matrix, Pixmap, Rgba8, Shader};
+use omnidoc_render::{AlphaKind, BlendMode, Matrix, Path, Pixmap, Rgba8, Shader};
 use recorder::{Op, Recorder};
 
 struct Const(Rgba8);
@@ -28,9 +28,31 @@ impl Shader for Const {
 /// `Half` (fill alpha 0.5) and `Mask` (a soft mask that fills a rectangle).
 struct Fake;
 
+/// A font whose each byte is a glyph of one unit square.
+struct Square;
+
+impl GlyphSource for Square {
+    fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
+        let mut outline = Path::new();
+        outline.move_to(0.0, 0.0);
+        outline.line_to(1.0, 0.0);
+        outline.line_to(1.0, 1.0);
+        outline.close();
+        s.iter()
+            .map(|&c| Glyph {
+                code: u32::from(c),
+                width: 1.0,
+                rune: u32::from(c),
+                is_space: false,
+                outline: Some(outline.clone()),
+            })
+            .collect()
+    }
+}
+
 impl Resources for Fake {
-    fn font(&self, _: &str) -> Option<Arc<dyn GlyphSource>> {
-        None
+    fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
+        (name == "Sq").then(|| Arc::new(Square) as Arc<dyn GlyphSource>)
     }
     fn image(&self, name: &str, _: Rgba8) -> Option<Arc<Pixmap>> {
         (name == "Im").then(|| Arc::new(Pixmap::new(2, 2, AlphaKind::Straight)))
@@ -186,6 +208,20 @@ fn soft_mask_group() {
         panic!()
     };
     assert_eq!((*alpha, *soft, *clip), (1.0, 0, -1));
+}
+
+// Rule `content-text-softmask`: glyphs are painted under the soft mask as
+// each other paint is (ISO 32000-1 11.6.5); a shown string is one group.
+// Invisible text (mode 3) paints nothing and makes no group.
+#[test]
+fn text_under_soft_mask() {
+    let ops = run("/Mask gs BT /Sq 1 Tf (ab) Tj ET");
+    assert_eq!(kinds(&ops), "save begin other other lum end restore");
+    assert!(matches!(ops[2], Op::FillGlyph(..)));
+    let ops = run("/Mask gs BT /Sq 1 Tf 1 Tr (a) Tj ET");
+    assert_eq!(kinds(&ops), "save begin stroke lum end restore");
+    assert_eq!(kinds(&run("/Mask gs BT /Sq 1 Tf 3 Tr (a) Tj ET")), "");
+    assert_eq!(kinds(&run("BT /Sq 1 Tf (a) Tj ET")), "other");
 }
 
 // Go TestMaxOpsCap.

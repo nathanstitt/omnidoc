@@ -703,14 +703,27 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.advance_text(s.len() as f64 * 0.5 * ts.font_size * ts.h_scale);
             return;
         };
-        for g in font.decode_string(s) {
-            self.draw_glyph(&g);
-            let ts = &self.gs.text;
-            let mut advance = g.width * ts.font_size + ts.char_spacing;
-            if g.is_space {
-                advance += ts.word_spacing;
+        let glyphs = font.decode_string(s);
+        let show = |it: &mut Self| {
+            for g in &glyphs {
+                it.draw_glyph(g);
+                let ts = &it.gs.text;
+                let mut advance = g.width * ts.font_size + ts.char_spacing;
+                if g.is_space {
+                    advance += ts.word_spacing;
+                }
+                it.advance_text(advance * ts.h_scale);
             }
-            self.advance_text(advance * ts.h_scale);
+        };
+        // Glyphs are painted under the soft mask as each other paint is (ISO
+        // 32000-1 11.6.5). The string is one group, so the mask is rendered
+        // one time for each string, not for each glyph.
+        let paints = matches!(self.gs.text.render_mode, 0..=2 | 4..=6)
+            && glyphs.iter().any(|g| g.outline.is_some());
+        if paints {
+            self.with_soft_mask(show);
+        } else {
+            show(self);
         }
     }
 

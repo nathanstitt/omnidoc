@@ -227,8 +227,8 @@ that `crates/pdf/src/differential.rs` compares.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
 - Raster (Go defect kept, a follow-up): a font is made again at each `Tf`.
-- Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
-  does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
+- Content: a pattern fill does not go to the graphics sink; `Tf` reads the size from the last
+  operand; the operand stack
   keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
   function with one sub-function (an accepted Go defect).
@@ -2641,6 +2641,14 @@ Go defects that the port copied, then fixed. The tests are in
   in `crates/font/src/program.rs`. Snapshot: `htmldoc/index.html/p1.png`, the two rows of
   bitmap emoji (`NotoColorEmoji-CBDT.ttf` has no OS/2 table) are about 1 px lower, from the
   `hhea` ascent (in the tolerance of the corpus test; the file is written again).
+- `content-text-softmask`: glyphs were painted with no soft mask (Go does not wrap the glyph
+  paint calls), so text under an ExtGState `/SMask` was not masked. ISO 32000-1 11.6.5: the
+  soft mask applies to each painting operation. A shown string that paints (render modes 0 to 2
+  and 4 to 6, and at least one glyph with an outline) now runs in one soft-mask group, as a fill
+  does; one group for each string renders the mask one time for each string, not for each
+  glyph (glyphs of one string that overlap with partial alpha composite in the group first).
+  Test: `text_under_soft_mask` in `crates/content/tests/resources.rs`. No snapshot changes (all
+  snapshots written again are equal in bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2700,7 +2708,7 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
+- PDF content: a pattern fill skips the graphics sink.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the

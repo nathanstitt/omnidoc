@@ -211,6 +211,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   now wins, and a name with no character is not mapped).
 - Fonts: `sfnt-no-os2-metrics` (an SFNT with no OS/2 table got the default ascent, descent and
   line gap; it now uses `hhea`).
+- PDF content: `content-text-softmask` (text under a soft mask was painted with no mask; it is now
+  masked as each other paint is).
 
 ## [1.1.2] — 2026-10-29
 
