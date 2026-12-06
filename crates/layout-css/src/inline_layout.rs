@@ -443,9 +443,9 @@ impl<'a> Engine<'a> {
                 "css layout: a float intruding on a vertical writing-mode line is not avoided; the text overlaps it".into()
             });
         }
-        let own_height = self.height_of(b);
-        if !is_auto(own_height) && own_height.value > 0.0 && height > own_height.value {
-            let limit = own_height.value;
+        // The used content height of the box, if it is definite: the
+        // containing block height of its content.
+        if let Some(limit) = self.cb_height.filter(|&h| h > 0.0 && height > h) {
             self.warn_once("css-writing-mode-vertical-overflow", || {
                 format!(
                     "css layout: a vertical writing-mode run of {height:.0}pt overflows its {limit:.0}pt block extent; vertical line wrapping is not implemented"

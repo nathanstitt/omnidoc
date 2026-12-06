@@ -2900,6 +2900,11 @@ Go defects that the port copied, then fixed. The tests are in
   that it did not make, and the table logs one line with the total. Test:
   `column_hints_stop_at_the_limit` in `crates/layout-css/src/table.rs`. No snapshot changes;
   no WPT test changes.
+- `vertical-extent-used-height`: the overflow check of a vertical writing-mode run read the
+  `height` of its box as a number of points, so `50%` was 50 points and `10em` was 10. It now
+  uses the used content height (`cb_height`). Test:
+  `vertical_run_overflow_uses_the_used_height` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2954,7 +2959,6 @@ Wrong output (fix):
   - The outer `box-shadow` of a rounded box is painted rectangular.
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).
-  - In a vertical writing mode, `own_height` uses the raw value.
   - `background-repeat` has no two-value syntax and no `space` or `round`.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block

@@ -571,3 +571,21 @@ fn replaced_percentage_height_with_no_basis_is_auto() {
     let page = &pages(&html, 400.0, 0.0)[0];
     assert_eq!(heights(page, rgb(255, 0, 0)), [30.0]);
 }
+
+// The block extent of a vertical run is the used height of its box: a
+// percentage or `em` height is resolved, not read as a number of points.
+#[test]
+fn vertical_run_overflow_uses_the_used_height() {
+    let overflow_logs = |height: &str| {
+        let html = format!(
+            r#"<html><body style="margin:0"><div style="height:400px">
+            <div style="writing-mode:vertical-rl; height:{height}; font-size:16px">abcd</div>
+            </div></body></html>"#
+        );
+        let (_, log) = omnidoc_testlog::messages(|| pages(&html, 400.0, 0.0));
+        log.iter().filter(|m| m.contains("overflows its")).count()
+    };
+    assert_eq!(overflow_logs("50%"), 0);
+    assert_eq!(overflow_logs("10em"), 0);
+    assert_eq!(overflow_logs("10px"), 1);
+}

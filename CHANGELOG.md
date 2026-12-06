@@ -290,6 +290,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   definite basis used the `height` attribute; it is now `auto`, with no log line).
 - Layout: `table-column-budget-log` (the columns of column boxes past the column limit were
   dropped with no log line).
+- Layout: `vertical-extent-used-height` (the overflow check of a vertical writing-mode run read
+  a percentage or `em` height as points).
 
 ## [1.1.2] — 2026-10-29
 
