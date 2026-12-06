@@ -1,6 +1,5 @@
 //! Text: the characters of a text are shaped, placed (positions, spacing,
 //! `textLength`, vertical mode, bidirectional order, anchors) and painted.
-//! Port of Go `text.go`.
 
 use std::sync::Arc;
 

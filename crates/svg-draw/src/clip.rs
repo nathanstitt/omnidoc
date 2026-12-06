@@ -1,4 +1,4 @@
-//! The mask of a clip path. Port of Go `clip.go`.
+//! The mask of a clip path.
 
 use std::sync::Arc;
 
@@ -140,9 +140,9 @@ mod tests {
         }
     }
 
-    // Go TestCombineClipRegions and TestUnionMasks: the result has the
-    // union of the two rectangles; the intersection has the smaller
-    // coverage (0 where one mask has no pixel), the union the larger.
+    // The result has the union of the two rectangles; the intersection
+    // has the smaller coverage (0 where one mask has no pixel), the union
+    // the larger.
     #[test]
     fn combine_masks() {
         let a = mask(rect(0, 0, 4, 2), 200);

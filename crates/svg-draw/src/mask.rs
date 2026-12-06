@@ -1,5 +1,4 @@
-//! The mask of a `mask` element. Port of Go `mask.go`.
-
+//! The mask of a `mask` element.
 use omnidoc_render::{BlendMode, Device, FillRule, GroupMask, Matrix, Path};
 use omnidoc_svg::scene::{Mask, MaskKind};
 

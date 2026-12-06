@@ -1,4 +1,4 @@
-//! Draws an SVG scene on a `Device`. Port of Go `pkg/internal/svg/draw`.
+//! Draws an SVG scene on a `Device`.
 
 mod clip;
 mod filter;
@@ -282,7 +282,7 @@ impl Renderer {
                     Some(&bounds),
                     ctx(a),
                     // The shape with no filter, opacity, clip and mask. It
-                    // is one more draw call, as in Go.
+                    // counts as one more draw call in the budget.
                     &mut |inner: &mut dyn Device| {
                         if self.count_draw_call(warned) {
                             self.paint_shape_content(inner, s, ctx(1.0), 1.0, false);

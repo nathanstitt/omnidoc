@@ -1,6 +1,6 @@
 //! Filters: the element is drawn on an offscreen surface in the pixel
 //! space of the filter, the primitives run on that image, and the result
-//! is drawn in place of the element. Port of Go `filter.go`.
+//! is drawn in place of the element.
 
 use std::cell::Cell;
 
@@ -27,7 +27,7 @@ pub(crate) fn bbox_cap_message() -> String {
     format!("svg: group nesting exceeded {MAX_BBOX_WALK_DEPTH} levels while measuring an objectBoundingBox filter region; the element was rendered unfiltered")
 }
 
-/// Go `image.Rect`: the corners in order.
+/// The rectangle with corners `(x0, y0)` and `(x1, y1)`, in any order.
 fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> IRect {
     IRect {
         min_x: x0.min(x1),
@@ -37,7 +37,8 @@ fn rect(x0: i32, y0: i32, x1: i32, y1: i32) -> IRect {
     }
 }
 
-/// Go `Rectangle.Intersect`: the zero rectangle if there is no overlap.
+/// The overlap of two rectangles, or the zero rectangle if there is no
+/// overlap.
 fn intersect(a: IRect, b: IRect) -> IRect {
     let r = IRect {
         min_x: a.min_x.max(b.min_x),
@@ -333,11 +334,11 @@ pub(crate) struct GroupBounds<'a> {
 
 impl GroupBounds<'_> {
     /// True if a walk stopped at the depth limit: the box is not complete.
-    pub fn truncated(&self) -> bool {
+    pub(crate) fn truncated(&self) -> bool {
         self.hit_cap.get()
     }
 
-    pub fn get(&self) -> Option<Rect> {
+    pub(crate) fn get(&self) -> Option<Rect> {
         let mut acc: Option<Rect> = None;
         for kid in &self.node.kids {
             self.walk(kid, Matrix::IDENTITY, 0, &mut acc);

@@ -1,5 +1,4 @@
-//! Markers at the vertices of a shape. Port of Go `marker.go`.
-
+//! Markers at the vertices of a shape.
 use omnidoc_render::{bisector, vertices, Device, FillRule, Matrix, Path, Point, Vertex};
 use omnidoc_svg::scene::{Marker, Shape};
 
