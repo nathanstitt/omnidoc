@@ -1307,7 +1307,7 @@ the caller.
 
 - The model is Rust: `Bullet` and `Option<Align>` are enums (Go strings), a picture is
   `Option<ImageRef>`, and the level is `i64` (Go `int`).
-- Quirks kept: a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; a run with the text "\n" is a line break; the first `off`
+- Quirks kept: a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the first `off`
   attribute that parses is used.
 - Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
   port takes the first in the part. The recordings have no package with two such
@@ -2738,6 +2738,11 @@ Go defects that the port copied, then fixed. The tests are in
   a date), as Go did. A field holds a run with its value when the file was saved (ECMA-376
   Part 1 21.1.2.2.4); it is now a run with its properties and text. Test: `field_text_is_a_run`
   in `crates/omnidoc/src/pptx.rs`. No snapshot changes (the corpus has no PPTX).
+- `pptx-line-break`: an `a:br` was a run with the text "\n", and the HTML writer wrote each run
+  with that text as `<br>`, so a run whose text was a line feed (`<a:t>&#10;</a:t>`) was a break
+  too. A break is the `a:br` element only (ECMA-376 Part 1 21.1.2.2.1): `Run::line_break` marks
+  it, and a line feed in a run is text. Test: `only_a_break_element_is_a_line_break` in
+  `crates/omnidoc/src/pptx.rs`. No snapshot changes (the corpus has no PPTX).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2811,7 +2816,7 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PPTX: a run with the text "\n" is a line break; `firstRelOfType` order.
+- PPTX: `firstRelOfType` order.
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
 error or follows the specification:

@@ -242,6 +242,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   to 0; the frame now comes from the `xfrm` only).
 - PPTX: `pptx-field-text` (the text of a field, such as a slide number or a date, was dropped;
   it is now a run).
+- PPTX: `pptx-line-break` (a run whose text was a line feed was a line break; only `a:br` is a
+  break now).
 
 ## [1.1.2] — 2026-10-29
 

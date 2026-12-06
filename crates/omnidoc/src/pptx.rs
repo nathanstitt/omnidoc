@@ -123,10 +123,11 @@ pub struct Paragraph {
 }
 
 /// An `a:r`, or an `a:fld` with its text. A line break (`a:br`) is a run
-/// with the text "\n".
+/// with `line_break` and no text.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Run {
     pub text: String,
+    pub line_break: bool,
     pub bold: bool,
     pub italic: bool,
     /// The font size in points, 0 when not set.
@@ -664,7 +665,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                 }
                 "br" => {
                     para.runs.push(Run {
-                        text: "\n".into(),
+                        line_break: true,
                         ..Run::default()
                     });
                     cur = None;
@@ -925,7 +926,7 @@ fn write_table_shape(b: &mut Vec<u8>, sh: &Shape) {
 /// Go `writeRuns`: each run with its direct format.
 fn write_runs(b: &mut Vec<u8>, runs: &[Run]) {
     for r in runs {
-        if r.text == "\n" {
+        if r.line_break {
             b.extend_from_slice(b"<br>");
             continue;
         }
@@ -1040,6 +1041,27 @@ mod tests {
         assert_eq!(
             runs(&p),
             [("Slide ".to_string(), false), ("3".to_string(), true)]
+        );
+    }
+
+    // A line break is the `a:br` element (ECMA-376 Part 1 21.1.2.2.1). A
+    // run whose text is a line feed is text, which HTML shows as a space;
+    // Go wrote it as a break.
+    #[test]
+    fn only_a_break_element_is_a_line_break() {
+        let html = |body: &str| {
+            let p = open(&text_shape(body));
+            let mut b = Vec::new();
+            write_runs(&mut b, &p.slides[0].shapes[0].paragraphs[0].runs);
+            String::from_utf8(b).unwrap()
+        };
+        assert_eq!(
+            html("<a:p><a:r><a:t>a</a:t></a:r><a:br/><a:r><a:t>b</a:t></a:r></a:p>"),
+            "a<br>b"
+        );
+        assert_eq!(
+            html("<a:p><a:r><a:t>a</a:t></a:r><a:r><a:t>&#10;</a:t></a:r><a:r><a:t>b</a:t></a:r></a:p>"),
+            "a\nb"
         );
     }
 
