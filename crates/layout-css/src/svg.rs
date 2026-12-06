@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use omnidoc_layout::VectorScene;
+use omnidoc_layout::{NaturalSize, VectorScene};
 use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix};
 use omnidoc_resource::{load_data_url, ResourceLoader};
@@ -164,6 +164,25 @@ pub(crate) fn svg_intrinsic(scene: &Scene) -> Option<(f64, f64)> {
         _ => None,
     }
     .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+}
+
+/// The natural size of an SVG document (CSS Images 3 §5.1): its `width`
+/// and `height` that are not percentages, and the ratio of its viewBox or
+/// of its two sizes. A size or a ratio of 0 or less is not there.
+pub(crate) fn svg_natural_size(scene: &Scene) -> NaturalSize {
+    let i = scene.intrinsic;
+    let positive = |v: &f64| *v > 0.0;
+    let (w, h) = (i.width.filter(positive), i.height.filter(positive));
+    let ratio = match (w, h, i.ratio) {
+        (Some(w), Some(h), _) => Some(w / h),
+        (_, _, Some((rw, rh))) => Some(rw / rh),
+        _ => None,
+    };
+    NaturalSize {
+        w,
+        h,
+        ratio: ratio.filter(|r| r.is_finite() && *r > 0.0),
+    }
 }
 
 /// The scene of a document, in its own size.

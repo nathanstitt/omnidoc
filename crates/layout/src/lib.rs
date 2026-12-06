@@ -236,6 +236,68 @@ pub enum BgSizeKind {
     },
 }
 
+/// The natural dimensions and the natural aspect ratio of an image (CSS
+/// Images 3 §5.1), each if it has one. A raster image has all three; an
+/// SVG image can have any of them; a gradient has none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NaturalSize {
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    /// Width divided by height.
+    pub ratio: Option<f64>,
+}
+
+impl NaturalSize {
+    /// A source with a width and a height, above 0.
+    pub fn fixed(w: f64, h: f64) -> NaturalSize {
+        NaturalSize {
+            w: Some(w),
+            h: Some(h),
+            ratio: Some(w / h),
+        }
+    }
+
+    /// The concrete size in a default size `(dw, dh)` when the specified
+    /// size gives `w`, `h` or neither (CSS Images 3 §5.3.2): an axis that is
+    /// not given comes from the ratio, then from the natural size, then
+    /// from the default size. With neither, an object with only a ratio
+    /// is contained in the default size.
+    pub fn concrete(&self, w: Option<f64>, h: Option<f64>, (dw, dh): (f64, f64)) -> (f64, f64) {
+        match (w, h, self.ratio) {
+            (Some(w), Some(h), _) => (w, h),
+            (Some(w), None, Some(r)) => (w, w / r),
+            (Some(w), None, None) => (w, self.h.unwrap_or(dh)),
+            (None, Some(h), Some(r)) => (h * r, h),
+            (None, Some(h), None) => (self.w.unwrap_or(dw), h),
+            (None, None, _) => match (self.w, self.h, self.ratio) {
+                (Some(w), Some(h), _) => (w, h),
+                (Some(w), None, r) => (w, r.map_or(dh, |r| w / r)),
+                (None, Some(h), r) => (r.map_or(dw, |r| h * r), h),
+                (None, None, Some(r)) => contain(r, dw, dh),
+                (None, None, None) => (dw, dh),
+            },
+        }
+    }
+}
+
+/// The largest box of ratio `r` (width / height) in `w`×`h`.
+fn contain(r: f64, w: f64, h: f64) -> (f64, f64) {
+    if w / h > r {
+        (h * r, h)
+    } else {
+        (w, w / r)
+    }
+}
+
+/// The smallest box of ratio `r` (width / height) that covers `w`×`h`.
+fn cover(r: f64, w: f64, h: f64) -> (f64, f64) {
+    if w / h > r {
+        (w, w / r)
+    } else {
+        (h * r, h)
+    }
+}
+
 /// A CSS background image. One of `img`, `scene` and `gradient` is set.
 #[derive(Clone, Default)]
 pub struct BackgroundImageItem {
@@ -245,9 +307,8 @@ pub struct BackgroundImageItem {
     pub scene_w: f64,
     pub scene_h: f64,
     pub gradient: Option<Box<BackgroundGradient>>,
-    /// The size of the source in pixels; above 0.
-    pub intrinsic_w: f64,
-    pub intrinsic_h: f64,
+    /// The natural size of the source in pixels.
+    pub natural: NaturalSize,
     /// The positioning area (`background-origin`).
     pub origin_x: f64,
     pub origin_y: f64,
@@ -324,25 +385,24 @@ impl BackgroundImageItem {
         (tw, th)
     }
 
-    /// The size of one tile from `background-size`.
+    /// The size of one tile from `background-size`; the default size is
+    /// the positioning area (CSS Backgrounds 3 §3.9). (0, 0) for an empty
+    /// tile.
     fn sized_tile(&self) -> (f64, f64) {
-        let (iw, ih) = (self.intrinsic_w, self.intrinsic_h);
-        if iw <= 0.0 || ih <= 0.0 {
+        let area = (self.origin_w, self.origin_h);
+        let n = &self.natural;
+        let (w, h) = match (self.size_kind, n.ratio) {
+            (BgSizeKind::Cover, Some(r)) => cover(r, area.0, area.1),
+            (BgSizeKind::Contain, Some(r)) => contain(r, area.0, area.1),
+            (BgSizeKind::Cover | BgSizeKind::Contain, None) => area,
+            (BgSizeKind::Explicit { w, h }, _) => n.concrete(w, h, area),
+            (BgSizeKind::Auto, _) => n.concrete(None, None, area),
+        };
+        // A size of 0 or less is empty; a NaN size stays.
+        if w <= 0.0 || h <= 0.0 {
             return (0.0, 0.0);
         }
-        let scaled = |s: f64| (iw * s, ih * s);
-        match self.size_kind {
-            BgSizeKind::Cover => scaled((self.origin_w / iw).max(self.origin_h / ih)),
-            BgSizeKind::Contain => scaled((self.origin_w / iw).min(self.origin_h / ih)),
-            // An axis that is `auto` keeps the ratio of the source.
-            BgSizeKind::Explicit { w, h } => match (w, h) {
-                (None, None) => (iw, ih),
-                (None, Some(h)) => (h * (iw / ih), h),
-                (Some(w), None) => (w, w * (ih / iw)),
-                (Some(w), Some(h)) => (w, h),
-            },
-            BgSizeKind::Auto => (iw, ih),
-        }
+        (w, h)
     }
 }
 
@@ -426,8 +486,7 @@ mod tests {
     #[test]
     fn round_tiles() {
         let item = |repeat_x, repeat_y, size_kind| BackgroundImageItem {
-            intrinsic_w: 30.0,
-            intrinsic_h: 20.0,
+            natural: NaturalSize::fixed(30.0, 20.0),
             origin_w: 100.0,
             origin_h: 45.0,
             size_kind,
@@ -456,6 +515,52 @@ mod tests {
         };
         assert_eq!(item(Repeat, Repeat, auto_h).tile_size(), (60.0, 40.0));
         assert_eq!(item(Repeat, Repeat, auto).tile_size(), (30.0, 20.0));
+    }
+
+    // Rule `bg-natural-size`: CSS Images 3 §5.3.2, CSS Backgrounds 3 §3.9:
+    // an image with no natural width or height (an SVG image with no
+    // `width` and `height`) takes them from the ratio, else from the
+    // positioning area.
+    #[test]
+    fn missing_natural_sizes_come_from_the_area() {
+        let item = |natural, size_kind| {
+            BackgroundImageItem {
+                natural,
+                origin_w: 768.0,
+                origin_h: 256.0,
+                size_kind,
+                repeat_x: TileRepeat::NoRepeat,
+                repeat_y: TileRepeat::NoRepeat,
+                ..Default::default()
+            }
+            .tile_size()
+        };
+        let none = NaturalSize::default();
+        let w8 = NaturalSize {
+            w: Some(8.0),
+            ..Default::default()
+        };
+        let ratio = NaturalSize {
+            ratio: Some(2.0),
+            ..Default::default()
+        };
+        let auto = BgSizeKind::Auto;
+        let w12 = BgSizeKind::Explicit {
+            w: Some(12.0),
+            h: None,
+        };
+        let h32 = BgSizeKind::Explicit {
+            w: None,
+            h: Some(32.0),
+        };
+        assert_eq!(item(none, auto), (768.0, 256.0));
+        assert_eq!(item(none, w12), (12.0, 256.0));
+        assert_eq!(item(w8, auto), (8.0, 256.0));
+        assert_eq!(item(w8, h32), (8.0, 32.0));
+        assert_eq!(item(ratio, auto), (512.0, 256.0));
+        assert_eq!(item(ratio, h32), (64.0, 32.0));
+        assert_eq!(item(none, BgSizeKind::Contain), (768.0, 256.0));
+        assert_eq!(item(ratio, BgSizeKind::Cover), (768.0, 384.0));
     }
 
     #[test]

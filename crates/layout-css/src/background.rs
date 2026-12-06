@@ -4,7 +4,7 @@ use omnidoc_css::{
     layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, RepeatKind, Text,
 };
 use omnidoc_layout::{
-    BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop, TileRepeat,
+    BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop, NaturalSize, TileRepeat,
 };
 
 fn tile_repeat(k: RepeatKind) -> TileRepeat {
@@ -176,14 +176,9 @@ impl Engine<'_> {
         let text = |list| layer_text(list, i);
         let origin = bg_box(text(&s.background_origin), border, ed);
         let mut bg = if gradient.is_some() {
-            if origin.w <= 0.0 || origin.h <= 0.0 {
-                return None;
-            }
-            BackgroundImageContent {
-                intrinsic_w: origin.w,
-                intrinsic_h: origin.h,
-                ..Default::default()
-            }
+            // A gradient has no natural size: it fills the positioning
+            // area (CSS Images 3 §3).
+            BackgroundImageContent::default()
         } else {
             self.background_source(reference)?
         };
@@ -230,8 +225,7 @@ impl Engine<'_> {
         if let Some(g) = gradient {
             // The tile after `round`, which the gradient fills.
             let (tw, th) = BackgroundImageItem {
-                intrinsic_w: bg.intrinsic_w,
-                intrinsic_h: bg.intrinsic_h,
+                natural: bg.natural,
                 origin_w: origin.w,
                 origin_h: origin.h,
                 size_kind: bg.size_kind,
@@ -259,14 +253,11 @@ impl Engine<'_> {
             let scene = parsed
                 .scene
                 .filter(|s| s.width_pt > 0.0 && s.height_pt > 0.0)?;
-            let (iw, ih) =
-                crate::svg::svg_intrinsic(&scene).unwrap_or((scene.width_pt, scene.height_pt));
             return Some(BackgroundImageContent {
                 scene: Some(crate::svg::new_svg_scene(&scene)),
                 scene_w: scene.width_pt,
                 scene_h: scene.height_pt,
-                intrinsic_w: iw,
-                intrinsic_h: ih,
+                natural: crate::svg::svg_natural_size(&scene),
                 ..Default::default()
             });
         }
@@ -274,8 +265,7 @@ impl Engine<'_> {
         let (w, h) = (f64::from(img.width), f64::from(img.height));
         (w > 0.0 && h > 0.0).then(|| BackgroundImageContent {
             img: Some(img),
-            intrinsic_w: w,
-            intrinsic_h: h,
+            natural: NaturalSize::fixed(w, h),
             ..Default::default()
         })
     }

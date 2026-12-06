@@ -13,8 +13,8 @@ use omnidoc_font::Face;
 use omnidoc_inline::{InlineBoxStyle, InlineEdge};
 use omnidoc_layout::{
     BackgroundGradient, BackgroundImageItem, BgSizeKind, BorderItem, BorderRing, BorderStyle,
-    CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, ObjectFit, Page, RuleItem,
-    Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
+    CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, NaturalSize, ObjectFit, Page,
+    RuleItem, Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
 };
 use omnidoc_render::{Matrix, Path, Pixmap, Rgba8};
 
@@ -101,8 +101,7 @@ pub struct BackgroundImageContent {
     pub scene_w: f64,
     pub scene_h: f64,
     pub gradient: Option<Box<BackgroundGradient>>,
-    pub intrinsic_w: f64,
-    pub intrinsic_h: f64,
+    pub natural: NaturalSize,
     pub origin: Rect,
     pub clip: Rect,
     pub size_kind: BgSizeKind,
@@ -374,8 +373,7 @@ impl Fragment<'_> {
                 scene_w: bg.scene_w,
                 scene_h: bg.scene_h,
                 gradient: bg.gradient.clone(),
-                intrinsic_w: bg.intrinsic_w,
-                intrinsic_h: bg.intrinsic_h,
+                natural: bg.natural,
                 origin_x: bg.origin.x,
                 origin_y: bg.origin.y,
                 origin_w: bg.origin.w,

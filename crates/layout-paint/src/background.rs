@@ -71,13 +71,7 @@ pub(crate) fn paint_background_image(dev: &mut dyn Device, it: &BackgroundImageI
     if it.img.is_none() && it.scene.is_none() && it.gradient.is_none() {
         return;
     }
-    if it.intrinsic_w <= 0.0
-        || it.intrinsic_h <= 0.0
-        || it.clip_w <= 0.0
-        || it.clip_h <= 0.0
-        || it.origin_w <= 0.0
-        || it.origin_h <= 0.0
-    {
+    if it.clip_w <= 0.0 || it.clip_h <= 0.0 || it.origin_w <= 0.0 || it.origin_h <= 0.0 {
         return;
     }
     let (tw, th) = it.tile_size();
