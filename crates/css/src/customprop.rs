@@ -1,4 +1,4 @@
-//! Custom properties (CSS Variables 1). Port of Go `customprop.go`.
+//! Custom properties (CSS Variables 1).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -36,6 +36,6 @@ impl CustomProps {
 
 /// Reports whether a declaration name is a custom property. `--` alone is
 /// one.
-pub fn is_custom_property(prop: &str) -> bool {
+pub(crate) fn is_custom_property(prop: &str) -> bool {
     prop.starts_with("--")
 }

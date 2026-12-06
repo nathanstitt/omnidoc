@@ -1,5 +1,4 @@
-//! Grid values: track lists, template areas and line placement. Port of Go
-//! `grid_value.go`.
+//! Grid values: track lists, template areas and line placement.
 
 use std::collections::BTreeMap;
 
@@ -561,7 +560,6 @@ pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
 mod tests {
     use super::*;
 
-    // Go TestParseTrackList*.
     #[test]
     fn track_lists() {
         let tl =
@@ -606,7 +604,6 @@ mod tests {
         );
     }
 
-    // Go TestAutoRepeat*.
     #[test]
     fn auto_repeat() {
         let tl = parse_track_list("repeat(auto-fill, 100px)").unwrap();
@@ -649,7 +646,6 @@ mod tests {
         }
     }
 
-    // Go TestParseTemplateAreas*.
     #[test]
     fn template_areas() {
         let ga = parse_template_areas("\"head head\" 'nav main' \"nav ...\"").unwrap();
@@ -685,7 +681,6 @@ mod tests {
         }
     }
 
-    // Go TestParseGridLine*, TestParseGridArea*.
     #[test]
     fn placement() {
         let line = |kind, n| GridLine {

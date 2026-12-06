@@ -143,6 +143,12 @@ A Rust workspace replaces the Go module. The record of the port is in
   - `omnidoc_pdf`: `Reference`, `Document::parse_with_limit`.
   - `omnidoc_content`: `TintFn`.
   - `omnidoc_svg_filter`: `MAX_BLUR_STD_DEVIATION`.
+  - `omnidoc_css`: the exports `BackgroundLayer`, `BackgroundPos`, `BackgroundRepeat`,
+    `BackgroundSize`, `BgList`, `BoxShadow`, `CustomProps`, `is_custom_property`,
+    `RadialExtent`, `RadialShape`, `ResolvedStop`, `TrackList`, `Import`, `MarginBoxRule`,
+    `PagePseudo`, `PageRule`, `UsedMarginBox`, `UnsupportedSelector`, `StringSetEntry` and
+    `Length::ZERO` (the fields of `ComputedStyle` and `Stylesheet` keep their types);
+    `Stylesheet::rules_for_media` is removed (no user).
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

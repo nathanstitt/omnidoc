@@ -1,4 +1,4 @@
-//! `@page` rules and the used page. Port of Go `page.go` and `pagesize.go`.
+//! `@page` rules and the used page.
 
 use std::collections::BTreeMap;
 
@@ -174,7 +174,7 @@ pub struct UsedPage {
     pub margin_right: f64,
     pub margin_bottom: f64,
     pub margin_left: f64,
-    /// In slot order. (Go gives them in map order.)
+    /// In slot order.
     pub margin_boxes: Vec<UsedMarginBox>,
     /// A `size` was resolved.
     pub has_size: bool,
@@ -342,7 +342,6 @@ fn parse_abs_length_px(tok: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    // Go TestParsePageSize*, TestParseAbsLengthPx.
     #[test]
     fn sizes() {
         assert_eq!(
@@ -369,7 +368,6 @@ mod tests {
         assert_eq!(parse_abs_length_px("px"), None);
     }
 
-    // Go TestParsePageRule*, TestResolvePage*.
     #[test]
     fn page_rules() {
         let sheet = Stylesheet::parse(

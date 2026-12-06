@@ -1,4 +1,4 @@
-//! The view of a DOM element that the cascade needs. Port of Go `dom.go`.
+//! The view of a DOM element that the cascade needs.
 
 /// A read-only DOM element: a handle that is cheap to copy, with text that
 /// lives as long as the document (`'a`). The HTML and SVG crates implement

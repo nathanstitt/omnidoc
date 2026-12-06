@@ -1,4 +1,4 @@
-//! Background values. Port of Go `background.go`.
+//! Background values.
 
 use crate::gradient::{parse_gradient, Gradient};
 use crate::text::{shared, Text};
@@ -107,7 +107,7 @@ impl BackgroundLayer {
 /// The comma list of a background longhand (`background-repeat`,
 /// `background-position`, …): one value for each layer, shared by the
 /// styles that inherit or copy it.
-pub type BgList<T> = std::sync::Arc<[T]>;
+pub(crate) type BgList<T> = std::sync::Arc<[T]>;
 
 /// The value of a background longhand for layer `i`. The list of images
 /// gives the number of layers; a shorter list of another longhand repeats
@@ -386,7 +386,6 @@ pub(crate) fn parse_background_image_list(value: &str) -> Option<Vec<BackgroundL
 mod tests {
     use super::*;
 
-    // Go TestParseBackgroundPosition*, TestParseBackgroundSize*.
     #[test]
     fn positions_and_sizes() {
         let pos = |v: &str| {
@@ -471,7 +470,6 @@ mod tests {
         assert_eq!(size("cover 10px"), None);
     }
 
-    // Go TestParseBackgroundImage*.
     #[test]
     fn images() {
         let image =

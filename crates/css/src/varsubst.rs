@@ -1,4 +1,4 @@
-//! `var()` substitution (CSS Variables 1). Port of Go `varsubst.go`.
+//! `var()` substitution (CSS Variables 1).
 
 use std::collections::HashSet;
 
@@ -165,7 +165,6 @@ mod tests {
         p
     }
 
-    // Go TestSubstituteVars*.
     #[test]
     fn substitution() {
         let p = props(&[

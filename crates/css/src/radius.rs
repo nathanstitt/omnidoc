@@ -1,4 +1,4 @@
-//! `border-radius`. Port of Go `borderradius.go`.
+//! The `border-radius` grammar: the radii of the four corners.
 
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{expand_box, split_components};
@@ -103,7 +103,6 @@ pub(crate) fn parse_corner_radius(value: &str) -> Option<CornerRadius> {
 mod tests {
     use super::*;
 
-    // Go TestBorderRadius*.
     #[test]
     fn radius() {
         let px = |r: [CornerRadius; 4]| r.map(|c| (c.h.value, c.v.value));

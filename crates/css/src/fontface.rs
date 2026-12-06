@@ -1,4 +1,4 @@
-//! `@font-face` rules. Port of Go `fontface.go`.
+//! `@font-face` rules.
 
 use crate::parse::{Declaration, UnsupportedSelector};
 use crate::util::{split_top_level, take_func, unquote};
@@ -90,7 +90,6 @@ mod tests {
     use super::*;
     use crate::parse_declarations;
 
-    // Go TestParseFontFace*.
     #[test]
     fn font_face() {
         let decls = parse_declarations(

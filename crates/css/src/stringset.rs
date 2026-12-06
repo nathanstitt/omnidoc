@@ -1,5 +1,4 @@
-//! `string-set` (CSS Generated Content for Paged Media). Port of Go
-//! `stringset.go`.
+//! The `string-set` grammar (CSS Generated Content for Paged Media).
 
 use crate::util::{split_top_level, unquote};
 
@@ -101,7 +100,6 @@ fn split_tokens(s: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    // Go TestParseStringSet*.
     #[test]
     fn string_set() {
         let got = parse_string_set(

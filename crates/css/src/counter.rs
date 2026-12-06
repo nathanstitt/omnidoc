@@ -1,4 +1,4 @@
-//! Counters and generated content. Port of Go `counter_format.go`.
+//! Counters and generated content.
 
 use crate::number::parse_integer;
 use crate::token::Tokenizer;
@@ -231,7 +231,6 @@ fn alpha(mut v: i64) -> Option<String> {
 mod tests {
     use super::*;
 
-    // Go TestParseCounterOps.
     #[test]
     fn counter_ops() {
         let ops = |v: &str, d: i64| {
@@ -254,7 +253,6 @@ mod tests {
         assert_eq!(ops("", 0), []);
     }
 
-    // Go TestParseContent*.
     #[test]
     fn content() {
         let parts = parse_content("\"a b\" counter(x) 'c' COUNTERS(y, '.', lower-roman) attr(z) counter( n , upper-alpha )");
@@ -287,7 +285,6 @@ mod tests {
         assert_eq!(parse_content("é 'ü'")[0].text, "ü");
     }
 
-    // Go TestFormatCounter.
     #[test]
     fn formats() {
         assert_eq!(format_counter(4, "lower-roman"), "iv");

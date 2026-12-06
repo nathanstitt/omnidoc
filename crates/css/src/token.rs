@@ -1,6 +1,6 @@
 //! The tokenizer: a subset of CSS Syntax 3 §4 that is sufficient for
 //! selectors and declarations, with escapes (§4.3.7) and url tokens
-//! (§4.3.6). Port of Go `token.go`, which had neither.
+//! (§4.3.6).
 
 use std::borrow::Cow;
 
@@ -71,7 +71,7 @@ impl<'a> Token<'a> {
 
     /// The text of the token in a component list: a hash gets its `#` back,
     /// and a string is its decoded content, with no quotes.
-    pub fn source(&self) -> Cow<'a, str> {
+    pub(crate) fn source(&self) -> Cow<'a, str> {
         match self.kind {
             TokenKind::Hash => format!("#{}", self.text).into(),
             TokenKind::String => self.value.clone(),
@@ -175,7 +175,7 @@ fn number_value(s: &str) -> f64 {
 }
 
 impl<'a> Tokenizer<'a> {
-    pub fn new(src: &'a str) -> Tokenizer<'a> {
+    pub(crate) fn new(src: &'a str) -> Tokenizer<'a> {
         Tokenizer {
             src,
             pos: 0,
@@ -185,7 +185,7 @@ impl<'a> Tokenizer<'a> {
 
     /// The input that is not yet consumed.
     #[cfg(test)]
-    pub fn rest(&self) -> &'a str {
+    pub(crate) fn rest(&self) -> &'a str {
         &self.src[self.pos..]
     }
 
@@ -206,7 +206,7 @@ impl<'a> Tokenizer<'a> {
         Token::new(kind, &self.src[self.pos - 1..self.pos])
     }
 
-    pub fn next(&mut self) -> Token<'a> {
+    pub(crate) fn next(&mut self) -> Token<'a> {
         loop {
             self.start = self.pos;
             let Some(c) = self.byte(self.pos) else {
@@ -247,7 +247,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// The next token that is not whitespace.
-    pub fn next_non_whitespace(&mut self) -> Token<'a> {
+    pub(crate) fn next_non_whitespace(&mut self) -> Token<'a> {
         loop {
             let t = self.next();
             if t.kind != TokenKind::Whitespace {
@@ -554,7 +554,6 @@ mod tests {
         }
     }
 
-    // Go TestTokenize*.
     #[test]
     fn tokens() {
         use TokenKind::*;

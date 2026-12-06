@@ -1,6 +1,5 @@
-//! Text helpers that several value grammars use. Ports of small Go functions
-//! from `fontface.go`, `colormix.go`, `shorthand.go` and `counter_format.go`.
-//! Each works on bytes, as Go does; a cut is always at an ASCII delimiter.
+//! Text helpers that several value grammars use. Each works on bytes; a cut
+//! is always at an ASCII delimiter.
 
 use std::borrow::Cow;
 
@@ -13,7 +12,7 @@ pub(crate) fn split_top_level(s: &str) -> Vec<&str> {
 
 /// Splits at each comma that is not in parentheses, a string or a URL. A
 /// `)` with no `(` makes the depth negative, so that later commas do not
-/// split (as in Go).
+/// split.
 pub(crate) fn split_top_level_commas(s: &str) -> Vec<&str> {
     split_commas(s, |depth| *depth -= 1)
 }

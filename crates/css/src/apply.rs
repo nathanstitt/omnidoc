@@ -1,10 +1,9 @@
 //! One declaration applied to a computed style: the property table and the
-//! shorthands. Port of `applyDeclaration` of Go `cascade.go` and of Go
-//! `shorthand.go`.
+//! shorthands.
 //!
 //! A value that is not valid for its property leaves the style as it was. A
 //! shorthand with one component that is not valid is dropped whole, unless
-//! a comment says that Go does less.
+//! a comment at the shorthand says otherwise.
 
 use std::borrow::Cow;
 
@@ -1523,7 +1522,6 @@ mod tests {
         );
     }
 
-    // Go TestApplyDeclaration* for boxes and borders.
     #[test]
     fn boxes() {
         let cs = style(&[
@@ -1627,7 +1625,6 @@ mod tests {
         assert_eq!((cs.border_spacing_h, cs.border_spacing_v), (2.0, 4.0));
     }
 
-    // Go TestApplyDeclaration* for text and fonts.
     #[test]
     fn text() {
         let cs = style(&[("font", "italic bold 12px/1.5 'Times New Roman', serif")]);
@@ -1705,8 +1702,8 @@ mod tests {
     }
 
     // CSS Syntax 3 §4.3.12: a number is `[+-]? digits? (. digits)?
-    // ([eE] [+-]? digits)?`. The Go float syntax (`1_000`, `0x1p3`, `inf`,
-    // `nan`) is not CSS.
+    // ([eE] [+-]? digits)?`. Other float forms (`1_000`, `0x1p3`, `inf`,
+    // `nan`) are not CSS numbers.
     #[test]
     fn numbers_follow_the_css_grammar() {
         let grow = |v: &str| style(&[("flex-grow", v)]).flex_grow;
@@ -1731,7 +1728,6 @@ mod tests {
         assert_eq!(parse_color("rgb(inf, 0, 0)"), None);
     }
 
-    // Go TestApplyDeclaration* for flex and grid.
     #[test]
     fn flex_and_grid() {
         let cs = style(&[
@@ -1826,7 +1822,6 @@ mod tests {
         );
     }
 
-    // Go TestApplyBackground*.
     #[test]
     fn backgrounds() {
         let cs = style(&[("background", "url(a.png) no-repeat content-box fixed right top / cover, linear-gradient(red, blue) #0f0")]);
@@ -1835,7 +1830,7 @@ mod tests {
         // the layers.
         let texts = |l: &[Text]| l.iter().map(|t| t.to_string()).collect::<Vec<_>>();
         assert_eq!(cs.background_image.as_str(), "a.png");
-        let rep = |x, y| crate::BackgroundRepeat { x, y };
+        let rep = |x, y| BackgroundRepeat { x, y };
         use crate::RepeatKind::{NoRepeat, Repeat, Round, Space};
         assert_eq!(
             &cs.background_repeat[..],
@@ -1978,7 +1973,6 @@ mod tests {
         );
     }
 
-    // Go TestApplyDeclaration* for the other properties.
     #[test]
     fn others() {
         let cs = style(&[
@@ -2140,8 +2134,7 @@ mod tests {
     }
 
     // CSS Values 4 §5.2: an integer out of the supported range is clamped
-    // to it (Go wrapped it, so 99999999999999999999 was
-    // 7766279631452241919).
+    // to it.
     #[test]
     fn integers_are_clamped() {
         let cs = style(&[

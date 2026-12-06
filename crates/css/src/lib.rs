@@ -2,8 +2,6 @@
 //! the cascade and inheritance to give the [`ComputedStyle`] of each
 //! element. It does no layout and no rendering.
 //!
-//! Port of Go `pkg/internal/css`.
-//!
 //! Malformed input never causes a panic: a token, a rule or a declaration
 //! that is not valid is skipped, so one bad rule does not remove a
 //! stylesheet.
@@ -38,32 +36,23 @@ mod value;
 mod varsubst;
 
 pub use apply::{font_weight, is_bold_weight};
-pub use background::{
-    layer_value, BackgroundLayer, BackgroundPos, BackgroundRepeat, BackgroundSize,
-    BackgroundSizeKind, BgList, RepeatKind,
-};
-pub use boxshadow::BoxShadow;
+pub use background::{layer_value, BackgroundSizeKind, RepeatKind};
 pub use cascade::{compute_margin_box, Origin, OriginSheet, Resolver};
 pub use color::parse_color_value;
 pub use counter::{format_counter, ContentKind, ContentPart, CounterOp};
-pub use customprop::{is_custom_property, CustomProps};
+pub(crate) use customprop::is_custom_property;
 pub use dom::{Node, SiblingIndex};
 pub use fontface::{FontFace, FontSource};
-pub use gradient::{
-    normalize_stops, Gradient, GradientKind, GradientStop, RadialExtent, RadialShape, ResolvedStop,
-};
+pub use gradient::{normalize_stops, Gradient, GradientKind, GradientStop};
 pub use grid::{
-    GridAreas, GridLine, GridPlacement, GridRect, LineKind, SizingFn, TrackKind, TrackList,
-    TrackSize,
+    GridAreas, GridLine, GridPlacement, GridRect, LineKind, SizingFn, TrackKind, TrackSize,
 };
-pub use import::Import;
 pub use media::Media;
 pub use number::parse_number;
-pub use page::{MarginBoxRule, MarginBoxSlot, PagePseudo, PageRule, UsedMarginBox, UsedPage};
-pub use parse::{parse_declarations, Declaration, Rule, Stylesheet, UnsupportedSelector};
+pub use page::{MarginBoxSlot, UsedPage};
+pub use parse::{parse_declarations, Declaration, Rule, Stylesheet};
 pub use radius::CornerRadius;
 pub use selector::{Selector, Specificity};
-pub use stringset::StringSetEntry;
 pub use style::{white_space_flags, ComputedStyle};
 pub use text::Text;
 pub use transform::Transform;

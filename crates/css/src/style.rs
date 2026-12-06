@@ -1,5 +1,5 @@
-//! The computed style of an element. Port of the `ComputedStyle` type of Go
-//! `cascade.go`, with its initial values and its inheritance.
+//! The computed style of an element, with its initial values and its
+//! inheritance.
 
 use omnidoc_render::Rgba8;
 

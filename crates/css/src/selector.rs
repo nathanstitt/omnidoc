@@ -1,5 +1,4 @@
-//! Selectors: compound selectors joined by the descendant combinator. Port
-//! of Go `selector.go`.
+//! Selectors: compound selectors joined by the descendant combinator.
 
 use crate::dom::Node;
 use crate::number::parse_integer;
@@ -475,7 +474,6 @@ mod tests {
         sels.remove(0)
     }
 
-    // Go TestSelectorMatch*, TestSpecificity*.
     #[test]
     fn matching_and_specificity() {
         let body = el("body", "", &[], 1, None);
@@ -525,11 +523,9 @@ mod tests {
         );
     }
 
-    // Go TestParseSelectorListDiag*, TestUnsupportedConstruct*.
     #[test]
     fn dropped_selectors() {
-        // White space in `:nth-child(2n + 1)` is valid (Go split the
-        // selector there, and dropped it).
+        // White space in `:nth-child(2n + 1)` is valid.
         let (sels, diag) = parse_selector_list("a > b, p, li:nth-child(2n+1), x[y], q::before, r:not(.a), s+t, u~v, w|x, :nth-child(2n + 1)");
         assert_eq!(sels.len(), 6);
         let names: Vec<_> = diag.iter().map(|d| d.0).collect();

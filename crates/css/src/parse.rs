@@ -1,4 +1,4 @@
-//! Stylesheets and declaration lists. Port of Go `parse.go`.
+//! Stylesheets and declaration lists.
 
 use crate::fontface::{parse_font_face, FontFace};
 use crate::import::{parse_import, Import};
@@ -69,8 +69,8 @@ impl Stylesheet {
         Stylesheet::parse_nested(src, 0)
     }
 
-    /// `depth` counts `@media` blocks around the text. Go has no limit (its
-    /// stack grows); here a block that is nested too deeply is ignored.
+    /// `depth` counts `@media` blocks around the text. A block that is nested
+    /// too deeply is ignored.
     fn parse_nested(src: &str, depth: usize) -> Stylesheet {
         let mut sheet = Stylesheet::default();
         let mut scanner = RuleScanner { src, pos: 0 };
@@ -149,16 +149,6 @@ impl Stylesheet {
             }
         }
     }
-
-    /// The rules that apply in a media context: those for each context and
-    /// those for `media`.
-    pub fn rules_for_media(&self, media: Media) -> Vec<Rule> {
-        self.rules
-            .iter()
-            .filter(|r| r.media == Media::All || r.media == media)
-            .cloned()
-            .collect()
-    }
 }
 
 /// The text after an at-keyword, trimmed; `None` if the prelude starts with
@@ -214,7 +204,7 @@ fn closes(tok: &crate::token::Token, open: &[&str]) -> bool {
 }
 
 impl RuleScanner<'_> {
-    pub fn next_rule(&mut self) -> Option<(String, String)> {
+    pub(crate) fn next_rule(&mut self) -> Option<(String, String)> {
         let mut tz = Tokenizer::new(self.src);
         tz.pos = self.pos;
         let mut prelude = String::new();
@@ -432,7 +422,6 @@ mod tests {
         }
     }
 
-    // Go TestParseDeclarations*.
     #[test]
     fn declarations() {
         let got = parse_declarations(" Color : RED ; margin:0 auto!IMPORTANT; --Foo: a b ;bad; :x; y:; z: !important;/*c*/fill:green/*c*/");
@@ -508,7 +497,6 @@ mod tests {
         );
     }
 
-    // Go TestParse*.
     #[test]
     fn sheets() {
         let sheet = Stylesheet::parse(
@@ -533,7 +521,6 @@ mod tests {
         assert_eq!(sheet.unsupported.len(), 1);
         assert_eq!(sheet.unsupported[0].construct, "namespace selector (|)");
         assert_eq!((sheet.font_faces.len(), sheet.pages.len()), (1, 1));
-        assert_eq!(sheet.rules_for_media(Media::Screen).len(), 4);
         assert_eq!(sheet.rules[4].declarations, []);
         // CSS Cascade 4 §2.1: an `@import` after a style rule is not valid.
         assert!(sheet.imports.is_empty());

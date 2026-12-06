@@ -1,4 +1,4 @@
-//! Lengths. Port of Go `value.go`.
+//! Lengths.
 
 use std::borrow::Cow;
 
@@ -35,7 +35,7 @@ impl Length {
     }
 
     pub const AUTO: Length = Length::new(0.0, LengthUnit::Auto);
-    pub const ZERO: Length = Length::new(0.0, LengthUnit::Px);
+    pub(crate) const ZERO: Length = Length::new(0.0, LengthUnit::Px);
 
     pub(crate) const fn percent(value: f64) -> Length {
         Length::new(value, LengthUnit::Percent)

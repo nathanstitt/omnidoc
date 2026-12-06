@@ -1,5 +1,5 @@
 //! The cascade: the declarations that match an element, in order, applied
-//! to the inherited style. Port of the resolver of Go `cascade.go`.
+//! to the inherited style.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -187,7 +187,7 @@ impl Resolver {
         // Custom properties first: a `var()` in a normal property can refer
         // to a custom property of each origin and importance. The
         // `!important` list is not sorted yet, and has no declaration of
-        // the `style` attribute yet; that is the order in Go.
+        // the `style` attribute yet.
         let inline = n.attr("style").map(parse_declarations).unwrap_or_default();
         let custom = |d: &Declaration| is_custom_property(&d.property);
         let normal_custom = normal.iter().map(|m| m.decl).filter(|d| custom(d));
@@ -408,7 +408,7 @@ mod tests {
     const BLUE: Rgba8 = Rgba8::new(0, 0, 255, 255);
     const GREEN: Rgba8 = Rgba8::new(0, 128, 0, 255);
 
-    // Go TestCascade*: origin, specificity, order, importance.
+    // Origin, specificity, order and importance.
     #[test]
     fn cascade_order() {
         let r = resolver(
@@ -437,7 +437,6 @@ mod tests {
         );
     }
 
-    // Go TestInherit*, TestPresentationalHints*.
     #[test]
     fn inheritance_and_hints() {
         let r = resolver("td { color: red }", "table { color: blue; width: 10px }");
@@ -480,7 +479,6 @@ mod tests {
         assert_eq!(cs.counter_reset[0].value, i64::MIN);
     }
 
-    // Go TestCustomProperties*, TestVarInvalidAtComputedValueTime*.
     #[test]
     fn custom_properties() {
         let r = resolver("", ":root { --w: 4px; --c: blue; --bad: notacolor } div { width: var(--w); color: var(--c) }");
@@ -505,9 +503,8 @@ mod tests {
             (cs.color, cs.width),
             (Rgba8::new(0, 0, 0, 255), Length::AUTO)
         );
-        // A later declaration applies as usual, with or without `var()`
-        // (Go applied only a later one with a valid `var()`). A later one
-        // that is not valid leaves the property unset.
+        // A later declaration applies as usual, with or without `var()`. A
+        // later one that is not valid leaves the property unset.
         let r = resolver(
             "",
             "div { color: var(--none); color: red; width: var(--none); width: var(--none, 2px); \
@@ -520,7 +517,7 @@ mod tests {
             (Rgba8::new(255, 0, 0, 255), 2.0, Length::AUTO, 0.0)
         );
         // A value is valid if the property accepts it, whatever the value
-        // (Go dropped the values that were equal to its probe, 24415).
+        // (24415 included).
         let r = resolver(
             "",
             "div { --z: 24415; --y: 24416; z-index: var(--z); order: var(--y); \

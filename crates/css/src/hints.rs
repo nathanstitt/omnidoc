@@ -1,6 +1,6 @@
 //! Presentational hints: HTML attributes (`bgcolor`, `align`, `width`,
 //! `cellpadding`, …) as declarations. They are above the user-agent sheet
-//! and below each author rule. Port of Go `hints.go`.
+//! and below each author rule.
 
 use crate::color::parse_color;
 use crate::dom::Node;

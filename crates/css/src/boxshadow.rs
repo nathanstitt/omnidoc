@@ -1,4 +1,4 @@
-//! `box-shadow`. Port of Go `boxshadow.go`.
+//! The `box-shadow` grammar: a list of shadows.
 
 use omnidoc_render::Rgba8;
 
@@ -104,7 +104,6 @@ fn parse_one(tz: &mut Tokenizer) -> Option<(BoxShadow, bool)> {
 mod tests {
     use super::*;
 
-    // Go TestParseBoxShadow*.
     #[test]
     fn shadows() {
         let s =

@@ -1,4 +1,4 @@
-//! `transform`. Port of Go `transform.go`.
+//! The `transform` grammar: a list of transform functions as one matrix.
 
 use crate::color::parse_color_number;
 use crate::util::split_top_level_commas;
@@ -12,8 +12,7 @@ use crate::varsubst::match_paren;
 /// `e` and `f` with the computed font size of the element.
 ///
 /// The default value is the identity, so an anonymous box, which has the
-/// default style, has no transform (rule anon-fragment-identity; the Go zero
-/// value was all zeros).
+/// default style, has no transform (rule anon-fragment-identity).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     pub a: f64,
@@ -196,7 +195,6 @@ fn parse_angle_rad(s: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    // Go TestParseTransform*.
     #[test]
     fn transforms() {
         let t = parse_transform("translate(10px, 50%) scale(2)").unwrap();

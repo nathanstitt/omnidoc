@@ -1,5 +1,5 @@
 //! Gradients: `linear-gradient()`, `radial-gradient()` and the repeating
-//! forms, and their geometry. Port of Go `gradient.go`.
+//! forms, and their geometry.
 
 use omnidoc_render::Rgba8;
 
@@ -221,9 +221,8 @@ fn parse_radial_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
         },
         ..Default::default()
     };
-    // The first part is the shape, size and position, or it is a stop. Go
-    // keeps the fields that a prelude set before it was found invalid; that
-    // is reproduced.
+    // The first part is the shape, size and position, or it is a stop. The
+    // fields that a prelude set before it was found invalid stay set.
     let stop_parts = if parse_radial_prelude(parts[0], &mut g) {
         &parts[1..]
     } else {
@@ -478,7 +477,6 @@ fn resolve_radius(l: Length, axis: f64, font_size_pt: f64) -> f64 {
 mod tests {
     use super::*;
 
-    // Go TestParseLinearGradient*.
     #[test]
     fn linear() {
         let g = parse_gradient("Linear-Gradient(to right, red, blue 50%, #0f0)").unwrap();
@@ -522,7 +520,6 @@ mod tests {
         }
     }
 
-    // Go TestParseRadialGradient*.
     #[test]
     fn radial() {
         let g = parse_gradient("radial-gradient(circle 10px at left top, red, blue)").unwrap();
@@ -571,7 +568,6 @@ mod tests {
         }
     }
 
-    // Go TestNormalizeStops*, TestGradientLine*, TestRadialRadii*.
     #[test]
     fn geometry() {
         let g = parse_gradient("linear-gradient(red, lime 30%, green 20%, blue, white, black)")

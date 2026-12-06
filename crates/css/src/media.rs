@@ -1,4 +1,4 @@
-//! Media types. Port of Go `media.go`.
+//! Media types.
 
 /// A media type. Only the type is used: a media query with a feature test
 /// matches if its type matches.
