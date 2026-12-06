@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use omnidoc_gostd::ErrorChain;
 use omnidoc_pdf::{number, ContentItem, ContentScanner, Object};
+use omnidoc_render::ErrorChain;
 use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };

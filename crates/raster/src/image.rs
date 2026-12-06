@@ -4,7 +4,7 @@
 use omnidoc_pdf::{debug, number, Dict, Document, Name, Object, Stream};
 use omnidoc_render::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, AlphaKind, Pixmap, Rgba8};
 
-use omnidoc_gostd::ErrorChain;
+use omnidoc_render::ErrorChain;
 
 use crate::page::log;
 

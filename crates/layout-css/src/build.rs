@@ -77,7 +77,7 @@ pub fn build(doc: &Document, loader: Option<&dyn ResourceLoader>, media: Media) 
                 }
                 Err(e) => tracing::warn!(
                     "link stylesheet {reference:?}: {} (skipped)",
-                    omnidoc_gostd::ErrorChain(&e)
+                    omnidoc_render::ErrorChain(&e)
                 ),
             }
         }

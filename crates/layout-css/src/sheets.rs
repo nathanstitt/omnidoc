@@ -43,7 +43,7 @@ pub(crate) fn add_author_sheet(
                 tracing::warn!(
                     "css: @import {:?}: {} (skipped)",
                     import.url,
-                    omnidoc_gostd::ErrorChain(&e)
+                    omnidoc_render::ErrorChain(&e)
                 );
                 continue;
             }

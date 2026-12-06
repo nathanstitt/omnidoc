@@ -1016,6 +1016,7 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-font",
  "omnidoc-gostd",
+ "omnidoc-render",
  "omnidoc-resource",
  "omnidoc-testlog",
  "tracing",

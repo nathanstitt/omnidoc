@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use omnidoc_gostd::ErrorChain;
 use omnidoc_layout::VectorScene;
+use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 use omnidoc_svg::cascade::HostContext;

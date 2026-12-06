@@ -53,7 +53,7 @@ impl ImageExporter {
         };
         let res = match omnidoc_resource::load_data_url(src) {
             Ok(r) => r,
-            Err(e) => return keep(&omnidoc_gostd::ErrorChain(&e)),
+            Err(e) => return keep(&omnidoc_render::ErrorChain(&e)),
         };
         if !*self.made.borrow() {
             if let Err(e) = std::fs::create_dir_all(&self.dir) {

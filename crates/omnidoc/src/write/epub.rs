@@ -20,7 +20,7 @@ use super::html;
 use super::imageconv::{decode_config, transcode_to_png};
 use crate::error::Repr;
 use crate::{Document, Error, Format};
-use omnidoc_gostd::ErrorChain;
+use omnidoc_render::ErrorChain;
 
 /// Go `EPUBOptions`.
 #[derive(Clone, Default)]

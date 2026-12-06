@@ -25,5 +25,5 @@ pub use matrix::Matrix;
 pub use nan::{nan_max, nan_min};
 pub use paint::{FillPaint, FillRule, LineCap, LineJoin, StrokePaint};
 pub use path::{Path, Point, Rect, Segment};
-pub use trace::TraceContext;
+pub use trace::{ErrorChain, TraceContext};
 pub use vertex::{bisector, vertices, Vector, Vertex};

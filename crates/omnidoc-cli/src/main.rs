@@ -35,7 +35,10 @@ pub(crate) struct Io<'a> {
 
 /// The text of an error and of each of its causes, `a: b: c`.
 pub(crate) fn chain(e: &dyn std::error::Error) -> String {
-    omnidoc_gostd::ErrorChain(e).to_string()
+    std::iter::successors(Some(e), |e| e.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 fn main() -> ExitCode {

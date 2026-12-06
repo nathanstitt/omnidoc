@@ -261,23 +261,6 @@ pub fn format_g(f: f64) -> String {
     format!("{mantissa}e{sign}{:02}", exp.abs())
 }
 
-/// The text of an error and of each error in its `source()` chain, joined
-/// with ": " (`a: b: c`), as Go prints an error wrapped with `%w`. Use it
-/// where an error value goes into a log message or another text.
-pub struct ErrorChain<'a>(pub &'a (dyn std::error::Error + 'a));
-
-impl std::fmt::Display for ErrorChain<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)?;
-        let mut cause = self.0.source();
-        while let Some(e) = cause {
-            write!(f, ": {e}")?;
-            cause = e.source();
-        }
-        Ok(())
-    }
-}
-
 /// Go `strconv.Quote` (the `%q` verb) for a valid UTF-8 string. Go
 /// escapes each character that `unicode.IsPrint` rejects; this port escapes
 /// the control characters, the separators other than the space, and the
@@ -444,27 +427,5 @@ mod tests {
         assert!(equal_fold("None", "nONE") && !equal_fold("none", "non"));
         assert!(equal_fold("in\u{17F}et", "inset") && equal_fold("\u{212A}", "k"));
         assert!(equal_fold("\u{C9}", "\u{E9}") && !equal_fold("a", "\u{E1}"));
-    }
-
-    #[test]
-    fn error_chain_joins_the_sources() {
-        #[derive(Debug)]
-        struct Wrap(&'static str, Option<Box<Wrap>>);
-        impl std::fmt::Display for Wrap {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str(self.0)
-            }
-        }
-        impl std::error::Error for Wrap {
-            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-                self.1.as_deref().map(|e| e as _)
-            }
-        }
-        let e = Wrap(
-            "a",
-            Some(Box::new(Wrap("b", Some(Box::new(Wrap("c", None)))))),
-        );
-        assert_eq!(ErrorChain(&e).to_string(), "a: b: c");
-        assert_eq!(ErrorChain(&Wrap("c", None)).to_string(), "c");
     }
 }

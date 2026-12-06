@@ -7,7 +7,7 @@ use crate::decode_errors::{self, ImageError};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use omnidoc_gostd::ErrorChain;
+use omnidoc_render::ErrorChain;
 
 use omnidoc_render::{AlphaKind, Pixmap};
 use omnidoc_resource::{load_data_url, ResourceLoader};

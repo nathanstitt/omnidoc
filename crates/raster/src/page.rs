@@ -8,8 +8,8 @@ use omnidoc_content::{
 };
 use omnidoc_font::Provider;
 use omnidoc_function::Function;
-use omnidoc_gostd::ErrorChain;
 use omnidoc_pdf::{number, Dict, Document, Object, Page};
+use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
 use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};

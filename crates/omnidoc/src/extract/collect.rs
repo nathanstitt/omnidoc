@@ -340,7 +340,7 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
             log(|| {
                 format!(
                     "extract: page {index} content unavailable: {}",
-                    omnidoc_gostd::ErrorChain(&e)
+                    omnidoc_render::ErrorChain(&e)
                 )
             });
             return pc;

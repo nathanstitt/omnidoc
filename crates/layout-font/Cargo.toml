@@ -11,6 +11,7 @@ omnidoc-css = { path = "../css" }
 omnidoc-font = { path = "../font" }
 omnidoc-resource = { path = "../resource" }
 omnidoc-gostd = { path = "../gostd" }
+omnidoc-render = { path = "../render" }
 fontdb = { version = "0.23", default-features = false, features = ["fs", "fontconfig"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
