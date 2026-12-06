@@ -54,7 +54,7 @@ pub struct Form {
 }
 
 /// The function of a [`TintTransform`]: components to alternate components.
-pub type TintFn = Box<dyn Fn(&[f64]) -> Vec<f64> + Send + Sync>;
+pub(crate) type TintFn = Box<dyn Fn(&[f64]) -> Vec<f64> + Send + Sync>;
 
 /// Maps the components of a colour space to the components of its alternate
 /// space.
@@ -73,7 +73,7 @@ pub struct ExtGStateParams {
     /// `/CA`.
     pub stroke_alpha: Option<f64>,
     /// `/BM`, as the name in the file. An unknown name paints as `Normal`,
-    /// but a form group still isolates for it (as in Go).
+    /// but a form group still isolates for it.
     pub blend_mode: Option<String>,
     /// `/SMask` with a mask dictionary.
     pub soft_mask: Option<Arc<SoftMask>>,

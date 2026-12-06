@@ -1,6 +1,6 @@
 //! Tests of the interpreter paths for images, shadings, patterns, tint
-//! transforms, soft masks, the operator limit and the sinks. Ported from Go
-//! `interp_test.go` and `sink_test.go`, with a fake `Resources`.
+//! transforms, soft masks, the operator limit and the sinks, with a fake
+//! `Resources`.
 
 #[path = "support/recorder.rs"]
 mod recorder;
@@ -134,7 +134,7 @@ fn kinds(ops: &[Op]) -> String {
         .join(" ")
 }
 
-// Go TestSeparationTintTransform and TestSeparationTintTransformStroke.
+// A Separation colour goes through its tint transform, for fill and stroke.
 #[test]
 fn separation_tint_transform() {
     let ops = run("/Sep cs 1 scn 0 0 9 9 re f /Sep CS 1 SCN 0 0 m 9 9 l S");
@@ -146,7 +146,7 @@ fn separation_tint_transform() {
     assert_eq!(stroke.color, Rgba8::new(255, 0, 255, 255));
 }
 
-// Go TestDrawImageXObject and TestExtGStateImageAlpha.
+// An image XObject is drawn with the CTM and the alpha of the graphics state.
 #[test]
 fn image_xobject_with_alpha() {
     let ops = run("/Half gs 10 0 0 10 5 5 cm /Im Do");
@@ -162,15 +162,15 @@ fn image_xobject_with_alpha() {
     assert_eq!(kinds(&run("BI /W 1 ID no EI")), "");
 }
 
-// Go TestShOperatorPaintsShading and TestShOperatorMissingShadingSkips.
+// `sh` paints a shading; a missing shading is skipped.
 #[test]
 fn sh_operator() {
     assert_eq!(kinds(&run("/Sh sh")), "shading");
     assert_eq!(kinds(&run("/Nope sh")), "");
 }
 
-// Go TestShadingPatternFill, TestPatternFillClearedByDeviceColor and
-// TestUnsupportedPatternFallsBack.
+// A shading pattern fills through a clip. A device colour clears the
+// pattern, and a missing pattern falls back to a plain fill.
 #[test]
 fn pattern_fills() {
     assert_eq!(
@@ -240,7 +240,7 @@ fn pattern_fill_goes_to_the_graphics_sink() {
     assert_eq!(seen[0].path.segments.len(), 5);
 }
 
-// Go TestMaxOpsCap.
+// The interpreter stops after `max_ops` operators.
 #[test]
 fn max_ops_cap() {
     let content = "0 0 1 1 re f ".repeat(10);
@@ -252,7 +252,7 @@ fn max_ops_cap() {
     assert_eq!(run_with(&content, opts).len(), 3);
 }
 
-// Go TestGraphicsSinkReceivesFill and TestGraphicsSinkReceivesStroke.
+// The graphics sink receives each fill and stroke.
 #[test]
 fn graphics_sink() {
     let mut seen: Vec<VectorOp> = Vec::new();

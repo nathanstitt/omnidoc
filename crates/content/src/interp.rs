@@ -30,9 +30,6 @@ pub struct Options<'a> {
 
 /// Runs content streams against a device. Each construct that is skipped
 /// or not supported is a `tracing` warning.
-///
-/// (The Go constructor also takes the document. The interpreter does not
-/// read it, so it is not a parameter here.)
 pub struct Interpreter<'d, 'o> {
     dev: &'d mut dyn Device,
     res: Option<Arc<dyn Resources>>,
@@ -138,7 +135,7 @@ fn resolve_color_n(
 }
 
 fn transform_outline(p: &Path, m: Matrix) -> Path {
-    // The `continuation` flag is not kept (Go makes new segments here).
+    // The `continuation` flag is not kept: each segment is made again.
     let ap = |p: omnidoc_render::Point| m.apply(p.x, p.y);
     let mut out = Path::new();
     for seg in &p.segments {
@@ -185,8 +182,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
     }
 
     /// Interprets a content stream. A malformed stream is not an error: the
-    /// interpreter logs, and stops or skips. (Go returns an `error` that is
-    /// always nil.)
+    /// interpreter logs, and stops or skips.
     pub fn run(&mut self, content: &[u8]) {
         self.run_depth(content, 0);
     }
