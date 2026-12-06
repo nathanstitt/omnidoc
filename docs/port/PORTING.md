@@ -1242,8 +1242,8 @@ from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the fo
 
 Quirks kept: font index 4 reads record 3 (the Go `ifnt >= 4` test); a cell outside the grid of
 the XFs keeps its own `style_id`; a padding cell with an XF past the table gets XF 0; a LABEL
-whose string is cut keeps the characters before the cut; the STRING of a formula is lost when
-another record (except SHRFMLA, ARRAY, TABLE) comes first.
+whose string is cut keeps the characters before the cut. (The STRING of a formula: fixed, rule
+`xls-formula-string`.)
 
 Tests: Go `TestRecordXLS` (`pkg/xls/portxls_test.go`) records `IsXLS` and the reader dump of the
 two samples, 64 stream mutations and 16 file mutations of each, 47 crafted streams (every cell
@@ -2684,6 +2684,14 @@ Go defects that the port copied, then fixed. The tests are in
   `arial_is_not_arial_unicode` in `system.rs` (each style of Arial gives a file that declares
   `Arial`; skipped where Arial is not installed). No snapshot changes (no corpus document asks
   the system fonts).
+- `xls-formula-string`: the STRING record of a formula with a string result was lost when a
+  record other than SHRFMLA, ARRAY or TABLE came between them (Go cleared the wait at each
+  other record), so the cell was empty. A STRING has no cell address and holds the result of the
+  formula before it ([MS-XLS] String); the wait now ends only at the next cell record
+  (`record::CELLS`), and a STRING after another cell is not used. Tests: `formula_string_follows`,
+  `formula_string_after_other_records`, `formula_string_after_a_cell` in
+  `crates/xls/src/sheet.rs`. No snapshot changes (all snapshots written again are equal in
+  bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2757,8 +2765,7 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
-  `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
+- XLS: code pages: drop the `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
   and use `encoding_rs` as it is.
 - XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
   back as text.

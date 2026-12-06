@@ -220,6 +220,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   as Go integers; an out-of-range value is an error or is not used).
 - System fonts: `osfont-exact-family` (on macOS Go found "Arial Unicode MS" for `Arial`,
   rejected it and used a bundled face; the installed family is now found by its exact name).
+- XLS: `xls-formula-string` (the string result of a formula was lost when a record other than
+  SHRFMLA, ARRAY or TABLE stood before its STRING record; it now belongs to the formula up to the
+  next cell).
 
 ## [1.1.2] — 2026-10-29
 

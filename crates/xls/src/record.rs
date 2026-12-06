@@ -40,10 +40,12 @@ pub(crate) const BOF: u16 = 0x0809;
 pub(crate) const BOF2: u16 = 0x0009;
 pub(crate) const BOF3: u16 = 0x0209;
 pub(crate) const BOF4: u16 = 0x0409;
-/// The records that may stand between a FORMULA and its STRING.
-pub(crate) const SHR_FMLA: u16 = 0x04BC;
-pub(crate) const ARRAY: u16 = 0x0221;
-pub(crate) const TABLE: u16 = 0x0236;
+
+/// The records of one cell. A STRING belongs to the FORMULA before it up to
+/// the next of these.
+pub(crate) const CELLS: [u16; 10] = [
+    FORMULA, NUMBER, RK, MUL_RK, BLANK, MUL_BLANK, LABEL_SST, LABEL, RSTRING, BOOL_ERR,
+];
 
 pub(crate) fn le16(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])

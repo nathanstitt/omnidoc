@@ -149,8 +149,9 @@ impl SheetParser<'_, '_> {
     }
 
     fn record(&mut self, r: &Record<'_>) {
-        if !matches!(r.id, rec::STRING | rec::SHR_FMLA | rec::ARRAY | rec::TABLE) {
-            // Each other record ends the wait for a STRING.
+        if rec::CELLS.contains(&r.id) {
+            // A STRING has no cell address: it belongs to the string
+            // formula before it, up to the next cell.
             self.pend_str = None;
         }
         let d: &[u8] = &r.data;
@@ -470,5 +471,89 @@ impl WbParser<'_> {
                 (value, text)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: u16, data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_le_bytes().to_vec();
+        out.extend_from_slice(&u16::try_from(data.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    /// A BIFF8 stream with one sheet whose substream holds `cells`.
+    fn workbook(cells: &[Vec<u8>]) -> Vec<u8> {
+        let bof = record(rec::BOF, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0]);
+        let bound = |offset: u32| {
+            let mut d = offset.to_le_bytes().to_vec();
+            d.extend_from_slice(&[0, 0, 1, 0, b'S']);
+            record(rec::BOUND_SHEET, &d)
+        };
+        let eof = record(rec::EOF, &[]);
+        let globals = bof.len() + bound(0).len() + eof.len();
+        let mut out = [bof.clone(), bound(globals as u32), eof.clone(), bof].concat();
+        for c in cells {
+            out.extend_from_slice(c);
+        }
+        out.extend_from_slice(&eof);
+        out
+    }
+
+    /// A FORMULA at A1 whose cached result is a string.
+    fn string_formula() -> Vec<u8> {
+        let mut d = vec![0; 6];
+        d.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
+        d.extend_from_slice(&[0; 8]);
+        record(rec::FORMULA, &d)
+    }
+
+    fn string_record(s: &str) -> Vec<u8> {
+        let mut d = u16::try_from(s.len()).unwrap().to_le_bytes().to_vec();
+        d.push(0);
+        d.extend_from_slice(s.as_bytes());
+        record(rec::STRING, &d)
+    }
+
+    fn a1(cells: &[Vec<u8>]) -> String {
+        let wb = crate::workbook::parse_workbook(&workbook(cells)).unwrap();
+        wb.sheets[0].cells[0][0].text.clone()
+    }
+
+    #[test]
+    fn formula_string_follows() {
+        assert_eq!(a1(&[string_formula(), string_record("hi")]), "hi");
+    }
+
+    // [MS-XLS] String record: it holds the string result of the formula
+    // before it, and has no cell address. A record that is not a cell (here
+    // a DBCELL and an unknown record) does not end the wait for it.
+    #[test]
+    fn formula_string_after_other_records() {
+        let other = [
+            string_formula(),
+            record(0x00D7, &[0; 4]),
+            record(0x1234, &[1, 2]),
+            string_record("hi"),
+        ];
+        assert_eq!(a1(&other), "hi");
+    }
+
+    // A STRING after another cell does not belong to the formula.
+    #[test]
+    fn formula_string_after_a_cell() {
+        let blank = record(rec::BLANK, &[1, 0, 0, 0, 0, 0]);
+        let wb = crate::workbook::parse_workbook(&workbook(&[
+            string_formula(),
+            blank,
+            string_record("hi"),
+        ]))
+        .unwrap();
+        let cells = &wb.sheets[0].cells;
+        assert_eq!(cells[0][0].text, "");
+        assert_eq!(cells[1][0].text, "");
     }
 }
