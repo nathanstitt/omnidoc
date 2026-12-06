@@ -89,9 +89,20 @@ fn raw(value: &str) -> Text {
     keyword(value, &COMMON).unwrap_or_else(|| shared(value))
 }
 
+/// The text of a value that has keywords only, in ASCII lower case (CSS
+/// Values 4 §2.2).
+fn raw_keywords(value: &str) -> Text {
+    keyword(value, &COMMON).unwrap_or_else(|| shared(&value.to_ascii_lowercase()))
+}
+
+/// True if the value is the keyword `kw` (in lower case), in any ASCII case.
+fn is_keyword(value: &str, kw: &str) -> bool {
+    value.trim().eq_ignore_ascii_case(kw)
+}
+
 /// `max-width` and `max-height`: `none` is no maximum.
 fn max_length(value: &str) -> Option<Length> {
-    if value == "none" {
+    if is_keyword(value, "none") {
         return Some(Length::AUTO);
     }
     length_value(value)
@@ -99,7 +110,7 @@ fn max_length(value: &str) -> Option<Length> {
 
 /// `letter-spacing` and `word-spacing`: `normal` is zero.
 fn spacing_length(value: &str) -> Option<Length> {
-    if value.trim() == "normal" {
+    if is_keyword(value, "normal") {
         return Some(Length::ZERO);
     }
     length_value(value)
@@ -164,14 +175,14 @@ fn parse_non_neg_number(s: &str) -> Option<f64> {
 
 /// `column-gap` and `row-gap`: a length (not `auto`), or `normal` for 0.
 fn parse_gap_length(s: &str) -> Option<Length> {
-    if s.trim() == "normal" {
+    if is_keyword(s, "normal") {
         return Some(Length::ZERO);
     }
     length_not_auto(s)
 }
 
 fn parse_flex_basis(s: &str) -> Option<Length> {
-    match s.trim() {
+    match s.trim().to_ascii_lowercase().as_str() {
         "auto" => Some(Length::AUTO),
         "content" => Some(Length::new(0.0, LengthUnit::Content)),
         _ => length_not_auto(s),
@@ -255,7 +266,7 @@ fn apply_known(
     parent: ParentFont,
 ) -> Option<()> {
     match property {
-        "display" => cs.display = raw(value),
+        "display" => cs.display = raw_keywords(value.trim()),
         "color" => cs.color = parse_color(value)?,
         "background-color" => cs.background_color = parse_color(value)?,
         "background-image" => {
@@ -303,7 +314,7 @@ fn apply_known(
         "font-style" => cs.italic = font_style_is_italic(&split_components(value))?,
         "line-height" => cs.line_height = line_height_value(value)?,
         "text-align" => {
-            cs.text_align = match value {
+            cs.text_align = match value.to_ascii_lowercase().as_str() {
                 "match-parent" => "start".into(),
                 _ => keyword(
                     value,
@@ -382,13 +393,13 @@ fn apply_known(
         "overflow" => cs.overflow = parse_overflow_shorthand(value)?,
         "text-overflow" => cs.text_overflow = keyword(value, &["clip", "ellipsis"])?,
         "-webkit-line-clamp" | "line-clamp" => {
-            cs.line_clamp = if value == "none" {
+            cs.line_clamp = if is_keyword(value, "none") {
                 0
             } else {
                 parse_integer(value.trim()).filter(|&n| n > 0)?
             }
         }
-        "-webkit-box-orient" => cs.box_orient = raw(value),
+        "-webkit-box-orient" => cs.box_orient = raw_keywords(value.trim()),
         // One axis only sets the style if it clips: the style has one value
         // for the two axes.
         "overflow-x" | "overflow-y" => {
@@ -445,13 +456,13 @@ fn apply_known(
         "direction" => cs.direction = keyword(value, &["ltr", "rtl"])?,
         // The SVG 1.1 values are horizontal.
         "writing-mode" => {
-            cs.writing_mode = match value {
+            cs.writing_mode = match value.to_ascii_lowercase().as_str() {
                 "horizontal-tb" | "lr" | "lr-tb" | "rl" | "rl-tb" => "horizontal-tb".into(),
                 _ => keyword(value, &["vertical-rl", "vertical-lr"])?,
             }
         }
         "text-orientation" => {
-            cs.text_orientation = match value {
+            cs.text_orientation = match value.to_ascii_lowercase().as_str() {
                 "sideways-right" => "sideways".into(),
                 _ => keyword(value, &["mixed", "upright", "sideways"])?,
             }
@@ -486,7 +497,7 @@ fn apply_known(
         "bottom" => cs.bottom = length_value(value)?,
         "left" => cs.left = length_value(value)?,
         "z-index" => {
-            if value == "auto" {
+            if is_keyword(value, "auto") {
                 cs.z_index_auto = true;
             } else {
                 (cs.z_index, cs.z_index_auto) = (parse_integer(value.trim())?, false);
@@ -803,7 +814,7 @@ fn parse_text_decoration(value: &str, shorthand: bool) -> Option<&'static str> {
 /// shrink, basis). With components, a part that is not given is 1, 1, 0 %.
 fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     let v = value.trim();
-    let preset = match v {
+    let preset = match v.to_ascii_lowercase().as_str() {
         "none" => Some((0.0, 0.0)),
         "auto" => Some((1.0, 1.0)),
         "initial" => Some((0.0, 1.0)),
@@ -1316,7 +1327,7 @@ fn font_size_value(s: &str, parent: f64) -> Option<f64> {
 /// and percent stay; [`ComputedStyle::resolve_font_relative`] resolves them
 /// with the computed font size of the element.
 fn line_height_value(value: &str) -> Option<Length> {
-    if value == "normal" {
+    if is_keyword(value, "normal") {
         return Some(Length::AUTO);
     }
     parse_number_or_length(&single_token(value)?)
@@ -1548,7 +1559,7 @@ mod tests {
                 cs.border_top_style.as_str(),
                 cs.border_top_color.r
             ),
-            (px(2.0), "DASHED", 255)
+            (px(2.0), "dashed", 255)
         );
         assert_eq!(
             (
@@ -1701,6 +1712,42 @@ mod tests {
         assert_eq!(cs.filter.as_str(), "\u{212A}");
         let cs = style(&[("position", "running(\u{212A})")]);
         assert_eq!(cs.running_name.as_str(), "\u{212A}");
+    }
+
+    // Rule `css-keyword-case`: each keyword of a property value is ASCII
+    // case-insensitive (CSS Values 4 §2.2), and the style keeps it in lower
+    // case.
+    #[test]
+    fn property_keywords_have_no_case() {
+        let cs = style(&[
+            ("line-height", "3"),
+            ("line-height", "NORMAL"),
+            ("max-width", "5px"),
+            ("max-width", "None"),
+            ("display", "INLINE-Block"),
+            ("text-align", "CENTER"),
+            ("z-index", "2"),
+            ("z-index", "AUTO"),
+            ("flex", "NONE"),
+            ("writing-mode", "Vertical-RL"),
+            ("letter-spacing", "3px"),
+            ("letter-spacing", "Normal"),
+            ("float", "LEFT"),
+            ("flex-basis", "Content"),
+            ("display", "RUN-IN"),
+        ]);
+        assert_eq!(cs.line_height, Length::AUTO);
+        assert_eq!(cs.max_width, Length::AUTO);
+        assert_eq!(cs.display.as_str(), "run-in");
+        assert_eq!(cs.text_align.as_str(), "center");
+        assert!(cs.z_index_auto);
+        assert_eq!((cs.flex_grow, cs.flex_shrink), (0.0, 0.0));
+        assert_eq!(cs.writing_mode.as_str(), "vertical-rl");
+        assert_eq!(cs.letter_spacing, Length::ZERO);
+        assert_eq!(cs.float.as_str(), "left");
+        assert_eq!(cs.flex_basis.unit, LengthUnit::Content);
+        let cs = style(&[("display", "INLINE-Block")]);
+        assert_eq!(cs.display.as_str(), "inline-block");
     }
 
     // Rule `css-single-token`: a value with tokens after its grammar is not

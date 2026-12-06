@@ -94,10 +94,12 @@ pub(crate) fn shared(s: &str) -> Text {
     }
 }
 
-/// `value` as a static string if it is one of `keywords`.
+/// `value` as a static string if it is one of `keywords`, which are in
+/// lower case: a keyword is ASCII case-insensitive (CSS Values 4 §2.2), so
+/// `BLOCK` gives `block`.
 pub(crate) fn keyword(value: &str, keywords: &[&'static str]) -> Option<Text> {
     keywords
         .iter()
-        .find(|k| **k == value)
+        .find(|k| k.eq_ignore_ascii_case(value))
         .map(|k| Text::Static(k))
 }
