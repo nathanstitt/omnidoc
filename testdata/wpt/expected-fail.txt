@@ -803,9 +803,9 @@ css/css-tables/baseline-empty-cell-001.html 136 pixels differ
 css/css-tables/border-conflict-resolution.html 8677 pixels differ
 css/css-tables/calc-percent-plus-0px-auto.html 98 pixels differ
 css/css-tables/calc-percent-plus-0px-fixed.html 172 pixels differ
-css/css-tables/col-definite-max-size-001.html 7673 pixels differ
+css/css-tables/col-definite-max-size-001.html 7164 pixels differ
 css/css-tables/col-definite-min-size-001.html 2495 pixels differ
-css/css-tables/col-definite-size-001.html 1258 pixels differ
+css/css-tables/col-definite-size-001.html 564 pixels differ
 css/css-tables/collapsed-border-fragmentation-001-print.html 2 pages, reference 1
 css/css-tables/collapsed-border-fragmentation-002-print.html 2 pages, reference 1
 css/css-tables/collapsed-border-large-rowgroup-002.html 1535 pixels differ

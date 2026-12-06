@@ -302,6 +302,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   transparent; `thin`, `medium`, `thick` and `currentcolor` were not valid; a `currentcolor`
   border now has the final `color` of the element; `ComputedStyle::border_current_color` is
   new).
+- Layout: `table-col-width-no-cells` (a column of `col` boxes with a width and no cell had the
+  width 0).
 
 ## [1.1.2] — 2026-10-29
 

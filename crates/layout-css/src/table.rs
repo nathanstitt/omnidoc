@@ -707,6 +707,12 @@ impl<'a> Engine<'a> {
             distribute_excess(&mut g.cols[c..c + span], min, false);
             distribute_excess(&mut g.cols[c..c + span], max, true);
         }
+        // The width of a column box is the least width of its column, also
+        // of a column with no cell (CSS Tables 3 §3.9.2: the min-content
+        // width of a column is at least its width).
+        for col in g.cols.iter_mut().filter(|c| c.has_width) {
+            col.min = col.min.max(col.width);
+        }
         for col in &mut g.cols {
             col.max = col.max.max(col.min);
         }

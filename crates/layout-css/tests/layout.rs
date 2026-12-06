@@ -252,6 +252,24 @@ fn rounded_box_paints_its_inset_shadow() {
     }
 }
 
+// CSS Tables 3 §3.9.2: the width of a column box is the least width of its
+// column, also when no cell is in the column.
+#[test]
+fn column_width_holds_with_no_cells() {
+    let html = r#"<html><body style="margin:0">
+        <table style="border-spacing:10px; background:rgb(255,0,0)">
+          <colgroup><col style="width:100px"><col style="width:100px">
+          <col style="width:100px"></colgroup>
+          <tr><td style="padding:0">1</td></tr>
+        </table></body></html>"#;
+    let page = &pages(html, 800.0, 0.0)[0];
+    let red: Vec<_> = backgrounds(page, rgb(255, 0, 0))
+        .iter()
+        .map(|r| rect(r).2)
+        .collect();
+    assert_eq!(red, [340.0]);
+}
+
 // CSS Backgrounds 3 §7.1 and §7.1.1: an outer shadow has the radii of the
 // border box, grown by the spread; it is painted only outside the rounded
 // border box.

@@ -2954,6 +2954,14 @@ Go defects that the port copied, then fixed. The tests are in
   solid`; they are now painted, and the test shows that columns from `col` boxes with no
   cells are not laid out as the reference expects; before, both pages had the same wrong
   widths).
+- `table-col-width-no-cells` (found with the WPT set): in `table-layout: auto` the width of
+  a column box was used only for a column with a cell, so a column of `col` boxes with no
+  cell had the width 0. CSS Tables 3 §3.9.2: the min-content width of a column is at least
+  its width. Test: `column_width_holds_with_no_cells` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes. WPT: no test passes from it; the first table of
+  `col-definite-size-001` is now as in its reference. That test still fails: a column with no
+  cell and an auto or percentage width keeps its border spacing, and its reference has none
+  (not fixed: CSS Tables 3 does not define it).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
