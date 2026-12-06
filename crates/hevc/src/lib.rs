@@ -34,7 +34,7 @@ pub use nal::split_nals;
 use decoder::SliceDecoder;
 use nal::{parse_nal, unescape_rbsp, unescape_with_map, NAL_PPS, NAL_SPS};
 use pps::{parse_pps, Pps};
-use sliceheader::{parse_slice_header, SliceHeader};
+use sliceheader::{parse_slice_header, slice_pps_id, SliceHeader};
 use sps::{parse_sps, Sps};
 
 /// Why a picture did not decode.
@@ -186,10 +186,15 @@ struct SliceData {
     removed: Vec<usize>,
 }
 
-/// Decodes one intra picture from its parameter sets and its slice NAL
-/// units (with their headers, as an `hvcC` sample gives them).
-pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error> {
-    let rp = resolve_param_sets(ps)?;
+/// The slices of one picture, and the SPS and PPS that their headers name.
+///
+/// Each header is parsed with the PPS that it names. All the slice segment
+/// headers of a picture name the same PPS (H.265 7.4.7.1), so a picture
+/// whose slices name different PPSs is an error.
+fn picture_slices<'a>(
+    rp: &'a Resolved,
+    slice_nals: &[&[u8]],
+) -> Result<(Vec<SliceData>, &'a Sps, &'a Pps), Error> {
     let mut slices: Vec<SliceData> = Vec::new();
     let mut picture: Option<(&Sps, &Pps)> = None;
     for raw in slice_nals {
@@ -204,29 +209,28 @@ pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error
             });
         }
         let (rbsp, removed) = unescape_with_map(nal.payload);
-        // The header names its PPS, and the parse of the header needs a PPS.
-        // Parse it first with the PPS of the lowest id, then again with the
-        // PPS that it names.
-        let first_id = *rp.pps.keys().next().expect("a PPS");
-        let (mut s, mut p) = rp.lookup(first_id)?;
-        let mut hdr = parse_slice_header(&rbsp, &nal, s, p)?;
-        if rp.pps.len() > 1 {
-            (s, p) = rp.lookup(hdr.pps_id)?;
-            hdr = parse_slice_header(&rbsp, &nal, s, p)?;
-        }
+        let (s, p) = rp.lookup(slice_pps_id(&rbsp, &nal)?)?;
         match picture {
             None => picture = Some((s, p)),
-            Some((first_sps, _)) if !std::ptr::eq(first_sps, s) => {
-                return Err(Error::Invalid("slices reference different SPS"));
+            Some((_, first_pps)) if !std::ptr::eq(first_pps, p) => {
+                return Err(Error::Invalid("slices reference different PPS"));
             }
             _ => {}
         }
+        let hdr = parse_slice_header(&rbsp, &nal, s, p)?;
         slices.push(SliceData { hdr, rbsp, removed });
     }
     let Some((s, p)) = picture else {
         return Err(Error::Invalid("no slice data"));
     };
-    // The PPS of the first slice applies to the whole picture.
+    Ok((slices, s, p))
+}
+
+/// Decodes one intra picture from its parameter sets and its slice NAL
+/// units (with their headers, as an `hvcC` sample gives them).
+pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error> {
+    let rp = resolve_param_sets(ps)?;
+    let (slices, s, p) = picture_slices(&rp, slice_nals)?;
     let mut d = SliceDecoder::new(s, p);
     for sl in &slices {
         d.decode_slice_segment(sl.hdr.clone(), &sl.rbsp, &sl.removed)?;
@@ -241,4 +245,61 @@ pub fn decode_frame(ps: &ParamSets, slice_nals: &[&[u8]]) -> Result<Frame, Error
     let mut frame = d.frame;
     frame.apply_conformance_window(s);
     Ok(frame)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One SPS (id 0, 8 bits, two CTBs) and a PPS for each id of `pps_ids`.
+    fn resolved(pps_ids: &[u32]) -> Resolved {
+        let sps = Sps {
+            bit_depth_luma: 8,
+            pic_size_ctbs: 2,
+            ..Default::default()
+        };
+        Resolved {
+            sps: BTreeMap::from([(0, sps)]),
+            pps: pps_ids
+                .iter()
+                .map(|&id| {
+                    let pps = Pps {
+                        pps_id: id,
+                        ..Default::default()
+                    };
+                    (id, pps)
+                })
+                .collect(),
+        }
+    }
+
+    // IDR_N_LP slice NAL units (header 0x28 0x01) of an I slice with a QP
+    // delta of 0: the first slice segment (flag 1, address none) or the
+    // second (flag 0, address 1), with the PPS id that the name gives.
+    const FIRST_PPS_0: &[u8] = &[0x28, 0x01, 0xAF];
+    const FIRST_PPS_1: &[u8] = &[0x28, 0x01, 0x93, 0xC0];
+    const SECOND_PPS_0: &[u8] = &[0x28, 0x01, 0x37, 0x80];
+    const SECOND_PPS_1: &[u8] = &[0x28, 0x01, 0x15, 0xE0];
+
+    fn pps_of(rp: &Resolved, nals: &[&[u8]]) -> Result<u32, Error> {
+        picture_slices(rp, nals).map(|(_, _, p)| p.pps_id)
+    }
+
+    // Rule `hevc-pps-per-slice`: each slice header is read with the PPS that
+    // it names, and the slices of a picture name one PPS (H.265 7.4.7.1).
+    #[test]
+    fn each_slice_uses_the_pps_that_it_names() {
+        let two = resolved(&[0, 1]);
+        assert_eq!(pps_of(&two, &[FIRST_PPS_1, SECOND_PPS_1]), Ok(1));
+        assert_eq!(pps_of(&two, &[FIRST_PPS_0, SECOND_PPS_0]), Ok(0));
+        assert_eq!(
+            pps_of(&two, &[FIRST_PPS_0, SECOND_PPS_1]),
+            Err(Error::Invalid("slices reference different PPS"))
+        );
+        // With one PPS, a slice that names another is an error also.
+        assert_eq!(
+            pps_of(&resolved(&[0]), &[FIRST_PPS_1]),
+            Err(Error::MissingPps(1))
+        );
+    }
 }

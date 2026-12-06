@@ -38,6 +38,20 @@ pub(crate) fn ceil_log2(n: usize) -> usize {
     }
 }
 
+/// The `slice_pic_parameter_set_id` of a slice segment header: the PPS that
+/// the rest of the header needs. The elements before it do not depend on a
+/// parameter set (H.265 7.3.6.1).
+pub(crate) fn slice_pps_id(rbsp: &[u8], nal: &NalUnit<'_>) -> Result<u32, Error> {
+    let mut r = BitReader::new(rbsp, "slice header");
+    r.flag();
+    if nal.is_irap() {
+        r.flag();
+    }
+    let id = r.ue();
+    r.err()?;
+    Ok(id)
+}
+
 pub(crate) fn parse_slice_header(
     rbsp: &[u8],
     nal: &NalUnit<'_>,
