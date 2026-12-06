@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use omnidoc_css::Media;
 use omnidoc_html::Document;
-use omnidoc_layout::{BackgroundImageItem, Item, Page, RuleItem, TileRepeat};
+use omnidoc_layout::{BackgroundImageItem, BgSizeKind, Item, Page, RuleItem, TileRepeat};
 use omnidoc_layout_css::{build, propagate_canvas_background, Engine, PagedConfig};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
@@ -170,9 +170,14 @@ type Layer = ((bool, bool), (f64, f64), (f64, f64), (f64, f64));
 
 fn layer(b: &BackgroundImageItem) -> Layer {
     let repeats = |r| r != TileRepeat::NoRepeat;
+    // An axis that is not set is 0, as the old fields gave it.
+    let size = match b.size_kind {
+        BgSizeKind::Explicit { w, h } => (w.unwrap_or(0.0), h.unwrap_or(0.0)),
+        _ => (0.0, 0.0),
+    };
     (
         (repeats(b.repeat_x), repeats(b.repeat_y)),
-        (b.size_w, b.size_h),
+        size,
         (b.pos_x_px, b.pos_y_px),
         (b.origin_x, b.clip_x),
     )

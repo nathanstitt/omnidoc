@@ -115,6 +115,10 @@ A Rust workspace replaces the Go module. The record of the port is in
   `TableWidth::Pct`) in place of `width_dxa` and `width_pct` with 0 for not set;
   `CellProps::width_dxa` is `Option<Twips>`; `NumInstance::abstract_id` is `Option<i64>`, not
   -1. A `w:num` with no `w:abstractNumId` is written without one (it was written with -1).
+- `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
+  `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
+  `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where
+  0 or less was `auto`, are removed. `BgSizeKind` is no longer `Eq`.
 
 ### Added
 

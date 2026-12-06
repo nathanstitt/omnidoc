@@ -200,10 +200,14 @@ impl Engine<'_> {
             BackgroundSizeKind::Cover => BgSizeKind::Cover,
             BackgroundSizeKind::Contain => BgSizeKind::Contain,
             BackgroundSizeKind::Explicit => {
-                // 0 is `auto` for one axis.
-                bg.size_w = len_or_zero(size.w, fs, origin.w);
-                bg.size_h = len_or_zero(size.h, fs, origin.h);
-                BgSizeKind::Explicit
+                // `auto`, and a length of 0 or less (as Go), are `auto`
+                // for one axis; a NaN length stays.
+                let axis =
+                    |l, basis| Some(len_or_zero(l, fs, basis)).filter(|&v| v > 0.0 || v.is_nan());
+                BgSizeKind::Explicit {
+                    w: axis(size.w, origin.w),
+                    h: axis(size.h, origin.h),
+                }
             }
             BackgroundSizeKind::Auto => BgSizeKind::Auto,
         };
@@ -231,8 +235,6 @@ impl Engine<'_> {
                 origin_w: origin.w,
                 origin_h: origin.h,
                 size_kind: bg.size_kind,
-                size_w: bg.size_w,
-                size_h: bg.size_h,
                 repeat_x: bg.repeat_x,
                 repeat_y: bg.repeat_y,
                 ..Default::default()

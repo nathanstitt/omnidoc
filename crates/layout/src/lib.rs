@@ -223,13 +223,17 @@ pub struct ImageItem {
 }
 
 /// CSS `background-size`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum BgSizeKind {
     #[default]
     Auto,
     Cover,
     Contain,
-    Explicit,
+    /// Pixels for each axis; `None` is `auto` for that axis.
+    Explicit {
+        w: Option<f64>,
+        h: Option<f64>,
+    },
 }
 
 /// A CSS background image. One of `img`, `scene` and `gradient` is set.
@@ -255,10 +259,6 @@ pub struct BackgroundImageItem {
     pub clip_w: f64,
     pub clip_h: f64,
     pub size_kind: BgSizeKind,
-    /// For [`BgSizeKind::Explicit`]: pixels for each axis; 0 or less is
-    /// `auto`.
-    pub size_w: f64,
-    pub size_h: f64,
     /// The position on each axis: a fraction of the free space plus pixels
     /// (`right 10px` is the fraction 1 and −10 pixels).
     pub pos_x_frac: f64,
@@ -313,7 +313,7 @@ impl BackgroundImageItem {
         // axis keeps the ratio.
         let (auto_w, auto_h) = match self.size_kind {
             BgSizeKind::Auto => (true, true),
-            BgSizeKind::Explicit => (self.size_w <= 0.0, self.size_h <= 0.0),
+            BgSizeKind::Explicit { w, h } => (w.is_none(), h.is_none()),
             BgSizeKind::Cover | BgSizeKind::Contain => (false, false),
         };
         if rx && !ry && auto_h {
@@ -335,11 +335,11 @@ impl BackgroundImageItem {
             BgSizeKind::Cover => scaled((self.origin_w / iw).max(self.origin_h / ih)),
             BgSizeKind::Contain => scaled((self.origin_w / iw).min(self.origin_h / ih)),
             // An axis that is `auto` keeps the ratio of the source.
-            BgSizeKind::Explicit => match (self.size_w, self.size_h) {
-                (w, h) if w <= 0.0 && h <= 0.0 => (iw, ih),
-                (w, h) if w <= 0.0 => (h * (iw / ih), h),
-                (w, h) if h <= 0.0 => (w, w * (ih / iw)),
-                (w, h) => (w, h),
+            BgSizeKind::Explicit { w, h } => match (w, h) {
+                (None, None) => (iw, ih),
+                (None, Some(h)) => (h * (iw / ih), h),
+                (Some(w), None) => (w, w * (ih / iw)),
+                (Some(w), Some(h)) => (w, h),
             },
             BgSizeKind::Auto => (iw, ih),
         }
@@ -425,33 +425,37 @@ mod tests {
     // that axis keeps the ratio.
     #[test]
     fn round_tiles() {
-        let item = |repeat_x, repeat_y, size_kind, size_h| BackgroundImageItem {
+        let item = |repeat_x, repeat_y, size_kind| BackgroundImageItem {
             intrinsic_w: 30.0,
             intrinsic_h: 20.0,
             origin_w: 100.0,
             origin_h: 45.0,
             size_kind,
-            size_w: 30.0,
-            size_h,
             repeat_x,
             repeat_y,
             ..Default::default()
         };
         use TileRepeat::{Repeat, Round};
         let auto = BgSizeKind::Auto;
-        assert_eq!(
-            item(Round, Round, auto, 0.0).tile_size(),
-            (100.0 / 3.0, 22.5)
-        );
-        let (w, h) = item(Round, Repeat, auto, 0.0).tile_size();
+        assert_eq!(item(Round, Round, auto).tile_size(), (100.0 / 3.0, 22.5));
+        let (w, h) = item(Round, Repeat, auto).tile_size();
         assert_eq!(w, 100.0 / 3.0);
         assert!((h - 200.0 / 9.0).abs() < 1e-9, "{h}");
-        let explicit = BgSizeKind::Explicit;
+        let explicit = BgSizeKind::Explicit {
+            w: Some(30.0),
+            h: Some(20.0),
+        };
         assert_eq!(
-            item(Round, Repeat, explicit, 20.0).tile_size(),
+            item(Round, Repeat, explicit).tile_size(),
             (100.0 / 3.0, 20.0)
         );
-        assert_eq!(item(Repeat, Repeat, auto, 0.0).tile_size(), (30.0, 20.0));
+        // An `auto` height keeps the ratio of the source.
+        let auto_h = BgSizeKind::Explicit {
+            w: Some(60.0),
+            h: None,
+        };
+        assert_eq!(item(Repeat, Repeat, auto_h).tile_size(), (60.0, 40.0));
+        assert_eq!(item(Repeat, Repeat, auto).tile_size(), (30.0, 20.0));
     }
 
     #[test]
