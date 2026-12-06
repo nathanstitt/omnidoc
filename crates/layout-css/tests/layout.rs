@@ -1116,3 +1116,20 @@ fn normal_content_distribution_stretches() {
     let r = backgrounds(&pages(html, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
     assert_eq!(r.x_pt, 90.0);
 }
+
+// Rule `min-content-empty-line`: a space at the start of the text gives an
+// empty first line in the min-content measure; the word after it is still
+// measured whole.
+#[test]
+fn min_content_measures_the_word_after_a_leading_space() {
+    let item = |text: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><table style='width:1px; border-spacing:0'><tr><td \
+             style='padding:0; background:rgb(255,0,0)'>{text}</td></tr></table></body></html>"
+        );
+        backgrounds(&pages(&html, 400.0, 0.0)[0], rgb(255, 0, 0))[0].w_pt
+    };
+    let word = item("abcdef");
+    assert!(word > 20.0, "{word}");
+    assert_eq!(item(" abcdef"), word);
+}

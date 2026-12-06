@@ -713,13 +713,15 @@ impl<'a> Engine<'a> {
         while !rest.is_empty() {
             let (mut line, mut after) = inline::break_next(rest, 0.0);
             if line.is_empty() {
-                // An empty line takes one glyph of what is left after the
-                // break.
-                (line, after) = if after.is_empty() {
-                    rest.split_at(1)
-                } else {
-                    after.split_at(1)
-                };
+                // An empty line before a break drops the space at the
+                // break; the glyphs after it are measured from the start
+                // of the next line. With no progress, one glyph makes the
+                // line.
+                if after.len() < rest.len() {
+                    rest = after;
+                    continue;
+                }
+                (line, after) = rest.split_at(1);
             }
             widest = widest.max(inline::visible_width(line));
             rest = after;
