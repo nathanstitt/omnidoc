@@ -223,6 +223,10 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - XLS: `xls-formula-string` (the string result of a formula was lost when a record other than
   SHRFMLA, ARRAY or TABLE stood before its STRING record; it now belongs to the formula up to the
   next cell).
+- XLS: `xls-codepage-encoding-rs` (BIFF5 text in a CJK code page lost the private use
+  characters and the GB18030-2022 GBK pairs, and Windows code pages gave U+FFFD for unmapped
+  bytes, as Go `x/text` did; the code pages that `encoding_rs` has now decode as the WHATWG
+  Encoding Standard says).
 
 ## [1.1.2] — 2026-10-29
 

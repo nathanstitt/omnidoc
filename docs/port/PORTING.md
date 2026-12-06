@@ -64,7 +64,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
 | `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `pivots.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`) and `pivots.go` (`edit/pivots.rs`) |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
-| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
+| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages are `encoding_rs`, and `charmap.rs` (generated from `x/text`) for the DOS code pages that `encoding_rs` does not have. Cancellation by context is not ported |
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
 | `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
 | `pkg/internal/pptx`; `pkg/omnidoc` `pptx_frontend.go` | `crates/omnidoc` `pptx.rs` (`Presentation`, `presentation_to_html`); `Format::Pptx` in `document.rs` | Ported. The parts are streamed with `omnidoc_xml::decoder::Decoder` |
@@ -1228,13 +1228,11 @@ from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the fo
 `ErrUnsupportedVersion`, `ErrCorrupt`, `ErrTooLarge`), with the Go text; `Error::Sheet` is the
 `sheet %q: %w` wrapper and `Error::root` gives the sentinel past it.
 
-- The single-byte code pages (`charmap.rs`) are generated from Go `x/text` by
-  `TestGenXLSCodePageTables` (`OMNIDOC_GEN_XLS_TABLES=<file>`), so each byte gives the Go
-  character.
-- The CJK code pages use the decode loops of `x/text` (which bytes a bad sequence consumes) and
-  `encoding_rs` for the character of a valid pair. `x/text` has no character where WHATWG gives a
-  private use character, and none for the 19 GBK pairs that GB18030-2022 changed; these give
-  U+FFFD.
+- The code pages that `encoding_rs` has (866, 874, the CJK code pages, 1250 to 1258, Mac Roman
+  and Mac Cyrillic) decode through `encoding_rs` as it is (rule `xls-codepage-encoding-rs`).
+  The DOS code pages that it does not have (437, 850, 852, 855, 858, 860, 862, 863, 865) are
+  tables in `charmap.rs`, generated from Go `x/text` by `TestGenXLSCodePageTables`
+  (`OMNIDOC_GEN_XLS_TABLES=<file>`).
 - The Go Latin-1 fallback of `decodeBytes` is not ported: the `x/text` decoders that it wraps
   never return an error.
 - No cancellation: Go checks the context before each sheet and every 4096 records. Not ported
@@ -2692,6 +2690,15 @@ Go defects that the port copied, then fixed. The tests are in
   `formula_string_after_other_records`, `formula_string_after_a_cell` in
   `crates/xls/src/sheet.rs`. No snapshot changes (all snapshots written again are equal in
   bytes).
+- `xls-codepage-encoding-rs`: the BIFF5 code pages copied Go `x/text`: Windows-1252 and the other
+  single-byte code pages were generated tables with U+FFFD for the bytes that `x/text` does not
+  map, and the CJK code pages rejected the private use characters of WHATWG, the 19 GBK pairs
+  that GB18030-2022 changed (`GBK_2022`), and consumed other bytes after a bad sequence. Each
+  code page that `encoding_rs` has now decodes through it as it is (the WHATWG Encoding
+  Standard: `0x81` in Windows-1252 is U+0081, GBK `A6 D9` is U+FE10, `AA A1` is U+E000);
+  `charmap.rs` keeps only the DOS code pages that `encoding_rs` does not have. Tests:
+  `encoding_rs_code_pages`, `dos_code_pages` in `crates/xls/src/codepage.rs`. No snapshot changes
+  (the corpus workbooks are BIFF8, whose strings are Unicode).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2765,8 +2772,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- XLS: code pages: drop the `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
-  and use `encoding_rs` as it is.
 - XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
   back as text.
 - PDF extraction: a run of list items with different markers is one list with the tag of the
