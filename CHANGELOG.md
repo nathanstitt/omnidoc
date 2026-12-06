@@ -188,6 +188,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `font` shorthand was not a weight; SVG text now uses the CSS Fonts 4 parser of the CSS crate).
 - PDF filters: `ascii85-overflow-error` (an ASCII85 group above `s8W-!` wrapped to 32 bits; it
   is now an error).
+- PDF filters: `predictor-params-error` (predictor parameters out of range wrapped as Go `int`
+  or were read as the default; they are now an error).
 
 ## [1.1.2] — 2026-10-29
 

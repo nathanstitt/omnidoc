@@ -249,8 +249,6 @@ that `crates/pdf/src/differential.rs` compares.
 - PDF: cross-reference entries that were read before an error stay, and the rebuild adds to them.
 - PDF: only the empty user password is tried. `aes_cbc_decrypt` gives malformed input back as it
   is, less the IV block.
-- Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
-  does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
 - Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
 - Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
   only if that fails also. The zlib header test is the Go test (no preset dictionary).
@@ -2559,6 +2557,17 @@ Go defects that the port copied, then fixed. The tests are in
   arithmetic, and an overflow is a `Malformed` error (the padded last group of valid data cannot
   overflow). Tests: `ascii85_largest_group` and `ascii85_overflow_is_an_error` in
   `crates/filter/tests/filter.rs`. No snapshot changes: no corpus stream has such a group.
+- `predictor-params-error`: the predictor arithmetic on `Colors`, `BitsPerComponent` and
+  `Columns` wrapped as Go `int`, an explicit 0 was read as "not specified", any `Predictor` other
+  than 1 and 2 was PNG, and a bytes-per-pixel of 0 (negative `Colors`) made PNG "Sub" add each
+  byte to itself. ISO 32000-1 Table 8: `Predictor` is 1, 2 or 10 to 15, `Colors` 1 or more,
+  `BitsPerComponent` 1, 2, 4, 8 or 16, `Columns` 1 or more. With a predictor, another value, or
+  a row size that overflows, is now a `Malformed` error; with no predictor the keys are not
+  read. `omnidoc_filter::Params` holds the four keys as `Option<i64>` (absent is `None`). Tests:
+  `predictor_defaults`, `predictor_params_out_of_range_are_errors` and
+  `predictor_params_are_not_read_with_no_predictor` in `crates/filter/tests/filter.rs`;
+  `filter_chain` now sets the keys as `Some`. No snapshot changes: the corpus predictors have
+  valid parameters.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2643,7 +2652,6 @@ error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- Filters: predictor arithmetic wraps.
 - PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
 - Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters,
   woff): checked arithmetic, or the clamp of the specification.

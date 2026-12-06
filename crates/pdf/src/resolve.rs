@@ -203,11 +203,11 @@ impl Document {
     fn params_from_dict(&self, pd: &Dict) -> Params {
         let int = |key: &str| self.get_int(pd.get(key));
         Params {
-            predictor: int("Predictor").unwrap_or(0),
-            colors: int("Colors").unwrap_or(0),
-            bits_per_component: int("BitsPerComponent").unwrap_or(0),
-            columns: int("Columns").unwrap_or(0),
             // An explicit 0 is not the same as "not specified".
+            predictor: int("Predictor"),
+            colors: int("Colors"),
+            bits_per_component: int("BitsPerComponent"),
+            columns: int("Columns"),
             early_change: int("EarlyChange"),
             ccitt: self.ccitt_params(pd),
         }

@@ -68,21 +68,21 @@ pub(crate) fn malformed<T>(message: impl Into<String>) -> Result<T, StageError> 
     Err((ErrorKind::Malformed, message.into()))
 }
 
-/// The optional `DecodeParms` of one filter stage. A zero value means "not
-/// specified": the decoder uses the PDF default.
-///
-/// The integers are `i64` and the arithmetic on them wraps, as the Go `int`
-/// arithmetic does. The values come from the file.
+/// The optional `DecodeParms` of one filter stage. `None` means "not
+/// specified": the decoder uses the PDF default. The values come from the
+/// file; a value out of the range of ISO 32000-1 Table 8 is an error of the
+/// stage.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Params {
-    /// 1 = none, 2 = TIFF, 10..=15 = PNG. Applies to Flate and LZW.
-    pub predictor: i64,
+    /// 1 = none (the default), 2 = TIFF, 10..=15 = PNG. Applies to Flate and
+    /// LZW.
+    pub predictor: Option<i64>,
     /// Default 1.
-    pub colors: i64,
+    pub colors: Option<i64>,
     /// Default 8.
-    pub bits_per_component: i64,
+    pub bits_per_component: Option<i64>,
     /// Default 1.
-    pub columns: i64,
+    pub columns: Option<i64>,
     /// LZW `EarlyChange`. `None` is the PDF default (1).
     pub early_change: Option<i64>,
     /// The parameters of a `CCITTFaxDecode` stage. `None` gives the defaults

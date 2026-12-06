@@ -95,14 +95,73 @@ fn run_length_decode() {
 #[test]
 fn filter_chain() {
     let params = Params {
-        predictor: 12,
-        columns: 1,
-        colors: 1,
-        bits_per_component: 8,
+        predictor: Some(12),
+        columns: Some(1),
+        colors: Some(1),
+        bits_per_component: Some(8),
         ..Default::default()
     };
     let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
     assert_eq!(&*got, &[10, 15], "row 1 is Up of row 0");
+}
+
+// --- Not in the Go file: rule `predictor-params-error`. Go wraps the
+// parameter arithmetic as `int` and reads 0 as "not specified". ---
+
+#[test]
+fn predictor_defaults() {
+    let params = Params {
+        predictor: Some(12),
+        ..Default::default()
+    };
+    let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
+    assert_eq!(&*got, &[10, 15]);
+}
+
+#[test]
+fn predictor_params_out_of_range_are_errors() {
+    let bad = [
+        ("Colors 0", Some(12), Some(0), None, None),
+        ("Colors -1", Some(12), Some(-1), None, None),
+        ("BitsPerComponent 3", Some(12), None, Some(3), None),
+        ("BitsPerComponent 0", Some(12), None, Some(0), None),
+        ("BitsPerComponent -8", Some(2), None, Some(-8), None),
+        ("Columns 0", Some(12), None, None, Some(0)),
+        ("Columns -5", Some(2), None, None, Some(-5)),
+        (
+            "Columns overflow",
+            Some(12),
+            Some(4),
+            Some(16),
+            Some(i64::MAX / 8),
+        ),
+        ("Predictor 0", Some(0), None, None, None),
+        ("Predictor 5", Some(5), None, None, None),
+        ("Predictor 16", Some(16), None, None, None),
+    ];
+    for (label, predictor, colors, bits_per_component, columns) in bad {
+        let params = Params {
+            predictor,
+            colors,
+            bits_per_component,
+            columns,
+            ..Default::default()
+        };
+        let err = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Malformed, "{label}");
+    }
+}
+
+#[test]
+fn predictor_params_are_not_read_with_no_predictor() {
+    let params = Params {
+        predictor: Some(1),
+        colors: Some(0),
+        columns: Some(-1),
+        ..Default::default()
+    };
+    let got = decode(ROWS_ZLIB, &[stage("FlateDecode", params)]).unwrap();
+    assert_eq!(&*got, &[0, 10, 2, 5]);
 }
 
 #[test]
