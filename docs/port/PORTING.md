@@ -3373,7 +3373,30 @@ Slow paths (done, 2026-12-06):
   local branch with a commit for each leaf.
 - Generate the third-party notices for a binary release (`cargo about`).
 
-- Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
+- Done (2026-12-06, owner approval): `begin_group` takes the opacity, blend mode and masks, and
+  `end_group` takes nothing, so a group is a native vello layer (`push_layer`). Before, each
+  group was a child context of the full page, rendered and drawn into its parent as an image.
+  The callers build the masks before they paint the group content. vello clips each path of the
+  content with each pushed clip path, so a layer under a pushed clip applied the clip 2 times at
+  its edges (errors up to 53 levels against an exact f64 reference). So `begin_group` pops the
+  innermost clip path and gives it as the layer clip (vello intersects it with the clips that
+  are still pushed), then pops the others; `end_group` pops the layer and pushes the clips
+  again. With a mask and an opacity below 1, the opacity is multiplied into the u8 mask (mean
+  bias against the reference over 20 masked groups +0.98 → +0.68 levels; one masked group with
+  alpha 0.6 +0.20 → +0.06). Against the reference, a masked group is about 0.2 levels lighter
+  on average than with the image draw (vello rounds the layer mask differently); groups with no
+  mask are the same. pdfwrite writes a mask form into the resources of the current content;
+  svgwrite still holds the group content until `end_group`, so that a group with no content
+  writes nothing and the ids do not change. The PDF and SVG output of the 987 corpus inputs that
+  convert is byte-identical. Corpus snapshots: 56 resvg masking, clip-path and filter inputs
+  change by at most 1 level; `testdata/htmldoc/index.html` (all 76 pages at 150 dpi) is
+  identical; the WPT expected failures do not change. Measured (release, median of 3, M4 Pro):
+  a 2000 × 2000 SVG with 60 groups that each have a clip path, a mask and an opacity, at 96 dpi,
+  2.14 → 1.30 s (same pixels within 4 levels); the 77 resvg `masking` inputs at 600 dpi, one
+  process each, 2.11 → 1.82 s; all 867 resvg inputs, 7.54 → 7.60 s at 150 dpi and 38.43 →
+  38.42 s at 600 dpi (process start dominates); htmldoc 1.96 → 1.94 s (no groups on its pages).
+  A synthetic 1000 × 1000 scene with 100 groups of 5 paths: 81.5 → 10.5 ms (normal), 138.3 →
+  43.7 ms (mixed blend modes), 127.5 → 28.6 ms (a mask on half of the groups).
 - Done (2026-12-06): sample a shading only in the exact clip, not its bounding box. The raster
   device keeps each clip path that is not a rectangle on the pixel axes, and `fill_shading`
   samples only the pixels in the reach of the clip (`path_reach` in `raster/src/device.rs`:

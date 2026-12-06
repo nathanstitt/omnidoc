@@ -1597,8 +1597,8 @@ read+write vocabulary for the tinycld text adoption path):
   OPPOSITE default. A `transform` on the `<mask>` element itself is ignored; only a transform on the
   masked element applies. An empty `<mask>` with no children makes its target FULLY TRANSPARENT,
   distinct from `mask="none"` or an unresolved reference, which mask not at all. Mask, clip-path, and
-  opacity compose in that order — clip → mask → opacity — by intersecting the mask before a single
-  `end_group` call. Nested masks, where one mask references another, terminate, as do
+  opacity compose in that order — clip → mask → opacity — by giving the masks and the opacity to a
+  single `begin_group` call. Nested masks, where one mask references another, terminate, as do
   self-referencing and cyclic mask chains, guarded by a `building_mask` recursion guard mirroring
   `building_clip`. Resolution happens during `Scene::parse`, like clip-path. raster implements
   `build_luminance_mask` exactly: it renders into a scratch pixmap and converts per pixel.
