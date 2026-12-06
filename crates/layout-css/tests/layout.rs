@@ -378,3 +378,26 @@ fn split_box_background_is_sliced() {
     assert_eq!(geometry(&pages[0]), (10.0, 160.0, 10.0, 80.0));
     assert_eq!(geometry(&pages[1]), (-70.0, 160.0, 10.0, 80.0));
 }
+
+// CSS Fragmentation 3 §4.4: a relatively positioned box that a page break
+// splits is painted in parts, each on its page, with its offset. A
+// relatively positioned box in it is painted one time, on its page.
+#[test]
+fn split_relative_box_is_painted_in_parts() {
+    let (red, blue) = (rgb(255, 0, 0), rgb(0, 0, 255));
+    let html = r#"<html><body style="margin:0">
+        <div style="position:relative; left:5px; background:rgb(255,0,0)">
+        <div style="height:40px"></div><div style="height:40px"></div>
+        <div style="height:40px"></div>
+        <div style="position:relative; top:2px; height:40px; background:rgb(0,0,255)"></div>
+        </div></body></html>"#;
+    let pages = pages(html, 200.0, 100.0);
+    assert_eq!(pages.len(), 2);
+    for page in &pages {
+        let red: Vec<_> = backgrounds(page, red).iter().map(rect).collect();
+        assert_eq!(red, [(5.0, 0.0, 200.0, 80.0)]);
+    }
+    assert!(backgrounds(&pages[0], blue).is_empty());
+    let blue: Vec<_> = backgrounds(&pages[1], blue).iter().map(rect).collect();
+    assert_eq!(blue, [(5.0, 42.0, 200.0, 40.0)]);
+}

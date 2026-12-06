@@ -629,6 +629,19 @@ impl<'a> Engine<'a> {
             .is_some_and(|b| b.position == PositionKind::Fixed)
     }
 
+    /// The positioned fragments of the root, with the parts of each that a
+    /// page break split (rule fragment-relative-split; Go kept the whole
+    /// fragment, and painted it on the page of its top).
+    fn positioned_leaves(&self, root: FragId) -> Vec<(FragId, PositionedInfo)> {
+        let f = self.fr(root);
+        let mut out = Vec::new();
+        for (i, &p) in f.positioned.iter().enumerate() {
+            let info = f.positioned_info.get(i).cloned().unwrap_or_default();
+            out.extend(self.split_leaves(p).into_iter().map(|l| (l, info.clone())));
+        }
+        out
+    }
+
     /// The positioned fragments of the root, for each page: with the block
     /// that has them; a fixed fragment on each page; the others on the
     /// page of their Y.
@@ -640,10 +653,7 @@ impl<'a> Engine<'a> {
     ) -> Vec<PagePositioned> {
         let mut out = vec![PagePositioned::default(); buckets.len()];
         let block_page = self.block_pages(buckets);
-        let positioned = self.fr(root).positioned.clone();
-        let infos = self.fr(root).positioned_info.clone();
-        for (i, frag) in positioned.into_iter().enumerate() {
-            let info = infos.get(i).cloned().unwrap_or_default();
+        for (frag, info) in self.positioned_leaves(root) {
             let mut assign = |page: usize, frag: FragId| {
                 out[page].frags.push(frag);
                 out[page].infos.push(info.clone());
@@ -912,10 +922,7 @@ impl<'a> Engine<'a> {
             }
             let mut run_positioned = vec![PagePositioned::default(); buckets.len()];
             let block_page = self.block_pages(&buckets);
-            let positioned = self.fr(frag).positioned.clone();
-            let infos = self.fr(frag).positioned_info.clone();
-            for (i, p) in positioned.into_iter().enumerate() {
-                let info = infos.get(i).cloned().unwrap_or_default();
+            for (p, info) in self.positioned_leaves(frag) {
                 let pages = if let Some(&page) = block_page.get(&p) {
                     run_positioned[page].frags.push(p);
                     run_positioned[page].infos.push(info);

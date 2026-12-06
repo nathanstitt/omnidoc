@@ -52,6 +52,8 @@ pub struct Engine<'a> {
     /// The height of the initial containing block: the page area in a
     /// paged layout; `None` in one page of the height of the content.
     pub(crate) icb_height: Option<f64>,
+    /// The head and the tail of each fragment that a page break split.
+    pub(crate) split_parts: HashMap<FragId, (FragId, FragId)>,
     pub frags: Frags<'a>,
 }
 
@@ -176,6 +178,7 @@ impl<'a> Engine<'a> {
             root_font_size_pt: 0.0,
             cb_height: None,
             icb_height: None,
+            split_parts: HashMap::new(),
             frags: Frags::default(),
         }
     }

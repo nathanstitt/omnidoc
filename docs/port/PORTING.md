@@ -526,9 +526,6 @@ Design differences from Go:
 
 Quirks kept:
 
-- A relatively positioned block that is split is painted whole on the page of its top (the
-  stacking context has the fragment before the split), with the X of its glyphs moved by the
-  page margin and its Y not.
 - The other children of the root than the body are shared by the pages; each page moves them by
   its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
@@ -2469,6 +2466,17 @@ Go defects that the port copied, then fixed. The tests are in
   copies them (`Rc::make_mut`), so a move of one copy does not move the other. Test:
   `split_box_background_is_sliced` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
   the corpus has no split box with a background image or gradient.
+- `fragment-relative-split`: a relatively positioned block is in the positioned list of its
+  stacking context, and a page break replaced it by two parts only in the list of its parent.
+  The stacking context kept the whole fragment, so it was painted whole on the page of its top.
+  Also both parts of a split stacking context kept its whole positioned list, so a positioned
+  descendant was painted on both pages. CSS Fragmentation 3 §4.4: each part of a box is on its
+  page. Now `split_any_block_for_page` records the parts of each split fragment
+  (`Engine::split_parts`); the positioned list of the root is expanded to the parts
+  (`positioned_leaves`), and the list of a split stacking context is given to its parts (a
+  fragment in the subtree of a part goes to that part, another one to the part at its Y). Test:
+  `split_relative_box_is_painted_in_parts` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes: the corpus has no relatively positioned block that a page break splits.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2496,7 +2504,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- Layout: a relative split block is painted whole, root children move again on each page.
+- Layout: root children move again on each page.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
@@ -2555,8 +2563,7 @@ SVG scene (Go quirks kept):
 - A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
 - A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 
-- Pagination: paginate a relatively positioned block that is split; do not move the shared
-  children of the root for each page.
+- Pagination: do not move the shared children of the root for each page.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
