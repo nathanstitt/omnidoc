@@ -239,6 +239,37 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Gives the floats of a split block formatting context root to the
+    /// part that they are in: a float that ends at `page_bottom` or above
+    /// to the head, the others to the tail. Each part grows to contain its
+    /// floats (CSS 2.1 §10.6.7).
+    fn distribute_floats(&mut self, parent: FragId, head: FragId, tail: FragId, page_bottom: f64) {
+        let floats = self.fr(parent).floats.clone();
+        if floats.is_empty() {
+            return;
+        }
+        let (in_head, in_tail): (Vec<FragId>, Vec<FragId>) = floats
+            .into_iter()
+            .partition(|&f| self.fr(f).y + self.fr(f).h <= page_bottom + 0.5);
+        let bottom = in_head
+            .iter()
+            .map(|&f| self.fr(f).y + self.fr(f).h)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = in_tail
+            .iter()
+            .map(|&f| self.fr(f).y)
+            .fold(f64::INFINITY, f64::min);
+        let h = &mut self.frags.0[head];
+        h.h = h.h.max(bottom - h.y);
+        h.floats = in_head;
+        let t = &mut self.frags.0[tail];
+        if top < t.y {
+            t.h += t.y - top;
+            t.y = top;
+        }
+        t.floats = in_tail;
+    }
+
     /// Splits a fragment so that its head ends at `page_bottom` or above.
     pub(crate) fn split_any_block_for_page(
         &mut self,
@@ -257,6 +288,7 @@ impl<'a> Engine<'a> {
             self.split_block_for_page(b, page_bottom, widows, orphans)
         };
         if let Some((head, tail)) = res.parts() {
+            self.distribute_floats(b, head, tail, page_bottom);
             clamp_clip_to_fragment(&mut self.frags.0[head]);
             clamp_clip_to_fragment(&mut self.frags.0[tail]);
             self.split_parts.insert(b, (head, tail));

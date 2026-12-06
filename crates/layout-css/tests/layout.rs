@@ -1133,3 +1133,27 @@ fn min_content_measures_the_word_after_a_leading_space() {
     assert!(word > 20.0, "{word}");
     assert_eq!(item(" abcdef"), word);
 }
+
+// Rule `split-bfc-floats`: when a page break splits a block formatting
+// context root, each float goes to the part that it is in, and that part
+// grows to contain it (CSS 2.1 §10.6.7): a float is painted one time and
+// the clip of the part does not cut it.
+#[test]
+fn split_formatting_context_gives_each_float_to_its_part() {
+    let html = "<html><body style='margin:0'><div style='overflow:hidden'><div \
+                style='float:left; width:20px; height:20px; background:rgb(255,0,0)'></div><div \
+                style='height:60px'></div><div style='height:60px; background:rgb(0,0,255)'></div>\
+                <div style='float:left; width:20px; height:20px; background:rgb(0,255,0)'></div>\
+                <div style='height:60px'></div></div></body></html>";
+    let pages = pages(html, 200.0, 100.0);
+    let count = |color| {
+        pages
+            .iter()
+            .map(|p| backgrounds(p, color).len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(count(rgb(255, 0, 0)), [1, 0, 0]);
+    assert_eq!(count(rgb(0, 255, 0)), [0, 1, 0]);
+    let p = raster(&pages[1], 200, 100);
+    assert_eq!(pixel(&p, 10, 70), [0, 255, 0]);
+}
