@@ -516,3 +516,26 @@ fn canvas_takes_the_body_background() {
     let mut tree = build(&doc, None, Media::Screen);
     assert_eq!(propagate_canvas_background(&mut tree.root), rgb(0, 0, 255));
 }
+
+// CSS Sizing 3 §4 and CSS Flexbox 1 §9.8: the definite height of a flex or
+// grid container is its content height after `box-sizing` and
+// `min-height`/`max-height`; it is the size that the items fill.
+#[test]
+fn flex_and_grid_heights_use_box_sizing() {
+    let html = r#"<html><body style="margin:0">
+        <div style="display:flex; flex-direction:column; box-sizing:border-box; height:100px;
+                    padding:10px; width:50px">
+          <div style="flex:1; background:rgb(255,0,0)"></div>
+        </div>
+        <div style="display:grid; grid-template-rows:1fr; box-sizing:border-box; height:100px;
+                    border-top:20px solid rgb(0,255,0); width:50px">
+          <div style="background:rgb(0,0,255)"></div>
+        </div>
+        <div style="display:flex; align-items:stretch; height:100px; max-height:40px; width:50px">
+          <div style="width:10px; background:rgb(255,255,0)"></div>
+        </div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    assert_eq!(heights(page, rgb(255, 0, 0)), [80.0]);
+    assert_eq!(heights(page, rgb(0, 0, 255)), [80.0]);
+    assert_eq!(heights(page, rgb(255, 255, 0)), [40.0]);
+}

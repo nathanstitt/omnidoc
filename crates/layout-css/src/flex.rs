@@ -429,22 +429,18 @@ impl<'a> Engine<'a> {
         sz
     }
 
-    /// A `height` of the container that is a length, in points. A
-    /// percentage is definite if the height of its containing block is: it
-    /// is then the containing block height of the items, `cb_height`.
-    fn flex_definite_height(&self, b: &BoxNode) -> Option<f64> {
-        let h = self.height_of(b);
-        if h.unit == LengthUnit::Percent {
-            return self.cb_height;
-        }
-        definite(h).then(|| len_or_zero(h, b.style.font_size_pt, 0.0))
+    /// The definite content height of the container: the containing block
+    /// height of its items, `cb_height`, which `layout_block` sets from the
+    /// `height` after `box-sizing` and `min-height`/`max-height`.
+    fn flex_definite_height(&self) -> Option<f64> {
+        self.cb_height
     }
 
-    fn flex_cross_size(&self, b: &BoxNode, content_w: f64, ax: FlexAxis) -> Option<f64> {
+    fn flex_cross_size(&self, content_w: f64, ax: FlexAxis) -> Option<f64> {
         if ax.vertical {
             return Some(content_w);
         }
-        self.flex_definite_height(b).filter(|h| *h >= 0.0)
+        self.flex_definite_height().filter(|h| *h >= 0.0)
     }
 
     /// Moves the items with `baseline` alignment so that their first
@@ -510,7 +506,7 @@ impl<'a> Engine<'a> {
         let (inner_main, main_definite) = if !ax.vertical {
             (content_w, true)
         } else {
-            self.flex_definite_height(b)
+            self.flex_definite_height()
                 .map_or((0.0, false), |h| (h, true))
         };
         let avail_cross = if ax.vertical { content_w } else { -1.0 };
@@ -558,7 +554,7 @@ impl<'a> Engine<'a> {
                     .max(cross_sizes[i] + sizings[i].cross_start + sizings[i].cross_end);
             }
         }
-        let cross_size = self.flex_cross_size(b, content_w, ax);
+        let cross_size = self.flex_cross_size(content_w, ax);
         if let ([only], Some(def)) = (&mut lines[..], cross_size) {
             only.cross = only.cross.max(def);
         }

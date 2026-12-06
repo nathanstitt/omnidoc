@@ -282,6 +282,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   a definite containing block height; with no definite height it is now `auto`).
 - Layout: `canvas-body-background` (the canvas took the background of the first block child of
   the root, not of the `body` element; `BoxNode` has `is_body`).
+- Layout: `flex-grid-definite-height` (the height that flex and grid items fill ignored
+  `box-sizing`, `min-height` and `max-height` of the container).
 
 ## [1.1.2] — 2026-10-29
 

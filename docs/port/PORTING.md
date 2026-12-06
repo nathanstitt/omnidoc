@@ -2874,6 +2874,13 @@ Go defects that the port copied, then fixed. The tests are in
   Backgrounds 3 §2.11.2: the first `body` child of the root. `BoxNode::is_body` marks the box
   of a `body` element. Test: `canvas_takes_the_body_background` in
   `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
+- `flex-grid-definite-height`: the flex and grid layouts read the `height` of the container
+  again as a raw length, so `box-sizing: border-box`, `min-height` and `max-height` did not
+  change the height that the items fill. CSS Sizing 3 §4, CSS Flexbox 1 §9.8: the definite
+  size is the content height after `box-sizing` and the min and max. Both now use
+  `cb_height`, which `layout_block` sets from `resolve_fixed_height`. Test:
+  `flex_and_grid_heights_use_box_sizing` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2933,7 +2940,6 @@ Wrong output (fix):
   - `background-repeat` has no two-value syntax and no `space` or `round`.
   - The replaced "percentage height … no basis" log line also comes when the basis is
     indefinite.
-  - The fixed heights of flex and grid containers ignore `box-sizing`.
   - An absolute box with `top` and `bottom` and an auto height gives its children no definite
     height.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
