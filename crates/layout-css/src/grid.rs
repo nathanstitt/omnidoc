@@ -305,10 +305,15 @@ impl Occupancy {
     }
 }
 
-/// The track index of a line number; a negative number counts from the
-/// end of the explicit grid.
+/// The track index of a line number from the first line of the explicit
+/// grid; a negative number counts from the end of the explicit grid. An
+/// index below 0 is a line of an implicit track before the explicit grid.
 fn line_index(n: i64, explicit: i64) -> i64 {
-    (if n > 0 { n - 1 } else { explicit + 1 + n }).max(0)
+    if n > 0 {
+        n - 1
+    } else {
+        explicit + 1 + n
+    }
 }
 
 /// The tracks of one axis, if a line number gives them.
@@ -326,11 +331,7 @@ fn resolve_axis(start: &GridLine, end: &GridLine, explicit: i64) -> Option<(i64,
         }
         (Span, Num) => {
             let (hi, n) = (line_index(end.n, explicit), start.n.max(1));
-            if hi - n < 0 {
-                (0, n)
-            } else {
-                (hi - n, hi)
-            }
+            (hi - n, hi)
         }
         (Num, _) => {
             let lo = line_index(start.n, explicit);
@@ -338,11 +339,7 @@ fn resolve_axis(start: &GridLine, end: &GridLine, explicit: i64) -> Option<(i64,
         }
         (_, Num) => {
             let hi = line_index(end.n, explicit);
-            if hi - 1 < 0 {
-                (0, 1)
-            } else {
-                (hi - 1, hi)
-            }
+            (hi - 1, hi)
         }
         _ => return None,
     })
@@ -361,14 +358,14 @@ fn axis_span(start: &GridLine, end: &GridLine) -> i64 {
     1
 }
 
-/// The start track that a line number fixes on one axis; `None` for none
-/// (and for a line before the grid).
+/// The start track that a line number fixes on one axis, from the first
+/// line of the explicit grid; `None` for none.
 fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> Option<i64> {
     if start.kind == LineKind::Num {
-        return Some(line_index(start.n, explicit)).filter(|&i| i >= 0);
+        return Some(line_index(start.n, explicit));
     }
     if end.kind == LineKind::Num {
-        return Some((line_index(end.n, explicit) - axis_span(start, end)).max(0));
+        return Some(line_index(end.n, explicit) - axis_span(start, end));
     }
     None
 }
@@ -378,16 +375,15 @@ fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> Option<i64> {
 /// the padding edge. A line that is not in the grid of `total` tracks,
 /// also by a span, is `auto`, and so is a span from an `auto` line. As
 /// for an item (§8.3.1), lines in the wrong order change places, and an
-/// end line equal to the start line is removed.
+/// end line equal to the start line is removed. `origin` is the index of
+/// the first line of the explicit grid.
 fn abs_lines(
     start: &GridLine,
     end: &GridLine,
-    explicit: i64,
+    (explicit, origin): (i64, i64),
     total: i64,
 ) -> (Option<i64>, Option<i64>) {
-    let num = |l: &GridLine| {
-        (l.kind == LineKind::Num).then(|| if l.n > 0 { l.n - 1 } else { explicit + 1 + l.n })
-    };
+    let num = |l: &GridLine| (l.kind == LineKind::Num).then(|| origin + line_index(l.n, explicit));
     let span = |l: &GridLine| (l.kind == LineKind::Span).then(|| l.n.max(1));
     let (mut s, mut e) = (num(start), num(end));
     match (s, e, span(start), span(end)) {
@@ -460,6 +456,9 @@ fn area_lines(p: &GridPlacement, areas: &GridAreas) -> GridPlacement {
 struct Placer {
     explicit_cols: i64,
     explicit_rows: i64,
+    /// The index of the first line of the explicit grid, (col, row): the
+    /// number of implicit tracks before it.
+    origin: (i64, i64),
     column_flow: bool,
     dense: bool,
     cols: i64,
@@ -479,11 +478,12 @@ impl Placer {
     fn resolve_definite(&self, p: &GridPlacement) -> Option<GridArea> {
         let (col_start, col_end) = resolve_axis(&p.col_start, &p.col_end, self.explicit_cols)?;
         let (row_start, row_end) = resolve_axis(&p.row_start, &p.row_end, self.explicit_rows)?;
+        let (oc, or) = self.origin;
         let mut a = GridArea {
-            col_start,
-            col_end,
-            row_start,
-            row_end,
+            col_start: col_start + oc,
+            col_end: col_end + oc,
+            row_start: row_start + or,
+            row_end: row_end + or,
         };
         a.normalize();
         Some(a)
@@ -496,8 +496,9 @@ impl Placer {
             axis_span(&p.col_start, &p.col_end),
             axis_span(&p.row_start, &p.row_end),
         );
-        let col_locked = locked_line(&p.col_start, &p.col_end, self.explicit_cols);
-        let row_locked = locked_line(&p.row_start, &p.row_end, self.explicit_rows);
+        let (oc, or) = self.origin;
+        let col_locked = locked_line(&p.col_start, &p.col_end, self.explicit_cols).map(|l| l + oc);
+        let row_locked = locked_line(&p.row_start, &p.row_end, self.explicit_rows).map(|l| l + or);
         let column_flow = self.column_flow;
         let (flow_span, cross_span, mut flow_extent, cross_locked, flow_locked) = if column_flow {
             (
@@ -575,23 +576,45 @@ impl Placer {
     }
 }
 
+/// The placement of the items of a grid.
+struct Placement {
+    areas: Vec<GridArea>,
+    /// The number of tracks of the grid, (col, row).
+    size: (i64, i64),
+    /// The number of implicit tracks before the explicit grid, (col, row).
+    origin: (i64, i64),
+}
+
 /// Places each item: first the items with a definite position, then the
-/// others in order. Gives the areas and the size of the grid.
+/// others in order. A line before the explicit grid makes implicit tracks
+/// before it (CSS Grid 2 §7.5).
 fn place_items(
     placements: &[&GridPlacement],
     explicit_cols: i64,
     explicit_rows: i64,
     areas: &GridAreas,
     flow: &str,
-) -> (Vec<GridArea>, i64, i64) {
+) -> Placement {
     let placements: Vec<GridPlacement> = placements.iter().map(|p| area_lines(p, areas)).collect();
+    let before = |lines: &dyn Fn(&GridPlacement) -> Option<(i64, i64)>| {
+        placements
+            .iter()
+            .filter_map(lines)
+            .map(|(start, _)| -start)
+            .fold(0, i64::max)
+    };
+    let origin = (
+        before(&|p| resolve_axis(&p.col_start, &p.col_end, explicit_cols)),
+        before(&|p| resolve_axis(&p.row_start, &p.row_end, explicit_rows)),
+    );
     let mut placer = Placer {
         explicit_cols,
         explicit_rows,
+        origin,
         column_flow: matches!(flow, "column" | "column dense"),
         dense: matches!(flow, "row dense" | "column dense"),
-        cols: explicit_cols.max(0),
-        rows: explicit_rows.max(0),
+        cols: explicit_cols.max(0) + origin.0,
+        rows: explicit_rows.max(0) + origin.1,
         cursor: (0, 0),
         occupancy: Occupancy::default(),
     };
@@ -610,11 +633,11 @@ fn place_items(
             *slot = Some(a);
         }
     }
-    (
-        out.into_iter().flatten().collect(),
-        placer.cols,
-        placer.rows,
-    )
+    Placement {
+        areas: out.into_iter().flatten().collect(),
+        size: (placer.cols, placer.rows),
+        origin,
+    }
 }
 
 // ---- Layout ----
@@ -622,9 +645,14 @@ fn place_items(
 /// The explicit tracks, and the implicit tracks up to `n`: the implicit
 /// tracks take the sizes of the `grid-auto-*` list in turn, from its first
 /// size (CSS Grid 2 §7.6), or `auto` for an empty list (rule
-/// grid-auto-tracks-cycle). The placement makes no implicit track before
-/// the explicit grid.
-fn extend_implicit(mut tracks: Vec<TrackSize>, n: i64, auto: &[TrackSize]) -> Vec<TrackSize> {
+/// grid-auto-tracks-cycle). The `before` implicit tracks before the
+/// explicit grid take the sizes of the list backwards, from its last size.
+fn extend_implicit(
+    explicit: Vec<TrackSize>,
+    n: i64,
+    before: i64,
+    auto: &[TrackSize],
+) -> Vec<TrackSize> {
     let auto_fn = SizingFn {
         kind: TrackKind::Auto,
         ..Default::default()
@@ -634,9 +662,17 @@ fn extend_implicit(mut tracks: Vec<TrackSize>, n: i64, auto: &[TrackSize]) -> Ve
         max: auto_fn,
     }];
     let list = if auto.is_empty() { &default[..] } else { auto };
-    let n = n.max(0) as usize;
-    let explicit = tracks.len();
-    tracks.extend((explicit..n).map(|i| list[(i - explicit) % list.len()]));
+    let before = before.max(0) as usize;
+    let n = (n.max(0) as usize).max(before + explicit.len());
+    let after = n - before - explicit.len();
+    // The track `k` places before the explicit grid takes the size `k`
+    // places from the end of the list.
+    let mut tracks: Vec<TrackSize> = (1..=before)
+        .rev()
+        .map(|k| list[list.len() - 1 - (k - 1) % list.len()])
+        .collect();
+    tracks.extend(explicit);
+    tracks.extend((0..after).map(|i| list[i % list.len()]));
     tracks
 }
 
@@ -756,15 +792,19 @@ impl<'a> Engine<'a> {
         let placements: Vec<&GridPlacement> =
             items.iter().map(|it| &it.style.grid_placement).collect();
         let (explicit_cols, explicit_rows) = (col_tracks.len() as i64, row_tracks.len() as i64);
-        let (areas, n_cols, n_rows) = place_items(
+        let Placement {
+            areas,
+            size: (n_cols, n_rows),
+            origin: (col_origin, row_origin),
+        } = place_items(
             &placements,
             explicit_cols,
             explicit_rows,
             &s.grid_template_areas,
             &s.grid_auto_flow,
         );
-        let col_tracks = extend_implicit(col_tracks, n_cols, &s.grid_auto_columns);
-        let row_tracks = extend_implicit(row_tracks, n_rows, &s.grid_auto_rows);
+        let col_tracks = extend_implicit(col_tracks, n_cols, col_origin, &s.grid_auto_columns);
+        let row_tracks = extend_implicit(row_tracks, n_rows, row_origin, &s.grid_auto_rows);
         let col_total_gap = col_gap * (n_cols - 1).max(0) as f64;
         let row_total_gap = row_gap * (n_rows - 1).max(0) as f64;
 
@@ -879,8 +919,18 @@ impl<'a> Engine<'a> {
         let row_pos = track_positions(&row_sizes, row_gap, row_lead, row_between);
         for &(d, it) in &in_areas {
             let p = area_lines(&it.style.grid_placement, &s.grid_template_areas);
-            let cols = abs_lines(&p.col_start, &p.col_end, explicit_cols, n_cols);
-            let rows = abs_lines(&p.row_start, &p.row_end, explicit_rows, n_rows);
+            let cols = abs_lines(
+                &p.col_start,
+                &p.col_end,
+                (explicit_cols, col_origin),
+                n_cols,
+            );
+            let rows = abs_lines(
+                &p.row_start,
+                &p.row_end,
+                (explicit_rows, row_origin),
+                n_rows,
+            );
             let (mut left, mut right) = area_edges(&col_pos, &col_sizes, cols);
             if rtl {
                 let mirror = |v: Option<f64>| v.map(|v| content_w - v);
@@ -1013,13 +1063,50 @@ mod tests {
         assert_eq!(resolve_axis(&line(num, 2), &line(num, 4), 3), Some((1, 3)));
         assert_eq!(resolve_axis(&line(num, 4), &line(num, 2), 3), Some((1, 3)));
         assert_eq!(resolve_axis(&line(num, 2), &line(span, 3), 3), Some((1, 4)));
-        assert_eq!(resolve_axis(&line(span, 2), &line(num, 2), 3), Some((0, 2)));
+        // Rule `css-grid-implicit-before`: a span back from line 2 goes
+        // into an implicit track before the explicit grid.
+        assert_eq!(
+            resolve_axis(&line(span, 2), &line(num, 2), 3),
+            Some((-1, 1))
+        );
         assert_eq!(
             resolve_axis(&line(num, -1), &line(auto, 0), 3),
             Some((3, 4))
         );
         assert_eq!(resolve_axis(&line(auto, 0), &line(span, 2), 3), None);
         assert_eq!(line_index(-4, 3), 0);
+        assert_eq!(line_index(-6, 3), -2);
+    }
+
+    // Rule `css-grid-implicit-before`: CSS Grid 2 §7.5, §8.3: a line before
+    // the explicit grid makes implicit tracks before it, and the other
+    // items move with the explicit grid.
+    #[test]
+    fn lines_before_the_explicit_grid_make_tracks() {
+        let (num, span) = (LineKind::Num, LineKind::Span);
+        let before = GridPlacement {
+            col_start: line(num, -3),
+            col_end: line(span, 4),
+            ..Default::default()
+        };
+        let first = GridPlacement {
+            col_start: line(num, 1),
+            row_start: line(num, 1),
+            ..Default::default()
+        };
+        let auto = GridPlacement::default();
+        let areas = GridAreas::default();
+        let placed = place_items(&[&before, &first, &auto], 0, 0, &areas, "row");
+        let at = |a: &GridArea| (a.col_start, a.col_end, a.row_start);
+        assert_eq!(
+            placed.areas.iter().map(at).collect::<Vec<_>>(),
+            [(0, 4, 1), (2, 3, 0), (0, 1, 2)]
+        );
+        assert_eq!((placed.size, placed.origin), ((4, 3), (2, 0)));
+        assert_eq!(
+            abs_lines(&line(num, -2), &line(span, 2), (0, 2), 4),
+            (Some(1), Some(3))
+        );
     }
 
     #[test]
@@ -1030,13 +1117,13 @@ mod tests {
             ..Default::default()
         };
         let areas = GridAreas::default();
-        let (placed, cols, rows) = place_items(&[&auto, &wide, &wide, &auto], 3, 0, &areas, "row");
+        let placed = place_items(&[&auto, &wide, &wide, &auto], 3, 0, &areas, "row");
         let at = |a: &GridArea| (a.col_start, a.col_end, a.row_start);
         assert_eq!(
-            placed.iter().map(at).collect::<Vec<_>>(),
+            placed.areas.iter().map(at).collect::<Vec<_>>(),
             [(0, 1, 0), (1, 3, 0), (0, 2, 1), (2, 3, 1)]
         );
-        assert_eq!((cols, rows), (3, 2));
+        assert_eq!(placed.size, (3, 2));
     }
 
     #[test]
@@ -1090,10 +1177,20 @@ mod tests {
             };
             TrackSize { min: f, max: f }
         };
-        let tracks = extend_implicit(vec![px(1.0)], 6, &[px(10.0), px(20.0)]);
-        let sizes: Vec<f64> = tracks.iter().map(|t| t.min.len.value).collect();
-        assert_eq!(sizes, [1.0, 10.0, 20.0, 10.0, 20.0, 10.0]);
-        let auto = extend_implicit(Vec::new(), 2, &[]);
+        let sizes = |tracks: Vec<TrackSize>| -> Vec<f64> {
+            tracks.iter().map(|t| t.min.len.value).collect()
+        };
+        let list = [px(10.0), px(20.0), px(30.0)];
+        assert_eq!(
+            sizes(extend_implicit(vec![px(1.0)], 6, 0, &list[..2])),
+            [1.0, 10.0, 20.0, 10.0, 20.0, 10.0]
+        );
+        // The tracks before the explicit grid take the list backwards.
+        assert_eq!(
+            sizes(extend_implicit(vec![px(1.0)], 6, 4, &list)),
+            [30.0, 10.0, 20.0, 30.0, 1.0, 10.0]
+        );
+        let auto = extend_implicit(Vec::new(), 2, 0, &[]);
         assert!(auto.iter().all(|t| t.min.kind == TrackKind::Auto));
     }
 }
