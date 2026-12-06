@@ -18,15 +18,15 @@ pub(crate) struct NalUnit<'a> {
 
 pub(crate) fn parse_nal(nal: &[u8]) -> Result<NalUnit<'_>, Error> {
     if nal.len() < 2 {
-        return Err(Error::Invalid("NAL unit shorter than its header".into()));
+        return Err(Error::Invalid("NAL unit shorter than its header"));
     }
     if nal[0] >> 7 != 0 {
-        return Err(Error::Invalid("forbidden_zero_bit set".into()));
+        return Err(Error::Invalid("forbidden_zero_bit set"));
     }
     let h = u16::from_be_bytes([nal[0], nal[1]]);
     let tid_plus1 = (h & 7) as u8;
     if tid_plus1 == 0 {
-        return Err(Error::Invalid("nuh_temporal_id_plus1 is zero".into()));
+        return Err(Error::Invalid("nuh_temporal_id_plus1 is zero"));
     }
     Ok(NalUnit {
         typ: (h >> 9 & 0x3f) as u8,
@@ -50,20 +50,26 @@ impl NalUnit<'_> {
 /// `length_size` bytes before each (the `hvcC` framing).
 pub fn split_nals(data: &[u8], length_size: usize) -> Result<Vec<&[u8]>, Error> {
     if !matches!(length_size, 1 | 2 | 4) {
-        return Err(Error::Invalid(format!("NAL length size {length_size}")));
+        return Err(Error::InvalidValue {
+            element: "NAL length size",
+            value: length_size as i64,
+        });
     }
     let mut out = Vec::new();
     let mut off = 0;
     while off < data.len() {
         if data.len() - off < length_size {
-            return Err(Error::Invalid("truncated NAL length prefix".into()));
+            return Err(Error::Truncated("NAL length prefix"));
         }
         let n = data[off..off + length_size]
             .iter()
             .fold(0usize, |n, &b| n << 8 | usize::from(b));
         off += length_size;
         if n == 0 || n > data.len() - off {
-            return Err(Error::Invalid(format!("NAL length {n} overruns data")));
+            return Err(Error::InvalidValue {
+                element: "NAL length",
+                value: n as i64,
+            });
         }
         out.push(&data[off..off + n]);
         off += n;

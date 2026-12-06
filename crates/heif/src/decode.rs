@@ -31,9 +31,10 @@ fn parse_hvcc(raw: &[u8]) -> Result<HevcConfig, Error> {
     let mut c = Cursor::new(raw, "hvcC");
     let v = c.u8();
     if v != 1 && !c.failed {
-        return Err(Error::Unsupported(format!(
-            "hvcC configuration version {v}"
-        )));
+        return Err(Error::UnsupportedValue {
+            what: "hvcC configuration version",
+            value: u64::from(v),
+        });
     }
     c.take(11);
     c.u8();
@@ -54,7 +55,10 @@ fn parse_hvcc(raw: &[u8]) -> Result<HevcConfig, Error> {
         let nal_type = c.u8() & 0x3f;
         let num_nals = c.u16();
         if num_nals > 64 {
-            return Err(Error::Invalid(format!("hvcC array with {num_nals} NALs")));
+            return Err(Error::InvalidValue {
+                what: "hvcC array NAL count",
+                value: u64::from(num_nals),
+            });
         }
         for _ in 0..num_nals {
             let n = usize::from(c.u16());
@@ -69,17 +73,17 @@ fn parse_hvcc(raw: &[u8]) -> Result<HevcConfig, Error> {
     }
     c.err()?;
     if cfg.ps.sps.is_empty() || cfg.ps.pps.is_empty() {
-        return Err(Error::Invalid("hvcC missing parameter sets".into()));
+        return Err(Error::Invalid("hvcC missing parameter sets"));
     }
     Ok(cfg)
 }
 
 impl Container<'_> {
     fn decode_coded_item(&self, it: &Item) -> Result<Frame, Error> {
-        let hvcc = it
-            .hvcc
-            .as_ref()
-            .ok_or_else(|| Error::Invalid(format!("item {} has no hvcC configuration", it.id)))?;
+        let hvcc = it.hvcc.as_ref().ok_or(Error::Item {
+            id: it.id,
+            problem: "has no hvcC configuration",
+        })?;
         let cfg = parse_hvcc(hvcc)?;
         let payload = self.payload(it)?;
         let nals = split_nals(&payload, cfg.nal_length_size)?;
@@ -105,9 +109,10 @@ impl Container<'_> {
         let (g, tiles) = self.validate_grid(it)?;
         let (w, h) = (g.width as usize, g.height as usize);
         if g.width > MAX_DIM || g.height > MAX_DIM || (w as u64) * (h as u64) > MAX_PIXELS {
-            return Err(Error::Unsupported(format!(
-                "grid output {w}x{h} exceeds size limits"
-            )));
+            return Err(Error::TooLarge {
+                width: u64::from(g.width),
+                height: u64::from(g.height),
+            });
         }
         let c_stride = w.div_ceil(2);
         let ch = h.div_ceil(2);
@@ -130,7 +135,7 @@ impl Container<'_> {
                 out.bit_depth = f.bit_depth;
             }
             if f.width != tile_w || f.height != tile_h || f.bit_depth != out.bit_depth {
-                return Err(Error::Invalid("grid tiles differ in size or depth".into()));
+                return Err(Error::Invalid("grid tiles differ in size or depth"));
             }
             copy_tile(&mut out, &f, i % g.cols * tile_w, i / g.cols * tile_h);
             if i == 0 {
@@ -138,7 +143,7 @@ impl Container<'_> {
             }
         }
         if tile_w == 0 || tile_w * g.cols < w || tile_h * g.rows < h {
-            return Err(Error::Invalid("grid tiles do not cover the output".into()));
+            return Err(Error::Invalid("grid tiles do not cover the output"));
         }
         Ok(out)
     }
@@ -157,10 +162,12 @@ impl Container<'_> {
         check_decodable(aux)?;
         let planes = self.decode_planes(aux)?;
         if planes.width < w || planes.height < h {
-            return Err(Error::Invalid(format!(
-                "alpha plane {}x{} smaller than image {w}x{h}",
-                planes.width, planes.height
-            )));
+            return Err(Error::AlphaSize {
+                alpha_width: planes.width,
+                alpha_height: planes.height,
+                width: w,
+                height: h,
+            });
         }
         let mut out = vec![0u16; w * h];
         for y in 0..h {

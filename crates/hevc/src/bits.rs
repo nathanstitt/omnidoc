@@ -23,7 +23,7 @@ impl<'a> BitReader<'a> {
 
     pub fn err(&self) -> Result<(), Error> {
         if self.failed {
-            return Err(Error::Invalid(format!("truncated {}", self.context)));
+            return Err(Error::Truncated(self.context));
         }
         Ok(())
     }

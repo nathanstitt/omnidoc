@@ -15,9 +15,7 @@ pub(crate) fn scan_boxes(data: &[u8]) -> Result<Vec<BoxSpan<'_>>, Error> {
     while off < data.len() {
         let rest = data.len() - off;
         let Some((head, after_head)) = data[off..].split_first_chunk::<8>() else {
-            return Err(Error::Invalid(format!(
-                "truncated box header at offset {off}"
-            )));
+            return Err(Error::TruncatedBoxHeader { offset: off });
         };
         let mut size = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
         let typ: [u8; 4] = [head[4], head[5], head[6], head[7]];
@@ -26,31 +24,29 @@ pub(crate) fn scan_boxes(data: &[u8]) -> Result<Vec<BoxSpan<'_>>, Error> {
             0 => size = rest as u64,
             1 => {
                 let Some(large) = after_head.first_chunk::<8>() else {
-                    return Err(Error::Invalid(format!(
-                        "truncated 64-bit box header at offset {off}"
-                    )));
+                    return Err(Error::TruncatedBoxHeader { offset: off });
                 };
                 let large = u64::from_be_bytes(*large);
                 if large < 16 || large > rest as u64 {
-                    return Err(Error::Invalid(format!(
-                        "bad 64-bit box size {large} at offset {off}"
-                    )));
+                    return Err(Error::BoxSize {
+                        size: large,
+                        offset: off,
+                    });
                 }
                 size = large;
                 hdr = 16;
             }
             _ if size < 8 => {
-                return Err(Error::Invalid(format!(
-                    "bad box size {size} at offset {off}"
-                )));
+                return Err(Error::BoxSize { size, offset: off });
             }
             _ => {}
         }
         if size > rest as u64 {
-            return Err(Error::Invalid(format!(
-                "box {:?} overruns file (size {size} at offset {off})",
-                String::from_utf8_lossy(&typ)
-            )));
+            return Err(Error::BoxOverrun {
+                box_type: crate::four_cc(&typ),
+                size,
+                offset: off,
+            });
         }
         out.push(BoxSpan {
             typ,
@@ -68,7 +64,7 @@ pub(crate) fn find_box<'a>(boxes: &[BoxSpan<'a>], typ: &[u8; 4]) -> Option<BoxSp
 /// The version, the flags and the rest of a FullBox.
 pub(crate) fn full_box(payload: &[u8]) -> Result<(u8, u32, &[u8]), Error> {
     let Some((head, rest)) = payload.split_first_chunk::<4>() else {
-        return Err(Error::Invalid("truncated FullBox header".into()));
+        return Err(Error::Invalid("truncated full box header"));
     };
     let v = u32::from_be_bytes(*head);
     Ok(((v >> 24) as u8, v & 0x00ff_ffff, rest))
@@ -95,7 +91,7 @@ impl<'a> Cursor<'a> {
 
     pub fn err(&self) -> Result<(), Error> {
         if self.failed {
-            return Err(Error::Invalid(format!("truncated {} box", self.context)));
+            return Err(Error::Truncated(self.context));
         }
         Ok(())
     }

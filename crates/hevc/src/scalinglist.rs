@@ -29,7 +29,10 @@ pub(crate) fn parse_scaling_list_data(r: &mut BitReader<'_>) -> Result<ScalingLi
             if !sl.pred_mode[size_id][matrix_id] {
                 let delta = r.ue();
                 if delta > (matrix_id / step) as u32 {
-                    return Err(Error::Invalid("scaling list matrix reference".into()));
+                    return Err(Error::InvalidValue {
+                        element: "scaling list matrix reference",
+                        value: i64::from(delta),
+                    });
                 }
                 sl.ref_delta[size_id][matrix_id] = delta * step as u32;
                 continue;
@@ -39,7 +42,10 @@ pub(crate) fn parse_scaling_list_data(r: &mut BitReader<'_>) -> Result<ScalingLi
             if size_id > 1 {
                 let dc = r.se();
                 if !(-7..=247).contains(&dc) {
-                    return Err(Error::Invalid("scaling list DC coefficient".into()));
+                    return Err(Error::InvalidValue {
+                        element: "scaling list DC coefficient",
+                        value: i64::from(dc),
+                    });
                 }
                 sl.dc_coef[size_id - 2][matrix_id] = dc + 8;
                 next_coef = dc + 8;
@@ -47,7 +53,10 @@ pub(crate) fn parse_scaling_list_data(r: &mut BitReader<'_>) -> Result<ScalingLi
             for coef in sl.coeffs[size_id][matrix_id].iter_mut().take(coef_num) {
                 let delta = r.se();
                 if !(-128..=127).contains(&delta) {
-                    return Err(Error::Invalid("scaling list delta coefficient".into()));
+                    return Err(Error::InvalidValue {
+                        element: "scaling list delta coefficient",
+                        value: i64::from(delta),
+                    });
                 }
                 next_coef = (next_coef + delta + 256) % 256;
                 *coef = next_coef;

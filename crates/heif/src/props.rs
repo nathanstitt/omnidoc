@@ -166,14 +166,13 @@ pub(crate) type Assocs = BTreeMap<u32, Vec<PropAssoc>>;
 
 pub(crate) fn parse_iprp(payload: &[u8]) -> Result<(Vec<Prop>, Assocs), Error> {
     let boxes = scan_boxes(payload)?;
-    let ipco =
-        find_box(&boxes, b"ipco").ok_or_else(|| Error::Invalid("iprp without ipco".into()))?;
+    let ipco = find_box(&boxes, b"ipco").ok_or(Error::Invalid("iprp without ipco"))?;
     let children = scan_boxes(ipco.payload)?;
     if children.len() > MAX_PROPERTIES {
-        return Err(Error::Invalid(format!(
-            "{} properties exceeds limit",
-            children.len()
-        )));
+        return Err(Error::InvalidValue {
+            what: "property count",
+            value: children.len() as u64,
+        });
     }
     let props = children
         .into_iter()
@@ -185,9 +184,10 @@ pub(crate) fn parse_iprp(payload: &[u8]) -> Result<(Vec<Prop>, Assocs), Error> {
         let mut c = Cursor::new(rest, "ipma");
         let entry_count = c.u32();
         if entry_count > MAX_ITEMS {
-            return Err(Error::Invalid(format!(
-                "ipma entry count {entry_count} exceeds limit"
-            )));
+            return Err(Error::InvalidValue {
+                what: "ipma entry count",
+                value: u64::from(entry_count),
+            });
         }
         let mut i = 0;
         while i < entry_count && !c.failed {

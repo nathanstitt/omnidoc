@@ -81,9 +81,10 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
     r.u(4);
     let max_sub_layers_minus1 = r.u(3) as usize;
     if max_sub_layers_minus1 > 6 {
-        return Err(Error::Invalid(format!(
-            "sps_max_sub_layers_minus1 {max_sub_layers_minus1}"
-        )));
+        return Err(Error::InvalidValue {
+            element: "sps_max_sub_layers_minus1",
+            value: max_sub_layers_minus1 as i64,
+        });
     }
     r.flag();
     s.ptl = parse_ptl(r, max_sub_layers_minus1);
@@ -91,17 +92,20 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
     s.sps_id = r.ue();
     s.chroma_format = r.ue();
     if s.chroma_format == 3 && r.flag() {
-        return Err(Error::Unsupported("separate colour planes".into()));
+        return Err(Error::Unsupported("separate colour planes"));
     }
     if s.chroma_format != 1 {
-        return Err(Error::Unsupported(format!(
-            "chroma format idc {} (only 4:2:0)",
-            s.chroma_format
-        )));
+        return Err(Error::UnsupportedValue {
+            feature: "chroma format idc (only 4:2:0)",
+            value: i64::from(s.chroma_format),
+        });
     }
     let (w, h) = (r.ue(), r.ue());
     if w == 0 || h == 0 || w > 16384 || h > 16384 || u64::from(w) * u64::from(h) > 1 << 26 {
-        return Err(Error::Unsupported(format!("picture size {w}x{h}")));
+        return Err(Error::UnsupportedSize {
+            width: i64::from(w),
+            height: i64::from(h),
+        });
     }
     (s.width, s.height) = (w as i32, h as i32);
     if r.flag() {
@@ -112,17 +116,17 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
     s.bit_depth_luma = small(ue_i(r) + 8);
     s.bit_depth_chroma = small(ue_i(r) + 8);
     if s.bit_depth_luma > 10 || s.bit_depth_chroma > 10 {
-        return Err(Error::Unsupported(format!(
-            "bit depth {}/{} (only 8/10)",
-            s.bit_depth_luma, s.bit_depth_chroma
-        )));
+        return Err(Error::BitDepth {
+            luma: i64::from(s.bit_depth_luma),
+            chroma: i64::from(s.bit_depth_chroma),
+        });
     }
     s.max_poc_lsb_bits = small(ue_i(r) + 4);
     if s.max_poc_lsb_bits > 16 {
-        return Err(Error::Invalid(format!(
-            "log2_max_pic_order_cnt_lsb {}",
-            s.max_poc_lsb_bits
-        )));
+        return Err(Error::InvalidValue {
+            element: "log2_max_pic_order_cnt_lsb",
+            value: i64::from(s.max_poc_lsb_bits),
+        });
     }
     let sub_layer_ordering = r.flag();
     let start = if sub_layer_ordering {
@@ -153,7 +157,9 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
         || s.max_tb_log2_size > 5
         || s.max_tb_log2_size > s.ctb_log2_size_y
     {
-        return Err(Error::Invalid("coding/transform block size bounds".into()));
+        return Err(Error::Invalid(
+            "coding or transform block size out of bounds",
+        ));
     }
     s.scaling_list_enabled = r.flag();
     if s.scaling_list_enabled && r.flag() {
@@ -173,15 +179,15 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
             || s.pcm_bit_depth_chroma > s.bit_depth_chroma
             || s.pcm_max_cb_log2 > s.ctb_log2_size_y
         {
-            return Err(Error::Invalid("PCM parameters".into()));
+            return Err(Error::Invalid("PCM parameters"));
         }
     }
     s.num_short_term_rps = r.ue();
     if s.num_short_term_rps > 64 {
-        return Err(Error::Invalid(format!(
-            "{} short-term RPS entries",
-            s.num_short_term_rps
-        )));
+        return Err(Error::InvalidValue {
+            element: "short-term RPS count",
+            value: i64::from(s.num_short_term_rps),
+        });
     }
     let total = s.num_short_term_rps as usize;
     s.st_rps_delta_pocs = vec![0; total];
@@ -192,10 +198,10 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
     if s.long_term_present {
         s.num_long_term_sps = r.ue();
         if s.num_long_term_sps > 32 {
-            return Err(Error::Invalid(format!(
-                "{} long-term reference pictures",
-                s.num_long_term_sps
-            )));
+            return Err(Error::InvalidValue {
+                element: "long-term reference picture count",
+                value: i64::from(s.num_long_term_sps),
+            });
         }
         for _ in 0..s.num_long_term_sps {
             r.u(s.max_poc_lsb_bits as usize);
@@ -215,7 +221,7 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
         let scc = r.flag();
         let ext4 = r.u(4);
         if multilayer || three_d || scc || ext4 != 0 {
-            return Err(Error::Unsupported("SPS extensions".into()));
+            return Err(Error::Unsupported("SPS extensions"));
         }
         if range_ext {
             // Each of the 9 flags is read (Go reads them with `||`, which
@@ -225,7 +231,7 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
                 any = any || r.flag();
             }
             if any {
-                return Err(Error::Unsupported("range-extension coding tools".into()));
+                return Err(Error::Unsupported("range-extension coding tools"));
             }
         }
     }
@@ -236,13 +242,13 @@ pub(crate) fn parse_sps(rbsp: &[u8]) -> Result<Sps, Error> {
     s.pic_size_ctbs = s.pic_width_ctbs * s.pic_height_ctbs;
     let min_cb = 1 << s.min_cb_log2_size_y;
     if s.width % min_cb != 0 || s.height % min_cb != 0 {
-        return Err(Error::Invalid(format!(
-            "picture size {}x{}",
-            s.width, s.height
-        )));
+        return Err(Error::PictureSize {
+            width: i64::from(s.width),
+            height: i64::from(s.height),
+        });
     }
     if s.cropped_width() <= 0 || s.cropped_height() <= 0 {
-        return Err(Error::Invalid("conformance window empty".into()));
+        return Err(Error::Invalid("conformance window empty"));
     }
     Ok(s)
 }
@@ -261,7 +267,10 @@ pub(crate) fn parse_short_term_rps(
             ref_idx = idx as i64 - delta;
         }
         if ref_idx < 0 || ref_idx >= num_delta_pocs.len() as i64 {
-            return Err(Error::Invalid("short-term RPS prediction index".into()));
+            return Err(Error::InvalidValue {
+                element: "short-term RPS prediction index",
+                value: ref_idx,
+            });
         }
         r.flag();
         r.ue();
@@ -281,7 +290,7 @@ pub(crate) fn parse_short_term_rps(
     let negatives = r.ue();
     let positives = r.ue();
     if negatives > 16 || positives > 16 {
-        return Err(Error::Invalid("short-term RPS picture counts".into()));
+        return Err(Error::Invalid("short-term RPS picture counts"));
     }
     for _ in 0..negatives + positives {
         r.ue();

@@ -931,11 +931,15 @@ name = "omnidoc-heif"
 version = "0.0.0"
 dependencies = [
  "omnidoc-hevc",
+ "thiserror",
 ]
 
 [[package]]
 name = "omnidoc-hevc"
 version = "0.0.0"
+dependencies = [
+ "thiserror",
+]
 
 [[package]]
 name = "omnidoc-html"

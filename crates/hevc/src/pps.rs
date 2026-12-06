@@ -55,7 +55,7 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
         ..Default::default()
     };
     if p.pps_id > 63 || p.sps_id > 15 {
-        return Err(Error::Invalid("parameter set id".into()));
+        return Err(Error::Invalid("parameter set id"));
     }
     p.dependent_slice_segments = r.flag();
     p.output_flag_present = r.flag();
@@ -74,7 +74,7 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
     p.cb_qp_offset = r.se();
     p.cr_qp_offset = r.se();
     if !(-12..=12).contains(&p.cb_qp_offset) || !(-12..=12).contains(&p.cr_qp_offset) {
-        return Err(Error::Invalid("chroma QP offset range".into()));
+        return Err(Error::Invalid("chroma QP offset range"));
     }
     p.slice_chroma_qp_offsets = r.flag();
     r.flag();
@@ -86,7 +86,10 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
     if p.tiles_enabled {
         let (cols, rows) = (u64::from(r.ue()) + 1, u64::from(r.ue()) + 1);
         if cols > 64 || rows > 64 {
-            return Err(Error::Invalid(format!("tile grid {cols}x{rows}")));
+            return Err(Error::TileGrid {
+                columns: cols as i64,
+                rows: rows as i64,
+            });
         }
         (p.num_tile_columns, p.num_tile_rows) = (cols as usize, rows as usize);
         p.uniform_spacing = r.flag();
@@ -113,7 +116,7 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
             p.beta_offset_div2 = r.se();
             p.tc_offset_div2 = r.se();
             if !(-6..=6).contains(&p.beta_offset_div2) || !(-6..=6).contains(&p.tc_offset_div2) {
-                return Err(Error::Invalid("deblocking offset range".into()));
+                return Err(Error::Invalid("deblocking offset range"));
             }
         }
     }
@@ -131,7 +134,7 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
         let scc = r.flag();
         let ext4 = r.u(4);
         if multilayer || three_d || scc || ext4 != 0 {
-            return Err(Error::Unsupported("PPS extensions".into()));
+            return Err(Error::Unsupported("PPS extensions"));
         }
         if range_ext {
             parse_pps_range_extension(r, &p)?;
@@ -143,19 +146,17 @@ pub(crate) fn parse_pps(rbsp: &[u8]) -> Result<Pps, Error> {
 
 fn parse_pps_range_extension(r: &mut BitReader<'_>, p: &Pps) -> Result<(), Error> {
     if p.transform_skip_enabled && r.ue() != 0 {
-        return Err(Error::Unsupported(
-            "transform-skip blocks larger than 4x4".into(),
-        ));
+        return Err(Error::Unsupported("transform-skip blocks larger than 4x4"));
     }
     if r.flag() {
-        return Err(Error::Unsupported("cross-component prediction".into()));
+        return Err(Error::Unsupported("cross-component prediction"));
     }
     if r.flag() {
-        return Err(Error::Unsupported("chroma QP offset lists".into()));
+        return Err(Error::Unsupported("chroma QP offset lists"));
     }
     let (luma, chroma) = (r.ue(), r.ue());
     if luma != 0 || chroma != 0 {
-        return Err(Error::Unsupported("SAO offset scaling".into()));
+        return Err(Error::Unsupported("SAO offset scaling"));
     }
     Ok(())
 }

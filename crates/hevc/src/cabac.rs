@@ -94,11 +94,11 @@ impl<'a> Cabac<'a> {
     /// a byte boundary.
     pub fn new(mut r: BitReader<'a>) -> Result<Cabac<'a>, Error> {
         if !r.byte_aligned() {
-            return Err(Error::Invalid("CABAC init off byte boundary".into()));
+            return Err(Error::Invalid("CABAC init off a byte boundary"));
         }
         let offset = r.u(9);
         if r.failed || offset >= 510 {
-            return Err(Error::Invalid("CABAC init offset".into()));
+            return Err(Error::Invalid("CABAC init offset"));
         }
         Ok(Cabac {
             r,

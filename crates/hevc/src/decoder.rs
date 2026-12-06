@@ -16,9 +16,9 @@ use crate::sps::Sps;
 use crate::tiles::{build_tile_info, TileInfo};
 use crate::Error;
 
-/// A malformed part of the slice data (Go `errInvalidStream`).
-pub(crate) fn invalid_stream(what: &str) -> Error {
-    Error::Invalid(format!("malformed {what}"))
+/// A malformed part of the slice data.
+pub(crate) fn invalid_stream(what: &'static str) -> Error {
+    Error::Malformed(what)
 }
 
 /// A colour component.

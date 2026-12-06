@@ -53,13 +53,16 @@ impl ProfileTierLevel {
     /// that is compatible with one of these.
     pub fn check(&self) -> Result<(), Error> {
         if self.profile_space != 0 {
-            return Err(Error::Unsupported(format!(
-                "profile space {}",
-                self.profile_space
-            )));
+            return Err(Error::UnsupportedValue {
+                feature: "profile space",
+                value: i64::from(self.profile_space),
+            });
         }
         if self.profile_idc > 5 && self.compat >> 26 & 0x1f == 0 {
-            return Err(Error::Unsupported(format!("profile {}", self.profile_idc)));
+            return Err(Error::UnsupportedValue {
+                feature: "profile",
+                value: i64::from(self.profile_idc),
+            });
         }
         Ok(())
     }

@@ -10,31 +10,102 @@ mod props;
 
 use meta::{check_decodable, parse_container, Container, Item, MAX_DIM, MAX_PIXELS};
 
-/// Why an image did not decode. Go has the sentinels of `pkg/heif` and
-/// those of the HEVC decoder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why an image did not decode.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    Invalid(String),
-    Unsupported(String),
-    Hevc(omnidoc_hevc::Error),
+    /// The container is not valid: the condition that fails.
+    #[error("invalid container: {0}")]
+    Invalid(&'static str),
+    /// A count or a field of the container has a value that is not valid.
+    #[error("invalid container: {what} {value}")]
+    InvalidValue { what: &'static str, value: u64 },
+    /// The data ends inside a box header.
+    #[error("invalid container: truncated box header at offset {offset}")]
+    TruncatedBoxHeader { offset: usize },
+    /// A box has a size that is not valid.
+    #[error("invalid container: box size {size} at offset {offset}")]
+    BoxSize { size: u64, offset: usize },
+    /// A box is larger than the data that holds it.
+    #[error(
+        "invalid container: box {box_type} of size {size} at offset {offset} overruns the data"
+    )]
+    BoxOverrun {
+        box_type: String,
+        size: u64,
+        offset: usize,
+    },
+    /// The data ends inside the named box.
+    #[error("invalid container: truncated {0} box")]
+    Truncated(&'static str),
+    /// An item is not valid: the condition that fails.
+    #[error("invalid container: item {id} {problem}")]
+    Item { id: u32, problem: &'static str },
+    /// An extent of an item is outside the data.
+    #[error("invalid container: item {id} extent {start}..{end} beyond the data")]
+    Extent { id: u32, start: u64, end: u64 },
+    /// A referenced item (the primary item, a grid tile) is not there.
+    #[error("invalid container: {role} item {id} not found")]
+    ItemNotFound { role: &'static str, id: u32 },
+    /// The number of tile references does not match the grid.
+    #[error("invalid container: grid {columns}x{rows} with {tiles} tile references")]
+    GridTiles {
+        columns: usize,
+        rows: usize,
+        tiles: usize,
+    },
+    /// The alpha plane is smaller than the image.
+    #[error("invalid container: alpha plane {alpha_width}x{alpha_height} smaller than the image {width}x{height}")]
+    AlphaSize {
+        alpha_width: usize,
+        alpha_height: usize,
+        width: usize,
+        height: usize,
+    },
+    /// The decoder panicked on damaged data.
+    #[error("invalid container: the decoder panicked")]
+    Panic,
+    /// The file uses a feature that this decoder does not have.
+    #[error("unsupported: {0}")]
+    Unsupported(&'static str),
+    /// A version or a method of the container that this decoder does not
+    /// read.
+    #[error("unsupported: {what} {value}")]
+    UnsupportedValue { what: &'static str, value: u64 },
+    /// A four-character type (a brand, a handler, an item type) that this
+    /// decoder does not read.
+    #[error("unsupported: {what} {four_cc:?}")]
+    UnsupportedType { what: &'static str, four_cc: String },
+    /// An item that this decoder does not read: the reason.
+    #[error("unsupported: item {id} {problem}")]
+    UnsupportedItem { id: u32, problem: &'static str },
+    /// An image larger than the size limits.
+    #[error("unsupported: image {width}x{height} exceeds the size limits")]
+    TooLarge { width: u64, height: u64 },
+    /// The HEVC bitstream of an item did not decode.
+    #[error("hevc bitstream")]
+    Hevc(#[from] omnidoc_hevc::Error),
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Error {
+    /// The file is valid, but uses a feature that this decoder does not
+    /// have.
+    pub fn is_unsupported(&self) -> bool {
         match self {
-            Error::Invalid(what) => write!(f, "heif: invalid container: {what}"),
-            Error::Unsupported(what) => write!(f, "heif: unsupported: {what}"),
-            Error::Hevc(e) => e.fmt(f),
+            Error::Unsupported(_)
+            | Error::UnsupportedValue { .. }
+            | Error::UnsupportedType { .. }
+            | Error::UnsupportedItem { .. }
+            | Error::TooLarge { .. } => true,
+            Error::Hevc(e) => e.is_unsupported(),
+            _ => false,
         }
     }
 }
 
-impl std::error::Error for Error {}
-
-impl From<omnidoc_hevc::Error> for Error {
-    fn from(e: omnidoc_hevc::Error) -> Error {
-        Error::Hevc(e)
-    }
+/// The text of a four-character code, for an error.
+pub(crate) fn four_cc(code: &[u8]) -> String {
+    String::from_utf8_lossy(code).into_owned()
 }
 
 /// A decoded image with straight alpha: 8 bits for a channel, or 16 for an
@@ -62,10 +133,10 @@ fn config_dims(c: &Container<'_>, primary: &Item) -> Result<(usize, usize), Erro
             (g.width, g.height)
         }
         _ => {
-            return Err(Error::Invalid(format!(
-                "item {} has no ispe property",
-                primary.id
-            )))
+            return Err(Error::Item {
+                id: primary.id,
+                problem: "has no ispe property",
+            })
         }
     };
     if let Some(cl) = primary.clap {
@@ -81,12 +152,13 @@ fn config_dims(c: &Container<'_>, primary: &Item) -> Result<(usize, usize), Erro
         std::mem::swap(&mut width, &mut height);
     }
     if width == 0 || height == 0 {
-        return Err(Error::Invalid("zero image dimension".into()));
+        return Err(Error::Invalid("zero image dimension"));
     }
     if width > MAX_DIM || height > MAX_DIM || u64::from(width) * u64::from(height) > MAX_PIXELS {
-        return Err(Error::Unsupported(format!(
-            "image {width}x{height} exceeds size limits"
-        )));
+        return Err(Error::TooLarge {
+            width: u64::from(width),
+            height: u64::from(height),
+        });
     }
     Ok((width as usize, height as usize))
 }
@@ -111,16 +183,16 @@ pub fn config(data: &[u8]) -> Result<(usize, usize), Error> {
     };
     match std::panic::catch_unwind(inner) {
         Ok(result) => result,
-        Err(_) => Err(Error::Invalid("panic during decode".into())),
+        Err(_) => Err(Error::Panic),
     }
 }
 
 /// Decodes the primary image of a HEIF file. A defect in the decoder that
-/// a damaged file reaches (an index out of range) is an `Invalid` error,
-/// as in Go, which recovers its panics here.
+/// a damaged file reaches (an index out of range) is a [`Error::Panic`]
+/// error.
 pub fn decode(data: &[u8]) -> Result<Image, Error> {
     match std::panic::catch_unwind(|| decode_inner(data)) {
         Ok(result) => result,
-        Err(_) => Err(Error::Invalid("panic during decode".into())),
+        Err(_) => Err(Error::Panic),
     }
 }
