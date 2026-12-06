@@ -136,9 +136,9 @@ impl Align {
 /// An `a:p`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct Paragraph {
-    /// The indent level from 0: the decimal `lvl`, so it can be negative
-    /// or a limit of `i64` (0 for text that is not a number).
-    pub level: i64,
+    /// The indent level, 0 to [`MAX_INDENT_LEVEL`]: the decimal `lvl`
+    /// clamped to that range (0 for text that is not a number).
+    pub level: usize,
     pub bullet: Bullet,
     pub align: Option<Align>,
     pub runs: Vec<Run>,
@@ -664,17 +664,19 @@ fn is_true(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
-/// A decimal integer: 0 for other text, and the nearest limit of `i64`
-/// for a value out of range.
-fn int_or_limit(s: &str) -> i64 {
+/// The largest paragraph indent level (ECMA-376 Part 1 20.1.10.65,
+/// ST_TextIndentLevelType: 0 to 8).
+const MAX_INDENT_LEVEL: usize = 8;
+
+/// A decimal `lvl` clamped to 0..=[`MAX_INDENT_LEVEL`]; 0 for text that is
+/// not a number.
+fn indent_level(s: &str) -> usize {
     use std::num::IntErrorKind;
     match s.parse::<i64>() {
-        Ok(n) => n,
-        Err(e) => match e.kind() {
-            IntErrorKind::PosOverflow => i64::MAX,
-            IntErrorKind::NegOverflow => i64::MIN,
-            _ => 0,
-        },
+        Ok(n) if n <= 0 => 0,
+        Ok(n) => usize::try_from(n).map_or(MAX_INDENT_LEVEL, |n| n.min(MAX_INDENT_LEVEL)),
+        Err(e) if *e.kind() == IntErrorKind::PosOverflow => MAX_INDENT_LEVEL,
+        Err(_) => 0,
     }
 }
 
@@ -699,7 +701,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                 "pPr" => {
                     for a in &attrs {
                         match (a.key.as_str(), a.value.as_str()) {
-                            ("lvl", v) => para.level = int_or_limit(v),
+                            ("lvl", v) => para.level = indent_level(v),
                             ("algn", "ctr") => para.align = Some(Align::Center),
                             ("algn", "r") => para.align = Some(Align::Right),
                             ("algn", "just") => para.align = Some(Align::Justify),
@@ -923,12 +925,10 @@ fn write_bullet_run(b: &mut Vec<u8>, paras: &[Paragraph]) {
         *open_li = !stack.is_empty();
     };
     for p in paras {
-        // The level can be a limit of `i64`, so the sum wraps.
-        let want = p.level.wrapping_add(1);
-        let len = |s: &Vec<&str>| s.len() as i64;
-        // When the level is negative (or `want` wraps), only the open lists
-        // close here, and the item has no list.
-        while len(&stack) > want && !stack.is_empty() {
+        // The level is at most `MAX_INDENT_LEVEL`, so at most 9 lists nest.
+        let want = p.level.min(MAX_INDENT_LEVEL) + 1;
+        let len = |s: &Vec<&str>| s.len();
+        while len(&stack) > want {
             close_one(b, &mut stack, &mut open_li);
         }
         // A switch of the bullet kind at the open level starts a new list.
@@ -1169,9 +1169,26 @@ mod tests {
         assert_eq!((sh.x_pt, sh.y_pt, sh.w_pt, sh.h_pt), (0.0, 0.0, 0.0, 0.0));
     }
 
+    // ECMA-376 Part 1 20.1.10.65 (ST_TextIndentLevelType): `lvl` is 0 to 8.
+    // A value out of the range is the nearest end of it, so a negative level
+    // is a list item at level 0 and a large level opens at most 9 lists.
     #[test]
-    fn negative_level_does_not_panic() {
-        let para = |level, bullet| Paragraph {
+    fn level_is_in_the_drawingml_range() {
+        let levels = |body: &str| -> Vec<usize> {
+            open(&text_shape(body)).slides[0].shapes[0]
+                .paragraphs
+                .iter()
+                .map(|p| p.level)
+                .collect()
+        };
+        let para = |lvl: &str| format!("<a:p><a:pPr lvl=\"{lvl}\"/><a:r><a:t>x</a:t></a:r></a:p>");
+        let body: String = ["3", "-2", "9", "99999999999999999999", "x"]
+            .iter()
+            .map(|l| para(l))
+            .collect();
+        assert_eq!(levels(&body), [3, 0, 8, 8, 0]);
+
+        let item = |level, bullet| Paragraph {
             level,
             bullet,
             runs: vec![Run {
@@ -1184,17 +1201,19 @@ mod tests {
         write_bullet_run(
             &mut b,
             &[
-                para(1, Bullet::Char),
-                para(-2, Bullet::Char),
-                para(i64::MAX, Bullet::Auto),
+                item(1, Bullet::Char),
+                item(0, Bullet::Char),
+                item(MAX_INDENT_LEVEL, Bullet::Auto),
             ],
         );
+        let html = String::from_utf8(b).unwrap();
         assert_eq!(
-            String::from_utf8(b).unwrap(),
-            "<ul><ul><li>x</li></ul></li></ul><li>x<li>x"
+            html,
+            format!(
+                "<ul><ul><li>x</li></ul></li><li>x{}<li>x{}</li></ul>",
+                "<ol>".repeat(8),
+                "</li></ol>".repeat(8)
+            )
         );
-        let mut b = Vec::new();
-        write_bullet_run(&mut b, &[para(0, Bullet::Char), para(-1, Bullet::Char)]);
-        assert_eq!(String::from_utf8(b).unwrap(), "<ul><li>x</li></ul><li>x");
     }
 }
