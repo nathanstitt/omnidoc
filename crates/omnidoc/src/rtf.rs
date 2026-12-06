@@ -337,9 +337,11 @@ struct CharState {
     underline: bool,
     strike: bool,
     size_pt: f64,
-    color_idx: i64,
-    highlight_idx: i64,
-    font_idx: i64,
+    /// `\cf`, `\highlight` and `\f`: an index in the colour or font table;
+    /// `None` when not set.
+    color_idx: Option<usize>,
+    highlight_idx: Option<usize>,
+    font_idx: Option<i64>,
     href: Vec<u8>,
 }
 
@@ -351,9 +353,9 @@ impl CharState {
             underline: false,
             strike: false,
             size_pt: 0.0,
-            color_idx: -1,
-            highlight_idx: -1,
-            font_idx: -1,
+            color_idx: None,
+            highlight_idx: None,
+            font_idx: None,
             href,
         }
     }
@@ -371,8 +373,8 @@ struct ParaState {
     /// The `\s` style; its stylesheet name gives the block (a heading, a
     /// quote, a code block, a rule).
     style_num: i64,
-    /// `\outlinelevelN` + 1 (0 when not set): a heading without a style.
-    outline: i64,
+    /// `\outlinelevelN`: a heading without a style.
+    outline: Option<i64>,
     list_id: i64,
     list_level: i64,
 }
@@ -385,7 +387,7 @@ struct GroupState {
     char: CharState,
     para: ParaState,
     dest: Dest,
-    uc_skip: i64,
+    uc_skip: usize,
     field: Option<Field>,
 }
 
@@ -434,7 +436,7 @@ struct Converter<'a> {
     row_header: bool,
     pict: Option<Pict>,
     /// The `\u` alternative characters still to skip.
-    pending_skip: i64,
+    pending_skip: usize,
     /// A `\*` waits for its destination word.
     pending_star: bool,
     paper_w: i64,
@@ -584,7 +586,7 @@ impl Converter<'_> {
         let t = self.stack.last_mut().expect("the root group");
         match word {
             b"*" => self.pending_star = true,
-            b"uc" => t.uc_skip = p,
+            b"uc" => t.uc_skip = usize::try_from(p).unwrap_or(0),
             b"u" => {
                 if self.swallow_fallback() {
                     // A `\u` in the alternative of another `\u`.
@@ -651,7 +653,7 @@ impl Converter<'_> {
                 self.flush_font_name();
                 self.font_cur = p;
             }
-            b"f" => t.char.font_idx = p,
+            b"f" => t.char.font_idx = Some(p).filter(|&p| p >= 0),
             b"s" if dest == Dest::StyleSheet => {
                 self.flush_style_name();
                 self.style_cur = p;
@@ -693,7 +695,7 @@ impl Converter<'_> {
             b"fi" => t.para.first_tw = p,
             b"sb" => t.para.space_before_tw = p,
             b"sa" => t.para.after_tw = p,
-            b"outlinelevel" => t.para.outline = p.saturating_add(1),
+            b"outlinelevel" => t.para.outline = Some(p),
             b"ls" => t.para.list_id = p,
             b"ilvl" => t.para.list_level = p.clamp(0, MAX_LIST_LEVEL),
             b"plain" => t.char = CharState::plain(std::mem::take(&mut t.char.href)),
@@ -703,8 +705,8 @@ impl Converter<'_> {
             b"ulnone" => t.char.underline = false,
             b"strike" => t.char.strike = on,
             b"fs" => t.char.size_pt = p as f64 / 2.0,
-            b"cf" => t.char.color_idx = p,
-            b"highlight" | b"cb" | b"chcbpat" => t.char.highlight_idx = p,
+            b"cf" => t.char.color_idx = usize::try_from(p).ok(),
+            b"highlight" | b"cb" | b"chcbpat" => t.char.highlight_idx = usize::try_from(p).ok(),
             b"intbl" => t.para.in_table = true,
             b"trowd" => self.row_header = false,
             b"trhdr" => self.row_header = true,
@@ -742,10 +744,8 @@ impl Converter<'_> {
         if self.pending_skip > 0 {
             // The alternative characters of a `\u`.
             let chars = decode_chars_lossy(s);
-            let n = chars
-                .len()
-                .min(usize::try_from(self.pending_skip).unwrap_or(usize::MAX));
-            self.pending_skip -= n as i64;
+            let n = chars.len().min(self.pending_skip);
+            self.pending_skip -= n;
             swallowed = chars[n..].iter().collect::<String>().into_bytes();
             if swallowed.is_empty() {
                 return;
@@ -883,8 +883,8 @@ impl Converter<'_> {
             .concat(),
             _ => {
                 let tag = match heading_of(&style, para.outline) {
-                    0 => "p".to_string(),
-                    n => format!("h{n}"),
+                    None => "p".to_string(),
+                    Some(n) => format!("h{n}"),
                 };
                 [
                     format!("<{tag}{attr}>").as_bytes(),
@@ -974,13 +974,11 @@ impl Converter<'_> {
         if st.size_pt > 0.0 {
             styles.push(format!("font-size:{}pt", pt(st.size_pt)));
         }
-        if st.font_idx >= 0 {
-            if let Some(name) = self.fonts.get(&st.font_idx) {
-                if is_mono_family(name) {
-                    code = true;
-                } else {
-                    styles.push(format!("font-family:{}", quote_font_family(name)));
-                }
+        if let Some(name) = st.font_idx.and_then(|i| self.fonts.get(&i)) {
+            if is_mono_family(name) {
+                code = true;
+            } else {
+                styles.push(format!("font-family:{}", quote_font_family(name)));
             }
         }
         if let Some(rgb) = self.color_at(st.color_idx) {
@@ -1025,12 +1023,10 @@ impl Converter<'_> {
         (open, close)
     }
 
-    /// A colour of the table; `None` for "auto", 0, and an index out of
-    /// the table.
-    fn color_at(&self, idx: i64) -> Option<&str> {
-        usize::try_from(idx)
-            .ok()
-            .filter(|&i| i > 0)
+    /// A colour of the table; `None` for no index, "auto" (0), and an index
+    /// out of the table.
+    fn color_at(&self, idx: Option<usize>) -> Option<&str> {
+        idx.filter(|&i| i > 0)
             .and_then(|i| self.colors.get(i))
             .map(String::as_str)
             .filter(|c| !c.is_empty())
@@ -1177,20 +1173,27 @@ fn hyperlink_url(inst: &[u8]) -> Option<Vec<u8>> {
     (end > 0).then(|| s[..end].to_vec())
 }
 
-/// Go `headingOf`: a "heading N" style, then `\outlinelevel`; 0 is not a
+/// Go `headingOf`: the level of a "heading N" style, else of
+/// `\outlinelevelN` (level N + 1); `None` for a paragraph that is not a
 /// heading.
-fn heading_of(style: &str, outline: i64) -> i64 {
-    if let Some(lvl) = style
+fn heading_of(style: &str, outline: Option<i64>) -> Option<i64> {
+    let styled = style
         .strip_prefix("heading ")
         .and_then(|n| n.parse::<i64>().ok())
-        .filter(|&l| l >= 1)
-    {
-        return lvl.min(6);
-    }
-    if outline >= 1 {
-        return outline.min(6);
-    }
-    0
+        .filter(|&l| l >= 1);
+    let outlined = || outline.filter(|&n| n >= 0).map(|n| n.saturating_add(1));
+    styled.or_else(outlined).map(|l| l.min(6))
+}
+
+#[cfg(test)]
+#[test]
+fn heading_levels() {
+    assert_eq!(heading_of("heading 2", Some(5)), Some(2));
+    assert_eq!(heading_of("heading 9", None), Some(6));
+    assert_eq!(heading_of("heading 0", Some(0)), Some(1));
+    assert_eq!(heading_of("Normal", Some(7)), Some(6));
+    assert_eq!(heading_of("Normal", Some(-1)), None);
+    assert_eq!(heading_of("Normal", None), None);
 }
 
 /// A `\pntext` marker of a numbered item ("1.", "iv)", "a.") and not a
