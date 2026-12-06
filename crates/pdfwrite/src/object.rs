@@ -1,5 +1,4 @@
-//! The write-only PDF object model and the file serializer. Port of Go
-//! `object.go`.
+//! The write-only PDF object model and the file serializer.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -186,7 +185,7 @@ fn write_dict(b: &mut Vec<u8>, d: &Dict) {
 /// float range of ISO 32000-1 Annex C.2).
 const MAX_REAL: f64 = 3.403e38;
 
-/// Go `formatReal`: fixed point with at most 4 decimals, no trailing zeros
+/// A real as text: fixed point with at most 4 decimals, no trailing zeros
 /// and no "-0". A value that is not finite is 0, and a large value is
 /// clamped, so a reader does not reject the file.
 pub(crate) fn format_real(f: f64) -> String {
@@ -205,7 +204,7 @@ pub(crate) fn format_real(f: f64) -> String {
     s
 }
 
-/// Go `escapeName`: `#xx` for the bytes that a bare name cannot hold.
+/// A name with `#xx` for the bytes that a bare name cannot hold.
 fn escape_name(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for &c in s.as_bytes() {
@@ -218,7 +217,7 @@ fn escape_name(s: &str) -> String {
     out
 }
 
-/// Go `escapeString`: the body of a literal string.
+/// Writes the escaped body of a literal string.
 fn escape_string(b: &mut Vec<u8>, s: &[u8]) {
     for &c in s {
         match c {

@@ -1,5 +1,5 @@
 //! The document: pages cut into bands, painted in parallel, and assembled
-//! into one file. Port of Go `page.go`.
+//! into one file.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -12,7 +12,7 @@ use crate::font::FontEmbedder;
 use crate::object::{dict, format_real, Dict, Obj, Ref, Writer};
 use crate::{Error, Options};
 
-/// Go `band`: a vertical slice of a layout page on one PDF page.
+/// A vertical slice of a layout page on one PDF page.
 struct Band<'p> {
     page: &'p Page,
     top: f64,
@@ -24,7 +24,7 @@ struct Band<'p> {
     margin: f64,
 }
 
-/// Go `renderedPage`: the content of a band and its resources.
+/// The content of a band and its resources.
 struct Rendered {
     content: String,
     res: Resources,
@@ -32,7 +32,7 @@ struct Rendered {
     pdf_h: f64,
 }
 
-/// Go `WriteDocument`: the pages as a PDF.
+/// Writes the pages as a PDF to `out`.
 ///
 /// A page that panics is left out, and logged. The error is the error of
 /// `out`.
@@ -125,8 +125,8 @@ pub fn write_document(
     out.write_all(&data).map_err(Error::Write)
 }
 
-/// Go `renderBandsParallel`: the bands on a pool of threads, in band
-/// order.
+/// Renders the bands on a pool of threads. The results are in band order;
+/// a band that panics is `None`.
 fn render_parallel(
     bands: &[Band<'_>],
     embed: &FontEmbedder,
@@ -169,14 +169,13 @@ fn render_parallel(
     results.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Go `renderBand`: the band painted with its top at the top of the
-/// content area.
+/// Paints the band with its top at the top of the content area.
 ///
 /// A band of a page that is cut is clipped to its content area, and only
-/// the items that touch the band are painted. (Go paints each item of the
-/// page on each band, and only the media box clips: the output grows with
-/// the bands times the items, and the items next to a cut show again in
-/// the margins of the page before and after it. Rule pdf-band-clip.)
+/// the items that touch the band are painted. So the output does not grow
+/// with the bands times the items, and the items next to a cut do not show
+/// again in the margins of the pages before and after it (rule
+/// pdf-band-clip).
 fn render_band(b: &Band<'_>, embed: &FontEmbedder) -> Rendered {
     let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed);
     let mat = Matrix::translate(b.margin, b.margin - b.top);
@@ -200,7 +199,7 @@ fn render_band(b: &Band<'_>, embed: &FontEmbedder) -> Rendered {
     }
 }
 
-/// Go `assemble`: the fonts one time, then each page with its resources.
+/// Writes the file: the fonts one time, then each page with its resources.
 fn assemble(
     rendered: &[Option<Rendered>],
     embed: &FontEmbedder,
@@ -259,9 +258,8 @@ fn assemble(
 /// The resource dictionary of a content stream: the fonts, images, forms
 /// (each with resources of its own), shadings and graphics states.
 ///
-/// A form has the fonts too, because text in a group is in the form. (Go
-/// gives a form no `/Font`, and its text has no font: rule
-/// pdf-form-fonts.)
+/// A form has the fonts too, because text in a group is in the form (rule
+/// pdf-form-fonts).
 fn resources(w: &mut Writer, res: &Resources, fonts: &Dict) -> Dict {
     let mut out = Dict::new();
     if !fonts.is_empty() {
@@ -286,9 +284,8 @@ fn resources(w: &mut Writer, res: &Resources, fonts: &Dict) -> Dict {
         let mut states = Dict::new();
         for (name, g) in &res.ext_gstates {
             let mut d = g.dict();
-            // Go `extGStateDict`: the mask form is a resource of the same
-            // content. /BC [0] is a black backdrop, so that outside the
-            // form the mask hides.
+            // The mask form is a resource of the same content. /BC [0] is a
+            // black backdrop, so that outside the form the mask hides.
             if let Some(m) = &g.smask {
                 if let Some(form) = xobjs.get(&m.form) {
                     d.insert(
@@ -311,8 +308,7 @@ fn resources(w: &mut Writer, res: &Resources, fonts: &Dict) -> Dict {
     out
 }
 
-/// Go `embedImage`: an RGB image XObject, with a DeviceGray `/SMask` for
-/// the alpha.
+/// Writes an RGB image XObject, with a DeviceGray `/SMask` for the alpha.
 fn embed_image(w: &mut Writer, img: &EncodedImage) -> Ref {
     let base = |cs: &str| {
         dict([
@@ -332,8 +328,8 @@ fn embed_image(w: &mut Writer, img: &EncodedImage) -> Ref {
     w.add_zlib_stream(d, img.rgb.clone())
 }
 
-/// Go `embedForm`: a Form XObject that is a transparency group, with its
-/// own resources (a form does not take the resources of the page).
+/// Writes a Form XObject that is a transparency group, with its own
+/// resources (a form does not take the resources of the page).
 fn embed_form(w: &mut Writer, f: &PendingForm, fonts: &Dict) -> Ref {
     let res = resources(w, &f.res, fonts);
     let d = dict([
@@ -356,7 +352,7 @@ fn embed_form(w: &mut Writer, f: &PendingForm, fonts: &Dict) -> Ref {
     w.add_stream(d, f.content.as_bytes())
 }
 
-/// Go `pdfPageSize`: the set size for each axis, else the size of the
+/// The PDF page size: the set size for each axis, else the size of the
 /// layout page, else US Letter.
 fn pdf_page_size(lp: &Page, o: &Options) -> (f64, f64) {
     let pick = |set: Option<f64>, own: f64, letter: f64| {
@@ -375,8 +371,8 @@ fn set_size(v: Option<f64>) -> Option<f64> {
     v.filter(|&v| v > 0.0)
 }
 
-/// Go `fragment`: the bands of a layout page, at most `content_h` tall,
-/// cut between items. An item taller than a band overflows (logged).
+/// The bands of a layout page, at most `content_h` tall, cut between
+/// items. An item taller than a band overflows (logged).
 fn fragment(lp: &Page, content_h: f64) -> Vec<(f64, f64)> {
     let mut total = lp.height_pt;
     if total <= 0.0 {
@@ -431,7 +427,7 @@ fn band_items(items: &[Item], top: f64, bottom: f64) -> Vec<Item> {
     out
 }
 
-/// Go `itemIntervals`: the vertical extent of each item.
+/// The vertical extent of each item that has one.
 fn item_intervals(lp: &Page) -> Vec<(f64, f64)> {
     lp.items.iter().filter_map(extent).collect()
 }
@@ -456,8 +452,8 @@ fn extent(it: &Item) -> Option<(f64, f64)> {
     }
 }
 
-/// Go `straddleSafeCut`: the target moved up above an item that it would
-/// cut. An item that is taller than a band stays cut (logged).
+/// The cut at `target`, moved up above an item that it would cut. An item
+/// that is taller than a band stays cut (logged).
 fn straddle_safe_cut(intervals: &[(f64, f64)], top: f64, target: f64) -> f64 {
     let mut cut = target;
     for &(it_top, it_bottom) in intervals {
@@ -477,7 +473,7 @@ fn straddle_safe_cut(intervals: &[(f64, f64)], top: f64, target: f64) -> f64 {
     cut
 }
 
-/// Go `itemsExtent`: the lowest edge of the items.
+/// The lowest edge of the items.
 fn items_extent(lp: &Page) -> f64 {
     lp.items
         .iter()

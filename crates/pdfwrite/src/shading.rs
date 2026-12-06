@@ -1,11 +1,10 @@
-//! Native `/Shading` dictionaries for gradients. Port of Go `shading.go`.
+//! Native `/Shading` dictionaries for gradients.
 
 use omnidoc_render::{Rgba8, ShadingDesc, ShadingKind, ShadingStop, SpreadMode};
 
 use crate::object::{dict, Dict, Obj};
 
-/// Go `canEmitShading`: why a gradient has no native form, or `None` if it
-/// has one. `/Extend` only models pad.
+/// Why a gradient has no native form, or `None` if it has one. `/Extend` only models pad.
 pub(crate) fn cannot_emit(desc: &ShadingDesc) -> Option<&'static str> {
     if desc.stops.len() < 2 {
         return Some("fewer than two stops");
@@ -16,18 +15,18 @@ pub(crate) fn cannot_emit(desc: &ShadingDesc) -> Option<&'static str> {
     None
 }
 
-/// Go `needsAlphaMask`: a stop is not opaque, so the alpha goes in a soft
-/// mask (a shading has no alpha).
+/// True if a stop is not opaque. The alpha then goes in a soft mask (a
+/// shading has no alpha).
 pub(crate) fn needs_alpha_mask(desc: &ShadingDesc) -> bool {
     desc.stops.iter().any(|s| s.color.a != 0xFF)
 }
 
-/// Go `buildShadingDict`: the colours, in DeviceRGB.
+/// The shading dictionary of the colours, in DeviceRGB.
 pub(crate) fn color_shading(desc: &ShadingDesc) -> Dict {
     shading_with(desc, "DeviceRGB", stitched(&desc.stops, rgb))
 }
 
-/// Go `buildAlphaShadingDict`: the alpha of the stops as DeviceGray, with
+/// The shading dictionary of the alpha of the stops, in DeviceGray, with
 /// the geometry of the colour shading.
 pub(crate) fn alpha_shading(desc: &ShadingDesc) -> Dict {
     shading_with(desc, "DeviceGray", stitched(&desc.stops, alpha))
@@ -62,8 +61,8 @@ fn shading_with(desc: &ShadingDesc, color_space: &str, function: Dict) -> Dict {
 /// with 4 decimals, so the step must be larger than 1e-4.
 const MIN_STOP_SPAN: f64 = 5e-4;
 
-/// Go `buildStitchedFunction`: one linear function for two stops, else a
-/// stitching function of one linear function for each pair.
+/// One linear function for two stops, else a stitching function of one
+/// linear function for each pair.
 fn stitched(stops: &[ShadingStop], comps: fn(Rgba8) -> Vec<Obj>) -> Dict {
     let n = stops.len();
     if n == 2 {
@@ -87,7 +86,7 @@ fn stitched(stops: &[ShadingStop], comps: fn(Rgba8) -> Vec<Obj>) -> Dict {
     ])
 }
 
-/// Go `exponentialFunc` with N = 1.
+/// An exponential interpolation function (type 2) with N = 1.
 fn linear(c0: ShadingStop, c1: ShadingStop, comps: fn(Rgba8) -> Vec<Obj>) -> Dict {
     dict([
         ("FunctionType", Obj::Int(2)),
@@ -109,7 +108,7 @@ fn alpha(c: Rgba8) -> Vec<Obj> {
     vec![Obj::Real(f64::from(c.a) / 255.0)]
 }
 
-/// Go `spreadOffsets`: the offsets made strictly increasing and inside
+/// The offsets made strictly increasing and inside
 /// `(0, 1)`: a forward pass moves a stop past its predecessor, and a
 /// backward pass pulls the stops that went past 1 back.
 fn spread_offsets(stops: &[ShadingStop]) -> Vec<f64> {
