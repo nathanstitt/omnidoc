@@ -318,6 +318,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   image from a file was not drawn).
 - Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
   again on the first page, with its absolutely positioned children).
+- CSS: `css-absolute-units` (the `in`, `cm`, `mm`, `Q` and `pc` units were not read in
+  property values, and `pt` was the same as `px`; now 1in = 96px = 72pt, as CSS Values 4 §6.2
+  says).
 
 ## [1.1.2] — 2026-10-29
 

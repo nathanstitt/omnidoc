@@ -68,4 +68,4 @@ pub use style::{white_space_flags, ComputedStyle};
 pub use text::Text;
 pub use transform::Transform;
 pub use util::unquote;
-pub use value::{Length, LengthUnit};
+pub use value::{absolute_unit_px, Length, LengthUnit};

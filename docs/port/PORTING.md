@@ -3036,6 +3036,18 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- `css-absolute-units` (found with the WPT set): a property value read only `px`, `pt` and
+  `em`, so `in`, `cm`, `mm`, `Q` and `pc` made the declaration invalid, and `pt` was the same
+  as `px`. Now each absolute unit is its fixed ratio of `px` (CSS Values 4 §6.2: 1in = 2.54cm =
+  96px = 72pt = 6pc = 101.6Q), in values, in `@page` and in filter lengths
+  (`omnidoc_css::absolute_unit_px`). Tests: `absolute_units_are_px`,
+  `filter_lengths_have_the_css_absolute_units`. No snapshot changes. WPT: 13 more pass; 25 that
+  passed by error now fail. In each of the 25, the test and its reference both lost their
+  `in`/`cm`/`mm`/`pt` declarations, so both showed the same wrong page. With the units read,
+  they show other gaps: `clip` (9, `visufx/clip-*`), print fragmentation (8), and margin and
+  border tests of CSS2 (`margin-left-044`, `margin-right-065`, `padding-left-025`,
+  `padding-right-015`, `border-left-applies-to-012`, `border-right-width-058`, `floats-005`,
+  `list-style-position-applies-to-001`), which are open in "Wrong output (fix):".
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -3046,6 +3058,20 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- CSS and layout (found 2026-12-05, with the WPT set):
+  - `clip` is not supported.
+  - The z-order of relatively positioned boxes against absolutely positioned boxes.
+  - `parse_grid_line` and `first_length` accept trailing tokens; `line-height: NORMAL` is
+    case-sensitive; the `border-*-style` longhands are not validated; `inset` is not read.
+  - A column flex container does not wrap at its `max-height`. A percentage row gap with a
+    height that is not definite has no second pass (`grid-gutters-011`).
+  - An SVG `<style>` does not read `@import`. `<style>` sheets come before `<link>` sheets,
+    not in document order. `<link media=…>` is ignored.
+  - The static position and self-alignment of an absolutely positioned grid child
+    (css-grid/abspos, 38 WPT tests); the default size of an SVG background with no size or a
+    percentage size (CSS Images 3 §5.3, 17 WPT tests).
+  - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (see that
+    entry), for example `margin-left-044`: negative margins with borders.
 - Office formats and fonts (found 2026-12-05):
   - `OsFontProvider::load_styled` returns the whole TTC file and ignores the face index of
     fontdb: a bold Helvetica (`Helvetica.ttc`) loads face 0 (regular).

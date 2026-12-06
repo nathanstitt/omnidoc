@@ -7,6 +7,7 @@ use crate::number::{number_len, parse_number};
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::expand_box;
+use crate::value::absolute_unit_px;
 
 /// The pseudo-class of an `@page` selector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -275,13 +276,7 @@ fn apply_page_decls(up: &mut UsedPage, decls: &[Declaration]) {
     }
 }
 
-// CSS pixels for each unit. Go computes these, and the page sizes below, as
-// exact constants and rounds one time; the literals are those results.
-const PX_PER_IN: f64 = 96.0;
-const PX_PER_CM: f64 = 37.79527559055118;
-const PX_PER_MM: f64 = 3.779527559055118;
-const PX_PER_PT: f64 = 1.3333333333333333;
-const PX_PER_PC: f64 = 16.0;
+// The page sizes below are exact constants rounded one time.
 
 /// The portrait size of a page size keyword, in CSS pixels.
 fn page_size_keyword(name: &str) -> Option<(f64, f64)> {
@@ -328,8 +323,8 @@ fn parse_page_size(value: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// An absolute length in CSS pixels: `px`, `in`, `cm`, `mm`, `pt`, `pc`, or
-/// a zero with no unit.
+/// An absolute length in CSS pixels (`px`, `in`, `cm`, `mm`, `Q`, `pt`,
+/// `pc`), or a zero with no unit.
 fn parse_abs_length_px(tok: &str) -> Option<f64> {
     let tok = tok.trim();
     if tok.is_empty() {
@@ -338,14 +333,8 @@ fn parse_abs_length_px(tok: &str) -> Option<f64> {
     let split = number_len(tok.as_bytes());
     let num = parse_number(&tok[..split])?;
     match tok[split..].to_ascii_lowercase().as_str() {
-        "px" => Some(num),
         "" => (num == 0.0).then_some(num),
-        "in" => Some(num * PX_PER_IN),
-        "cm" => Some(num * PX_PER_CM),
-        "mm" => Some(num * PX_PER_MM),
-        "pt" => Some(num * PX_PER_PT),
-        "pc" => Some(num * PX_PER_PC),
-        _ => None,
+        unit => absolute_unit_px(unit).map(|px| num * px),
     }
 }
 
@@ -366,7 +355,10 @@ mod tests {
             Some((559.3700787401575, 793.7007874015748))
         );
         assert_eq!(parse_page_size("5in"), Some((480.0, 480.0)));
-        assert_eq!(parse_page_size("10cm 72pt"), Some((10.0 * PX_PER_CM, 96.0)));
+        assert_eq!(
+            parse_page_size("10cm 72pt"),
+            Some((10.0 * 37.79527559055118, 96.0))
+        );
         assert_eq!(parse_page_size("auto"), None);
         assert_eq!(parse_page_size("1px 2px 3px"), None);
         assert_eq!(parse_page_size("a4 bogus"), None);
@@ -398,7 +390,7 @@ mod tests {
             (first.margin_top, first.margin_right, first.margin_left),
             (0.0, 192.0, 192.0)
         );
-        assert_eq!(first.bleed, 3.0 * PX_PER_MM);
+        assert_eq!(first.bleed, 3.0 * 3.779527559055118);
         let boxes: Vec<_> = first
             .margin_boxes
             .iter()

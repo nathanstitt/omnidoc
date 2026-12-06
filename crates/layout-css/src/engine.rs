@@ -1028,23 +1028,18 @@ fn filter_length(token: &str, font_size_pt: f64, root_font_size_pt: f64) -> Opti
     };
     let lower = token.to_ascii_lowercase();
     let number = |s: &str| omnidoc_css::parse_number(s.trim());
-    let units = [
-        ("rem", rem),
-        ("em", font_size_pt),
-        ("ex", font_size_pt / 2.0),
-        ("px", 1.0),
-        ("pt", 1.0),
-        ("pc", 12.0),
-        ("in", 72.0),
-        ("cm", 72.0 / 2.54),
-        ("mm", 72.0 / 25.4),
-    ];
-    for (suffix, scale) in units {
-        if let Some(n) = lower.strip_suffix(suffix) {
-            return number(n).map(|n| n * scale);
-        }
-    }
-    number(&lower).filter(|n| *n == 0.0)
+    let split = lower
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        .len();
+    let (n, unit) = lower.split_at(split);
+    let scale = match unit {
+        "" => return number(n).filter(|n| *n == 0.0),
+        "rem" => rem,
+        "em" => font_size_pt,
+        "ex" => font_size_pt / 2.0,
+        unit => omnidoc_css::absolute_unit_px(unit)?,
+    };
+    number(n).map(|n| n * scale)
 }
 
 /// Reports whether a box has a filter that applies (a function that is
@@ -1092,5 +1087,16 @@ mod tests {
         for bad in ["1_0px", "0x1p3px", "infpx", "nanpx", "1.px"] {
             assert_eq!(filter_length(bad, 16.0, 0.0), None, "{bad}");
         }
+    }
+
+    // The layout unit is the CSS px (CSS Values 4 §6.2: 1in = 96px = 72pt).
+    #[test]
+    fn filter_lengths_have_the_css_absolute_units() {
+        assert_eq!(filter_length("1in", 16.0, 0.0), Some(96.0));
+        assert_eq!(filter_length("3pt", 16.0, 0.0), Some(4.0));
+        assert_eq!(filter_length("1pc", 16.0, 0.0), Some(16.0));
+        assert_eq!(filter_length("2em", 16.0, 0.0), Some(32.0));
+        assert_eq!(filter_length("0", 16.0, 0.0), Some(0.0));
+        assert_eq!(filter_length("3", 16.0, 0.0), None);
     }
 }

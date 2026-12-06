@@ -48,17 +48,32 @@ impl Length {
 pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
     match tok.kind {
         TokenKind::Dimension => match tok.unit.to_ascii_lowercase().as_str() {
-            "px" => Some(Length::new(tok.num, LengthUnit::Px)),
-            "pt" => Some(Length::new(tok.num, LengthUnit::Pt)),
             "em" => Some(Length::new(tok.num, LengthUnit::Em)),
             // `rem` is replaced before a value is parsed (`resolve_rem`).
-            _ => None,
+            unit => absolute_unit_px(unit).map(|px| Length::new(tok.num * px, LengthUnit::Px)),
         },
         TokenKind::Percent => Some(Length::percent(tok.num)),
         TokenKind::Number if tok.num == 0.0 => Some(Length::ZERO),
         TokenKind::Ident if tok.text.eq_ignore_ascii_case("auto") => Some(Length::AUTO),
         _ => None,
     }
+}
+
+/// The size in px of one of an absolute length unit (CSS Values 4 §6.2:
+/// 1in = 2.54cm = 96px = 72pt = 6pc = 101.6Q), given in ASCII lower case.
+/// The layout reads px as its point, so a CSS `pt` is 4/3 of it. The
+/// literals are the exact ratios rounded one time.
+pub fn absolute_unit_px(unit: &str) -> Option<f64> {
+    Some(match unit {
+        "px" => 1.0,
+        "in" => 96.0,
+        "cm" => 37.79527559055118,
+        "mm" => 3.779527559055118,
+        "q" => 0.9448818897637795,
+        "pt" => 1.3333333333333333,
+        "pc" => 16.0,
+        _ => return None,
+    })
 }
 
 /// [`parse_length`], and a number with no unit, for the properties that
@@ -141,5 +156,18 @@ mod tests {
         assert_eq!(first_length("1PX"), Some(Length::new(1.0, LengthUnit::Px)));
         assert_eq!(first_length("2Em"), Some(Length::new(2.0, LengthUnit::Em)));
         assert_eq!(first_length("AUTO"), Some(Length::AUTO));
+    }
+
+    // CSS Values 4 §6.2: the absolute units are fixed ratios of px, and the
+    // layout reads px as its unit.
+    #[test]
+    fn absolute_units_are_px() {
+        let px = |s: &str| first_length(s).map(|l| (l.value, l.unit));
+        assert_eq!(px("12pt"), Some((16.0, LengthUnit::Px)));
+        assert_eq!(px("1in"), Some((96.0, LengthUnit::Px)));
+        assert_eq!(px("2pc"), Some((32.0, LengthUnit::Px)));
+        assert_eq!(px("2.54CM"), Some((96.0, LengthUnit::Px)));
+        assert_eq!(px("25.4mm"), Some((96.0, LengthUnit::Px)));
+        assert_eq!(px("101.6Q"), Some((96.0, LengthUnit::Px)));
     }
 }
