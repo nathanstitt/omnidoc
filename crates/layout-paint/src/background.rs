@@ -51,15 +51,9 @@ pub(crate) fn paint_background_image(dev: &mut dyn Device, it: &BackgroundImageI
     if tw <= 0.0 || th <= 0.0 {
         return;
     }
-    let offset = |is_pct: bool, frac: f64, px: f64, origin: f64, tile: f64| {
-        if is_pct {
-            (origin - tile) * frac
-        } else {
-            px
-        }
-    };
-    let x0 = it.origin_x + offset(it.pos_x_is_pct, it.pos_x_frac, it.pos_x_px, it.origin_w, tw);
-    let y0 = it.origin_y + offset(it.pos_y_is_pct, it.pos_y_frac, it.pos_y_px, it.origin_h, th);
+    let offset = |frac: f64, px: f64, origin: f64, tile: f64| (origin - tile) * frac + px;
+    let x0 = it.origin_x + offset(it.pos_x_frac, it.pos_x_px, it.origin_w, tw);
+    let y0 = it.origin_y + offset(it.pos_y_frac, it.pos_y_px, it.origin_h, th);
     let xs = tile_positions(x0, tw, it.repeat_x, it.clip_x, it.clip_x + it.clip_w);
     let ys = tile_positions(y0, th, it.repeat_y, it.clip_y, it.clip_y + it.clip_h);
     dev.save();

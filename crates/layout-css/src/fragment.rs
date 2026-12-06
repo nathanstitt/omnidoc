@@ -111,8 +111,6 @@ pub struct BackgroundImageContent {
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub pos_x_is_pct: bool,
-    pub pos_y_is_pct: bool,
     pub repeat_x: bool,
     pub repeat_y: bool,
 }
@@ -361,8 +359,6 @@ impl Fragment<'_> {
                 pos_y_frac: bg.pos_y_frac,
                 pos_x_px: bg.pos_x_px,
                 pos_y_px: bg.pos_y_px,
-                pos_x_is_pct: bg.pos_x_is_pct,
-                pos_y_is_pct: bg.pos_y_is_pct,
                 repeat_x: bg.repeat_x,
                 repeat_y: bg.repeat_y,
             })));

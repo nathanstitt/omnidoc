@@ -12,8 +12,8 @@ use omnidoc_render::Rgba8;
 
 use crate::background::{
     is_position_component, normalize_box_value, parse_background_image,
-    parse_background_image_list, parse_background_position, parse_background_size, BackgroundLayer,
-    BackgroundPos, BackgroundSize, INITIAL_POSITION,
+    parse_background_image_list, parse_background_position, parse_background_size, parse_position,
+    BackgroundLayer, BackgroundPos, BackgroundSize, INITIAL_POSITION,
 };
 use crate::boxshadow::parse_box_shadow;
 use crate::color::parse_color;
@@ -1249,7 +1249,7 @@ fn parse_overflow_shorthand(value: &str) -> Option<Text> {
 /// `object-position` as fractions (x, y): a `<position>` of keywords and
 /// percentages. A length is not supported.
 fn parse_object_position(value: &str) -> Option<(f64, f64)> {
-    let p = parse_background_position(value)?;
+    let p = parse_position(value)?;
     let fraction = |l: Length| (l.unit == LengthUnit::Percent).then_some(l.value / 100.0);
     Some((fraction(p.x)?, fraction(p.y)?))
 }
@@ -1790,6 +1790,15 @@ mod tests {
                 "fixed"
             )
         );
+        let cs = style(&[("background", "url(a) right 10px top / cover")]);
+        assert_eq!(
+            (
+                cs.background_position.x,
+                cs.background_position.x_from_end,
+                cs.background_size.kind
+            ),
+            (px(10.0), true, crate::BackgroundSizeKind::Cover)
+        );
         let cs = style(&[("background", "top/50% auto no-repeat url(b)")]);
         assert_eq!(
             (
@@ -1857,6 +1866,11 @@ mod tests {
         assert_eq!(position("top"), (0.5, 0.0));
         assert_eq!(position("top 25%"), (0.5, 0.5)); // invalid
         assert_eq!(position("10% 20%"), (0.1, 0.2));
+        // Four components: edges with offsets (CSS Values 4 §9.1); three
+        // are not a `<position>`.
+        assert_eq!(position("right 10% bottom 20%"), (0.9, 0.8));
+        assert_eq!(position("top 25% left 50%"), (0.5, 0.25));
+        assert_eq!(position("right 10% top"), (0.5, 0.5)); // invalid
         assert_eq!(
             (
                 cs.z_index,

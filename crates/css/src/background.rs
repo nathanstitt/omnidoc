@@ -5,11 +5,16 @@ use crate::text::{shared, Text};
 use crate::util::{has_fold_prefix, split_components, split_top_level_commas, take_func, unquote};
 use crate::value::{first_length, Length, LengthUnit};
 
-/// A position in a box. A percentage is of the free space on the axis.
+/// A position in a box. A percentage is of the free space on the axis. An
+/// axis with `*_from_end` is an offset from the right or bottom edge
+/// (`right 10px`); a percentage is never from the end (`right 10%` is
+/// 90 %).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BackgroundPos {
     pub x: Length,
     pub y: Length,
+    pub x_from_end: bool,
+    pub y_from_end: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -53,6 +58,8 @@ impl BackgroundLayer {
 pub(crate) const INITIAL_POSITION: BackgroundPos = BackgroundPos {
     x: Length::percent(0.0),
     y: Length::percent(0.0),
+    x_from_end: false,
+    y_from_end: false,
 };
 
 /// One component of a position.
@@ -111,12 +118,22 @@ pub(crate) fn is_position_component(comp: &str) -> bool {
     PositionPart::parse(comp).is_some()
 }
 
-/// A `<position>` of one or two components (CSS Values 4 §9.1). One
+/// A `<bg-position>` (CSS Backgrounds 3 §3.6): a `<position>`, or three
+/// components (`left 10px top`).
+pub(crate) fn parse_background_position(value: &str) -> Option<BackgroundPos> {
+    parse_position_parts(value, true)
+}
+
+/// A `<position>` (CSS Values 4 §9.1) of one, two or four components. One
 /// keyword sets its axis, and the other axis is `center`; one length is x.
 /// Of two components, the first is horizontal and the second vertical; two
-/// keywords can be in the other order (`top left`). The three and four
-/// component forms (offsets from an edge) are not supported.
-pub(crate) fn parse_background_position(value: &str) -> Option<BackgroundPos> {
+/// keywords can be in the other order (`top left`). Four components are
+/// two edges, each with its offset, in any order (`right 10px bottom 20px`).
+pub(crate) fn parse_position(value: &str) -> Option<BackgroundPos> {
+    parse_position_parts(value, false)
+}
+
+fn parse_position_parts(value: &str, three: bool) -> Option<BackgroundPos> {
     let parts = split_components(value)
         .iter()
         .map(|c| PositionPart::parse(c))
@@ -132,9 +149,98 @@ pub(crate) fn parse_background_position(value: &str) -> Option<BackgroundPos> {
             }
             _ => return None,
         },
+        [_, _, _] if three => return edge_offsets(&parts),
+        [_, _, _, _] => return edge_offsets(&parts),
         _ => return None,
     };
-    Some(BackgroundPos { x, y })
+    Some(BackgroundPos {
+        x,
+        y,
+        ..Default::default()
+    })
+}
+
+/// The three and four component forms: two groups in any order, each
+/// `center` or an edge keyword with an optional offset (`[ center | [ left
+/// | right ] <length-percentage>? ] && [ center | [ top | bottom ]
+/// <length-percentage>? ]`). Four components give each edge its offset.
+fn edge_offsets(parts: &[PositionPart]) -> Option<BackgroundPos> {
+    // Each group: its edge (`None` for `center`), and the offset.
+    let mut groups = Vec::new();
+    let mut i = 0;
+    while let Some(keyword) = parts.get(i) {
+        let edge = keyword.edge();
+        let offset = match (keyword, parts.get(i + 1)) {
+            (PositionPart::Length(_), _) => return None,
+            (_, Some(PositionPart::Length(l))) if edge.is_some() => Some(*l),
+            _ => None,
+        };
+        i += 1 + usize::from(offset.is_some());
+        groups.push((edge, offset));
+    }
+    let [a, b] = groups.as_slice() else {
+        return None;
+    };
+    // A `center` group is on the axis that the other group does not have.
+    let (x, y) = match (a.0.map(|e| e.axis), b.0.map(|e| e.axis)) {
+        (Some(Axis::X), None | Some(Axis::Y)) | (None, Some(Axis::Y)) => (a, b),
+        (Some(Axis::Y), None | Some(Axis::X)) | (None, Some(Axis::X)) => (b, a),
+        _ => return None,
+    };
+    let (x, x_from_end) = offset_from_edge(x.0, x.1);
+    let (y, y_from_end) = offset_from_edge(y.0, y.1);
+    Some(BackgroundPos {
+        x,
+        y,
+        x_from_end,
+        y_from_end,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Axis {
+    X,
+    Y,
+}
+
+/// An edge keyword: its axis, and whether it is the end edge (`right`,
+/// `bottom`).
+#[derive(Debug, Clone, Copy)]
+struct Edge {
+    axis: Axis,
+    end: bool,
+}
+
+impl PositionPart {
+    /// The edge of `left`, `right`, `top` and `bottom`.
+    fn edge(&self) -> Option<Edge> {
+        let (axis, end) = match self {
+            PositionPart::Left => (Axis::X, false),
+            PositionPart::Right => (Axis::X, true),
+            PositionPart::Top => (Axis::Y, false),
+            PositionPart::Bottom => (Axis::Y, true),
+            _ => return None,
+        };
+        Some(Edge { axis, end })
+    }
+}
+
+/// One axis of an edge group (`None` for `center`), and whether it is from
+/// the end edge. A percentage from the end edge is the percentage from the
+/// start edge; a length from it stays from the end.
+fn offset_from_edge(edge: Option<Edge>, offset: Option<Length>) -> (Length, bool) {
+    let Some(edge) = edge else {
+        return (Length::percent(50.0), false);
+    };
+    match (offset, edge.end) {
+        (None, false) => (Length::percent(0.0), false),
+        (None, true) => (Length::percent(100.0), false),
+        (Some(l), false) => (l, false),
+        (Some(l), true) if l.unit == LengthUnit::Percent => {
+            (Length::percent(100.0 - l.value), false)
+        }
+        (Some(l), true) => (l, true),
+    }
 }
 
 pub(crate) fn parse_background_size(value: &str) -> Option<BackgroundSize> {
@@ -225,7 +331,6 @@ mod tests {
         assert_eq!(pos("bottom left"), Some((0.0, Percent, 100.0, Percent)));
         assert_eq!(pos("10px 20%"), Some((10.0, Px, 20.0, Percent)));
         assert_eq!(pos("left 5px"), Some((0.0, Percent, 5.0, Px)));
-        assert_eq!(pos("left top 5px"), None);
         // CSS Values 4 §9.1: with two values and a length, the first is
         // horizontal and the second vertical; two keywords can swap.
         assert_eq!(pos("right 25%"), Some((100.0, Percent, 25.0, Percent)));
@@ -240,6 +345,55 @@ mod tests {
         assert_eq!(pos("top bottom"), None);
         assert_eq!(pos("auto"), None);
         assert_eq!(pos(""), None);
+        // CSS Values 4 §9.1 and Backgrounds 3 §3.6: of three or four
+        // components, each offset follows an edge keyword, in two groups in
+        // any order. An offset from the right or bottom edge is kept as such;
+        // a percentage one is the percentage from the other edge.
+        let end = |v: &str| {
+            parse_background_position(v).map(|p| {
+                (
+                    (p.x.value, p.x.unit, p.x_from_end),
+                    (p.y.value, p.y.unit, p.y_from_end),
+                )
+            })
+        };
+        assert_eq!(
+            end("right 10px bottom 20px"),
+            Some(((10.0, Px, true), (20.0, Px, true)))
+        );
+        assert_eq!(
+            end("bottom 20% RIGHT 10px"),
+            Some(((10.0, Px, true), (80.0, Percent, false)))
+        );
+        assert_eq!(
+            end("left 10px top"),
+            Some(((10.0, Px, false), (0.0, Percent, false)))
+        );
+        assert_eq!(
+            end("center bottom 5px"),
+            Some(((50.0, Percent, false), (5.0, Px, true)))
+        );
+        assert_eq!(
+            end("left top 5px"),
+            Some(((0.0, Percent, false), (5.0, Px, false)))
+        );
+        for bad in [
+            "center 10px top",
+            "10px left top",
+            "left 10px right 5px",
+            "top 1px bottom 2px",
+            "left 10px top 5px 1px",
+            "left 1px 2px",
+            "center top center",
+        ] {
+            assert_eq!(pos(bad), None, "{bad}");
+        }
+        // The three-component form is of `<bg-position>` only.
+        assert_eq!(
+            parse_position("right 10px bottom 20%").map(|p| (p.x_from_end, p.y.value)),
+            Some((true, 80.0))
+        );
+        assert_eq!(parse_position("left 10px top"), None);
         let size = |v: &str| parse_background_size(v).map(|s| (s.kind, s.w.unit, s.h.unit));
         assert_eq!(size("Cover"), Some((BackgroundSizeKind::Cover, Px, Px)));
         assert_eq!(size("10px"), Some((BackgroundSizeKind::Explicit, Px, Auto)));

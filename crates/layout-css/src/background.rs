@@ -27,11 +27,25 @@ fn bg_box(keyword: &str, border: Rect, ed: &Edges) -> Rect {
     }
 }
 
-fn pos_axis(l: Length, fs: f64) -> (bool, f64, f64) {
-    if l.unit == LengthUnit::Percent {
-        (true, l.value / 100.0, 0.0)
+/// One axis of a background position as (fraction of the free space,
+/// pixels). A length from the end edge is the whole free space less the
+/// length.
+fn pos_axis(l: Length, from_end: bool, fs: f64) -> (f64, f64) {
+    match (l.unit, from_end) {
+        (LengthUnit::Percent, _) => (l.value / 100.0, 0.0),
+        (_, false) => (0.0, len_or_zero(l, fs, 0.0)),
+        (_, true) => (1.0, -len_or_zero(l, fs, 0.0)),
+    }
+}
+
+/// One axis of a gradient centre in a tile of size `tile`: from the start
+/// edge, or from the end edge.
+fn center_axis(l: Length, from_end: bool, fs: f64, tile: f64) -> f64 {
+    let v = len_or_zero(l, fs, tile);
+    if from_end {
+        tile - v
     } else {
-        (false, 0.0, len_or_zero(l, fs, 0.0))
+        v
     }
 }
 
@@ -47,9 +61,10 @@ fn resolve_gradient(g: &Gradient, tile_w: f64, tile_h: f64, fs: f64) -> Option<B
     };
     let line_len = if g.kind == GradientKind::Radial {
         out.kind = omnidoc_layout::GradientKind::Radial;
+        let c = g.center;
         let (cx, cy) = (
-            len_or_zero(g.center.x, fs, tile_w),
-            len_or_zero(g.center.y, fs, tile_h),
+            center_axis(c.x, c.x_from_end, fs, tile_w),
+            center_axis(c.y, c.y_from_end, fs, tile_h),
         );
         let (rx, ry) = g.radial_radii(tile_w, tile_h, cx, cy, fs);
         if rx <= 0.0 || ry <= 0.0 {
@@ -166,8 +181,9 @@ impl Engine<'_> {
             }
             BackgroundSizeKind::Auto => BgSizeKind::Auto,
         };
-        (bg.pos_x_is_pct, bg.pos_x_frac, bg.pos_x_px) = pos_axis(s.background_position.x, fs);
-        (bg.pos_y_is_pct, bg.pos_y_frac, bg.pos_y_px) = pos_axis(s.background_position.y, fs);
+        let p = s.background_position;
+        (bg.pos_x_frac, bg.pos_x_px) = pos_axis(p.x, p.x_from_end, fs);
+        (bg.pos_y_frac, bg.pos_y_px) = pos_axis(p.y, p.y_from_end, fs);
         (bg.repeat_x, bg.repeat_y) = match s.background_repeat.as_str() {
             "repeat-x" => (true, false),
             "repeat-y" => (false, true),
@@ -230,5 +246,30 @@ impl Engine<'_> {
             intrinsic_h: h,
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // CSS Backgrounds 3 §3.6: `right 10px` is 10px from the right edge, the
+    // whole free space less 10px; a gradient centre from the end edge is the
+    // tile size less the offset.
+    #[test]
+    fn offsets_from_the_end_edge() {
+        let px = |v| Length::new(v, LengthUnit::Px);
+        assert_eq!(pos_axis(px(10.0), true, 16.0), (1.0, -10.0));
+        assert_eq!(pos_axis(px(10.0), false, 16.0), (0.0, 10.0));
+        assert_eq!(
+            pos_axis(Length::new(1.0, LengthUnit::Em), true, 16.0),
+            (1.0, -16.0)
+        );
+        assert_eq!(
+            pos_axis(Length::new(25.0, LengthUnit::Percent), false, 16.0),
+            (0.25, 0.0)
+        );
+        assert_eq!(center_axis(px(10.0), true, 16.0, 100.0), 90.0);
+        assert_eq!(center_axis(px(10.0), false, 16.0, 100.0), 10.0);
     }
 }

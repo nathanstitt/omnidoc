@@ -252,14 +252,12 @@ pub struct BackgroundImageItem {
     /// `auto`.
     pub size_w: f64,
     pub size_h: f64,
-    /// The position: a fraction of the free space if `pos_*_is_pct`, else
-    /// pixels.
+    /// The position on each axis: a fraction of the free space plus pixels
+    /// (`right 10px` is the fraction 1 and −10 pixels).
     pub pos_x_frac: f64,
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub pos_x_is_pct: bool,
-    pub pos_y_is_pct: bool,
     pub repeat_x: bool,
     pub repeat_y: bool,
 }

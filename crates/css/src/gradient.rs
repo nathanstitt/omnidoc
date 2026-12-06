@@ -3,7 +3,7 @@
 
 use omnidoc_render::Rgba8;
 
-use crate::background::{parse_background_position, BackgroundPos};
+use crate::background::{parse_position, BackgroundPos};
 use crate::color::parse_color;
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{has_fold_prefix, split_components, split_top_level, take_func};
@@ -217,6 +217,7 @@ fn parse_radial_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
         center: BackgroundPos {
             x: Length::percent(50.0),
             y: Length::percent(50.0),
+            ..Default::default()
         },
         ..Default::default()
     };
@@ -307,7 +308,7 @@ fn parse_radial_prelude(s: &str, g: &mut Gradient) -> bool {
         _ => return false,
     }
     if !pos_comps.is_empty() {
-        match parse_background_position(&pos_comps.join(" ")) {
+        match parse_position(&pos_comps.join(" ")) {
             Some(p) => g.center = p,
             None => return false,
         }
@@ -530,6 +531,18 @@ mod tests {
             (RadialShape::Circle, RadialExtent::Explicit, 10.0)
         );
         assert_eq!(g.center.x, Length::percent(0.0));
+        // CSS Values 4 §9.1: four components are edges with offsets; three
+        // are not a `<position>`.
+        let g = parse_gradient("radial-gradient(at right 10px bottom 20%, red, blue)").unwrap();
+        assert_eq!(
+            (g.center.x, g.center.x_from_end, g.center.y),
+            (
+                Length::new(10.0, LengthUnit::Px),
+                true,
+                Length::percent(80.0)
+            )
+        );
+        assert!(parse_gradient("radial-gradient(at left 10px top, red, blue)").is_none());
         let g = parse_gradient("radial-gradient(closest-side, red, blue)").unwrap();
         assert_eq!(
             (g.shape, g.extent),

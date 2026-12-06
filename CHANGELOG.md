@@ -133,6 +133,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `content: "\201C"` showed `\201C`, `.\31 0px` matched nothing, and a comment or a quote in an
   unquoted `url(...)` broke the value; escapes in idents, strings and hashes and the url token
   now follow CSS Syntax 3).
+- CSS: `css-position-3-4` (positions of three and four components, such as
+  `right 10px bottom 20px`, were invalid; they now give offsets from an edge in
+  `background-position`, `object-position` and the `at` of a radial gradient).
 
 ## [1.1.2] — 2026-10-29
 

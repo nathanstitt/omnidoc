@@ -2355,6 +2355,21 @@ Go defects that the port copied, then fixed. The tests are in
   `page_rules` in `crates/css/src/page.rs`, `margin_content` in
   `crates/layout-css/src/marginbox.rs`. No snapshot changes: the corpus has no escape and no
   unquoted URL with such characters.
+- `css-position-3-4`: a position of three or four components (`right 10px bottom 20px`) was
+  invalid. CSS Values 4 §9.1: a `<position>` (`object-position`, the `at` of a radial
+  gradient) of four components is two edges, each with its offset, in any order; CSS
+  Backgrounds 3 §3.6: a `<bg-position>` (`background-position`, the position of the
+  `background` shorthand) also has three components, where one edge has no offset (`left 10px
+  top`) or one group is `center`. `BackgroundPos` has `x_from_end` and `y_from_end` for a
+  length from the right or bottom edge; a percentage from those edges becomes the percentage
+  from the other edge (`right 10%` is 90 %). The layout gives a background position as a
+  fraction of the free space plus pixels (`right 10px` is 1 and −10 px; the
+  `pos_*_is_pct` flags of `BackgroundImageItem` are removed), and a gradient centre from the
+  end edge as the tile size less the offset. `object-position` still takes no lengths. Tests:
+  `positions_and_sizes` in `crates/css/src/background.rs`, `radial` in
+  `crates/css/src/gradient.rs`, `others` and `backgrounds` in `crates/css/src/apply.rs`,
+  `offsets_from_the_end_edge` in `crates/layout-css/src/background.rs`. No snapshot changes:
+  the corpus has no position of three or four components.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2366,7 +2381,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - Positions of 3 and 4 values are not supported.
   - The `unset` of an invalid `var()` is by property name only; a shorthand and its longhands do
     not affect each other there.
 
