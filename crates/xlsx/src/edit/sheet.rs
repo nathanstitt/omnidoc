@@ -773,12 +773,12 @@ impl<'a> SheetEdit<'a> {
             .collect();
         let mut out = Vec::new();
         for c in cells {
-            let (r0, c0) = parse_ref(c.attr_or("r", ""));
-            if r0 < 0 || c0 < 0 {
+            let Some((r0, c0)) = parse_ref(c.attr_or("r", "")) else {
                 continue;
-            }
+            };
             let data = self.cell_data(&c);
-            out.push((r0 + 1, c0 + 1, data));
+            // A row or column of the sheet fits in an i64.
+            out.push((r0 as i64 + 1, c0 as i64 + 1, data));
         }
         out
     }
@@ -1004,7 +1004,7 @@ pub(crate) fn quote_sheet_name(name: &str) -> String {
             break;
         }
     }
-    if plain && (parse_ref(&name.to_uppercase()).0 >= 0 || looks_like_r1c1(name)) {
+    if plain && (parse_ref(&name.to_uppercase()).is_some() || looks_like_r1c1(name)) {
         plain = false;
     }
     if plain {
@@ -1134,8 +1134,9 @@ pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Elem
         return found_mut(row_el, i);
     }
     let before = row_el.indices_named("c").into_iter().find(|&i| {
-        let (_, cc) = parse_ref(found(row_el, i).attr_or("r", ""));
-        cc + 1 > col
+        // A cell with no reference is column 0.
+        let cc = parse_ref(found(row_el, i).attr_or("r", "")).map_or(0, |(_, cc)| cc as i64 + 1);
+        cc > col
     });
     let mut el = Element::new("c");
     el.create_attr("r", &cell_ref(row, col));

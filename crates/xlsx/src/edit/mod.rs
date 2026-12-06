@@ -384,9 +384,9 @@ impl File {
         }
         // The names of the sheet go; the indexes of the later sheets move.
         self.remap_local_sheet_ids(|old| match old {
-            o if o == idx => -1,
-            o if o > idx => o - 1,
-            o => o,
+            o if o == idx => None,
+            o if o > idx => Some(o - 1),
+            o => Some(o),
         });
         // The active tab passes to the next visible sheet (the previous one
         // when none follows), which also becomes the selected tab.
@@ -491,7 +491,7 @@ impl File {
             moved_map.insert(old, i as i64);
         }
         let remap = |old: i64| moved_map.get(&old).copied().unwrap_or(old);
-        self.remap_local_sheet_ids(remap);
+        self.remap_local_sheet_ids(|old| Some(remap(old)));
         self.remap_book_views(remap);
         Ok(())
     }
@@ -556,21 +556,21 @@ impl File {
     }
 
     /// Go `remapLocalSheetIDs`: `localSheetId` of each defined name through
-    /// `remap`; a negative result drops the name.
-    fn remap_local_sheet_ids(&mut self, remap: impl Fn(i64) -> i64) {
+    /// `remap`; `None` (or a negative id) drops the name.
+    fn remap_local_sheet_ids(&mut self, remap: impl Fn(i64) -> Option<i64>) {
         let Ok(root) = self.root(WORKBOOK) else {
             return;
         };
         let Some(dn) = root.child("definedNames") else {
             return;
         };
-        let mut changes: Vec<(usize, i64)> = Vec::new();
+        let mut changes: Vec<(usize, Option<i64>)> = Vec::new();
         for (i, el) in dn.children_named("definedName").enumerate() {
             let Ok(old) = el.attr_or("localSheetId", "").parse::<i64>() else {
                 continue;
             };
-            let n = remap(old);
-            if n < 0 || n != old {
+            let n = remap(old).filter(|&n| n >= 0);
+            if n != Some(old) {
                 changes.push((i, n));
             }
         }
@@ -588,10 +588,9 @@ impl File {
         let idx = dn.indices_named("definedName");
         let mut drop = Vec::new();
         for (i, n) in changes {
-            if n < 0 {
-                drop.push(idx[i]);
-            } else {
-                found_mut(dn, idx[i]).create_attr("localSheetId", &n.to_string());
+            match n {
+                None => drop.push(idx[i]),
+                Some(n) => found_mut(dn, idx[i]).create_attr("localSheetId", &n.to_string()),
             }
         }
         for i in drop.into_iter().rev() {

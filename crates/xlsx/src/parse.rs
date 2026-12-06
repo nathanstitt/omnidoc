@@ -656,15 +656,16 @@ pub(crate) fn normalize_rgb(v: &str) -> String {
 /// One `c` element before its value is resolved.
 #[derive(Clone, Debug)]
 pub(crate) struct RawCell {
-    pub row: i64,
-    pub col: i64,
+    /// The zero-based (row, column) of `r`; `None` when it is not a cell
+    /// of the sheet.
+    pub pos: Option<(usize, usize)>,
     /// "" (a number), `s`, `str`, `inlineStr`, `b` or `e`.
     pub typ: String,
     pub value: String,
     pub style_idx: i64,
     pub formula: String,
-    /// The `si` of a shared formula, else -1.
-    pub shared_si: i64,
+    /// The `si` of a shared formula.
+    pub shared_si: Option<i64>,
 }
 
 /// Go `parseSheet`: one worksheet into a dense grid, with the sheet facts.
@@ -676,9 +677,10 @@ pub(crate) fn parse_sheet(
     date1904: bool,
 ) -> Sheet {
     let mut sheet = Sheet::default();
-    let mut cells: Vec<RawCell> = Vec::new();
-    let (mut max_row, mut max_col) = (-1i64, -1i64);
-    let mut shared_masters: HashMap<i64, (i64, i64, String)> = HashMap::new();
+    let mut cells: Vec<(usize, usize, RawCell)> = Vec::new();
+    // The last row and column of a cell, when there is one.
+    let mut extent: Option<(usize, usize)> = None;
+    let mut shared_masters: HashMap<i64, (usize, usize, String)> = HashMap::new();
     let mut seen_view = false;
     let mut col_styles: HashMap<usize, i64> = HashMap::new();
     let mut row_xfs: HashMap<usize, i64> = HashMap::new();
@@ -694,17 +696,16 @@ pub(crate) fn parse_sheet(
             Token::Start { local, attrs, .. } => match local.as_str() {
                 "c" => {
                     let mut c = RawCell {
-                        row: -1,
-                        col: -1,
+                        pos: None,
                         typ: String::new(),
                         value: String::new(),
                         style_idx: 0,
                         formula: String::new(),
-                        shared_si: -1,
+                        shared_si: None,
                     };
                     for a in &attrs {
                         match a.key.as_str() {
-                            "r" => (c.row, c.col) = parse_ref(&a.value),
+                            "r" => c.pos = parse_ref(&a.value),
                             "t" => c.typ = a.value.clone(),
                             "s" => c.style_idx = int_or_limit(&a.value),
                             _ => {}
@@ -718,8 +719,8 @@ pub(crate) fn parse_sheet(
                     if let Some(c) = cur.as_mut() {
                         in_f = true;
                         for a in attrs.iter().filter(|a| a.key == "si") {
-                            if let Ok(si) = a.value.parse() {
-                                c.shared_si = si;
+                            if let Ok(si) = a.value.parse::<i64>() {
+                                c.shared_si = Some(si).filter(|&si| si >= 0);
                             }
                         }
                     }
@@ -788,15 +789,15 @@ pub(crate) fn parse_sheet(
                 "f" => in_f = false,
                 "c" => {
                     if let Some(c) = cur.take() {
-                        if c.row >= 0 && c.col >= 0 {
-                            if c.shared_si >= 0 && !c.formula.is_empty() {
+                        if let Some((row, col)) = c.pos {
+                            if let Some(si) = c.shared_si.filter(|_| !c.formula.is_empty()) {
                                 shared_masters
-                                    .entry(c.shared_si)
-                                    .or_insert_with(|| (c.row, c.col, c.formula.clone()));
+                                    .entry(si)
+                                    .or_insert_with(|| (row, col, c.formula.clone()));
                             }
-                            max_row = max_row.max(c.row);
-                            max_col = max_col.max(c.col);
-                            cells.push(c);
+                            extent =
+                                Some(extent.map_or((row, col), |(r, k)| (r.max(row), k.max(col))));
+                            cells.push((row, col, c));
                         }
                     }
                 }
@@ -810,12 +811,12 @@ pub(crate) fn parse_sheet(
         sheet.default_col_width =
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
-    if max_row < 0 || max_col < 0 {
+    let Some((max_row, max_col)) = extent else {
         return sheet;
-    }
+    };
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
-    let (rows, cols) = (max_row as usize + 1, max_col as usize + 1);
+    let (rows, cols) = (max_row + 1, max_col + 1);
     let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(rows);
     for i in 0..rows {
         let row_xf = row_xfs.get(&i).copied();
@@ -832,13 +833,14 @@ pub(crate) fn parse_sheet(
                 .collect(),
         );
     }
-    for mut c in cells {
-        if c.formula.is_empty() && c.shared_si >= 0 {
-            if let Some((row, col, src)) = shared_masters.get(&c.shared_si) {
-                c.formula = crate::formula::shift_formula(src, c.row - row, c.col - col);
-            }
+    for (row, col, mut c) in cells {
+        let master = c.shared_si.and_then(|si| shared_masters.get(&si));
+        if let Some((m_row, m_col, src)) = master.filter(|_| c.formula.is_empty()) {
+            // Rows and columns are at most 1048576 and 16384.
+            let (dr, dc) = (row as i64 - *m_row as i64, col as i64 - *m_col as i64);
+            c.formula = crate::formula::shift_formula(src, dr, dc);
         }
-        grid[c.row as usize][c.col as usize] = Cell {
+        grid[row][col] = Cell {
             text: crate::value::display_value(&c, shared, styles, date1904),
             value: crate::value::typed_value(&c, shared, styles, date1904),
             style_id: c.style_idx,
@@ -852,11 +854,11 @@ pub(crate) fn parse_sheet(
 
 /// A one-based number of the file, 1 to `max`, as a zero-based index.
 /// (Go took `n - 1` of any number, which wraps.)
-fn zero_based(v: &str, max: i64) -> Option<i64> {
+fn zero_based(v: &str, max: i64) -> Option<usize> {
     v.parse::<i64>()
         .ok()
         .filter(|n| (1..=max).contains(n))
-        .map(|n| n - 1)
+        .and_then(|n| usize::try_from(n - 1).ok())
 }
 
 fn parse_row_element(
@@ -865,16 +867,16 @@ fn parse_row_element(
     styles: &StyleTable,
     row_xfs: &mut HashMap<usize, i64>,
 ) {
-    let mut row_num = -1i64;
+    let mut row_num = None;
     let mut ht = None;
     let mut hidden = false;
-    let mut style_idx = -1i64;
+    let mut style_idx = None;
     let mut custom_format = false;
     for a in attrs {
         match a.key.as_str() {
             "r" => {
                 if let Some(n) = zero_based(&a.value, MAX_SHEET_ROWS) {
-                    row_num = n;
+                    row_num = Some(n);
                 }
             }
             "ht" => {
@@ -882,13 +884,13 @@ fn parse_row_element(
                     ht = Some(f);
                 }
             }
-            "s" => style_idx = int_or_limit(&a.value),
+            "s" => style_idx = Some(int_or_limit(&a.value)),
             "customFormat" => custom_format = on_off(&a.value),
             "hidden" => hidden = on_off(&a.value),
             _ => {}
         }
     }
-    let Ok(row) = usize::try_from(row_num) else {
+    let Some(row) = row_num else {
         return;
     };
     if hidden {
@@ -897,7 +899,7 @@ fn parse_row_element(
     if let Some(ht) = ht {
         sheet.row_heights.insert(row, ht);
     }
-    if custom_format && style_idx >= 0 {
+    if let Some(style_idx) = style_idx.filter(|&s| custom_format && s >= 0) {
         row_xfs.insert(row, style_idx);
         sheet.row_styles.insert(row, styles.style_for(style_idx));
     }
@@ -908,7 +910,7 @@ fn parse_col_element(
     sheet: &mut Sheet,
     col_styles: &mut HashMap<usize, i64>,
 ) {
-    let (mut min_col, mut max_col) = (-1i64, -1i64);
+    let (mut min_col, mut max_col) = (None, None);
     let mut width = None;
     let mut hidden = false;
     let mut style = None;
@@ -916,12 +918,12 @@ fn parse_col_element(
         match a.key.as_str() {
             "min" => {
                 if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
-                    min_col = n;
+                    min_col = Some(n);
                 }
             }
             "max" => {
                 if let Some(n) = zero_based(&a.value, MAX_SHEET_COLS) {
-                    max_col = n;
+                    max_col = Some(n);
                 }
             }
             "width" => {
@@ -940,10 +942,13 @@ fn parse_col_element(
             _ => {}
         }
     }
-    if min_col < 0 || max_col < min_col || (width.is_none() && style.is_none() && !hidden) {
+    let Some((min_col, max_col)) = min_col.zip(max_col).filter(|(lo, hi)| hi >= lo) else {
+        return;
+    };
+    if width.is_none() && style.is_none() && !hidden {
         return;
     }
-    for c in min_col as usize..=max_col as usize {
+    for c in min_col..=max_col {
         if let Some(w) = width {
             sheet.col_widths.insert(c, w);
         }
@@ -981,46 +986,58 @@ fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
 }
 
 /// Go `parseRef`: an A1 reference (upper-case letters) as a zero-based
-/// (row, col); (-1, -1) when it is not valid or is outside the sheet.
-pub fn parse_ref(r: &str) -> (i64, i64) {
+/// (row, col); `None` when it is not valid or is outside the sheet.
+pub fn parse_ref(r: &str) -> Option<(usize, usize)> {
     let b = r.as_bytes();
-    let mut col = 0i64;
+    let mut col = 0usize;
     let mut i = 0;
     while i < b.len() && b[i].is_ascii_uppercase() {
-        col = col * 26 + i64::from(b[i] - b'A' + 1);
-        if col > MAX_SHEET_COLS {
-            return (-1, -1);
+        col = col * 26 + usize::from(b[i] - b'A' + 1);
+        if col > MAX_SHEET_COLS as usize {
+            return None;
         }
         i += 1;
     }
     if i == 0 || i == b.len() {
-        return (-1, -1);
+        return None;
     }
-    match r[i..].parse::<i64>() {
-        Ok(n) if (1..=MAX_SHEET_ROWS).contains(&n) => (n - 1, col - 1),
-        _ => (-1, -1),
-    }
+    let row = r[i..].parse::<usize>().ok()?;
+    (1..=MAX_SHEET_ROWS as usize)
+        .contains(&row)
+        .then(|| (row - 1, col - 1))
 }
 
 /// Go `parseMergeRef`: `A1:B2` as a merge.
 fn parse_merge_ref(r: &str) -> Option<Merge> {
     let (a, b) = r.split_once(':')?;
-    let (r1, c1) = parse_ref(a);
-    let (r2, c2) = parse_ref(b);
-    if r1 < 0 || r2 < r1 || c1 < 0 || c2 < c1 {
+    let (r1, c1) = parse_ref(a)?;
+    let (r2, c2) = parse_ref(b)?;
+    if r2 < r1 || c2 < c1 {
         return None;
     }
     Some(Merge {
-        row: r1 as usize,
-        col: c1 as usize,
-        row_span: (r2 - r1 + 1) as usize,
-        col_span: (c2 - c1 + 1) as usize,
+        row: r1,
+        col: c1,
+        row_span: r2 - r1 + 1,
+        col_span: c2 - c1 + 1,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refs_out_of_the_sheet_are_none() {
+        assert_eq!(parse_ref("A1"), Some((0, 0)));
+        assert_eq!(parse_ref("XFD1048576"), Some((1_048_575, 16_383)));
+        for bad in ["", "A", "1", "A0", "XFE1", "A1048577", "a1", "A-1"] {
+            assert_eq!(parse_ref(bad), None, "{bad}");
+        }
+        assert!(parse_merge_ref("B2:A1").is_none());
+        let m = parse_merge_ref("A1:B3").map(|m| (m.row, m.col, m.row_span, m.col_span));
+        assert_eq!(m, Some((0, 0, 3, 2)));
+    }
 
     #[test]
     fn int_or_limit_keeps_the_limit_of_a_value_out_of_range() {

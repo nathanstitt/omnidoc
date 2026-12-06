@@ -1007,13 +1007,12 @@ impl SheetEdit<'_> {
             Value::Number(f) | Value::Date { serial: f, .. } => f,
         };
         let raw = RawCell {
-            row: 0,
-            col: 0,
+            pos: Some((0, 0)),
             typ: String::new(),
             value: omnidoc_xml::number::format_g(f),
             style_idx: cd.style_id,
             formula: String::new(),
-            shared_si: -1,
+            shared_si: None,
         };
         let date1904 = self.file.date1904();
         crate::value::display_value(&raw, &[], self.file.resolved_styles(), date1904)
