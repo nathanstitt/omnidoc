@@ -186,6 +186,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - SVG: `svg-font-weight` (`bolder` and `lighter` stepped the weight by 100, so `bolder` text
   in a normal parent was not bold, a weight from 501 to 599 was not bold, and a number in the
   `font` shorthand was not a weight; SVG text now uses the CSS Fonts 4 parser of the CSS crate).
+- PDF filters: `ascii85-overflow-error` (an ASCII85 group above `s8W-!` wrapped to 32 bits; it
+  is now an error).
 
 ## [1.1.2] — 2026-10-29
 

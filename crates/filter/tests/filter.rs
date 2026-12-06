@@ -57,6 +57,32 @@ fn ascii85_zero_shortcut() {
     );
 }
 
+// --- Not in the Go file: rule `ascii85-overflow-error`. Go wraps a group
+// above `s8W-!` to 32 bits. ---
+
+#[test]
+fn ascii85_largest_group() {
+    assert_eq!(
+        &*decode(b"s8W-!~>", &[Stage::new("ASCII85Decode")]).unwrap(),
+        &[0xFF; 4]
+    );
+}
+
+#[test]
+fn ascii85_overflow_is_an_error() {
+    // "s8W-\"" is 2^32; "uuuuu" is far above. A short last group is padded
+    // with `u`, so "uu" overflows also.
+    for input in [&b"s8W-\"~>"[..], b"uuuuu~>", b"uu~>"] {
+        let err = decode(input, &[Stage::new("ASCII85Decode")]).unwrap_err();
+        assert_eq!(
+            err.kind(),
+            ErrorKind::Malformed,
+            "{}",
+            String::from_utf8_lossy(input)
+        );
+    }
+}
+
 #[test]
 fn run_length_decode() {
     let input = [2, b'A', b'B', b'C', 254, b'Z', 128];

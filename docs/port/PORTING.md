@@ -251,7 +251,6 @@ that `crates/pdf/src/differential.rs` compares.
   is, less the IV block.
 - Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
   does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
-- Filter: an ASCII85 group above `s8W-!` wraps to 32 bits and is not an error.
 - Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
 - Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
   only if that fails also. The zlib header test is the Go test (no preset dictionary).
@@ -2555,6 +2554,11 @@ Go defects that the port copied, then fixed. The tests are in
   `font_weight_follows_css_fonts_4` in `crates/svg/src/style.rs`. Snapshot:
   `text/font-weight/bolder-without-parent.svg` (the `bolder` line is bold, was 500 and
   regular; the file compares it with a line of weight 700).
+- `ascii85-overflow-error`: an ASCII85 group above `s8W-!` wrapped to 32 bits, as in Go, and was
+  not an error. ISO 32000-1 7.4.3: such a group is an error. The group value now uses checked
+  arithmetic, and an overflow is a `Malformed` error (the padded last group of valid data cannot
+  overflow). Tests: `ascii85_largest_group` and `ascii85_overflow_is_an_error` in
+  `crates/filter/tests/filter.rs`. No snapshot changes: no corpus stream has such a group.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2639,7 +2643,7 @@ error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- Filters: ASCII85 overflow wraps; predictor arithmetic wraps.
+- Filters: predictor arithmetic wraps.
 - PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
 - Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters,
   woff): checked arithmetic, or the clamp of the specification.
