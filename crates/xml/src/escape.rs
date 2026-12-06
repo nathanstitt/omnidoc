@@ -79,7 +79,7 @@ impl Escape {
     };
 
     /// A markup attribute value in double quotes: [`Escape::MARKUP_TEXT`]
-    /// and `"` as `&quot;`. The HTML writer and the XLSX editor.
+    /// and `"` as `&quot;`. The HTML writer.
     pub const MARKUP_ATTR: Escape = Escape {
         quot: Some("&quot;"),
         ..Escape::MARKUP_TEXT

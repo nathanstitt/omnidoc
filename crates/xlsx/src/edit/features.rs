@@ -4,8 +4,6 @@
 
 use std::collections::HashMap;
 
-use omnidoc_xml::escape::Escape;
-
 use super::sheet::{quote_sheet_name, SheetEdit, WORKSHEET_ORDER};
 use super::{next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
 use crate::autofilter::{parse_auto_filter, parse_filter_column, strip_anchors};
@@ -125,9 +123,9 @@ pub(crate) fn escape_url(u: &str) -> String {
 }
 
 /// Text with `&`, `<`, `>` and `"` escaped; a character that XML does not
-/// allow is kept.
+/// allow is dropped (rule `xml-chars`).
 pub(super) fn xml_escape(s: &str) -> String {
-    Escape::MARKUP_ATTR.escape(s)
+    omnidoc_xml::escape::attr(s)
 }
 
 /// A range with absolute corners: `$A$1:$C$5`.
@@ -877,4 +875,31 @@ fn vml_xml(comments: &[Comment]) -> String {
     }
     sb.push_str("</xml>\n");
     sb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // XML 1.0 (2.2, `Char`) does not allow C0 controls other than tab, line
+    // feed and carriage return, nor U+FFFE and U+FFFF; a part with one is
+    // not well-formed and Excel does not open it. The notes writer drops
+    // them, as the other OOXML writers do (rule `xml-chars`).
+    #[test]
+    fn notes_drop_characters_that_xml_does_not_allow() {
+        let note = Comment {
+            row: 1,
+            col: 1,
+            author: "a\u{1}u\"th".into(),
+            text: "x\u{0}y\u{B}z\u{FFFE}&\t\n".into(),
+        };
+        let xml = comments_xml(&[note]);
+        assert!(xml.chars().all(omnidoc_xml::escape::is_xml_char), "{xml:?}");
+        let back = parse_comments_part(Some(xml.as_bytes()));
+        assert_eq!(back.len(), 1);
+        assert_eq!(
+            (back[0].author.as_str(), back[0].text.as_str()),
+            ("au\"th", "xyz&\t\n")
+        );
+    }
 }
