@@ -280,7 +280,9 @@ impl SimpleFont {
                             to_rune[c] = glyph_name_to_rune(&to_name[c]);
                         }
                     }
-                    code = code.wrapping_add(1);
+                    // A code above 255 is not used, so the count stops at
+                    // the end of the range.
+                    code = code.saturating_add(1);
                 }
                 _ => {}
             }
@@ -295,8 +297,9 @@ impl SimpleFont {
             .flat_map(|a| a.iter())
             .enumerate()
         {
-            let code = usize::try_from(first.wrapping_add(i as i64))
-                .ok()
+            let code = first
+                .checked_add(i as i64)
+                .and_then(|c| usize::try_from(c).ok())
                 .filter(|&c| c < 256);
             if let (Some(code), Some(w)) = (code, number(&doc.resolve(w))) {
                 width[code] = Some(w / 1000.0);
@@ -449,9 +452,12 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
         // read as the end of a range.
         if let Some(arr) = doc.get_array(Some(&w[i + 1])).filter(|a| !a.is_empty()) {
             for (k, width) in arr.iter().enumerate() {
-                if let Some(width) = number(&doc.resolve(width)) {
-                    out.insert(c.wrapping_add(k as i64), width / 1000.0);
-                }
+                let (Some(cid), Some(width)) =
+                    (c.checked_add(k as i64), number(&doc.resolve(width)))
+                else {
+                    continue;
+                };
+                out.insert(cid, width / 1000.0);
             }
             i += 2;
             continue;
@@ -462,7 +468,7 @@ fn parse_cid_widths(doc: &Document, w: &[Object]) -> HashMap<i64, f64> {
         let last = int_value(&doc.resolve(&w[i + 1]));
         let width = number(&doc.resolve(&w[i + 2]));
         if let (Some(last), Some(width)) = (last, width) {
-            if last >= c && last.wrapping_sub(c) <= MAX_RANGE && last.checked_sub(c).is_some() {
+            if last >= c && last.checked_sub(c).is_some_and(|n| n <= MAX_RANGE) {
                 for cid in c..=last {
                     out.insert(cid, width / 1000.0);
                 }
@@ -511,5 +517,19 @@ mod tests {
         assert_eq!(strip_style_suffix("Times-Roman"), "Times-Roman");
         assert_eq!(strip_style_suffix("AB+Arial-Bold"), "AB+Arial");
         assert_eq!(strip_style_suffix("Symbol"), "Symbol");
+    }
+
+    // Rule `no-go-int-wrap-pdf`: a CID list at the end of the integer range
+    // does not wrap to negative CIDs.
+    #[test]
+    fn cid_widths_do_not_wrap() {
+        let widths = Object::Array(std::sync::Arc::new(vec![
+            Object::Integer(1000),
+            Object::Integer(500),
+        ]));
+        let w = [Object::Integer(i64::MAX), widths];
+        let out = parse_cid_widths(&Document::empty(), &w);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[&i64::MAX], 1.0);
     }
 }

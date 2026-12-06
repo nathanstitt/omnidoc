@@ -111,12 +111,14 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
     let len = data.len() as i64;
     let objects = (0..n)
         .map(|i| {
-            let start = first.wrapping_add(offsets[i]);
+            // An offset whose sum with `first` overflows is out of the data.
+            let Some(start) = first.checked_add(offsets[i]) else {
+                return Object::Null;
+            };
             // An object ends where the next one starts, so that the "N G R"
             // lookahead cannot read the bytes of the next object.
             let mut end = len;
-            if let Some(&next) = offsets.get(i + 1) {
-                let next_start = first.wrapping_add(next);
+            if let Some(next_start) = offsets.get(i + 1).and_then(|&n| first.checked_add(n)) {
                 if next_start >= start && next_start <= len {
                     end = next_start;
                 }
@@ -130,4 +132,24 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
         })
         .collect();
     Ok(objects)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn objects_by_offset() {
+        let data = b"1 0 2 2 7 8";
+        let objects = parse_obj_stm_data(data, 2, 8).unwrap();
+        assert_eq!(objects, [Object::Integer(7), Object::Integer(8)]);
+    }
+
+    // Rule `no-go-int-wrap-pdf`: `/First` plus an offset does not wrap.
+    #[test]
+    fn offset_overflow_is_out_of_the_data() {
+        let data = b"1 0 2 2 7 8";
+        let objects = parse_obj_stm_data(data, 2, i64::MAX).unwrap();
+        assert_eq!(objects, [Object::Null, Object::Null]);
+    }
 }

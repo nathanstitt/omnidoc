@@ -280,9 +280,10 @@ impl ColrTable {
             match be16(b, rec).cmp(&gid) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
-                // Go adds the two as uint32 (it can wrap).
+                // An offset past the end of memory is out of the table (Go
+                // adds the two as uint32 and wraps).
                 std::cmp::Ordering::Equal => {
-                    return Some((base as u32).wrapping_add(be32(b, rec + 2)) as usize)
+                    return base.checked_add(be32(b, rec + 2) as usize);
                 }
             }
         }
@@ -578,7 +579,9 @@ impl Walk<'_> {
             if rec + 4 > b.len() {
                 return false;
             }
-            let paint = (list as u32).wrapping_add(be32(b, rec)) as usize;
+            let Some(paint) = list.checked_add(be32(b, rec) as usize) else {
+                return false;
+            };
             if !self.paint(paint, depth + 1) {
                 return false;
             }

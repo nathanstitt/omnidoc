@@ -215,6 +215,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   masked as each other paint is).
 - PDF content: `content-pattern-sink` (a pattern fill did not go to the graphics sink, so the
   structure extraction did not see the path).
+- PDF and fonts: `no-go-int-wrap-pdf` (object numbers, xref `/W` widths, object stream offsets,
+  LZW `EarlyChange`, font widths, ToUnicode ranges, CBDT, COLR and WOFF2 offsets no longer wrap
+  as Go integers; an out-of-range value is an error or is not used).
 
 ## [1.1.2] — 2026-10-29
 

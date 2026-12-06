@@ -255,6 +255,20 @@ fn lzw_early_change_distinct() {
     }
 }
 
+// Rule `no-go-int-wrap-pdf`: Go adds `EarlyChange` to the table size with
+// wrapping `int` arithmetic, so any value was accepted.
+#[test]
+fn lzw_early_change_out_of_range_is_an_error() {
+    for early_change in [2, -1, i64::MAX, i64::MIN] {
+        let params = Params {
+            early_change: Some(early_change),
+            ..Default::default()
+        };
+        let err = decode(&lzw_clear_a_b_eod(), &[stage("LZWDecode", params)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Malformed, "{early_change}");
+    }
+}
+
 // --- Not in the Go file: the contract of the error kinds and the limit. ---
 
 #[test]

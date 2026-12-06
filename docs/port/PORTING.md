@@ -2654,6 +2654,29 @@ Go defects that the port copied, then fixed. The tests are in
   `VectorKind::Fill`, as a colour fill does. Test: `pattern_fill_goes_to_the_graphics_sink` in
   `crates/content/tests/resources.rs`. No snapshot changes (all snapshots written again are
   equal in bytes).
+- `no-go-int-wrap-pdf`: the PDF pipeline copied the wraparound of Go `int` and `uint32` in
+  these places. Each now uses checked arithmetic, or the limit of the specification:
+  - xref table and xref stream: an object number past `i64::MAX` is a malformed error (the
+    document falls back to the rebuild). An xref stream `/W` width is 0 to 8 bytes (ISO 32000-1
+    7.5.8.2); other widths are an error (before, a width above 8 kept the low 64 bits and a
+    negative width was 0 bytes).
+  - Object stream: `/First` plus an offset that overflows is out of the data (`null`).
+  - LZW: `EarlyChange` other than 0 or 1 is an error (Table 8).
+  - Simple font `/Differences` and `/Widths`, CID `/W`: a code or CID past `i64::MAX` is not
+    mapped (before, it wrapped to negative CIDs).
+  - ToUnicode `bfrange` with a string destination: the codes past U+FFFF in the last UTF-16
+    unit are not mapped (before, they wrapped to U+0000 and up).
+  - CBDT image ranges and COLR paint offsets: a sum past 32 bits is out of the table.
+  - TrueType phantom points: the side-bearing sums are 32-bit, not 16-bit.
+  - WOFF2 `glyf`: a first contour with no point is an error (its end point wrapped to 65535),
+    and a coordinate sum past 32 bits is an error.
+  - SFNT builder: a directory header field above 16 bits is 65535.
+  Kept: RC4 (`crypt.rs`), the PNG and TIFF predictor byte sums (mod 256 by definition) and the
+  SFNT table checksum. Tests: `xref_table_object_number_overflow_is_an_error`,
+  `xref_stream_widths`, `xref_stream_object_number_overflow_is_an_error`,
+  `offset_overflow_is_out_of_the_data`, `lzw_early_change_out_of_range_is_an_error`,
+  `cid_widths_do_not_wrap`, `bfrange_does_not_wrap`, `first_contour_with_no_point`,
+  `directory_header`. No snapshot changes (all snapshots written again are equal in bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2730,8 +2753,9 @@ error or follows the specification:
 
 - `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
   ignored, a DOCTYPE skipped.
-- Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters,
-  woff): checked arithmetic, or the clamp of the specification.
+- Integer arithmetic that copies the wraparound of Go `int` (time, xlsx, css, CSS counters):
+  checked arithmetic, or the clamp of the specification. (WOFF and the PDF pipeline: done, rule
+  `no-go-int-wrap-pdf`.)
 
 Kept, because real files need it (owner decision, 2026-12-05):
 

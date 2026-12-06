@@ -224,15 +224,15 @@ impl CbdtTable {
             if gid < first || gid > last {
                 continue;
             }
-            let h = s.index_array + be32(cblc, a + 4) as usize;
+            let h = s.index_array.checked_add(be32(cblc, a + 4) as usize)?;
             if !within(cblc, h, 8) {
                 return None;
             }
             let (index_format, image_format) = (be16(cblc, h), be16(cblc, h + 2));
             let image_data = be32(cblc, h + 4);
             let k = u32::from(gid - first);
-            // The byte range of the image, from `image_data`. The sums wrap
-            // at 32 bits, as in Go.
+            // The byte range of the image, from `image_data`. A sum above 32
+            // bits is out of the table (Go wraps it).
             let (start, end) = match index_format {
                 // Offsets of 4 bytes.
                 1 => {
@@ -248,8 +248,8 @@ impl CbdtTable {
                         return None;
                     }
                     let size = be32(cblc, h + 8);
-                    let start = k.wrapping_mul(size);
-                    (start, start.wrapping_add(size))
+                    let start = k.checked_mul(size)?;
+                    (start, start.checked_add(size)?)
                 }
                 _ => return None,
             };
@@ -257,8 +257,8 @@ impl CbdtTable {
                 return None;
             }
             return self.decode(
-                image_data.wrapping_add(start),
-                image_data.wrapping_add(end),
+                image_data.checked_add(start)?,
+                image_data.checked_add(end)?,
                 image_format,
                 s.ppem,
             );

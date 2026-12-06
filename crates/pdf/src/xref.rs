@@ -118,12 +118,8 @@ impl Document {
         let Some(w) = w else {
             return malformed("xref stream missing /W");
         };
-        let width = |i: usize| int_value(&w[i]).unwrap_or(0);
-        let (w0, w1, w2) = (width(0), width(1), width(2));
-        let row_len = w0.wrapping_add(w1).wrapping_add(w2);
-        if row_len <= 0 {
-            return malformed("bad /W in xref stream");
-        }
+        let (w0, w1, w2) = xref_widths(&w)?;
+        let row_len = w0 + w1 + w2;
 
         let size = int_value_opt(dict.get("Size")).unwrap_or(0);
         let index = self.xref_stream_index(dict, size);
@@ -138,7 +134,7 @@ impl Document {
                 source,
             })?;
 
-        self.parse_xref_stream_data(&data, &index, w0, w1, w2, row_len);
+        self.parse_xref_stream_data(&data, &index, w0, w1, w2, row_len)?;
 
         let prev = int_value_opt(dict.get("Prev")).unwrap_or(-1);
         Ok((prev, -1, trailer))
@@ -167,10 +163,9 @@ impl Document {
         w1: i64,
         w2: i64,
         row_len: i64,
-    ) {
+    ) -> Result<(), Error> {
         let mut pos = 0usize;
-        // A field is big-endian. A width above 8 keeps the low 64 bits, and a
-        // negative width is 0 bytes.
+        // A field is big-endian, of 0 to 8 bytes (see `xref_widths`).
         let read_field = |width: i64, pos: &mut usize| {
             let mut v = 0i64;
             for _ in 0..width {
@@ -183,8 +178,11 @@ impl Document {
         for &(obj_start, count) in index {
             for k in 0..count {
                 if (pos as i64).saturating_add(row_len) > data.len() as i64 {
-                    return;
+                    return Ok(());
                 }
+                let Some(num) = obj_start.checked_add(k) else {
+                    return malformed("xref stream /Index: object number overflows");
+                };
                 // The default type is 1 if the type field has no width.
                 let typ = if w0 > 0 { read_field(w0, &mut pos) } else { 1 };
                 let f2 = read_field(w1, &mut pos);
@@ -197,9 +195,21 @@ impl Document {
                     },
                     _ => continue, // free or unknown
                 };
-                self.xref.entry(obj_start.wrapping_add(k)).or_insert(entry);
+                self.xref.entry(num).or_insert(entry);
             }
         }
+        Ok(())
+    }
+}
+
+/// The three field widths of an xref stream `/W` (ISO 32000-1 7.5.8.2). A
+/// width is a byte count of 0 to 8 (a field above 8 bytes does not fit in
+/// an offset), and the row is at least one byte.
+fn xref_widths(w: &[Object]) -> Result<(i64, i64, i64), Error> {
+    let width = |o: &Object| int_value(o).filter(|v| (0..=8).contains(v));
+    match (width(&w[0]), width(&w[1]), width(&w[2])) {
+        (Some(w0), Some(w1), Some(w2)) if w0 + w1 + w2 > 0 => Ok((w0, w1, w2)),
+        _ => malformed("bad /W in xref stream"),
     }
 }
 
@@ -246,7 +256,10 @@ fn parse_xref_table(src: &[u8], entries: &mut Vec<(i64, i64)>) -> Result<Arc<Dic
             field(TokenKind::Integer, "generation")?;
             let typ = field(TokenKind::Keyword, "type")?;
             if typ.val.first() == Some(&b'n') {
-                entries.push((start_obj.wrapping_add(k), offset.int()));
+                let Some(num) = start_obj.checked_add(k) else {
+                    return malformed("xref subsection: object number overflows");
+                };
+                entries.push((num, offset.int()));
             }
         }
     }
@@ -257,5 +270,44 @@ fn parse_xref_table(src: &[u8], entries: &mut Vec<(i64, i64)>) -> Result<Arc<Dic
     match trailer {
         Object::Dict(d) => Ok(d),
         _ => malformed("trailer is not a dictionary"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Rule `no-go-int-wrap-pdf`: object numbers and widths do not wrap.
+    #[test]
+    fn xref_table_object_number_overflow_is_an_error() {
+        let src = b"xref\n9223372036854775807 2\n0000000009 00000 n \n0000000010 00000 n \ntrailer\n<< >>";
+        assert!(parse_xref_table(src, &mut Vec::new()).is_err());
+        let src = b"xref\n7 2\n0000000009 00000 n \n0000000010 00000 n \ntrailer\n<< >>";
+        let mut entries = Vec::new();
+        parse_xref_table(src, &mut entries).unwrap();
+        assert_eq!(entries, [(7, 9), (8, 10)]);
+    }
+
+    #[test]
+    fn xref_stream_widths() {
+        let w = |a: [i64; 3]| a.map(Object::Integer);
+        assert_eq!(xref_widths(&w([1, 2, 1])).unwrap(), (1, 2, 1));
+        assert_eq!(xref_widths(&w([0, 8, 0])).unwrap(), (0, 8, 0));
+        for bad in [[1, -1, 1], [1, 9, 1], [0, 0, 0], [i64::MAX, i64::MAX, 2]] {
+            assert!(xref_widths(&w(bad)).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn xref_stream_object_number_overflow_is_an_error() {
+        let mut doc = Document::empty();
+        // Two rows of type 1: offsets 9 and 10, generation 0.
+        let data = [1, 9, 0, 1, 10, 0];
+        assert!(doc
+            .parse_xref_stream_data(&data, &[(i64::MAX, 2)], 1, 1, 1, 3)
+            .is_err());
+        doc.parse_xref_stream_data(&data, &[(5, 2)], 1, 1, 1, 3)
+            .unwrap();
+        assert!(matches!(doc.xref.get(&6), Some(XrefEntry::Offset(10))));
     }
 }

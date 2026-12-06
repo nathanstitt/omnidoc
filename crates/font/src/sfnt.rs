@@ -83,7 +83,10 @@ pub(crate) fn sfnt_has_table(data: &[u8], tag: &[u8; 4]) -> bool {
 pub fn build_sfnt(flavor: u32, tables: &SfntTables<'_>) -> Vec<u8> {
     let n = tables.len();
     let exp = if n == 0 { 0 } else { n.ilog2() };
-    let search_range = (1u32 << exp) * 16;
+    let search_range = if n == 0 { 0 } else { (1usize << exp) * 16 };
+    // The header fields are 16 bits; with 4096 tables or more they do not
+    // fit, and they are the largest value (Go wraps them).
+    let field = |v: usize| u16::try_from(v).unwrap_or(u16::MAX).to_be_bytes();
     let mut offset = 12 + 16 * n;
     let mut offsets = Vec::with_capacity(n);
     for data in tables.values() {
@@ -92,14 +95,11 @@ pub fn build_sfnt(flavor: u32, tables: &SfntTables<'_>) -> Vec<u8> {
     }
     let mut buf = vec![0u8; offset];
     buf[0..4].copy_from_slice(&flavor.to_be_bytes());
-    buf[4..6].copy_from_slice(&(n as u16).to_be_bytes());
-    buf[6..8].copy_from_slice(&(search_range as u16).to_be_bytes());
-    buf[8..10].copy_from_slice(&(exp as u16).to_be_bytes());
-    buf[10..12].copy_from_slice(
-        &((n * 16) as u16)
-            .wrapping_sub(search_range as u16)
-            .to_be_bytes(),
-    );
+    buf[4..6].copy_from_slice(&field(n));
+    buf[6..8].copy_from_slice(&field(search_range));
+    buf[8..10].copy_from_slice(&field(exp as usize));
+    // `search_range` is at most `n * 16`.
+    buf[10..12].copy_from_slice(&field(n * 16 - search_range));
     for (i, ((tag, data), &off)) in tables.iter().zip(&offsets).enumerate() {
         let rec = 12 + 16 * i;
         buf[rec..rec + 4].copy_from_slice(tag);
@@ -166,5 +166,20 @@ mod tests {
         assert!(sfnt_has_table(&with, b"cmap") && sfnt_has_table(&with, b"head"));
         assert!(matches!(with_cmap(&with), std::borrow::Cow::Borrowed(_)));
         assert!(parse_sfnt_tables(&sfnt[..20]).is_none());
+    }
+
+    // Rule `no-go-int-wrap-pdf`: the directory header fields do not wrap.
+    #[test]
+    fn directory_header() {
+        let header = |n: usize| {
+            let tags: Vec<[u8; 4]> = (0..n as u32).map(u32::to_be_bytes).collect();
+            let tables: SfntTables<'_> = tags.iter().map(|t| (*t, &[][..])).collect();
+            let sfnt = build_sfnt(SIG_TRUETYPE, &tables);
+            [4, 6, 8, 10].map(|at| be16(&sfnt, at))
+        };
+        // numTables, searchRange, entrySelector, rangeShift.
+        assert_eq!(header(0), [0, 0, 0, 0]);
+        assert_eq!(header(5), [5, 64, 2, 16]);
+        assert_eq!(header(4096), [4096, 0xFFFF, 12, 0]);
     }
 }

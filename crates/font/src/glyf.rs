@@ -93,8 +93,10 @@ impl GlyfTables<'_> {
             Some(Glyph::Composite(g)) => (g.x_min(), g.y_max()),
             None => (0, 0),
         };
-        let h_delta = f32::from(x_min.wrapping_sub(self.side_bearing(gid, false)));
-        let v_orig = f32::from(y_max.wrapping_add(self.side_bearing(gid, true)));
+        // In 32 bits, where the sum of two 16-bit values cannot wrap (Go
+        // wraps it at 16 bits). Each value is below 2^17, so `f32` holds it.
+        let h_delta = (i32::from(x_min) - i32::from(self.side_bearing(gid, false))) as f32;
+        let v_orig = (i32::from(y_max) + i32::from(self.side_bearing(gid, true))) as f32;
         let h_adv = f32::from(self.advance(gid, false));
         let v_adv = f32::from(self.advance(gid, true));
         let point = |x, y| ContourPoint {

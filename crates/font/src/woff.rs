@@ -454,8 +454,13 @@ impl<'a> GlyfStreams<'a> {
             if total > 0xFFFF {
                 return bad("simple glyph point count overflow");
             }
-            // A contour with no point gives 0 - 1, which wraps as in Go.
-            end_pts.push((total as u16).wrapping_sub(1));
+            // The end point of the first contour is its point count - 1, so a
+            // first contour with no point has no end point (Go wraps it to
+            // 65535, which is not a valid glyph).
+            let Some(end) = total.checked_sub(1) else {
+                return bad("simple glyph: first contour has no point");
+            };
+            end_pts.push(end as u16);
         }
         let Some((point_flags, rest)) = self.flags.split_at_checked(total) else {
             return bad("flagStream truncated");
@@ -467,8 +472,11 @@ impl<'a> GlyfStreams<'a> {
         for &flag in point_flags {
             let (dx, dy, n) = decode_triplet(flag, self.glyph)?;
             self.glyph = &self.glyph[n..];
-            x += dx;
-            y += dy;
+            // 65535 points of a large delta can pass the 32-bit range.
+            let (Some(nx), Some(ny)) = (x.checked_add(dx), y.checked_add(dy)) else {
+                return bad("simple glyph coordinate overflow");
+            };
+            (x, y) = (nx, ny);
             xs.push(x);
             ys.push(y);
         }
@@ -641,5 +649,28 @@ mod tests {
         assert_eq!(pack_delta(-200, X_SHORT, X_SAME_OR_POS, &mut out), X_SHORT);
         assert_eq!(pack_delta(-300, X_SHORT, X_SAME_OR_POS, &mut out), 0);
         assert_eq!(out, [200, 200, 0xFE, 0xD4]);
+    }
+
+    /// Streams for one simple glyph with these contour point counts, each
+    /// point at (+1, +1) (flag 10: one byte of dx and dy), no instructions.
+    fn one_glyph(points: &[u8]) -> GlyfStreams<'static> {
+        let total: usize = points.iter().map(|&p| usize::from(p)).sum();
+        GlyfStreams {
+            n_points: Box::leak(points.to_vec().into_boxed_slice()),
+            flags: Box::leak(vec![10u8; total].into_boxed_slice()),
+            glyph: Box::leak([vec![0x11u8; total], vec![0]].concat().into_boxed_slice()),
+            composite: &[],
+            bbox_bitmap: &[0],
+            bbox_values: &[],
+            instruction: &[],
+        }
+    }
+
+    // Rule `no-go-int-wrap-pdf`: a first contour with no point is an error;
+    // Go wraps its end point to 65535.
+    #[test]
+    fn first_contour_with_no_point() {
+        assert!(one_glyph(&[2]).simple_glyph(0, 1).is_ok());
+        assert!(one_glyph(&[0, 2]).simple_glyph(0, 2).is_err());
     }
 }

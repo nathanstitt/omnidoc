@@ -73,15 +73,21 @@ fn add_bf_range(out: &mut HashMap<u32, u32>, ops: &[Object]) {
         return;
     }
     match &ops[2] {
-        // The last UTF-16 unit counts up through the range.
+        // The last UTF-16 unit counts up through the range. The codes past
+        // U+FFFF in that unit are not mapped (Go wraps them to U+0000 and
+        // up).
         Object::String(dst) => {
             let units = utf16_units(dst);
             let Some((&last, head)) = units.split_last() else {
                 return;
             };
             for c in lo..=hi {
+                let Some(unit) = u16::try_from(c - lo).ok().and_then(|k| last.checked_add(k))
+                else {
+                    break;
+                };
                 let mut u = head.to_vec();
-                u.push(last.wrapping_add((c - lo) as u16));
+                u.push(unit);
                 let r = first_rune(&u);
                 if r != 0 {
                     out.insert(c, r);
@@ -142,5 +148,14 @@ mod tests {
         assert_eq!(m[&0x30], 0xFFFD, "a lone surrogate");
         assert_eq!(m.len(), 7);
         assert!(parse_to_unicode_cmap(b"begincmap endcmap").is_none());
+    }
+
+    // Rule `no-go-int-wrap-pdf`: a range does not count past U+FFFF in
+    // its last unit.
+    #[test]
+    fn bfrange_does_not_wrap() {
+        let m = parse_to_unicode_cmap(b"1 beginbfrange <01> <04> <FFFE> endbfrange").unwrap();
+        assert_eq!((m[&0x01], m[&0x02]), (0xFFFE, 0xFFFF));
+        assert_eq!(m.len(), 2, "{m:?}");
     }
 }

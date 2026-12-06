@@ -9,8 +9,14 @@ const MAX_ENTRIES: usize = 4096;
 /// and end of data (257). With `early_change` 1 (the PDF default) the code
 /// width increases one code earlier.
 ///
-/// Data that ends with no EOD code gives the output so far.
+/// Data that ends with no EOD code gives the output so far. `EarlyChange`
+/// other than 0 and 1 is an error (ISO 32000-1 Table 8).
 pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, StageError> {
+    let early_change = match early_change {
+        0 => 0,
+        1 => 1,
+        other => return malformed(format!("lzw: EarlyChange {other} is not 0 or 1")),
+    };
     let mut out = Vec::new();
     let mut bits = BitReader { data, bit_pos: 0 };
 
@@ -62,10 +68,8 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
         }
         prev = Some(entry);
 
-        match (table_len as i64)
-            .wrapping_add(early_change)
-            .wrapping_sub(1)
-        {
+        // `table_len` is 258 or more, so this does not go below 0.
+        match table_len + early_change - 1 {
             511 => code_width = 10,
             1023 => code_width = 11,
             2047 => code_width = 12,
