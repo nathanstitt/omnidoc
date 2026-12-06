@@ -860,3 +860,36 @@ fn clip_rect_clips_an_absolute_box() {
     let p = raster(&pages(html, 200.0, 100.0)[0], 200, 100);
     assert_eq!(pixel(&p, 50, 40), [255, 255, 255]);
 }
+
+// Rule `css-positioned-tree-order`: CSS 2.1 Appendix E, step 8: the
+// positioned descendants with `z-index: auto` or 0 are painted in tree
+// order, the relatively and the absolutely positioned ones together.
+#[test]
+fn positioned_boxes_paint_in_tree_order() {
+    let top_colour = |body: &str| {
+        let html = format!("<html><body style='margin:0'>{body}</body></html>");
+        let p = raster(&pages(&html, 200.0, 100.0)[0], 200, 100);
+        pixel(&p, 10, 10)
+    };
+    let abs = |c: &str| {
+        format!(
+            "<div style='position:absolute; top:0; width:50px; height:50px; background:{c}'></div>"
+        )
+    };
+    let rel = |c: &str| {
+        format!("<div style='position:relative; width:50px; height:50px; background:{c}'></div>")
+    };
+    let (red, blue) = ("rgb(255,0,0)", "rgb(0,0,255)");
+    assert_eq!(top_colour(&(abs(red) + &rel(blue))), [0, 0, 255]);
+    assert_eq!(top_colour(&(rel(red) + &abs(blue))), [0, 0, 255]);
+    // A nested relative box after an absolute one is above it too.
+    let nested = format!("<div>{}</div><div><div>{}</div></div>", abs(red), rel(blue));
+    assert_eq!(top_colour(&nested), [0, 0, 255]);
+    // z-index orders first.
+    let z = format!(
+        "<div style='position:absolute; top:0; width:50px; height:50px; background:{blue}; \
+         z-index:1'></div>{}",
+        rel(red)
+    );
+    assert_eq!(top_colour(&z), [0, 0, 255]);
+}

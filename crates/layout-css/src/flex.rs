@@ -497,7 +497,8 @@ impl<'a> Engine<'a> {
                 PositionKind::Fixed => PosCbOwner::PAGE,
                 _ => return true,
             };
-            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
+            let order = self.next_tree_order();
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb, order));
             false
         });
         if items.is_empty() {

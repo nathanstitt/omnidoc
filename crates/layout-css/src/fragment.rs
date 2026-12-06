@@ -182,6 +182,9 @@ pub struct Fragment<'a> {
     pub rel_offset_x: f64,
     pub rel_offset_y: f64,
     pub is_stacking_context: bool,
+    /// The place of the box in tree order: positioned fragments with the
+    /// same z-index paint in this order (CSS 2.1 Appendix E).
+    pub tree_order: u64,
     /// The positioned fragments of the stacking context, with one
     /// [`PositionedInfo`] each.
     pub positioned: Vec<FragId>,
@@ -815,7 +818,7 @@ impl<'a> Frags<'a> {
             .enumerate()
             .map(|(i, &id)| (id, f.positioned_info.get(i).cloned().unwrap_or_default()))
             .collect();
-        entries.sort_by_key(|(id, _)| self.0[*id].z_key());
+        entries.sort_by_key(|(id, _)| (self.0[*id].z_key(), self.0[*id].tree_order));
         let negative_end = entries.partition_point(|(id, _)| self.0[*id].z_key() < 0);
         let middle_end = entries.partition_point(|(id, _)| self.0[*id].z_key() <= 0);
         Bands {

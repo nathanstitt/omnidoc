@@ -53,6 +53,9 @@ pub struct Engine<'a> {
     pub(crate) icb_height: Option<f64>,
     /// The head and the tail of each fragment that a page break split.
     pub(crate) split_parts: HashMap<FragId, (FragId, FragId)>,
+    /// The count of the boxes that the layout started, in tree order: the
+    /// tree order of a positioned fragment (`Fragment::tree_order`).
+    tree_seq: u64,
     pub frags: Frags<'a>,
 }
 
@@ -92,14 +95,18 @@ pub(crate) struct DeferredAbs<'a> {
     /// The grid area that is the containing block, if the owner of `cb`
     /// is a grid container (CSS Grid 2 §9.1).
     pub area: GridAreaCb,
+    /// The place of the box in tree order (`Fragment::tree_order`): its
+    /// layout comes after the flow that it is in.
+    pub tree_order: u64,
 }
 
 impl<'a> DeferredAbs<'a> {
-    pub(crate) fn new(node: &'a BoxNode, cb: PosCbOwner<'a>) -> DeferredAbs<'a> {
+    pub(crate) fn new(node: &'a BoxNode, cb: PosCbOwner<'a>, tree_order: u64) -> DeferredAbs<'a> {
         DeferredAbs {
             node,
             cb,
             area: GridAreaCb::default(),
+            tree_order,
         }
     }
 }
@@ -198,6 +205,7 @@ impl<'a> Engine<'a> {
             cb_height: None,
             icb_height: None,
             split_parts: HashMap::new(),
+            tree_seq: 0,
             frags: Frags::default(),
         }
     }
@@ -205,6 +213,12 @@ impl<'a> Engine<'a> {
     /// Gives the author stylesheets of the document (`BoxTree::author_sheets`).
     pub fn set_author_sheets(&mut self, sheets: Vec<omnidoc_css::Stylesheet>) {
         self.author_sheets = sheets;
+    }
+
+    /// The next number in tree order (`Fragment::tree_order`).
+    pub(crate) fn next_tree_order(&mut self) -> u64 {
+        self.tree_seq += 1;
+        self.tree_seq
     }
 
     pub(crate) fn log(&self, message: impl AsRef<str>) {
@@ -320,8 +334,12 @@ impl<'a> Engine<'a> {
             pos_ctx,
             pos_cb,
         } = flow;
+        // The number is taken before the descendants take theirs.
+        let tree_order = self.next_tree_order();
         if b.kind == BoxKind::Replaced {
-            return self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
+            let res = self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
+            self.frags.0[res.frag].tree_order = tree_order;
+            return res;
         }
         let s = &*b.style;
         let mut ed = used_edges(b, cb_width);
@@ -412,6 +430,7 @@ impl<'a> Engine<'a> {
             lines: inner.lines,
             debug_tag: debug_tag(b),
             node: Some(b),
+            tree_order,
             ..Default::default()
         };
         (frag.filter, frag.filter_shadows) = self.filter_chain(b);
@@ -599,12 +618,12 @@ impl<'a> Engine<'a> {
             }
             match child.position {
                 PositionKind::Absolute => {
-                    let d = DeferredAbs::new(child, flow.pos_cb);
+                    let d = DeferredAbs::new(child, flow.pos_cb, self.next_tree_order());
                     flow.pos_ctx.deferred.push(d);
                     continue;
                 }
                 PositionKind::Fixed => {
-                    let d = DeferredAbs::new(child, PosCbOwner::PAGE);
+                    let d = DeferredAbs::new(child, PosCbOwner::PAGE, self.next_tree_order());
                     flow.pos_ctx.deferred.push(d);
                     continue;
                 }
@@ -780,7 +799,7 @@ impl<'a> Engine<'a> {
         let mut i = 0;
         while i < pos_ctx.deferred.len() {
             let d = &pos_ctx.deferred[i];
-            let (node, owner, area) = (d.node, d.cb, d.area);
+            let (node, owner, area, tree_order) = (d.node, d.cb, d.area, d.tree_order);
             i += 1;
             let cb_frag = owner.frag.filter(|_| !owner.is_page);
             // The padding box of the positioned ancestor (CSS 2.1 §10.1),
@@ -871,6 +890,7 @@ impl<'a> Engine<'a> {
             let f = &mut self.frags.0[res.frag];
             f.is_positioned = true;
             f.is_stacking_context = true;
+            f.tree_order = tree_order;
             (f.rel_offset_x, f.rel_offset_y) = (0.0, 0.0);
             let owner_frag = &mut self.frags.0[cb_frag.unwrap_or(root)];
             owner_frag.positioned_info.push(PositionedInfo {

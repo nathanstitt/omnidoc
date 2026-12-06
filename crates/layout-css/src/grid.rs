@@ -719,7 +719,8 @@ impl<'a> Engine<'a> {
             if it.position == PositionKind::Absolute && cb.is_node(b) {
                 in_areas.push((pos_ctx.deferred.len(), it));
             }
-            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
+            let order = self.next_tree_order();
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb, order));
             false
         });
         // The content height of the container, if it is definite; 0 if not:
