@@ -129,6 +129,10 @@ pub struct ComputedStyle {
     pub right: Length,
     pub bottom: Length,
     pub left: Length,
+    /// The `clip` rectangle (CSS 2.1 §11.1.2): the top, right, bottom and
+    /// left offsets from the top left corner of the border box, each a
+    /// length or `auto` ([`Length::AUTO`]); `None` for `clip: auto`.
+    pub clip: Option<[Length; 4]>,
     pub z_index: i64,
     pub z_index_auto: bool,
     pub flex_direction: Text,

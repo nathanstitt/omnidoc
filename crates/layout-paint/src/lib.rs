@@ -105,6 +105,16 @@ impl Painter {
                     self.paint_filter_bracket(dev, filter, &items[i + 1..end], mat, depth);
                     i = end;
                 }
+                // An empty clip shows nothing up to its pop (an empty
+                // `clip: rect()`, or an `overflow: hidden` box of no size).
+                Item::ClipPush(r) if r.w_pt <= 0.0 || r.h_pt <= 0.0 => {
+                    i = matching_pop(
+                        items,
+                        i,
+                        |it| matches!(it, Item::ClipPush(_)),
+                        |it| matches!(it, Item::ClipPop),
+                    );
+                }
                 item => paint_item(dev, item, mat),
             }
             i += 1;

@@ -452,6 +452,12 @@ impl<'a> Engine<'a> {
                 ));
             }
         }
+        // CSS 2.1 §11.1.2: `clip` applies to absolutely positioned boxes only.
+        if matches!(b.position, PositionKind::Absolute | PositionKind::Fixed) {
+            frag.css_clip = s
+                .clip
+                .map(|sides| sides.map(|l| resolve_len(l, s.font_size_pt, 0.0)));
+        }
         if new_bfc {
             frag.is_bfc = true;
             self.frags.shift_all(&inner.bfc_floats, content_top_y);

@@ -177,15 +177,6 @@ css/CSS2/visudet/inline-block-baseline-005.xht 2692 pixels differ
 css/CSS2/visudet/inline-block-baseline-010.xht 1163 pixels differ
 css/CSS2/visudet/inline-block-baseline-012.xht 1163 pixels differ
 css/CSS2/visudet/inline-block-baseline-014.xht 1163 pixels differ
-css/CSS2/visufx/clip-004.xht 3936 pixels differ
-css/CSS2/visufx/clip-008.xht 11808 pixels differ
-css/CSS2/visufx/clip-019.xht 11808 pixels differ
-css/CSS2/visufx/clip-030.xht 3936 pixels differ
-css/CSS2/visufx/clip-041.xht 3936 pixels differ
-css/CSS2/visufx/clip-052.xht 3936 pixels differ
-css/CSS2/visufx/clip-056.xht 11808 pixels differ
-css/CSS2/visufx/clip-067.xht 11808 pixels differ
-css/CSS2/visufx/clip-099.xht 3936 pixels differ
 css/CSS2/visuren/box-offsets-rel-pos-002.xht 90300 pixels differ
 css/CSS2/visuren/emptyspan-1.html 83 pixels differ
 css/CSS2/visuren/emptyspan-4.html 83 pixels differ
@@ -258,6 +249,7 @@ css/css-break/abspos-002-print.html 25000 pixels differ
 css/css-break/abspos-003-print.html 2 pages, reference 1
 css/css-break/abspos-in-opacity-000.html 11400 pixels differ
 css/css-break/abspos-in-opacity-001.html 5100 pixels differ
+css/css-break/abspos-overflow-hidden-001-print.html 11934 pixels differ
 css/css-break/background-image-007.html 6782 pixels differ
 css/css-break/block-001-wm-vlr-print.html 7680 pixels differ
 css/css-break/block-001-wm-vrl-print.html 7680 pixels differ
@@ -573,7 +565,7 @@ css/css-grid/grid-item-non-auto-height-stretch-003.html 10000 pixels differ
 css/css-grid/grid-items/aspect-ratio-nonreplaced-max-content-contribution-002.html 39538 pixels differ
 css/css-grid/grid-items/grid-item-direction-rtl-001.html 5100 pixels differ
 css/css-grid/grid-items/grid-item-min-size-auto-overflow-001.html 7122 pixels differ
-css/css-grid/grid-items/grid-item-overflow-auto-max-height-percentage.html 25000 pixels differ
+css/css-grid/grid-items/grid-item-overflow-auto-max-height-percentage.html blank
 css/css-grid/grid-items/grid-item-percentage-margins-intrinsic-tracks-001.html 200 pixels differ
 css/css-grid/grid-items/grid-item-percentage-size-in-positioned-grid-001.html 10100 pixels differ
 css/css-grid/grid-items/grid-item-replaced-content-url-002.html 10503 pixels differ

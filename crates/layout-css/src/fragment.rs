@@ -190,12 +190,31 @@ pub struct Fragment<'a> {
     pub collapsed: Vec<BorderItem>,
     pub clips: bool,
     pub clip_rect: Rect,
+    /// The `clip` of an absolutely positioned box: the top, right, bottom
+    /// and left offsets from the top left corner of the border box, `None`
+    /// for `auto` (an edge of the border box). It clips the box and all
+    /// its content, its own background and borders too (CSS 2.1 §11.1.2).
+    pub css_clip: Option<[Option<f64>; 4]>,
     pub filter: Vec<Function>,
     pub filter_shadows: Vec<Rgba8>,
     pub shadows: Vec<ShadowSpec>,
 }
 
 impl Fragment<'_> {
+    /// The rectangle of `css_clip` on the page. A bottom above the top, or
+    /// a right edge left of the left edge, gives an empty rectangle.
+    pub(crate) fn css_clip_rect(&self) -> Option<Rect> {
+        let [top, right, bottom, left] = self.css_clip?;
+        let (x0, y0) = (left.unwrap_or(0.0), top.unwrap_or(0.0));
+        let (x1, y1) = (right.unwrap_or(self.w), bottom.unwrap_or(self.h));
+        Some(Rect {
+            x: self.x + x0,
+            y: self.y + y0,
+            w: (x1 - x0).max(0.0),
+            h: (y1 - y0).max(0.0),
+        })
+    }
+
     fn z_key(&self) -> i64 {
         match self.node {
             Some(b) if !b.style.z_index_auto => b.style.z_index,
@@ -662,6 +681,17 @@ impl<'a> Frags<'a> {
         if let Some(m) = transform {
             dst.push(Item::TransformPush(m));
         }
+        // CSS Masking 1 §11: the box is filtered, then clipped.
+        let css_clip = f.css_clip_rect();
+        if let Some(c) = css_clip {
+            dst.push(Item::ClipPush(RuleItem {
+                x_pt: c.x,
+                y_pt: c.y,
+                w_pt: c.w,
+                h_pt: c.h,
+                ..Default::default()
+            }));
+        }
         if f.filter.is_empty() {
             self.append_items_unfiltered(id, dst);
         } else {
@@ -675,6 +705,9 @@ impl<'a> Frags<'a> {
             }));
             self.append_items_unfiltered(id, dst);
             dst.push(Item::FilterPop);
+        }
+        if css_clip.is_some() {
+            dst.push(Item::ClipPop);
         }
         if transform.is_some() {
             dst.push(Item::TransformPop);

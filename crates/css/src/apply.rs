@@ -144,6 +144,32 @@ fn line_width(value: &str) -> Option<Length> {
     valid.then_some(l)
 }
 
+/// `clip` (CSS 2.1 §11.1.2, CSS Masking 1 §11): `auto` (`Some(None)`) or
+/// `rect(top, right, bottom, left)`, each a length or `auto`. The four
+/// offsets are separated by commas, or by white space only (the older
+/// form that CSS Masking keeps). `None` if the value is not valid.
+fn parse_clip(value: &str) -> Option<Option<[Length; 4]>> {
+    let v = value.trim();
+    if v.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    let open = v.find('(')?;
+    if !v[..open].eq_ignore_ascii_case("rect") {
+        return None;
+    }
+    let inner = v[open + 1..].strip_suffix(')')?;
+    let parts: Vec<&str> = if inner.contains(',') {
+        inner.split(',').map(str::trim).collect()
+    } else {
+        inner.split_ascii_whitespace().collect()
+    };
+    let side = |s: &&str| {
+        length_value(s).filter(|l| !matches!(l.unit, LengthUnit::Percent | LengthUnit::Content))
+    };
+    let sides: Vec<Length> = parts.iter().map(side).collect::<Option<_>>()?;
+    <[Length; 4]>::try_from(sides).ok().map(Some)
+}
+
 /// A `<line-style>` (CSS Backgrounds 3 §3.2), in lower case; `None` if the
 /// value is not one.
 fn border_style(value: &str) -> Option<Text> {
@@ -507,6 +533,7 @@ fn apply_known(
         "inset" => {
             (cs.top, cs.right, cs.bottom, cs.left) = box_lengths(value, length_value)?.into()
         }
+        "clip" => cs.clip = parse_clip(value)?,
         "z-index" => {
             if is_keyword(value, "auto") {
                 cs.z_index_auto = true;

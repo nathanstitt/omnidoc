@@ -810,3 +810,53 @@ fn vertical_run_overflow_uses_the_used_height() {
     assert_eq!(overflow_logs("10em"), 0);
     assert_eq!(overflow_logs("10px"), 1);
 }
+
+// Rule `css-clip`: CSS 2.1 §11.1.2. `clip: rect()` clips an absolutely
+// positioned box, its own background too; `auto` is an edge of the border
+// box. It does not apply to a box that is not absolutely positioned.
+#[test]
+fn clip_rect_clips_an_absolute_box() {
+    let clip_of = |position: &str, clip: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><div style='position:{position}; left:5px; top:5px; \
+             width:100px; height:80px; background:red; clip:{clip}'></div></body></html>"
+        );
+        let pages = pages(&html, 200.0, 0.0);
+        let clips: Vec<(f64, f64, f64, f64)> = pages[0]
+            .items
+            .iter()
+            .filter_map(|it| match it {
+                Item::ClipPush(r) => Some(rect(r)),
+                _ => None,
+            })
+            .collect();
+        clips
+    };
+    assert_eq!(
+        clip_of("absolute", "rect(10px, 50px, 60px, 20px)"),
+        [(25.0, 15.0, 30.0, 50.0)]
+    );
+    assert_eq!(
+        clip_of("absolute", "rect(10px auto auto 20px)"),
+        [(25.0, 15.0, 80.0, 70.0)]
+    );
+    assert_eq!(
+        clip_of("absolute", "rect(50px, 1px, 10px, 2px)"),
+        [(7.0, 55.0, 0.0, 0.0)]
+    );
+    assert!(clip_of("absolute", "auto").is_empty());
+    assert!(clip_of("absolute", "rect(1px, 2px, 3px)").is_empty());
+    assert!(clip_of("relative", "rect(10px, 50px, 60px, 20px)").is_empty());
+    // An empty clip rectangle shows nothing of the box.
+    let html = "<html><body style='margin:0'><div style='position:absolute; width:100px; \
+                height:80px; background:red; clip:rect(0, 0, 0, 0)'></div></body></html>";
+    let p = raster(&pages(html, 200.0, 100.0)[0], 200, 100);
+    assert_eq!(pixel(&p, 50, 40), [255, 255, 255]);
+    // So does an `overflow: hidden` box of no height around an absolutely
+    // positioned child.
+    let html = "<html><body style='margin:0'><div style='position:relative; overflow:hidden'>\
+                <div style='position:absolute; width:100px; height:80px; background:red'>\
+                </div></div></body></html>";
+    let p = raster(&pages(html, 200.0, 100.0)[0], 200, 100);
+    assert_eq!(pixel(&p, 50, 40), [255, 255, 255]);
+}
