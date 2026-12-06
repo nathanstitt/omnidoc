@@ -11,7 +11,7 @@ use omnidoc_xml::case::to_lower;
 
 use crate::cascade::{CascadeCtx, Resolved};
 use crate::doc::ElId;
-use crate::geom::{parse_length, parse_number, parse_number_list};
+use crate::geom::{parse_length, parse_number, split_list};
 
 /// The font size of the root, in points (CSS `medium`).
 pub(crate) const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
@@ -163,14 +163,22 @@ pub struct Style {
     pub stroke: Rgba8,
     pub stroke_server: String,
     pub stroke_opacity: f64,
-    /// In user units.
+    /// In user units, with a percentage of the viewport that
+    /// [`Style::in_viewport`] gives.
     pub stroke_width: f64,
     pub cap: LineCap,
     pub join: LineJoin,
     pub miter_limit: f64,
-    /// In user units. Empty: a solid line.
+    /// In user units, as `stroke_width`. Empty: a solid line.
     pub dashes: Arc<[f64]>,
     pub dash_offset: f64,
+    /// The computed values of `stroke-width`, `stroke-dasharray` and
+    /// `stroke-dashoffset`: a percentage stays a percentage, and a child
+    /// inherits it as one (SVG 2, "Stroke properties": the computed value
+    /// is an absolute length or a percentage).
+    pub(crate) stroke_width_value: StrokeLength,
+    pub(crate) dash_values: Arc<[StrokeLength]>,
+    pub(crate) dash_offset_value: StrokeLength,
 
     /// The `color` property (`currentColor`).
     pub color: Rgba8,
@@ -250,6 +258,9 @@ impl Default for Style {
             miter_limit: 4.0,
             dashes: Arc::from([]),
             dash_offset: 0.0,
+            stroke_width_value: StrokeLength::User(1.0),
+            dash_values: Arc::from([]),
+            dash_offset_value: StrokeLength::User(0.0),
             color: black,
             opacity: 1.0,
             display: true,
@@ -407,6 +418,8 @@ impl Style {
         apply_miter_limit(&mut s, attr);
         apply_dash_array(&mut s, attr);
         apply_dash_offset(&mut s, attr);
+        // A percentage is 0 until the scene gives the viewport.
+        s.resolve_stroke_lengths(0.0);
         apply_opacity("opacity", &mut s.opacity, attr);
         if let Some(val) = prop(attr, "display") {
             s.display = val != "none";
@@ -658,12 +671,73 @@ fn apply_reference(name: &str, dst: &mut String, attr: &Resolved) {
     }
 }
 
+/// The value of a stroke length property: a length in user units, or a
+/// percentage of the normalized diagonal of the viewport where the element
+/// is drawn (SVG 2, "Units").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum StrokeLength {
+    User(f64),
+    Percent(f64),
+}
+
+impl StrokeLength {
+    /// A length or a percentage; `em` and `ex` are of the font size of the
+    /// element.
+    fn parse(val: &str, font_size: f64) -> Option<StrokeLength> {
+        let val = val.trim();
+        if let Some(p) = val.strip_suffix('%') {
+            return parse_number(p).map(StrokeLength::Percent);
+        }
+        let (v, unit) = split_length_unit(val);
+        match (unit, v) {
+            ("em", Some(v)) => Some(StrokeLength::User(v * font_size)),
+            ("ex", Some(v)) => Some(StrokeLength::User(v * font_size * 0.5)),
+            _ => parse_length(val, 0.0).map(StrokeLength::User),
+        }
+    }
+
+    fn is_negative(self) -> bool {
+        match self {
+            StrokeLength::User(v) | StrokeLength::Percent(v) => v < 0.0,
+        }
+    }
+
+    fn resolve(self, diag: f64) -> f64 {
+        match self {
+            StrokeLength::User(v) => v,
+            StrokeLength::Percent(p) => p / 100.0 * diag,
+        }
+    }
+}
+
+impl Style {
+    /// The style with its stroke lengths in user units, for an element in a
+    /// viewport whose normalized diagonal is `diag`
+    /// (√(w² + h²) / √2).
+    pub(crate) fn in_viewport(mut self, diag: f64) -> Style {
+        self.resolve_stroke_lengths(diag);
+        self
+    }
+
+    fn resolve_stroke_lengths(&mut self, diag: f64) {
+        self.stroke_width = self.stroke_width_value.resolve(diag);
+        self.dash_offset = self.dash_offset_value.resolve(diag);
+        let dashes: Vec<f64> = self.dash_values.iter().map(|v| v.resolve(diag)).collect();
+        // A sum of zero: a solid line.
+        self.dashes = if dashes.iter().sum::<f64>() == 0.0 {
+            Arc::from([])
+        } else {
+            dashes.into()
+        };
+    }
+}
+
 fn apply_stroke_width(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "stroke-width") else {
         return;
     };
-    match parse_length(val, 0.0) {
-        Some(v) if v >= 0.0 => s.stroke_width = v,
+    match StrokeLength::parse(val, s.font_size_pt) {
+        Some(v) if !v.is_negative() => s.stroke_width_value = v,
         _ => unparseable("stroke-width", val),
     }
 }
@@ -710,24 +784,28 @@ fn apply_dash_array(s: &mut Style, attr: &Resolved) {
     };
     let val = val.trim();
     if val == "none" {
-        s.dashes = Arc::from([]);
+        s.dash_values = Arc::from([]);
         return;
     }
-    let Some(list) = parse_number_list(val) else {
+    let size = s.font_size_pt;
+    let list: Option<Vec<StrokeLength>> = split_list(val)
+        .map(|v| StrokeLength::parse(v, size))
+        .collect();
+    let Some(list) = list.filter(|l| !l.is_empty()) else {
         unparseable("stroke-dasharray", val);
         return;
     };
-    // A negative value, or a sum of zero: a solid line.
-    let solid = list.iter().any(|v| *v < 0.0) || list.iter().sum::<f64>() == 0.0;
-    s.dashes = if solid { Arc::from([]) } else { list.into() };
+    // A negative value: a solid line.
+    let solid = list.iter().any(|v| v.is_negative());
+    s.dash_values = if solid { Arc::from([]) } else { list.into() };
 }
 
 fn apply_dash_offset(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "stroke-dashoffset") else {
         return;
     };
-    match parse_length(val, 0.0) {
-        Some(v) => s.dash_offset = v,
+    match StrokeLength::parse(val, s.font_size_pt) {
+        Some(v) => s.dash_offset_value = v,
         None => unparseable("stroke-dashoffset", val),
     }
 }

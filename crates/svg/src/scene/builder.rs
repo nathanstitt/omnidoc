@@ -266,7 +266,7 @@ impl<'a> SceneBuilder<'a> {
         let mut s = Box::new(Shape {
             m: self.element_transform(id),
             path,
-            style: st,
+            style: st.in_viewport(self.vp.diag()),
             fill_gradient: None,
             stroke_gradient: None,
             fill_pattern: None,

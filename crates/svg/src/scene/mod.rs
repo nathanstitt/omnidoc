@@ -800,4 +800,34 @@ mod tests {
             "s[e[]]e[s[]]"
         );
     }
+
+    // Rule `svg-stroke-percent`: a percentage in `stroke-width`,
+    // `stroke-dasharray` and `stroke-dashoffset` is of the normalized
+    // diagonal of the viewport where the element is drawn (SVG 2, "Units"),
+    // and a child inherits the percentage. The dash array takes lengths with
+    // units. `em` is of the font size of the element.
+    #[test]
+    fn stroke_percentages_are_of_the_viewport_diagonal() {
+        let src = format!(
+            r##"<svg {NS} width="300" height="400"><g stroke-width="10%" stroke-dasharray="1% 2px 1mm 0.5em" stroke-dashoffset="2%" font-size="20"><path d="M0 0L1 1"/><symbol id="s"><path d="M0 0L1 1"/></symbol><use href="#s" width="30" height="40"/></g></svg>"##
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shapes = all_shapes(&scene.root);
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let check = |s: &Shape, diag: f64| {
+            assert!(
+                near(s.style.stroke_width, 0.1 * diag),
+                "{}",
+                s.style.stroke_width
+            );
+            assert!(near(s.style.dash_offset, 0.02 * diag));
+            let want = [0.01 * diag, 2.0, 96.0 / 25.4, 10.0];
+            assert_eq!(s.style.dashes.len(), 4);
+            for (got, want) in s.style.dashes.iter().zip(want) {
+                assert!(near(*got, want), "{got} {want}");
+            }
+        };
+        check(shapes[0], 500.0 / std::f64::consts::SQRT_2);
+        check(shapes[1], 50.0 / std::f64::consts::SQRT_2);
+    }
 }

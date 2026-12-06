@@ -35,11 +35,16 @@ fn is_trim_space(c: char) -> bool {
 /// Numbers with commas or white space between them. `None` for an empty
 /// list and for a list with text that is not a number.
 pub(crate) fn parse_number_list(s: &str) -> Option<Vec<f64>> {
-    let fields: Vec<&str> = s.split(is_separator).filter(|f| !f.is_empty()).collect();
+    let fields: Vec<&str> = split_list(s).collect();
     if fields.is_empty() {
         return None;
     }
     fields.into_iter().map(parse_number).collect()
+}
+
+/// The fields of a list with commas or white space between them.
+pub(crate) fn split_list(s: &str) -> impl Iterator<Item = &str> {
+    s.split(is_separator).filter(|f| !f.is_empty())
 }
 
 /// A length in pixels. A percentage is of `reference`; `em` is 16 pixels

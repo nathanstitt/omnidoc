@@ -35,7 +35,11 @@ impl<'a> SceneBuilder<'a> {
         if !st.visible {
             return None;
         }
-        let st = Arc::new(st.rebase_decorations().reset_baselines());
+        let st = Arc::new(
+            st.rebase_decorations()
+                .reset_baselines()
+                .in_viewport(self.vp.diag()),
+        );
         let el = self.el(id);
         let mut tb = TextBuilder {
             b: self,
@@ -169,7 +173,7 @@ impl<'a> TextBuilder<'_, 'a> {
                 _ => {}
             }
             // `tspan`, `textPath`, and an element that is not known.
-            let kid_style = st.apply(kid_id, &self.ctx);
+            let kid_style = st.apply(kid_id, &self.ctx).in_viewport(self.b.vp.diag());
             if kid_style.display {
                 self.walk(
                     kid_id,
