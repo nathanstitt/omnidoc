@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use omnidoc_css::parse_color_value;
-use omnidoc_gostd::to_lower;
 use omnidoc_render::{FillPaint, FillRule, LineCap, LineJoin, Rgba8, StrokePaint};
+use omnidoc_xml::case::to_lower;
 
 use crate::cascade::{CascadeCtx, Resolved};
 use crate::doc::ElId;

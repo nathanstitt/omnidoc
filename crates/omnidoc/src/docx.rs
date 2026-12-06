@@ -295,7 +295,7 @@ fn paragraph_style(eff: &EffectiveParagraph) -> ComputedStyle {
 
 /// Go `paragraphSemantics`: the role of a paragraph style.
 fn paragraph_semantics(style_id: &str) -> (&'static str, i64) {
-    let key = omnidoc_gostd::to_lower(&style_id.replace(' ', ""));
+    let key = omnidoc_xml::case::to_lower(&style_id.replace(' ', ""));
     if let Some(n) = key
         .strip_prefix("heading")
         .and_then(|n| n.parse::<i64>().ok())
@@ -362,7 +362,7 @@ fn run_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode 
         cs.text_transform = "uppercase".into();
     }
     let mut b = text_box(text, cs);
-    let key = omnidoc_gostd::to_lower(&er.style_id.replace(' ', ""));
+    let key = omnidoc_xml::case::to_lower(&er.style_id.replace(' ', ""));
     if key == "codechar" || key == "code" {
         b.sem_tag = "code";
     }

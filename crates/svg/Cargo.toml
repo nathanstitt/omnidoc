@@ -8,7 +8,6 @@ description = "SVG documents: parse to a scene. Port in progress."
 
 [dependencies]
 omnidoc-render = { path = "../render" }
-omnidoc-gostd = { path = "../gostd" }
 omnidoc-css = { path = "../css" }
 omnidoc-raster = { path = "../raster" }
 omnidoc-filtereffects = { path = "../filtereffects" }

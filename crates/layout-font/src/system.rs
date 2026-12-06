@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use omnidoc_font::{Face, Provider};
-use omnidoc_gostd::to_lower;
+use omnidoc_xml::case::to_lower;
 
 /// Gives font files for the `local()` sources of `@font-face` rules. A
 /// provider that can also find a family by name and style gives itself in

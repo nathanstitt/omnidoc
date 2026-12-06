@@ -1,9 +1,12 @@
-//! Go standard library behaviour that the port must reproduce and that the
-//! Rust standard library does differently: case mapping.
-//! It is used where a Go function decides what the input means, so that the
-//! same input gives the same result.
+//! Case mapping of names and keywords in the document formats: each
+//! character by its Unicode simple (one to one) mapping.
+//!
+//! `str::to_lowercase` and `str::to_uppercase` use the full mappings, so a
+//! character can become two (`ß` to `SS`), and they apply the final sigma
+//! rule. These functions keep the length in characters, so that a name
+//! that the readers compare maps the same way in each place.
 
-/// Go `unicode.ToLower` for one character: the simple (one to one) mapping.
+/// The simple lower case of one character.
 fn lower_char(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
@@ -17,8 +20,7 @@ fn lower_char(c: char) -> char {
     }
 }
 
-/// Go `strings.ToLower`: each character by its simple mapping. (Rust
-/// `str::to_lowercase` uses the full mappings and the final sigma rule.)
+/// Each character by its simple lower case, with no final sigma rule.
 pub fn to_lower(s: &str) -> String {
     if s.bytes().all(|c| !c.is_ascii_uppercase() && c.is_ascii()) {
         return s.to_string();
@@ -26,8 +28,8 @@ pub fn to_lower(s: &str) -> String {
     s.chars().map(lower_char).collect()
 }
 
-/// Go `strings.ToUpper`: each character by its simple mapping. A
-/// character whose only upper case is longer than one character stays.
+/// Each character by its simple upper case. A character whose only upper
+/// case is longer than one character stays.
 pub fn to_upper(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_uppercase();
@@ -43,9 +45,9 @@ pub fn to_upper(s: &str) -> String {
         .collect()
 }
 
-/// Go `strings.EqualFold`: equal under simple Unicode case folding. With an
-/// ASCII string, `s` (U+017F) and `k` (U+212A) are the only non-ASCII
-/// characters that fold to an ASCII letter.
+/// Equal when each pair of characters has the same simple lower case, or
+/// folds to the same ASCII letter: `ſ` (U+017F) is `s` and the Kelvin sign
+/// (U+212A) is `k`.
 pub fn equal_fold(a: &str, b: &str) -> bool {
     if a.is_ascii() && b.is_ascii() {
         return a.eq_ignore_ascii_case(b);
@@ -73,8 +75,9 @@ mod tests {
     fn case_mapping() {
         assert_eq!(to_lower("AbC-1"), "abc-1");
         assert_eq!(to_lower("\u{130}X"), "ix");
-        // Go has no final sigma rule.
+        // No final sigma rule.
         assert_eq!(to_lower("\u{39F}\u{3A3}"), "\u{3BF}\u{3C3}");
+        assert_eq!(to_upper("a\u{DF}"), "A\u{DF}");
         assert!(equal_fold("None", "nONE") && !equal_fold("none", "non"));
         assert!(equal_fold("in\u{17F}et", "inset") && equal_fold("\u{212A}", "k"));
         assert!(equal_fold("\u{C9}", "\u{E9}") && !equal_fold("a", "\u{E1}"));

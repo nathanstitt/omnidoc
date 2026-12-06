@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use omnidoc_css::FontFace;
 use omnidoc_font::{Face, Style};
-use omnidoc_gostd::to_lower;
 use omnidoc_render::ErrorChain;
 use omnidoc_resource::ResourceLoader;
+use omnidoc_xml::case::to_lower;
 
 use crate::system::{extension, SystemFontProvider, FONT_EXTS};
 

@@ -339,7 +339,7 @@ impl SheetEdit<'_> {
         let ct = self.file.root_mut(CONTENT_TYPES)?;
         let has_vml_default = ct
             .children_named("Default")
-            .any(|ch| omnidoc_gostd::equal_fold(ch.attr_or("Extension", ""), "vml"));
+            .any(|ch| ch.attr_or("Extension", "").eq_ignore_ascii_case("vml"));
         if !has_vml_default {
             let def = ct.create_element("Default");
             def.create_attr("Extension", "vml");

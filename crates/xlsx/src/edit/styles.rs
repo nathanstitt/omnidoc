@@ -582,7 +582,7 @@ fn set_color_child(parent: &mut Element, name: &str, rgb: &str, order: &[&str]) 
     for k in ["indexed", "theme", "tint", "auto"] {
         el.remove_attr(k);
     }
-    el.create_attr("rgb", &format!("FF{}", omnidoc_gostd::to_upper(rgb)));
+    el.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
 }
 
 fn apply_font_patch(font: &mut Element, p: &FontPatch) {
@@ -689,7 +689,7 @@ fn apply_alignment_patch(xf: &mut Element, p: &AlignmentPatch) {
 /// Go `builtinNumFmtID`: 0 for "" and General, else the lowest builtin id
 /// with the code; `None` for a custom code.
 pub(super) fn builtin_num_fmt_id(code: &str) -> Option<i64> {
-    if code.is_empty() || omnidoc_gostd::equal_fold(code, "General") {
+    if code.is_empty() || code.eq_ignore_ascii_case("General") {
         return Some(0);
     }
     (1..=49).find(|&id| numfmt::builtin(id) == Some(code))
@@ -730,7 +730,7 @@ pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
 /// Go `buildColorAttrs`.
 fn build_color_attrs(el: &mut Element, c: &Color) {
     if !c.rgb.is_empty() {
-        el.create_attr("rgb", &format!("FF{}", omnidoc_gostd::to_upper(&c.rgb)));
+        el.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(&c.rgb)));
     } else if let Some(i) = c.indexed {
         el.create_attr("indexed", &i.to_string());
     } else if let Some(t) = c.theme {

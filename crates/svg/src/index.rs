@@ -113,13 +113,13 @@ fn is_css_type(t: &str) -> bool {
         return true;
     }
     let t = t.split(';').next().unwrap_or_default();
-    omnidoc_gostd::equal_fold(t.trim(), "text/css")
+    omnidoc_xml::case::equal_fold(t.trim(), "text/css")
 }
 
 /// True if the text contains `@import`, also in a comment or a string: the
 /// result decides a warning only.
 fn has_import_rule(src: &str) -> bool {
-    omnidoc_gostd::to_lower(src).contains("@import")
+    omnidoc_xml::case::to_lower(src).contains("@import")
 }
 
 #[cfg(test)]

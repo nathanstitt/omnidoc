@@ -861,7 +861,7 @@ impl Converter<'_> {
             return;
         }
 
-        let style = omnidoc_gostd::to_lower(&fields_joined(
+        let style = omnidoc_xml::case::to_lower(&fields_joined(
             self.styles
                 .get(&para.style_num)
                 .map_or(&[][..], Vec::as_slice),
@@ -1212,7 +1212,7 @@ fn quote_font_family(name: &[u8]) -> String {
 }
 
 fn is_mono_family(name: &[u8]) -> bool {
-    let l = omnidoc_gostd::to_lower(&String::from_utf8_lossy(name));
+    let l = omnidoc_xml::case::to_lower(&String::from_utf8_lossy(name));
     ["courier", "consolas", "menlo", "monaco", "mono"]
         .iter()
         .any(|m| l.contains(m))

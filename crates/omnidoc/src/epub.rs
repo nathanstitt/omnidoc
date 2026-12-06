@@ -202,7 +202,7 @@ fn parse_book(parts: HashMap<Vec<u8>, Vec<u8>>) -> Result<Book, EpubError> {
             metas
                 .iter()
                 .find(|(name, content)| {
-                    omnidoc_gostd::equal_fold(name.trim(), "cover") && !content.is_empty()
+                    name.trim().eq_ignore_ascii_case("cover") && !content.is_empty()
                 })
                 .map(|(_, content)| content.as_str())
         })
@@ -259,7 +259,7 @@ fn parse_book(parts: HashMap<Vec<u8>, Vec<u8>>) -> Result<Book, EpubError> {
 /// with ASCII and Unicode case folded.
 fn has_property(list: &str, token: &str) -> bool {
     list.split_whitespace()
-        .any(|f| omnidoc_gostd::equal_fold(f, token))
+        .any(|f| omnidoc_xml::case::equal_fold(f, token))
 }
 
 /// Compiles a constant byte pattern; panics if the pattern is not valid.
@@ -426,7 +426,7 @@ impl ResourceLoader for EpubLoader {
 /// Go `epubContentType`: the content type of an extension, or "" (the
 /// engine sniffs).
 fn content_type(reference: &str) -> &'static str {
-    match omnidoc_gostd::to_lower(path::ext(reference)).as_str() {
+    match omnidoc_xml::case::to_lower(path::ext(reference)).as_str() {
         ".css" => "text/css",
         ".png" => "image/png",
         ".jpg" | ".jpeg" => "image/jpeg",

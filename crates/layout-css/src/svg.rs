@@ -77,7 +77,7 @@ impl<'a> SvgCache<'a> {
             .next()
             .unwrap_or_default()
             .trim();
-        if omnidoc_gostd::to_lower(content_type) != SVG_CONTENT_TYPE {
+        if omnidoc_xml::case::to_lower(content_type) != SVG_CONTENT_TYPE {
             return ParsedSvg::default();
         }
         ParsedSvg {

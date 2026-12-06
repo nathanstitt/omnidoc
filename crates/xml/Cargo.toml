@@ -7,7 +7,6 @@ publish = false
 description = "The XML layer of the OOXML and EPUB readers: Go encoding/xml tokens, an element tree, and the Unmarshal rules that change a result."
 
 [dependencies]
-omnidoc-gostd = { path = "../gostd" }
 libm = "0.2"
 quick-xml = { version = "0.42" }
 thiserror = "2.0.21"

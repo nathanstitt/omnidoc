@@ -175,7 +175,7 @@ fn content_type_by_ext(reference: &str) -> &'static str {
     let name = reference.rsplit('/').next().unwrap_or(reference);
     match name
         .rfind('.')
-        .map(|i| omnidoc_gostd::to_lower(&name[i..]))
+        .map(|i| name[i..].to_ascii_lowercase())
         .as_deref()
     {
         Some(".css") => "text/css",

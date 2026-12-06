@@ -26,7 +26,7 @@ fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
 
 /// Go `parseCropStrategy`.
 fn parse_crop_strategy(s: &str) -> Result<Strategy, String> {
-    match omnidoc_gostd::to_lower(s.trim()).as_str() {
+    match omnidoc_xml::case::to_lower(s.trim()).as_str() {
         "center" | "centre" => Ok(Strategy::Center),
         "north" | "top" => Ok(Strategy::North),
         "south" | "bottom" => Ok(Strategy::South),

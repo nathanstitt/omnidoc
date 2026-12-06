@@ -34,7 +34,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
 | `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported, with a Go defect not copied (see "DirLoader with a relative base"). The loader has no context (see "Cancellation") |
 | `pkg/resource` `http.go` (`HTTPLoader`), Go `net/http` client redirects, `x/net/http/httpproxy` | `crates/resource` `http.rs` (`HttpLoader`, `redact`), `proxy.rs` (`ProxyConfig`, `ProxyFunc`) | Ported with `ureq` 2.12 and `rustls` (owner decision, 2026-12-05), with Go defects not copied (see "HTTP loader"). Cancellation by context is not ported |
-| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_gostd::url` | Ported for the parts the loader uses |
+| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_resource::url` | Ported for the parts the loader uses; `String` is `Display` |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
 | `adrg/sysfont` | `fontdb` 0.23 | Replaced |
 | `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
@@ -68,11 +68,11 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
 | `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
 | `pkg/internal/pptx`; `pkg/omnidoc` `pptx_frontend.go` | `crates/omnidoc` `pptx.rs` (`Presentation`, `presentation_to_html`); `Format::Pptx` in `document.rs` | Ported. The parts are streamed with `omnidoc_xml::decoder::Decoder` |
-| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
-| Go `net/http.DetectContentType` | `omnidoc_gostd::sniff::detect_content_type` | Ported |
+| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_zip::path` (the XLSX copies use it) | Ported |
+| Go `net/http.DetectContentType` | `crates/omnidoc/src/sniff.rs` (`detect_content_type`, private) | Ported |
 | Go `xml.Decoder.Token` (the checks over `RawToken`) | `omnidoc_xml::decoder::Decoder` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
-| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Rewritten: the proleptic Gregorian calendar with checked arithmetic (rule `no-go-int-wrap-time`) |
+| `time.Time` (the date arithmetic of `numfmt`) | `crates/xlsx/src/time.rs` (`omnidoc_xlsx::DateTime`) | Rewritten: the proleptic Gregorian calendar with checked arithmetic (rule `no-go-int-wrap-time`) |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
@@ -86,14 +86,14 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
 | `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input is fetched with `Document::open_url`. Cancellation by context is not ported |
-| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `std::fs`; the `std::io::Error` is the `source()` of the omnidoc error | Not reproduced (owner decision, 2026-12-05: error text need not match Go). `omnidoc_gostd::os` is removed |
+| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `std::fs`; the `std::io::Error` is the `source()` of the omnidoc error | Not reproduced (owner decision, 2026-12-05: error text need not match Go). The Go `os` texts are removed |
 | `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
 | `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
 | `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
-| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd`; in CSS, `crates/css/src/number.rs` and the ASCII case functions of `str` | Reproduced where other crates use it. CSS text no longer uses it: the CSS number grammar and ASCII case (rules `css-number-grammar`, `css-keyword-ascii-case`) |
+| `strconv.ParseFloat`, `strconv.FormatFloat` (`%g`), `strconv.Atoi`, `strings.ToLower`, `strings.ToUpper`, `strings.EqualFold`, `strconv.Quote` | `omnidoc_xml::number` (`parse_float`, `parse_float_or_inf`, `format_g`), `omnidoc_xml::case` (`to_lower`, `to_upper`, `equal_fold`), `str::parse::<i64>` (with `IntErrorKind` where the reader keeps the limit of an overflow), `{:?}` for quoting; in CSS, `crates/css/src/number.rs` and the ASCII case functions of `str` | The float grammar and the simple case mapping are reproduced where other crates use them. `str::parse::<i64>` has the `Atoi` grammar. Quoting is Rust `{:?}` (owner decision, 2026-12-05: error text need not match Go). CSS text no longer uses them: the CSS number grammar and ASCII case (rules `css-number-grammar`, `css-keyword-ascii-case`) |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
 | `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
 | Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
@@ -932,8 +932,8 @@ differences**. `Engine::unported` is removed: nothing is left that it can name.
 ## Compound files (CFB)
 
 `crates/cfb` (Go `pkg/internal/cfb`) reads OLE2 containers: the header, the DIFAT, the FAT, the
-directory tree, the mini stream. The error text is the Go text (`%q` through
-`omnidoc_gostd::quote`, `%w` wrappers through `Error::within`), because callers show it.
+directory tree, the mini stream. A name is found with the simple case folding of
+`omnidoc_xml::case::equal_fold`.
 
 Go `TestRecordCFB` (`pkg/internal/cfb/portcfb_test.go`) records a text transcript (each `List`
 entry, each `ReadStream` result with an FNV-1a hash, and `Has`/`HasStream`/`ReadStream` probes)
@@ -945,8 +945,6 @@ inputs (407 opened), 0 differences**.
 Mutation check: 14 changes, 13 detected. Not detected: the limit of the DIFAT walk, which is
 equivalent (the cycle check stops the walk first).
 
-`omnidoc_gostd::quote` escapes the characters that Rust can tell are not printable; Go
-`unicode.IsPrint` uses the Unicode tables, so a rare format character can be quoted differently.
 
 ## ZIP archives
 
@@ -1103,7 +1101,7 @@ that is not well-formed fails at the same point as in Go, but the error text is 
 Intended divergences:
 
 - `column_name` above 8 letters: Go panics (an index out of range); Rust gives the letters.
-- `gostd::to_upper` keeps a character whose upper case has more than one character (Go
+- `omnidoc_xml::case::to_upper` keeps a character whose upper case has more than one character (Go
   `unicode.ToUpper` does the same; `str::to_uppercase` does not).
 - Cancellation: Go `OpenBytes` takes a context and checks it between sheets. The Rust reader
   has no context (see "Cancellation").
@@ -1175,7 +1173,7 @@ Intended divergences:
   content are the same.
 
 Quirks kept: a cache name is matched to a date header with the 13 date layouts of Go
-`cacheNameLayouts` through `omnidoc_gostd::time::parse_date` (Go `time.Parse` for date fields:
+`cacheNameLayouts` through `parse_date` of `crates/xlsx/src/time.rs` (Go `time.Parse` for date fields:
 the two-digit year rule, padded and unpadded fields, month names in any ASCII case, a space that
 matches more spaces); a text,
 CDATA or attribute value with a character that XML does not allow is a parse error
@@ -1820,7 +1818,7 @@ print media when `pdf.print` is set for a PDF output) and call `Document::write`
 pair again against the document's format and gives each writer its options with the conversion's
 log function and bundled fonts. `convert_file` writes through a buffer and gives a flush error
 only when the conversion succeeded (Go: the close error). The file errors have the Go text
-(`open <path>: no such file or directory`, `omnidoc_gostd::os`); `Document::open` and
+(`open <path>: no such file or directory`, from the removed `omnidoc_gostd::os`); `Document::open` and
 `open_html_file` use it too.
 
 `tests/convert.rs` against `TestRecordConvert` (`pkg/omnidoc/portconvert_test.go`): `Convert` of 15
@@ -1952,7 +1950,7 @@ bundled fonts it finds the font beside it only. `ChainFontProvider` has a unit t
 ## HTTP loader
 
 `crates/resource/src/http.rs` (`HttpLoader`, `redact`), `proxy.rs` (Go `x/net/http/httpproxy`) and
-`omnidoc_gostd::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
+`omnidoc_resource::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
 userinfo, the `url.Error` text, and `netip.ParseAddr` for IP literals). The client is `ureq` 2.12
 with `rustls` (owner decision, 2026-12-05). Its own redirects and its proxy from the environment
 are off: the loader follows the redirects itself (at most 10, each `Location` resolved by the Go
@@ -2750,10 +2748,10 @@ Go defects that the port copied, then fixed. The tests are in
   decision of 2026-12-05 to reject malformed input). Test:
   `two_relationships_of_a_single_type_are_an_error` in `crates/omnidoc/src/pptx.rs`. No snapshot
   changes (the corpus has no PPTX).
-- `no-go-int-wrap-time`: `crates/gostd/src/time.rs` copied the Go calendar code with the
+- `no-go-int-wrap-time`: the Go `time` port (now `crates/xlsx/src/time.rs`) copied the Go calendar code with the
   wraparound of Go `int`, so a far Excel serial gave a meaningless date, and Go `Sub` stopped at
   about 292 years, so `set_date` of a date after about 2191 wrote a wrong serial. The calendar
-  is now the proleptic Gregorian calendar with `i128` arithmetic; `Time::date`, `add_days` and
+  is now the proleptic Gregorian calendar with `i128` arithmetic; `DateTime::new`, `add_days` and
   `add_seconds` give `None` out of the range of the type, and `sub` is exact. A serial is a date
   only from -9999-01-01 to 9999-12-31 (ECMA-376 Part 1 18.17.4.1): out of that range a cell with
   a date format is a number with General text (`numfmt::date_value`, `format_serial_date`), and

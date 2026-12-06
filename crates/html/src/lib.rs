@@ -165,7 +165,7 @@ impl Document {
             // A later attribute with the same key replaces the earlier one
             // (a key is the local name, so `href` and `xlink:href` on a
             // foreign element are one key).
-            let key = omnidoc_gostd::to_lower(&attr.name.local);
+            let key = omnidoc_xml::case::to_lower(&attr.name.local);
             match el.attrs.iter_mut().find(|(k, _)| *k == key) {
                 Some(existing) => existing.1 = attr.value.to_string(),
                 None => el.attrs.push((key, attr.value.to_string())),
@@ -203,7 +203,10 @@ impl Document {
                 }
             }
             "link"
-                if omnidoc_gostd::equal_fold(el.attr("rel").unwrap_or_default(), "stylesheet") =>
+                if omnidoc_xml::case::equal_fold(
+                    el.attr("rel").unwrap_or_default(),
+                    "stylesheet",
+                ) =>
             {
                 if let Some(href) = el.attr("href").filter(|h| !h.is_empty()) {
                     self.link_refs.push(href.to_string());

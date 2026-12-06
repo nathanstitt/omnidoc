@@ -808,7 +808,6 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-docx",
  "omnidoc-font",
- "omnidoc-gostd",
  "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-layout",
@@ -840,7 +839,7 @@ dependencies = [
 name = "omnidoc-cfb"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
+ "omnidoc-xml",
  "thiserror",
 ]
 
@@ -849,7 +848,6 @@ name = "omnidoc-cli"
 version = "2.0.0"
 dependencies = [
  "omnidoc",
- "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
  "png",
@@ -880,7 +878,6 @@ dependencies = [
 name = "omnidoc-docx"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
  "thiserror",
@@ -898,7 +895,6 @@ dependencies = [
 name = "omnidoc-filtereffects"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-xml",
 ]
 
@@ -928,10 +924,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "omnidoc-gostd"
-version = "0.0.0"
-
-[[package]]
 name = "omnidoc-heif"
 version = "0.0.0"
 dependencies = [
@@ -952,7 +944,7 @@ version = "0.0.0"
 dependencies = [
  "html5ever",
  "omnidoc-css",
- "omnidoc-gostd",
+ "omnidoc-xml",
  "thiserror",
 ]
 
@@ -986,7 +978,6 @@ dependencies = [
  "omnidoc-css",
  "omnidoc-filtereffects",
  "omnidoc-font",
- "omnidoc-gostd",
  "omnidoc-heif",
  "omnidoc-html",
  "omnidoc-inline",
@@ -999,6 +990,7 @@ dependencies = [
  "omnidoc-svg",
  "omnidoc-svg-draw",
  "omnidoc-testlog",
+ "omnidoc-xml",
  "png",
  "thiserror",
  "tracing",
@@ -1013,10 +1005,10 @@ dependencies = [
  "fontdb",
  "omnidoc-css",
  "omnidoc-font",
- "omnidoc-gostd",
  "omnidoc-render",
  "omnidoc-resource",
  "omnidoc-testlog",
+ "omnidoc-xml",
  "tracing",
 ]
 
@@ -1086,7 +1078,6 @@ dependencies = [
 name = "omnidoc-resource"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "thiserror",
  "ureq",
 ]
@@ -1098,7 +1089,6 @@ dependencies = [
  "libm",
  "omnidoc-css",
  "omnidoc-filtereffects",
- "omnidoc-gostd",
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-svg-filter",
@@ -1157,7 +1147,6 @@ version = "0.0.0"
 dependencies = [
  "encoding_rs",
  "omnidoc-cfb",
- "omnidoc-gostd",
  "omnidoc-xlsx",
  "thiserror",
 ]
@@ -1166,7 +1155,6 @@ dependencies = [
 name = "omnidoc-xlsx"
 version = "0.0.0"
 dependencies = [
- "omnidoc-gostd",
  "omnidoc-xml",
  "omnidoc-zip",
  "thiserror",
@@ -1177,7 +1165,6 @@ name = "omnidoc-xml"
 version = "0.0.0"
 dependencies = [
  "libm",
- "omnidoc-gostd",
  "quick-xml",
  "thiserror",
 ]

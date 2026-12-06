@@ -147,7 +147,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
     // encoding, and an unknown extension keeps png.
     let mut format = fs.get_str("format").to_string();
     if !fs.is_set("format") {
-        match omnidoc_gostd::to_lower(omnidoc_zip::path::ext(out)).as_str() {
+        match omnidoc_zip::path::ext(out).to_ascii_lowercase().as_str() {
             ".jpg" | ".jpeg" => format = "jpg".into(),
             ".webp" => format = "webp".into(),
             _ => {}
@@ -262,7 +262,7 @@ pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Ve
     if count == 0 {
         return Err("document has no pages".into());
     }
-    if omnidoc_gostd::equal_fold(range.trim(), "all") {
+    if range.trim().eq_ignore_ascii_case("all") {
         return Ok((0..count).collect());
     }
     let count_i = count as i64;

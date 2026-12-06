@@ -17,14 +17,16 @@ pub(crate) fn classify_control(tag: &str, input_type: Option<&str>) -> Option<Co
         "textarea" => ControlKind::Textarea,
         "select" => ControlKind::Select,
         "button" => ControlKind::Button,
-        "input" => match omnidoc_gostd::to_lower(input_type.unwrap_or_default().trim()).as_str() {
-            "hidden" => return None,
-            "password" => ControlKind::Password,
-            "checkbox" => ControlKind::Checkbox,
-            "radio" => ControlKind::Radio,
-            "submit" | "button" | "reset" => ControlKind::Button,
-            _ => ControlKind::Text,
-        },
+        "input" => {
+            match omnidoc_xml::case::to_lower(input_type.unwrap_or_default().trim()).as_str() {
+                "hidden" => return None,
+                "password" => ControlKind::Password,
+                "checkbox" => ControlKind::Checkbox,
+                "radio" => ControlKind::Radio,
+                "submit" | "button" | "reset" => ControlKind::Button,
+                _ => ControlKind::Text,
+            }
+        }
         _ => ControlKind::None,
     })
 }
@@ -109,7 +111,7 @@ fn button_label(c: &ReplacedContent) -> String {
     let kind = c
         .attrs
         .get("type")
-        .map(|t| omnidoc_gostd::to_lower(t.trim()))
+        .map(|t| omnidoc_xml::case::to_lower(t.trim()))
         .unwrap_or_default();
     match kind.as_str() {
         "submit" => "Submit".into(),

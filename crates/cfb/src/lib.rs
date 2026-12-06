@@ -421,7 +421,7 @@ impl<'a> File<'a> {
             match self
                 .children(cur)
                 .into_iter()
-                .find(|&id| omnidoc_gostd::equal_fold(&self.dir[id as usize].name, name))
+                .find(|&id| omnidoc_xml::case::equal_fold(&self.dir[id as usize].name, name))
             {
                 Some(id) => cur = id,
                 None => {

@@ -35,7 +35,7 @@ fn max_digit_width_px(f: &Font) -> f64 {
     } else {
         f.size
     };
-    let name = omnidoc_gostd::to_lower(f.name.trim());
+    let name = omnidoc_xml::case::to_lower(f.name.trim());
     let ratio = digit_width_em(&name).unwrap_or(1038.0 / 2048.0);
     let px = (size * 96.0 / 72.0 * ratio).round();
     // Not `max`: a NaN size stays NaN, as in Go.
@@ -63,7 +63,7 @@ pub(crate) fn derived_default_col_width(base_col_width: i64, default_font: &Font
 /// Go `excelDefaultRowHeight`: 12.75 pt for Arial 10, else 15 pt (the
 /// height of Calibri 11, the default of Excel).
 pub(crate) fn excel_default_row_height(f: &Font) -> f64 {
-    if omnidoc_gostd::equal_fold(f.name.trim(), "arial") && f.size == 10.0 {
+    if omnidoc_xml::case::equal_fold(f.name.trim(), "arial") && f.size == 10.0 {
         12.75
     } else {
         15.0

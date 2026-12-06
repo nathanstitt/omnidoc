@@ -10,7 +10,7 @@ description = "Font faces for reflow text: @font-face, a font directory, system 
 omnidoc-css = { path = "../css" }
 omnidoc-font = { path = "../font" }
 omnidoc-resource = { path = "../resource" }
-omnidoc-gostd = { path = "../gostd" }
+omnidoc-xml = { path = "../xml" }
 omnidoc-render = { path = "../render" }
 fontdb = { version = "0.23", default-features = false, features = ["fs", "fontconfig"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

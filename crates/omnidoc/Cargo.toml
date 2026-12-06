@@ -7,7 +7,6 @@ publish = false
 description = "Open, render and convert documents: the public API of omnidoc."
 
 [dependencies]
-omnidoc-gostd = { path = "../gostd" }
 omnidoc-cfb = { path = "../cfb" }
 omnidoc-zip = { path = "../zip" }
 omnidoc-css = { path = "../css" }
@@ -47,7 +46,6 @@ omnidoc-testlog = { path = "../testlog" }
 png = "0.18"
 omnidoc-layout-font = { path = "../layout-font" }
 base64 = "0.22"
-omnidoc-gostd = { path = "../gostd" }
 omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-css = { path = "../css" }
 omnidoc-layout-css = { path = "../layout-css" }

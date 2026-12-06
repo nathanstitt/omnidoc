@@ -746,7 +746,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                                 .iter()
                                 .filter(|a| a.key == "val" && a.value.len() == 6)
                             {
-                                run.color_rgb = omnidoc_gostd::to_upper(&a.value);
+                                run.color_rgb = omnidoc_xml::case::to_upper(&a.value);
                             }
                         }
                     }

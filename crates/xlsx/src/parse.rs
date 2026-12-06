@@ -640,7 +640,7 @@ pub(crate) fn parse_styles(data: Option<&[u8]>) -> StyleTable {
 
 /// An `ARGB` or `RGB` hex as `RRGGBB` (upper case), or "".
 pub(crate) fn normalize_rgb(v: &str) -> String {
-    let v = omnidoc_gostd::to_upper(v.trim());
+    let v = omnidoc_xml::case::to_upper(v.trim());
     let v = if v.len() == 8 {
         v.get(2..).unwrap_or_default().to_string()
     } else {

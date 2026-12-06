@@ -157,13 +157,13 @@ fn w_twips(e: &StartElement, local: &str) -> Option<Twips> {
 
 fn on_off(v: &str) -> bool {
     matches!(
-        omnidoc_gostd::to_lower(v.trim()).as_str(),
+        omnidoc_xml::case::to_lower(v.trim()).as_str(),
         "" | "1" | "true" | "on" | "yes"
     )
 }
 
 fn justify(v: &str) -> Justify {
-    match omnidoc_gostd::to_lower(v.trim()).as_str() {
+    match omnidoc_xml::case::to_lower(v.trim()).as_str() {
         "center" => Justify::Center,
         "right" | "end" => Justify::Right,
         "both" | "distribute" => Justify::Both,

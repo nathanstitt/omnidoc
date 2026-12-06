@@ -186,7 +186,7 @@ impl<'a> SheetEdit<'a> {
             // tabColor comes before the other children of sheetPr.
             None => pr.insert_child_at(0, Element::new("tabColor")),
         };
-        tc.create_attr("rgb", &format!("FF{}", omnidoc_gostd::to_upper(rgb)));
+        tc.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
     }
 
     /// Go `Frozen`: the frozen rows and columns.
@@ -978,7 +978,7 @@ pub(crate) fn rename_sheet_refs(formula: &str, old: &str, new: &str) -> String {
             let hit = forms.iter().find(|form| {
                 formula
                     .get(i..i + form.len())
-                    .is_some_and(|w| omnidoc_gostd::equal_fold(w, form))
+                    .is_some_and(|w| omnidoc_xml::case::equal_fold(w, form))
             });
             if let Some(form) = hit {
                 out.extend_from_slice(repl.as_bytes());

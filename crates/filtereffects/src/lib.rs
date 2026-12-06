@@ -2,7 +2,7 @@
 //! Effects 1 §5). Port of Go `pkg/internal/filtereffects`. The HTML layout
 //! and the SVG crate use it; it does no rendering.
 
-use omnidoc_gostd::to_lower;
+use omnidoc_xml::case::to_lower;
 use omnidoc_xml::number::parse_float;
 
 /// One filter function, with its argument resolved.

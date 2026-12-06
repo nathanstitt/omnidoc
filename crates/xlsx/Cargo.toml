@@ -7,7 +7,6 @@ publish = false
 description = "SpreadsheetML (.xlsx) workbooks: read and edit. Port of Go pkg/xlsx."
 
 [dependencies]
-omnidoc-gostd = { path = "../gostd" }
 omnidoc-zip = { path = "../zip" }
 omnidoc-xml = { path = "../xml" }
 thiserror = "2.0.21"

@@ -60,13 +60,30 @@ A Rust workspace replaces the Go module. The record of the port is in
     `omnidoc_xls::Corrupt`, `omnidoc_filter::{StageError, CcittError}`,
     `omnidoc_xlsx::{BadRef, NotXlsx}`, `omnidoc_pdfwrite::Error`,
     `omnidoc_layout_css::ImageError`, `omnidoc_resource::{FetchError, Transport, DataUrlError,
-    CgiProxy}` and `omnidoc_gostd::url::{ParseError, ParseErrorKind, AddrError}`. The variants
+    CgiProxy}` and `omnidoc_resource::url::{ParseError, ParseErrorKind, AddrError}`. The variants
     of the error enums of `zip`, `xlsx`, `xls`, `svg`, `heif` and `hevc` changed.
   - Functions that returned `Result<_, String>` return the typed error:
-    `omnidoc_layout_css::decode_image_bytes`, `omnidoc_gostd::url::{parse, parse_addr}`,
+    `omnidoc_layout_css::decode_image_bytes`, `omnidoc_resource::url::{parse, parse_addr}`,
     `Url::set_path` and `ProxyFunc::proxy_for`.
-  - `omnidoc_gostd::os` (the Go `os.PathError` texts) is removed. `omnidoc_gostd::ErrorChain`
-    writes an error and its causes as `a: b: c`.
+  - The Go `os.PathError` texts are removed. `omnidoc_render::ErrorChain` writes an error and
+    its causes as `a: b: c`.
+  - Error and log texts quote a value with Rust `{:?}`, not with the Go `%q` form (for
+    example `"\u{5}"`, not `"\x05"`). A page number of `--pages` that does not parse gives
+    the Rust parse error text, not the `strconv.Atoi` text.
+- The crate `omnidoc-gostd` is removed. Its public items moved:
+  - `url` (`Url`, `Userinfo`, `parse`, `parse_addr` and the errors) to
+    `omnidoc_resource::url`. `Url::string()` and `Userinfo::string()` are replaced by
+    `Display`.
+  - `path` (`clean`, `join`, `dir`, `base`, `ext`) to `omnidoc_zip::path`.
+  - `ErrorChain` to `omnidoc_render::ErrorChain`.
+  - `time::Time` to `omnidoc_xlsx::DateTime`; `date(...)` is `DateTime::new(...)`.
+    `time::parse_date` is private to `omnidoc-xlsx`.
+  - `sniff::detect_content_type` is private to `omnidoc`.
+  - `parse_float`, `parse_float_lossy` and `format_g` to `omnidoc_xml::number` as
+    `parse_float`, `parse_float_or_inf` and `format_g`.
+  - `to_lower`, `to_upper` and `equal_fold` to `omnidoc_xml::case`.
+  - `atoi`, `atoi_go`, `format_f`, `quote` and `quote_bytes` are removed: use `str::parse`,
+    `{}` and `{:?}`.
   - The command line writes `error: a: b: c` (the error and each cause) in place of
     `omnidoc: <text>`. The exit codes are unchanged.
 
