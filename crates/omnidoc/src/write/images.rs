@@ -20,16 +20,14 @@ pub(crate) struct ImageExporter {
 }
 
 impl ImageExporter {
-    /// `None` when `dir` is empty.
-    pub(crate) fn new(dir: &str, reference: &str) -> Option<ImageExporter> {
-        if dir.is_empty() {
-            return None;
-        }
-        let reference = if reference.is_empty() {
-            omnidoc_zip::path::base(dir).to_string()
-        } else {
-            reference.to_string()
-        };
+    /// `None` when there is no `dir` (or it is empty). The reference is the
+    /// last element of `dir` when there is none.
+    pub(crate) fn new(dir: Option<&str>, reference: Option<&str>) -> Option<ImageExporter> {
+        let dir = dir.filter(|d| !d.is_empty())?;
+        let reference = reference
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| omnidoc_zip::path::base(dir))
+            .to_string();
         Some(ImageExporter {
             dir: PathBuf::from(dir),
             reference: reference.trim_end_matches('/').to_string(),

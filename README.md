@@ -108,7 +108,7 @@ use omnidoc::{convert, convert_file, ConvertOptions, Document, Format, OpenOptio
 let doc = Document::open("input.pdf", OpenOptions::new())?;
 
 // Rasterize one page. `rasterize_pages` renders many pages on `workers` threads.
-let opts = RasterOptions { dpi: 150.0, ..Default::default() };
+let opts = RasterOptions { dpi: Some(150.0), ..Default::default() };
 let pixmap = doc.rasterize_page(0, &opts)?;
 
 // Or convert in one call, from any input format to any output format.

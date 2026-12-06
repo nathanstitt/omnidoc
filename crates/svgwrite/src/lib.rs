@@ -43,8 +43,8 @@ const MAX_PIXELS: u64 = 1 << 27;
 pub struct Options {
     /// Fills the page before the content. `None` leaves it transparent.
     pub background: Option<Rgba8>,
-    /// The root `<title>`, when not empty.
-    pub title: String,
+    /// The root `<title>`; none if `None`.
+    pub title: Option<String>,
 }
 
 /// A device-space rectangle that bounds the active clips.
@@ -148,8 +148,8 @@ impl SvgDevice {
             sb,
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">"
         );
-        if !opts.title.is_empty() {
-            let _ = writeln!(sb, "<title>{}</title>", escape_text(&opts.title));
+        if let Some(title) = &opts.title {
+            let _ = writeln!(sb, "<title>{}</title>", escape_text(title));
         }
         if !self.defs.is_empty() {
             sb.push_str("<defs>\n");

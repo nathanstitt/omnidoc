@@ -94,9 +94,9 @@ fn render(rel: &str, print: bool) -> Result<Vec<Pixmap>, String> {
     };
     let doc = Document::open_html_bytes(&data, opts).map_err(|e| e.to_string())?;
     let raster = RasterOptions {
-        dpi: 72.0,
+        dpi: Some(72.0),
         bundled_fonts: true,
-        workers: 1,
+        workers: std::num::NonZeroUsize::new(1),
         ..Default::default()
     };
     let pages = if print {

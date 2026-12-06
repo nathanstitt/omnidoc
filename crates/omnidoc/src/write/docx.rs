@@ -32,11 +32,12 @@ use omnidoc_render::ErrorChain;
 #[derive(Clone, Default)]
 pub struct DocxOptions {
     /// The page size in points; US Letter (612×792) for a value that is
-    /// zero.
-    pub page_width_pt: f64,
-    pub page_height_pt: f64,
-    /// The margin on all sides in points; 72 if zero, none if negative.
-    pub margin_pt: f64,
+    /// `None` (or not above 0).
+    pub page_width_pt: Option<f64>,
+    pub page_height_pt: Option<f64>,
+    /// The margin on all sides in points; 72 if `None`; a negative value
+    /// is 0.
+    pub margin_pt: Option<f64>,
 }
 
 impl Document {
@@ -116,23 +117,21 @@ fn twips(pt: f64) -> docx::Twips {
 }
 
 fn margin_of(opts: &DocxOptions) -> f64 {
-    let m = opts.margin_pt;
-    if m < 0.0 {
-        0.0
-    } else if m == 0.0 {
-        72.0
-    } else {
-        m
-    }
+    opts.margin_pt
+        .map_or(72.0, |m| if m < 0.0 { 0.0 } else { m })
+}
+
+/// A page size that is set and above 0, else `default`.
+fn size_or(v: Option<f64>, default: f64) -> f64 {
+    v.filter(|&v| v > 0.0).unwrap_or(default)
 }
 
 /// Go `sectionProps`: the page of the options in twips.
 fn section_props(opts: &DocxOptions) -> docx::SectionProps {
-    let or = |v: f64, d: f64| if v <= 0.0 { d } else { v };
     let m = twips(margin_of(opts));
     docx::SectionProps {
-        page_w: twips(or(opts.page_width_pt, 612.0)),
-        page_h: twips(or(opts.page_height_pt, 792.0)),
+        page_w: twips(size_or(opts.page_width_pt, 612.0)),
+        page_h: twips(size_or(opts.page_height_pt, 792.0)),
         margin_top: m,
         margin_bottom: m,
         margin_left: m,
@@ -530,10 +529,7 @@ impl Writer<'_> {
 
     /// The page width less the margins, in twips, at least 20.
     fn content_width_twips(&self) -> i64 {
-        let page_w = match self.opts.page_width_pt {
-            w if w <= 0.0 => 612.0,
-            w => w,
-        };
+        let page_w = size_or(self.opts.page_width_pt, 612.0);
         twips(page_w - 2.0 * margin_of(self.opts)).0.max(20)
     }
 }

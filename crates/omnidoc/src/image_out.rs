@@ -17,9 +17,9 @@ pub struct ImageOptions {
     /// The encoding: [`Format::Png`] (the default for
     /// [`Format::Unknown`]), [`Format::Jpeg`] or [`Format::WebP`].
     pub format: Format,
-    /// The JPEG quality, 1 to 100; 90 if 0. PNG and WebP are lossless
-    /// (WebP output is always VP8L).
-    pub quality: u8,
+    /// The JPEG quality, 1 to 100 (a value outside is clamped); 90 if
+    /// `None`. PNG and WebP are lossless (WebP output is always VP8L).
+    pub quality: Option<u8>,
     /// The page that a conversion writes (an output holds one image).
     /// [`Document::write_image`] takes its page as a parameter.
     pub page: usize,
@@ -39,10 +39,7 @@ impl ImageOptions {
     }
 
     fn quality(&self) -> u8 {
-        match self.quality {
-            0 => 90,
-            q => q.min(100),
-        }
+        self.quality.map_or(90, |q| q.clamp(1, 100))
     }
 }
 
@@ -326,6 +323,9 @@ mod tests {
             }
             .quality()
         };
-        assert_eq!((q(0), q(1), q(100), q(200)), (90, 1, 100, 100));
+        assert_eq!(
+            (q(None), q(Some(0)), q(Some(1)), q(Some(100)), q(Some(200))),
+            (90, 1, 1, 100, 100)
+        );
     }
 }

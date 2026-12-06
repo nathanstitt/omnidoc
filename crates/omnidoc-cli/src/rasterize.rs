@@ -1,6 +1,8 @@
 //! The "rasterize" command and the helpers that "convert" shares with it
 //! (Go `cmd/omnidoc/rasterize.go`).
 
+use std::num::{NonZeroU32, NonZeroUsize};
+
 use omnidoc::{Format, ImageOptions, OpenOptions, RasterOptions};
 
 use crate::convert::{open_input, render_pages};
@@ -190,7 +192,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
             dpi: fit_dpi(&fs, dpi, max_width, max_height),
             max_width_px: pixels(max_width),
             max_height_px: pixels(max_height),
-            workers: workers as usize,
+            workers: usize::try_from(workers).ok().and_then(NonZeroUsize::new),
             bundled_fonts,
             ..Default::default()
         },
@@ -210,29 +212,26 @@ pub(crate) fn check_page_size(page_size: &str) -> Result<(), String> {
 }
 
 /// The JPEG quality of the `--quality` flag: Go clamps it to 1–100, and 0
-/// or less is 90.
-pub(crate) fn quality(q: i64) -> u8 {
+/// or less is the default (90).
+pub(crate) fn quality(q: i64) -> Option<u8> {
     match q {
-        ..=0 => 0,
-        101.. => 100,
-        q => q as u8,
+        ..=0 => None,
+        101.. => Some(100),
+        q => u8::try_from(q).ok(),
     }
 }
 
-/// A `--max-width` or `--max-height` that was checked to be 0 or more.
-pub(crate) fn pixels(n: i64) -> u32 {
-    u32::try_from(n).unwrap_or(u32::MAX)
+/// A `--max-width` or `--max-height` that was checked to be 0 or more; 0
+/// is no limit.
+pub(crate) fn pixels(n: i64) -> Option<NonZeroU32> {
+    NonZeroU32::new(u32::try_from(n).unwrap_or(u32::MAX))
 }
 
 /// Go `fitDPI`: with `--max-width` or `--max-height`, a DPI is a ceiling,
-/// so the default of `--dpi` must not become one: an unset `--dpi` is 0
-/// (the page fills the box).
-pub(crate) fn fit_dpi(fs: &FlagSet, dpi: f64, max_width: i64, max_height: i64) -> f64 {
-    if (max_width <= 0 && max_height <= 0) || fs.is_set("dpi") {
-        dpi
-    } else {
-        0.0
-    }
+/// so the default of `--dpi` must not become one: an unset `--dpi` is
+/// `None` (the page fills the box).
+pub(crate) fn fit_dpi(fs: &FlagSet, dpi: f64, max_width: i64, max_height: i64) -> Option<f64> {
+    ((max_width <= 0 && max_height <= 0) || fs.is_set("dpi")).then_some(dpi)
 }
 
 /// Go `isHTTPURL`.
@@ -376,12 +375,13 @@ mod tests {
     fn misc() {
         assert_eq!(output_path("p-%d-%d.png", 1), "p-2-2.png");
         assert_eq!(output_path("p.png", 1), "p.png");
-        assert_eq!(quality(0), 0);
-        assert_eq!(quality(-3), 0);
-        assert_eq!(quality(1), 1);
-        assert_eq!(quality(100), 100);
-        assert_eq!(quality(101), 100);
-        assert_eq!(pixels(1 << 40), u32::MAX);
+        assert_eq!(quality(0), None);
+        assert_eq!(quality(-3), None);
+        assert_eq!(quality(1), Some(1));
+        assert_eq!(quality(100), Some(100));
+        assert_eq!(quality(101), Some(100));
+        assert_eq!(pixels(1 << 40), NonZeroU32::new(u32::MAX));
+        assert_eq!(pixels(0), None);
         assert!(check_page_size("").is_ok());
         assert!(check_page_size("tall").is_ok());
         assert!(check_page_size("a4").is_err());

@@ -20,12 +20,12 @@ pub struct HtmlWriteOptions {
     /// Only the markup of the body, with no `<!DOCTYPE>`, `<html>` or
     /// `<head>`.
     pub fragment: bool,
-    /// When not empty, each `data:` image is written to a file in this
-    /// directory, and the output refers to the file.
-    pub image_dir: String,
+    /// When set (and not empty), each `data:` image is written to a file in
+    /// this directory, and the output refers to the file.
+    pub image_dir: Option<String>,
     /// The prefix of the reference to a written image; the default is the
     /// last element of `image_dir`.
-    pub image_ref: String,
+    pub image_ref: Option<String>,
 }
 
 impl Document {
@@ -33,7 +33,7 @@ impl Document {
     pub fn write_html(&self, out: &mut dyn Write, opts: &HtmlWriteOptions) -> Result<(), Error> {
         let _span = tracing::info_span!("omnidoc.write", to = "html").entered();
         let root = self.structure_root(Format::Html)?;
-        let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
+        let exporter = ImageExporter::new(opts.image_dir.as_deref(), opts.image_ref.as_deref());
         let image_src = |src: &str| {
             exporter
                 .as_ref()

@@ -245,7 +245,7 @@ fn pattern_fill_goes_to_the_graphics_sink() {
 fn max_ops_cap() {
     let content = "0 0 1 1 re f ".repeat(10);
     let opts = Options {
-        max_ops: 6,
+        max_ops: Some(6),
         ..Default::default()
     };
     // Each rectangle is two operators (re, f).

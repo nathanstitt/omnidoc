@@ -2,6 +2,7 @@
 //! `omnidoc.go`, `open.go`, the HTML part of `html_backend.go`,
 //! `reflow_backend.go` and `pdf_backend.go`.
 
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -185,28 +186,31 @@ impl OpenOptions {
 /// The options of a raster (Go `RasterOptions`).
 #[derive(Clone, Default)]
 pub struct RasterOptions {
-    /// The resolution; 150 if it is 0 or less.
-    pub dpi: f64,
+    /// The resolution; 150 if `None` (or a value that is not above 0).
+    /// With a largest raster, the resolution is a ceiling, and `None` lets
+    /// the page fill the largest raster.
+    pub dpi: Option<f64>,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
-    /// The threads of `rasterize_pages`; the number of processors if 0.
-    pub workers: usize,
+    /// The threads of `rasterize_pages`; the number of processors if
+    /// `None`.
+    pub workers: Option<NonZeroUsize>,
     /// The fonts for a PDF font that is not embedded; the fonts of the
     /// operating system if `None` (unless `bundled_fonts`).
     pub font_provider: Option<Arc<dyn omnidoc_font::Provider>>,
     pub bundled_fonts: bool,
-    /// The largest raster: the scale is lowered so that the page fits. 0
-    /// for no limit.
-    pub max_width_px: u32,
-    pub max_height_px: u32,
+    /// The largest raster: the scale is lowered so that the page fits.
+    /// `None` for no limit.
+    pub max_width_px: Option<NonZeroU32>,
+    pub max_height_px: Option<NonZeroU32>,
 }
 
 impl RasterOptions {
     fn dpi(&self) -> f64 {
-        if self.dpi <= 0.0 {
-            150.0
-        } else {
-            self.dpi
+        // A NaN resolution stays NaN, and fails the size check.
+        match self.dpi {
+            Some(d) if d > 0.0 || d.is_nan() => d,
+            _ => 150.0,
         }
     }
 
@@ -494,33 +498,35 @@ impl Document {
     /// Go `fitRaster`: the DPI that fits the page in the largest raster.
     fn fit_raster(&self, index: usize, opts: &RasterOptions) -> Result<RasterOptions, Error> {
         let mut opts = opts.clone();
-        if opts.max_width_px == 0 && opts.max_height_px == 0 {
+        if opts.max_width_px.is_none() && opts.max_height_px.is_none() {
             return Ok(opts);
         }
         let (w_pt, h_pt) = self.renderer_page_size(index)?;
-        let (max_w, max_h) = (f64::from(opts.max_width_px), f64::from(opts.max_height_px));
+        let max_w = opts.max_width_px.map(|n| f64::from(n.get()));
+        let max_h = opts.max_height_px.map(|n| f64::from(n.get()));
         let mut scale = f64::INFINITY;
-        if opts.max_width_px > 0 {
+        if let Some(max_w) = max_w {
             scale = max_w / w_pt;
         }
-        if opts.max_height_px > 0 {
+        if let Some(max_h) = max_h {
             scale = scale.min(max_h / h_pt);
         }
-        if opts.dpi > 0.0 && opts.dpi / 72.0 < scale {
-            scale = opts.dpi / 72.0;
+        if let Some(dpi) = opts.dpi.filter(|&d| d > 0.0 && d / 72.0 < scale) {
+            scale = dpi / 72.0;
         }
         // A product can round up past the limit; step down until it fits.
+        let over = |size: f64, max: Option<f64>, scale: f64| {
+            max.is_some_and(|max| (size * scale).ceil() > max)
+        };
         for _ in 0..4 {
-            let over_w = opts.max_width_px > 0 && (w_pt * scale).ceil() > max_w;
-            let over_h = opts.max_height_px > 0 && (h_pt * scale).ceil() > max_h;
-            if !over_w && !over_h {
+            if !over(w_pt, max_w, scale) && !over(h_pt, max_h, scale) {
                 break;
             }
             scale = scale.next_down();
         }
-        opts.dpi = scale * 72.0;
-        opts.max_width_px = 0;
-        opts.max_height_px = 0;
+        opts.dpi = Some(scale * 72.0);
+        opts.max_width_px = None;
+        opts.max_height_px = None;
         Ok(opts)
     }
 
@@ -543,11 +549,11 @@ impl Document {
     /// Go `RasterizePages`: pages on `opts.workers` threads, in the order
     /// of `indices`.
     pub fn rasterize_pages(&self, indices: &[usize], opts: &RasterOptions) -> Vec<PageResult> {
-        let workers = match opts.workers {
-            0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
-            n => n,
-        }
-        .min(indices.len());
+        let workers = opts
+            .workers
+            .or_else(|| std::thread::available_parallelism().ok())
+            .map_or(1, |n| n.get())
+            .min(indices.len());
         let mut results: Vec<Option<Result<Pixmap, Error>>> =
             indices.iter().map(|_| None).collect();
         if workers > 0 {
@@ -594,7 +600,7 @@ impl Document {
                     doc,
                     page,
                     &omnidoc_raster::Options {
-                        dpi: opts.dpi(),
+                        dpi: Some(opts.dpi()),
                         background: opts.background,
                         font_provider: opts.font_provider(),
                     },
@@ -629,18 +635,19 @@ impl Document {
 /// only.
 #[derive(Clone, Default)]
 pub struct PdfOptions {
-    /// The page size in points. When it is 0 or less, each page has the
-    /// size of its layout page.
-    pub page_width_pt: f64,
+    /// The page size in points. When it is `None` (or not above 0), each
+    /// page has the size of its layout page.
+    pub page_width_pt: Option<f64>,
     /// When set, a taller layout page is cut into pages of this height.
-    pub page_height_pt: f64,
-    /// The content margin when the height is set: 36 (half an inch) if 0,
-    /// none if negative.
-    pub margin_pt: f64,
-    /// The `/Title` of the document information.
-    pub title: String,
-    /// The threads that paint the pages; the number of processors if 0.
-    pub workers: usize,
+    pub page_height_pt: Option<f64>,
+    /// The content margin when the height is set: 36 (half an inch) if
+    /// `None`; a negative value is 0.
+    pub margin_pt: Option<f64>,
+    /// The `/Title` of the document information; none if `None`.
+    pub title: Option<String>,
+    /// The threads that paint the pages; the number of processors if
+    /// `None`.
+    pub workers: Option<NonZeroUsize>,
     /// Read only by a conversion ([`crate::convert`]): the input is laid
     /// out for print media (`@media print`). [`Document::write_pdf`] does
     /// not read it (the layout is made when the document opens).
@@ -656,11 +663,7 @@ impl Document {
         let Renderer::Reflow { pages, .. } = &self.renderer else {
             return Err(Repr::NoStructure(Format::Pdf).into());
         };
-        let margin = match opts.margin_pt {
-            m if m < 0.0 => 0.0,
-            0.0 => 36.0,
-            m => m,
-        };
+        let margin = opts.margin_pt.map_or(36.0, |m| m.max(0.0));
         omnidoc_pdfwrite::write_document(
             out,
             pages,
@@ -679,15 +682,15 @@ impl Document {
 /// Go `SVGOptions`.
 #[derive(Clone, Default)]
 pub struct SvgOptions {
-    /// User units for each point; 1 if it is 0 or less, or not finite. It
-    /// sets the size of the document only.
-    pub scale: f64,
+    /// User units for each point; 1 if `None` (or a value that is not above
+    /// 0, or not finite). It sets the size of the document only.
+    pub scale: Option<f64>,
     /// Fills the page before the content. `None` leaves it transparent. A
     /// background that the document propagates to the canvas takes
     /// precedence.
     pub background: Option<Rgba8>,
-    /// The root `<title>`.
-    pub title: String,
+    /// The root `<title>`; none if `None`.
+    pub title: Option<String>,
     /// The page that a conversion writes (an output holds one SVG
     /// document). [`Document::write_svg`] takes its page as a parameter.
     pub page: usize,
@@ -709,11 +712,10 @@ impl Document {
         let (w_pt, h_pt) = self
             .renderer_page_size(index)
             .map_err(|e| e.context(Op::WriteSvg))?;
-        let scale = if opts.scale > 0.0 && opts.scale.is_finite() {
-            opts.scale
-        } else {
-            1.0
-        };
+        let scale = opts
+            .scale
+            .filter(|s| *s > 0.0 && s.is_finite())
+            .unwrap_or(1.0);
         let (fw, fh) = ((w_pt * scale).ceil(), (h_pt * scale).ceil());
         if !(fw >= 1.0 && fh >= 1.0 && fw <= f64::from(u32::MAX) && fh <= f64::from(u32::MAX)) {
             return Err(Repr::SvgPageSize {
@@ -790,7 +792,7 @@ impl Document {
                     dev,
                     scale,
                     &omnidoc_raster::Options {
-                        dpi: scale * 72.0,
+                        dpi: Some(scale * 72.0),
                         background: None,
                         font_provider: raster.font_provider(),
                     },

@@ -19,8 +19,8 @@ use crate::RasterDevice;
 /// Options of [`render_page`] and [`run_page`].
 #[derive(Clone, Default)]
 pub struct Options {
-    /// The resolution; 72 if it is 0 or less.
-    pub dpi: f64,
+    /// The resolution; 72 if `None` (or a value that is not above 0).
+    pub dpi: Option<f64>,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
     /// Gives font files for fonts that are not embedded; `None` uses the
@@ -65,7 +65,11 @@ pub fn render_page(
 ) -> Result<Pixmap, RasterError> {
     // Go: `if dpi <= 0 { dpi = 72 }`, so a NaN DPI stays NaN and fails the
     // size check below.
-    let scale = if opts.dpi <= 0.0 { 72.0 } else { opts.dpi } / 72.0;
+    let dpi = match opts.dpi {
+        Some(d) if d > 0.0 || d.is_nan() => d,
+        _ => 72.0,
+    };
+    let scale = dpi / 72.0;
     let (wpt, hpt) = (page.media_box.width(), page.media_box.height());
     let positive = |v: f64| v > 0.0 && v.is_finite();
     if !positive(wpt) || !positive(hpt) {
@@ -140,7 +144,7 @@ pub fn run_page(
         "raster",
     );
     let interp_opts = omnidoc_content::Options {
-        max_ops: 5_000_000,
+        max_ops: Some(5_000_000),
         ..Default::default()
     };
     Interpreter::new(dev, Some(Arc::new(res)), base, interp_opts).run(&content);

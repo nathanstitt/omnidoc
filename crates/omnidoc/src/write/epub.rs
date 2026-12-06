@@ -25,9 +25,9 @@ use omnidoc_render::ErrorChain;
 /// Go `EPUBOptions`.
 #[derive(Clone, Default)]
 pub struct EpubOptions {
-    /// The `dc:title` of the book; when empty, the text of the first `h1`
-    /// that has text, else "Document".
-    pub title: String,
+    /// The `dc:title` of the book; when `None` (or empty), the text of the
+    /// first `h1` that has text, else "Document".
+    pub title: Option<String>,
 }
 
 impl Document {
@@ -47,21 +47,18 @@ impl Document {
         if chapters.is_empty() {
             chapters.push(Chapter::default());
         }
-        let mut title = opts.title.clone();
+        // The dc:title of a book is not empty.
+        let mut title = opts.title.clone().filter(|t| !t.is_empty());
         for (i, ch) in chapters.iter_mut().enumerate() {
             let t = ch.heading.map(heading_text).unwrap_or_default();
             if t.is_empty() {
                 ch.title = format!("Chapter {}", i + 1);
             } else {
-                if title.is_empty() {
-                    title.clone_from(&t);
-                }
+                title.get_or_insert_with(|| t.clone());
                 ch.title = t;
             }
         }
-        if title.is_empty() {
-            title = "Document".into();
-        }
+        let title = title.unwrap_or_else(|| "Document".into());
         let image_src = |src: &str| w.image_src(src);
         let bodies: Vec<String> = chapters
             .iter()

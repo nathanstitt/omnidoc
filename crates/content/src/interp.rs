@@ -19,8 +19,9 @@ const MAX_OPERANDS: usize = 64;
 /// Options of an [`Interpreter`].
 #[derive(Default)]
 pub struct Options<'a> {
-    /// The limit on the operators of one content stream; 0 is no limit.
-    pub max_ops: usize,
+    /// The limit on the operators of one content stream; `None` is no
+    /// limit.
+    pub max_ops: Option<usize>,
     /// Gets each shown glyph (text extraction).
     pub text_sink: Option<&'a mut dyn FnMut(TextGlyph)>,
     /// Gets each painted path.
@@ -35,7 +36,7 @@ pub struct Options<'a> {
 pub struct Interpreter<'d, 'o> {
     dev: &'d mut dyn Device,
     res: Option<Arc<dyn Resources>>,
-    max_ops: usize,
+    max_ops: Option<usize>,
     text_sink: Option<&'o mut dyn FnMut(TextGlyph)>,
     graphics_sink: Option<&'o mut dyn FnMut(VectorOp)>,
     /// The matrix from the default user space of the page to device space.
@@ -215,8 +216,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
                 Ok(Some(ContentItem::Operator(op))) => op,
             };
             ops += 1;
-            if self.max_ops > 0 && ops > self.max_ops {
-                tracing::warn!("content: operator cap ({}) reached, stopping", self.max_ops);
+            if let Some(max) = self.max_ops.filter(|&max| ops > max) {
+                tracing::warn!("content: operator cap ({max}) reached, stopping");
                 return;
             }
             if op == "BI" {

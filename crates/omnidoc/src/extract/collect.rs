@@ -364,7 +364,7 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
         let mut text = |g: TextGlyph| glyphs.push(glyph(&g));
         let mut vector = |op: VectorOp| vector_rules(&op, &mut rules);
         let opts = omnidoc_content::Options {
-            max_ops: MAX_OPS,
+            max_ops: Some(MAX_OPS),
             text_sink: Some(&mut text),
             graphics_sink: Some(&mut vector),
         };

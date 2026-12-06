@@ -94,10 +94,10 @@ fn outputs(input: &Path, display: &str) -> (Vec<(String, Vec<u8>)>, bool) {
         }
     };
     let raster = RasterOptions {
-        dpi: 72.0,
-        max_width_px: MAX_WIDTH_PX,
+        dpi: Some(72.0),
+        max_width_px: std::num::NonZeroU32::new(MAX_WIDTH_PX),
         bundled_fonts: true,
-        workers: 1,
+        workers: std::num::NonZeroUsize::new(1),
         ..Default::default()
     };
     for i in 0..doc.page_count().min(PAGES) {

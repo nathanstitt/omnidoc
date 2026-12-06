@@ -92,6 +92,23 @@ A Rust workspace replaces the Go module. The record of the port is in
   `HttpLoader::with_proxy` takes a `ProxyConfig`. A clone shares the connections.
   `HttpLoader::max_bytes` is `Option<u64>` (`None` is `DEFAULT_MAX_BYTES`, not 0 or less);
   `DEFAULT_MAX_BYTES` and `LoadError::TooLarge::limit` are `u64`.
+- An option that is not set is `None`, not 0, -1 or an empty string:
+  - `RasterOptions`: `dpi: Option<f64>` (150 if `None`; with a largest raster, `None` lets
+    the page fill it), `workers: Option<NonZeroUsize>` (the number of processors if `None`),
+    `max_width_px` and `max_height_px: Option<NonZeroU32>` (no limit if `None`).
+  - `PdfOptions`: `page_width_pt`, `page_height_pt` and `margin_pt: Option<f64>` (the margin is
+    36 if `None`, and `Some(0.0)` is no margin), `title: Option<String>`,
+    `workers: Option<NonZeroUsize>`. `DocxOptions` and `RtfOptions`: the page size and the
+    margin are `Option<f64>` (the margin is 72 if `None`). `PptxOptions`: the slide size is
+    `Option<f64>`.
+  - `SvgOptions`: `scale: Option<f64>`, `title: Option<String>`. `ImageOptions::quality` is
+    `Option<u8>` (90 if `None`; a value outside 1–100 is clamped). `MarkdownOptions`:
+    `max_bytes: Option<usize>`. `MarkdownOptions` and `HtmlWriteOptions`: `image_dir` and
+    `image_ref` are `Option<String>`. `EpubOptions::title` is `Option<String>`.
+  - `omnidoc_raster::Options::dpi` is `Option<f64>`; `omnidoc_content::Options::max_ops` is
+    `Option<usize>`; `omnidoc_pdfwrite::Options`: `page_width_pt` and `page_height_pt` are
+    `Option<f64>`, `title` is `Option<String>`, `workers` is `Option<NonZeroUsize>`;
+    `omnidoc_svgwrite::Options::title` is `Option<String>`.
 
 ### Added
 

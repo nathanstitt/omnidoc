@@ -25,11 +25,13 @@ use omnidoc_render::ErrorChain;
 /// Go `RTFOptions`.
 #[derive(Clone, Default)]
 pub struct RtfOptions {
-    /// The page size in points; US Letter (612×792) if one of them is zero.
-    pub page_width_pt: f64,
-    pub page_height_pt: f64,
-    /// The margin on all sides in points; 72 if zero, none if negative.
-    pub margin_pt: f64,
+    /// The page size in points; US Letter (612×792) if one of them is
+    /// `None` (or not above 0).
+    pub page_width_pt: Option<f64>,
+    pub page_height_pt: Option<f64>,
+    /// The margin on all sides in points; 72 if `None`; a negative value
+    /// is 0.
+    pub margin_pt: Option<f64>,
 }
 
 impl Document {
@@ -83,22 +85,17 @@ fn twips(pt: f64) -> i64 {
 
 impl Writer<'_> {
     fn margin(&self) -> f64 {
-        let m = self.opts.margin_pt;
-        if m < 0.0 {
-            0.0
-        } else if m == 0.0 {
-            72.0
-        } else {
-            m
-        }
+        self.opts
+            .margin_pt
+            .map_or(72.0, |m| if m < 0.0 { 0.0 } else { m })
     }
 
     /// The file around the body.
     fn document(&self) -> String {
-        let (mut page_w, mut page_h) = (self.opts.page_width_pt, self.opts.page_height_pt);
-        if page_w <= 0.0 || page_h <= 0.0 {
-            (page_w, page_h) = (612.0, 792.0);
-        }
+        let set = |v: Option<f64>| v.filter(|&v| v > 0.0);
+        let (page_w, page_h) = set(self.opts.page_width_pt)
+            .zip(set(self.opts.page_height_pt))
+            .unwrap_or((612.0, 792.0));
         let m = twips(self.margin());
         let mut s = String::from("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n");
         s.push_str("{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n");
@@ -470,10 +467,11 @@ impl Writer<'_> {
 
     /// The page width less the margins, in twips, at least 20.
     fn content_width_twips(&self) -> i64 {
-        let page_w = match self.opts.page_width_pt {
-            w if w <= 0.0 => 612.0,
-            w => w,
-        };
+        let page_w = self
+            .opts
+            .page_width_pt
+            .filter(|&w| w > 0.0)
+            .unwrap_or(612.0);
         twips(page_w - 2.0 * self.margin()).max(20)
     }
 }

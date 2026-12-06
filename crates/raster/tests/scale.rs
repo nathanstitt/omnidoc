@@ -18,7 +18,7 @@ fn render(dpi: f64) -> Result<(u32, u32), RasterError> {
         &doc,
         page,
         &Options {
-            dpi,
+            dpi: Some(dpi),
             ..Default::default()
         },
     )
@@ -28,6 +28,9 @@ fn render(dpi: f64) -> Result<(u32, u32), RasterError> {
 #[test]
 fn dpi() {
     assert_eq!(render(144.0), Ok((144, 72)));
+    let page = doc();
+    let unset = render_page(&page, page.page(0).unwrap(), &Options::default());
+    assert_eq!(unset.map(|p| (p.width, p.height)), Ok((72, 36)));
     assert_eq!(render(0.0), Ok((72, 36)));
     assert_eq!(render(-5.0), Ok((72, 36)));
     assert!(matches!(

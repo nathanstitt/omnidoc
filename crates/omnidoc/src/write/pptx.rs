@@ -29,9 +29,10 @@ use omnidoc_render::ErrorChain;
 /// Go `PPTXOptions`.
 #[derive(Clone, Default)]
 pub struct PptxOptions {
-    /// The slide size in points; 960 x 540 (16:9) when one is not above 0.
-    pub slide_width_pt: f64,
-    pub slide_height_pt: f64,
+    /// The slide size in points; 960 x 540 (16:9) when one is `None` (or
+    /// not above 0).
+    pub slide_width_pt: Option<f64>,
+    pub slide_height_pt: Option<f64>,
 }
 
 impl Document {
@@ -41,10 +42,10 @@ impl Document {
         let _span = tracing::info_span!("omnidoc.write", to = "pptx").entered();
         let format = Format::Pptx;
         let root = self.structure_root(format)?;
-        let (mut w, mut h) = (opts.slide_width_pt, opts.slide_height_pt);
-        if w <= 0.0 || h <= 0.0 {
-            (w, h) = (960.0, 540.0);
-        }
+        let set = |v: Option<f64>| v.filter(|&v| v > 0.0);
+        let (w, h) = set(opts.slide_width_pt)
+            .zip(set(opts.slide_height_pt))
+            .unwrap_or((960.0, 540.0));
         let mut wr = Writer {
             slide_w: w,
             slide_h: h,

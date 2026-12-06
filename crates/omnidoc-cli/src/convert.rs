@@ -2,6 +2,7 @@
 //! input to any supported output.
 
 use std::io::Write;
+use std::num::NonZeroUsize;
 
 use omnidoc::{
     can_convert, ConvertOptions, Document, DocxOptions, Error, Format, HtmlWriteOptions,
@@ -231,7 +232,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         fs.get_list("sheet"),
     )
     .map_err(|e| format!("open {input}: {e}"))?;
-    let workers = workers as usize;
+    let workers = usize::try_from(workers).ok().and_then(NonZeroUsize::new);
 
     // SVG holds one page for each document, as an image does.
     if to == Format::Svg {
@@ -278,7 +279,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
         return render_pages(&doc, &indices, &output, &opts, io);
     }
 
-    let (mut image_dir, mut image_ref) = (String::new(), String::new());
+    let (mut image_dir, mut image_ref) = (None, None);
     let images_dir = fs.get_str("images-dir");
     if !images_dir.is_empty() {
         if to != Format::Markdown && to != Format::Html {
@@ -286,28 +287,28 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
                 "--images-dir applies to md and html output, not {to}"
             ));
         }
-        image_dir = images_dir.to_string();
-        image_ref = image_link_prefix(images_dir, &output);
+        image_dir = Some(images_dir.to_string());
+        image_ref = Some(image_link_prefix(images_dir, &output));
     }
 
     // Check the pair before the output is made, so that a conversion that
     // cannot be done leaves no empty file.
     can_convert(doc.format(), to).map_err(|e| chain(&e))?;
 
-    // -1 is "not set", so that 0 can be "no margin"; the options take 0 as
-    // the default and a negative margin as none.
-    let margin = match fs.get_float("margin") {
-        m if m < 0.0 => 0.0,
-        m => m,
-    };
-    let (page_w, page_h) = (fs.get_float("page-width"), fs.get_float("page-height"));
+    // A flag of 0 or less is the default of the option. (So `--margin 0`
+    // is the default margin, as in Go, although the usage says "0 for
+    // none".)
+    let positive = |name: &str| Some(fs.get_float(name)).filter(|&v| v > 0.0);
+    let margin = positive("margin");
+    let (page_w, page_h) = (positive("page-width"), positive("page-height"));
+    let title = fs.get_str("title");
     let opts = ConvertOptions {
         pdf: PdfOptions {
             page_width_pt: page_w,
             page_height_pt: page_h,
             margin_pt: margin,
             print: fs.get_bool("print"),
-            title: fs.get_str("title").to_string(),
+            title: (!title.is_empty()).then(|| title.to_string()),
             workers,
         },
         docx: DocxOptions {
@@ -511,7 +512,7 @@ pub(crate) fn render_pages(
     }
     let mut first_err = None;
     let mut written = 0;
-    for chunk in indices.chunks(opts.raster.workers.max(1)) {
+    for chunk in indices.chunks(opts.raster.workers.map_or(1, NonZeroUsize::get)) {
         for r in doc.rasterize_pages(chunk, &opts.raster) {
             let image = match r.image {
                 Ok(image) => image,

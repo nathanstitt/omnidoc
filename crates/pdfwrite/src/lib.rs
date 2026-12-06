@@ -61,18 +61,20 @@ pub enum Error {
 
 /// Go `Options`: the geometry of the PDF pages.
 ///
-/// When the page size is not set (0 or less), each PDF page has the size
-/// of its layout page. When the height is set, a taller layout page is cut
-/// into pages of that height, inset by `margin_pt`.
+/// When the page size is not set (`None`, or a value that is not above 0),
+/// each PDF page has the size of its layout page. When the height is set, a
+/// taller layout page is cut into pages of that height, inset by
+/// `margin_pt`.
 #[derive(Clone, Default)]
 pub struct Options {
-    pub page_width_pt: f64,
-    pub page_height_pt: f64,
+    pub page_width_pt: Option<f64>,
+    pub page_height_pt: Option<f64>,
     /// The inset of the content when the height is set; a negative value
     /// is 0.
     pub margin_pt: f64,
     /// The `/Title` of the document information.
-    pub title: String,
-    /// The threads that paint the pages; the number of processors if 0.
-    pub workers: usize,
+    pub title: Option<String>,
+    /// The threads that paint the pages; the number of processors if
+    /// `None`.
+    pub workers: Option<std::num::NonZeroUsize>,
 }

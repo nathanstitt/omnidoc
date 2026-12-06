@@ -69,9 +69,9 @@ fn round_trip(want: [u8; 4]) {
 
     let back = Document::open_bytes(pdf, OpenOptions::new()).expect("the PDF opens");
     let opts = RasterOptions {
-        dpi: 72.0,
+        dpi: Some(72.0),
         background: Some(Rgba8::new(0, 0, 0, 0)),
-        workers: 1,
+        workers: std::num::NonZeroUsize::new(1),
         ..Default::default()
     };
     let got = centre_pixel(&back.rasterize_page(0, &opts).expect("the page renders"));

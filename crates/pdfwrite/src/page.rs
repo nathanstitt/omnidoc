@@ -42,11 +42,11 @@ pub fn write_document(
     opts: &Options,
 ) -> Result<(), Error> {
     let margin = opts.margin_pt.max(0.0);
-    let pinned = opts.page_height_pt > 0.0;
+    let pinned = set_size(opts.page_height_pt);
     let mut bands = Vec::new();
     for lp in &pages.pages {
         let (pdf_w, pdf_h) = pdf_page_size(lp, opts);
-        if !pinned {
+        if pinned.is_none() {
             // The layout page is a finished page.
             bands.push(Band {
                 page: lp,
@@ -80,12 +80,8 @@ pub fn write_document(
     let blank;
     if bands.is_empty() {
         // One blank page, so that the output is a valid PDF.
-        let w = if opts.page_width_pt > 0.0 {
-            opts.page_width_pt
-        } else {
-            612.0
-        };
-        let h = if pinned { opts.page_height_pt } else { 792.0 };
+        let w = set_size(opts.page_width_pt).unwrap_or(612.0);
+        let h = pinned.unwrap_or(792.0);
         blank = Page {
             width_pt: w,
             height_pt: h,
@@ -136,11 +132,11 @@ fn render_parallel(
     embed: &FontEmbedder,
     opts: &Options,
 ) -> Vec<Option<Rendered>> {
-    let workers = match opts.workers {
-        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
-        n => n,
-    }
-    .min(bands.len());
+    let workers = opts
+        .workers
+        .or_else(|| std::thread::available_parallelism().ok())
+        .map_or(1, |n| n.get())
+        .min(bands.len());
     let results: Mutex<Vec<Option<Rendered>>> = Mutex::new(bands.iter().map(|_| None).collect());
     let next = AtomicUsize::new(0);
     let trace = omnidoc_render::TraceContext::capture();
@@ -250,10 +246,10 @@ fn assemble(
         ("Pages", Obj::Ref(pages_ref)),
     ])));
     w.set_root(catalog);
-    if !opts.title.is_empty() {
+    if let Some(title) = &opts.title {
         let info = w.put1(Obj::Dict(dict([(
             "Title",
-            Obj::Str(opts.title.as_bytes().to_vec()),
+            Obj::Str(title.as_bytes().to_vec()),
         )])));
         w.set_info(info);
     }
@@ -363,19 +359,20 @@ fn embed_form(w: &mut Writer, f: &PendingForm, fonts: &Dict) -> Ref {
 /// Go `pdfPageSize`: the set size for each axis, else the size of the
 /// layout page, else US Letter.
 fn pdf_page_size(lp: &Page, o: &Options) -> (f64, f64) {
-    let pick = |set: f64, own: f64, letter: f64| {
-        if set > 0.0 {
-            set
-        } else if own > 0.0 {
-            own
-        } else {
-            letter
-        }
+    let pick = |set: Option<f64>, own: f64, letter: f64| {
+        set_size(set)
+            .or_else(|| set_size(Some(own)))
+            .unwrap_or(letter)
     };
     (
         pick(o.page_width_pt, lp.width_pt, 612.0),
         pick(o.page_height_pt, lp.height_pt, 792.0),
     )
+}
+
+/// A page size that is set and above 0; another value is ignored.
+fn set_size(v: Option<f64>) -> Option<f64> {
+    v.filter(|&v| v > 0.0)
 }
 
 /// Go `fragment`: the bands of a layout page, at most `content_h` tall,
@@ -585,7 +582,7 @@ mod tests {
     #[test]
     fn blank_page_has_the_pinned_height() {
         let opts = Options {
-            page_height_pt: 100.0,
+            page_height_pt: Some(100.0),
             ..Options::default()
         };
         let mut out = Vec::new();
@@ -655,7 +652,7 @@ mod tests {
     fn title_is_escaped() {
         let mut out = Vec::new();
         let opts = Options {
-            title: "a(b)".into(),
+            title: Some("a(b)".into()),
             ..Options::default()
         };
         write_document(&mut out, &Pages::default(), &opts).unwrap();

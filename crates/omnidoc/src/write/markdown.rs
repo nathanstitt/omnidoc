@@ -25,15 +25,15 @@ use crate::{Document, Error, Format};
 pub struct MarkdownOptions {
     /// Plain text: no heading hashes, emphasis markers or link URLs.
     pub plain: bool,
-    /// When more than 0, the output is cut to this many bytes at most, at a
+    /// When set, the output is cut to this many bytes at most, at a
     /// character boundary.
-    pub max_bytes: usize,
-    /// When not empty, each `data:` image is written to a file in this
-    /// directory, and the output refers to the file.
-    pub image_dir: String,
+    pub max_bytes: Option<usize>,
+    /// When set (and not empty), each `data:` image is written to a file in
+    /// this directory, and the output refers to the file.
+    pub image_dir: Option<String>,
     /// The prefix of the reference to a written image; the default is the
     /// last element of `image_dir`.
-    pub image_ref: String,
+    pub image_ref: Option<String>,
 }
 
 impl Document {
@@ -46,7 +46,7 @@ impl Document {
         };
         let _span = tracing::info_span!("omnidoc.write", to = format.as_str()).entered();
         let root = self.structure_root(format)?;
-        let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
+        let exporter = ImageExporter::new(opts.image_dir.as_deref(), opts.image_ref.as_deref());
         let image_src = |src: &str| {
             exporter
                 .as_ref()
@@ -59,10 +59,9 @@ impl Document {
         };
         w.block(root, 0);
         let text = w.finish();
-        let text = if opts.max_bytes > 0 {
-            truncate(&text, opts.max_bytes)
-        } else {
-            &text
+        let text = match opts.max_bytes {
+            Some(max) => truncate(&text, max),
+            None => &text,
         };
         out.write_all(text.as_bytes())
             .map_err(|source| Repr::Output { format, source }.into())
