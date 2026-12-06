@@ -12,6 +12,11 @@ use crate::geom::{parse_angle, ViewBox};
 /// The largest depth of markers in the content of markers.
 const MAX_MARKER_CHAIN_DEPTH: usize = 64;
 
+/// The largest number of markers built for one document: a marker whose
+/// content cuts a cycle is built for each reference, so a document of many
+/// markers that name one another could multiply them.
+const MAX_MARKER_BUILDS: usize = 100_000;
+
 impl<'a> SceneBuilder<'a> {
     /// The marker of a `marker-start`, `marker-mid` or `marker-end` value.
     pub(super) fn resolve_marker_ref(&mut self, value: &str) -> Option<Arc<Marker>> {
@@ -29,12 +34,28 @@ impl<'a> SceneBuilder<'a> {
     }
 
     fn resolve_marker(&mut self, id: &str) -> Option<Arc<Marker>> {
-        if let Some(m) = self.marker_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(m) = self.marker_memo.get(&key) {
             return Some(m.clone());
         }
-        if self.marker_depth >= MAX_MARKER_CHAIN_DEPTH || self.building_marker.contains(id) {
+        if self.building_marker.contains(id) {
+            // A marker in its own content: the reference is cut. The
+            // content that holds the cut then depends on the markers that
+            // are open, so it is not kept in the memo (see below).
+            self.marker_cuts.insert(id.to_string());
             return None;
         }
+        if self.marker_depth >= MAX_MARKER_CHAIN_DEPTH {
+            return None;
+        }
+        if self.marker_builds >= MAX_MARKER_BUILDS {
+            self.warn_once_msg(
+                "marker-build-budget",
+                "svg: <marker> instantiation budget exhausted; treating further references as unresolved",
+            );
+            return None;
+        }
+        self.marker_builds += 1;
         let (el_id, el) = self
             .svg_element(id)
             .filter(|(_, el)| el.local == "marker")?;
@@ -75,11 +96,20 @@ impl<'a> SceneBuilder<'a> {
             w: width,
             h: height,
         };
+        let outer_cuts = std::mem::take(&mut self.marker_cuts);
         self.marker_depth += 1;
         let kids = self.build_kids_group(&el.kids, &self_style, &ctx);
         self.marker_depth -= 1;
         self.vp = vp;
         self.building_marker.remove(id);
+        // A cut of this marker is complete here. A cut of a marker that is
+        // open outside it makes the content depend on that marker: the same
+        // id used elsewhere is built again, so the result does not depend on
+        // which reference was built first.
+        let mut cuts = std::mem::replace(&mut self.marker_cuts, outer_cuts);
+        cuts.remove(id);
+        let keep = cuts.is_empty();
+        self.marker_cuts.extend(cuts);
 
         let m = Arc::new(Marker {
             ref_x,
@@ -92,7 +122,9 @@ impl<'a> SceneBuilder<'a> {
             kids,
             clip_to_viewport: self_style.wants_viewport_clip(),
         });
-        self.marker_memo.insert(id.to_string(), m.clone());
+        if keep {
+            self.marker_memo.insert(key, m.clone());
+        }
         Some(m)
     }
 }

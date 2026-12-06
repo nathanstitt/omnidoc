@@ -2,7 +2,7 @@
 //! styles, paint servers, clip paths, masks, markers and filters.
 //!
 //! A clip path, a mask, a marker and a filter are built one time for each
-//! id and shared (`Arc`).
+//! id and viewport, and shared (`Arc`).
 
 mod builder;
 mod clip;
@@ -662,5 +662,93 @@ mod tests {
         ));
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].opacity, 1.0);
+    }
+
+    /// The shapes of a group and its descendants, in document order.
+    fn all_shapes(g: &Group) -> Vec<&Shape> {
+        g.kids
+            .iter()
+            .flat_map(|k| match k {
+                Node::Group(g) => all_shapes(g),
+                Node::Shape(s) => vec![s.as_ref()],
+                Node::Text(_) => Vec::new(),
+            })
+            .collect()
+    }
+
+    // Rule `svg-memo-viewport`: a clip path, a mask, a marker or a filter
+    // used in two viewports is built for each: a percentage in user space is
+    // of the viewport where it is used (SVG 2, "Units"), here the root
+    // (200 × 100) and a `symbol` instance (20 × 40).
+    #[test]
+    fn referenced_content_is_built_for_each_viewport() {
+        let shape = r#"<path d="M0 0L10 10" clip-path="url(#c)" mask="url(#m)" filter="url(#f)" marker-start="url(#k)"/>"#;
+        let src = format!(
+            r##"<svg {NS} width="200" height="100"><clipPath id="c"><rect width="50%" height="50%"/></clipPath><mask id="m" maskUnits="userSpaceOnUse" width="50%" height="50%"><rect width="1" height="1" fill="white"/></mask><filter id="f" filterUnits="userSpaceOnUse" width="50%" height="50%"><feFlood/></filter><marker id="k" markerWidth="50%" markerHeight="50%"><rect width="1" height="1"/></marker>{shape}<symbol id="s">{shape}</symbol><use href="#s" width="20" height="40"/></svg>"##
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shapes = all_shapes(&scene.root);
+        assert_eq!(shapes.len(), 2);
+        let sizes: Vec<[f64; 8]> = shapes
+            .iter()
+            .map(|s| {
+                let clip = s.clip_path.as_ref().unwrap().kids[0].path.as_ref().unwrap();
+                let b = clip.bounds().unwrap();
+                let mask = s.mask.as_ref().unwrap().region;
+                let filter = s.filter.as_ref().unwrap().region;
+                let marker = s.marker_start.as_ref().unwrap();
+                [
+                    b.max_x,
+                    b.max_y,
+                    mask[2],
+                    mask[3],
+                    filter[2],
+                    filter[3],
+                    marker.width,
+                    marker.height,
+                ]
+            })
+            .collect();
+        assert_eq!(
+            sizes[0],
+            [100.0, 50.0, 100.0, 50.0, 100.0, 50.0, 100.0, 50.0]
+        );
+        assert_eq!(sizes[1], [10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 10.0, 20.0]);
+    }
+
+    /// The marker names on the shapes in a marker, in depth-first order:
+    /// `s` for a start marker and `e` for an end marker, with the content
+    /// of each in brackets.
+    fn marker_tree(g: &Group) -> String {
+        let one = |name: &str, m: &Option<Arc<Marker>>| {
+            m.as_ref()
+                .map(|m| format!("{name}[{}]", marker_tree(&m.kids)))
+                .unwrap_or_default()
+        };
+        all_shapes(g)
+            .iter()
+            .map(|s| one("s", &s.marker_start) + &one("e", &s.marker_end))
+            .collect()
+    }
+
+    // Rule `svg-memo-viewport`: a marker in the content of a marker that is
+    // open is cut. The content that holds a cut depends on which markers are
+    // open, so it is built again for each reference, and the start and the
+    // end markers of `marker/recursive-5.svg` each draw one level of the
+    // other marker, whichever is built first.
+    #[test]
+    fn a_cut_marker_cycle_does_not_depend_on_the_order() {
+        let src = format!(
+            r##"<svg {NS}><marker id="m1" markerWidth="6" markerHeight="6"><use href="#p"/></marker><marker id="m2" markerWidth="6" markerHeight="6"><use href="#p"/></marker><path id="p" d="M1 1L5 3" marker-start="url(#m1)" marker-end="url(#m2)"/></svg>"##
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shapes = all_shapes(&scene.root);
+        assert_eq!(
+            marker_tree(&Group {
+                kids: vec![Node::Shape(Box::new(shapes[0].clone()))],
+                ..Default::default()
+            }),
+            "s[e[]]e[s[]]"
+        );
     }
 }

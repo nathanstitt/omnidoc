@@ -103,7 +103,8 @@ impl<'a> SceneBuilder<'a> {
     }
 
     fn resolve_filter(&mut self, id: &str, depth: usize) -> Option<Arc<Filter>> {
-        if let Some(f) = self.filter_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(f) = self.filter_memo.get(&key) {
             return Some(f.clone());
         }
         if depth >= MAX_FILTER_CHAIN_DEPTH || self.building_filter.contains(id) {
@@ -144,7 +145,7 @@ impl<'a> SceneBuilder<'a> {
         }
         self.building_filter.remove(id);
         let f = Arc::new(f);
-        self.filter_memo.insert(id.to_string(), f.clone());
+        self.filter_memo.insert(key, f.clone());
         Some(f)
     }
 

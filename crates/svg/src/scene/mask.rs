@@ -67,7 +67,8 @@ impl<'a> SceneBuilder<'a> {
     }
 
     fn resolve_mask(&mut self, id: &str, depth: usize) -> Option<Arc<Mask>> {
-        if let Some(m) = self.mask_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(m) = self.mask_memo.get(&key) {
             return Some(m.clone());
         }
         if depth >= MAX_MASK_CHAIN_DEPTH || self.building_mask.contains(id) {
@@ -120,7 +121,7 @@ impl<'a> SceneBuilder<'a> {
             kids,
             mask,
         });
-        self.mask_memo.insert(id.to_string(), m.clone());
+        self.mask_memo.insert(key, m.clone());
         Some(m)
     }
 }

@@ -33,6 +33,17 @@ impl Viewport {
 /// is of the bounding box, which is 1 by 1 in those units.
 pub(super) const BBOX_VIEWPORT: Viewport = Viewport { w: 1.0, h: 1.0 };
 
+/// The key of a memo of referenced content (a clip path, a mask, a marker,
+/// a filter): its id and the viewport of the place where it is used. A
+/// percentage in user space is of that viewport, so one id used in two
+/// viewports (the root and a `symbol` instance, for example) gives two
+/// different results.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) struct MemoKey {
+    id: String,
+    vp: [u64; 2],
+}
+
 pub(super) struct SceneBuilder<'a> {
     pub doc: &'a Document,
     pub idx: &'a DocIndex,
@@ -40,11 +51,11 @@ pub(super) struct SceneBuilder<'a> {
     pub servers: Servers<'a>,
     pub vp: Viewport,
 
-    pub clip_memo: HashMap<String, Arc<ClipPath>>,
+    pub clip_memo: HashMap<MemoKey, Arc<ClipPath>>,
     pub building_clip: HashSet<String>,
-    pub mask_memo: HashMap<String, Arc<Mask>>,
+    pub mask_memo: HashMap<MemoKey, Arc<Mask>>,
     pub building_mask: HashSet<String>,
-    pub filter_memo: HashMap<String, Arc<Filter>>,
+    pub filter_memo: HashMap<MemoKey, Arc<Filter>>,
     pub building_filter: HashSet<String>,
     pub building_pattern: HashSet<String>,
     /// The open `use` elements of a clip path, by id and by target id.
@@ -55,9 +66,14 @@ pub(super) struct SceneBuilder<'a> {
     /// The number of `use` instances in the document: a limit against a
     /// document that multiplies its content.
     pub use_nodes: usize,
-    pub marker_memo: HashMap<String, Arc<Marker>>,
+    pub marker_memo: HashMap<MemoKey, Arc<Marker>>,
     pub building_marker: HashSet<String>,
     pub marker_depth: usize,
+    /// The ids of the open markers whose reference was cut (a marker in its
+    /// own content) in the marker that is being built.
+    pub marker_cuts: HashSet<String>,
+    /// The number of markers built: a limit (see `MAX_MARKER_BUILDS`).
+    pub marker_builds: usize,
 }
 
 /// What `build_node` does with an element by its name.
@@ -134,6 +150,8 @@ impl<'a> SceneBuilder<'a> {
             marker_memo: HashMap::new(),
             building_marker: HashSet::new(),
             marker_depth: 0,
+            marker_cuts: HashSet::new(),
+            marker_builds: 0,
         }
     }
 
@@ -144,6 +162,15 @@ impl<'a> SceneBuilder<'a> {
             doc: self.doc,
             idx: Some(self.idx),
             host: None,
+        }
+    }
+
+    /// The memo key of the content with this id, used in the current
+    /// viewport.
+    pub(super) fn memo_key(&self, id: &str) -> MemoKey {
+        MemoKey {
+            id: id.to_string(),
+            vp: [self.vp.w.to_bits(), self.vp.h.to_bits()],
         }
     }
 

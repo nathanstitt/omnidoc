@@ -51,7 +51,8 @@ impl<'a> SceneBuilder<'a> {
     }
 
     fn resolve_clip_path(&mut self, id: &str, depth: usize) -> Option<Arc<ClipPath>> {
-        if let Some(cp) = self.clip_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(cp) = self.clip_memo.get(&key) {
             return Some(cp.clone());
         }
         if depth >= MAX_CLIP_PATH_CHAIN_DEPTH || self.building_clip.contains(id) {
@@ -89,7 +90,7 @@ impl<'a> SceneBuilder<'a> {
         self.vp = saved_vp;
         self.building_clip.remove(id);
         let cp = Arc::new(cp);
-        self.clip_memo.insert(id.to_string(), cp.clone());
+        self.clip_memo.insert(key, cp.clone());
         Some(cp)
     }
 
