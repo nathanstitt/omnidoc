@@ -3,6 +3,7 @@ package font
 import (
 	"bytes"
 	"fmt"
+	"sync"
 
 	"github.com/benoitkugler/textlayout/fonts"
 	"github.com/benoitkugler/textlayout/fonts/truetype"
@@ -64,6 +65,13 @@ type glyphProgram interface {
 type program struct {
 	gp  glyphProgram
 	upm float64 // units per em; always > 0
+
+	// outlines memoizes outline per glyph (fonts.GID → *render.Path, nil for an
+	// empty glyph). Layout asks for a glyph once per occurrence in the text, and
+	// often only for its advance; decoding the charstring and building a fresh
+	// path each time made a long document's allocations grow with its length
+	// rather than with its alphabet. Returned paths are shared: read-only.
+	outlines sync.Map
 }
 
 // parseProgram parses an embedded font program. kind selects the format:
@@ -97,6 +105,15 @@ func (p *program) numGlyphs() int { return p.gp.numGlyphs() }
 // benoitkugler already emits coordinates Y-up in font units, so unlike the prior
 // sfnt path no Y negation is needed — only division by units-per-em.
 func (p *program) outline(gid fonts.GID) *render.Path {
+	if o, ok := p.outlines.Load(gid); ok {
+		return o.(*render.Path)
+	}
+	o := p.buildOutline(gid)
+	p.outlines.Store(gid, o)
+	return o
+}
+
+func (p *program) buildOutline(gid fonts.GID) *render.Path {
 	segs := p.gp.segments(gid)
 	if len(segs) == 0 {
 		return nil

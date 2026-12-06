@@ -37,7 +37,7 @@ func TestPaintVector(t *testing.T) {
 	fs := &fakeScene{}
 	pg := &layout.Page{WidthPt: 50, HeightPt: 50, Items: []layout.Item{{
 		Kind:   layout.VectorKind,
-		Vector: layout.VectorItem{Scene: fs, XPt: 5, YPt: 5, WPt: 10, HPt: 10},
+		Vector: &layout.VectorItem{Scene: fs, XPt: 5, YPt: 5, WPt: 10, HPt: 10},
 	}}}
 	PaintPage(dev, pg, render.Scale(2, 2)) // 50pt page at 2x = 100px
 

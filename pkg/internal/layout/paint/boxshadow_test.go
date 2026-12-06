@@ -17,7 +17,7 @@ import (
 // shadowPage wraps one shadow item (and optionally the box's own background
 // after it, in CSS paint order) into a page for rasterization.
 func shadowPage(w, h float64, s layout.ShadowItem, bg *layout.RuleItem) *layout.Page {
-	items := []layout.Item{{Kind: layout.ShadowKind, Shadow: s}}
+	items := []layout.Item{{Kind: layout.ShadowKind, Shadow: &s}}
 	if bg != nil {
 		items = append(items, layout.Item{Kind: layout.BackgroundKind, Rule: *bg})
 	}
@@ -308,9 +308,9 @@ func TestPaintShadowStackingOrder(t *testing.T) {
 	blue := color.RGBA{B: 0xff, A: 0xff}
 	page := &layout.Page{WidthPt: 120, HeightPt: 120, Items: []layout.Item{
 		// Emitted first => painted first => underneath.
-		{Kind: layout.ShadowKind, Shadow: layout.ShadowItem{
+		{Kind: layout.ShadowKind, Shadow: &layout.ShadowItem{
 			XPt: 40, YPt: 40, WPt: 40, HPt: 40, Spread: 20, Color: blue}},
-		{Kind: layout.ShadowKind, Shadow: layout.ShadowItem{
+		{Kind: layout.ShadowKind, Shadow: &layout.ShadowItem{
 			XPt: 40, YPt: 40, WPt: 40, HPt: 40, Spread: 10, Color: red}},
 	}}
 	img := newRasterPage(120, 120, page)

@@ -25,7 +25,7 @@ func filteredRectPage(filtered bool) *layout.Page {
 		}}
 	}
 	return &layout.Page{WidthPt: 100, HeightPt: 50, Items: []layout.Item{
-		{Kind: layout.FilterPushKind, Filter: layout.FilterItem{
+		{Kind: layout.FilterPushKind, Filter: &layout.FilterItem{
 			Funcs: []filtereffects.Function{{Kind: filtereffects.FuncBlur, StdDeviation: 4}},
 			XPt:   10, YPt: 10, WPt: 40, HPt: 20,
 		}},
