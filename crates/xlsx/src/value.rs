@@ -4,12 +4,9 @@ use crate::numfmt;
 use crate::parse::{RawCell, StyleTable};
 use crate::Value;
 
-/// Go `strconv.Atoi(strings.TrimSpace(v))` as an index of `shared`.
+/// The trimmed value as a decimal index of `shared`.
 fn shared_string<'a>(c: &RawCell, shared: &'a [String]) -> Option<&'a str> {
-    let (idx, ok) = omnidoc_gostd::atoi_go(c.value.trim());
-    if !ok || idx < 0 {
-        return None;
-    }
+    let idx: i64 = c.value.trim().parse().ok()?;
     shared.get(usize::try_from(idx).ok()?).map(String::as_str)
 }
 

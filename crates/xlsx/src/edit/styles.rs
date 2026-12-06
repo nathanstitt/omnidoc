@@ -131,9 +131,9 @@ impl StylePatch {
     }
 }
 
-/// Go `attrInt`: 0 when the attribute is absent or not a number.
+/// An integer attribute: 0 when it is absent or not a number.
 fn attr_int(el: &Element, name: &str) -> i64 {
-    omnidoc_gostd::atoi_go(el.attr_or(name, "0")).0
+    crate::parse::int_or_limit(el.attr_or(name, "0"))
 }
 
 impl File {

@@ -54,8 +54,8 @@ pub fn parse_cell_ref(r: &str) -> Result<(i64, i64), BadRef> {
     if i == 0 || i == b.len() {
         return Err(bad());
     }
-    match omnidoc_gostd::atoi_go(&s[i..]) {
-        (row, true) if (1..=MAX_SHEET_ROWS).contains(&row) => Ok((row, col)),
+    match s[i..].parse::<i64>() {
+        Ok(row) if (1..=MAX_SHEET_ROWS).contains(&row) => Ok((row, col)),
         _ => Err(bad()),
     }
 }

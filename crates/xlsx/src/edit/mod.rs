@@ -21,8 +21,6 @@ use crate::package::{MAX_PART_SIZE, NS_RELATIONSHIPS};
 use crate::parse::{on_off, StyleTable};
 use crate::{Error, NotXlsx};
 
-use omnidoc_gostd::atoi;
-
 const CALC_CHAIN: &str = "xl/calcChain.xml";
 const WORKBOOK: &str = "xl/workbook.xml";
 const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
@@ -322,7 +320,7 @@ impl File {
         let sheet_id = next_free_id(
             sheets
                 .iter()
-                .filter_map(|s| atoi(s.attr_or("sheetId", "0"))),
+                .filter_map(|s| s.attr_or("sheetId", "0").parse().ok()),
             1,
             i64::from(u32::MAX),
         );
@@ -504,7 +502,9 @@ impl File {
             .ok()
             .and_then(|r| r.child("bookViews"))
             .and_then(|v| v.child("workbookView"))
-            .map_or(0, |v| omnidoc_gostd::atoi_go(v.attr_or("activeTab", "0")).0)
+            .map_or(0, |v| {
+                crate::parse::int_or_limit(v.attr_or("activeTab", "0"))
+            })
     }
 
     /// Go `selectTab`: `tabSelected="1"` on the first view of the sheet.
@@ -531,9 +531,9 @@ impl File {
                 let old = if raw.is_empty() {
                     0
                 } else {
-                    match omnidoc_gostd::atoi_go(raw) {
-                        (n, true) => n,
-                        _ => continue,
+                    match raw.parse() {
+                        Ok(n) => n,
+                        Err(_) => continue,
                     }
                 };
                 let n = remap(old).max(0);
@@ -566,9 +566,11 @@ impl File {
         };
         let mut changes: Vec<(usize, i64)> = Vec::new();
         for (i, el) in dn.children_named("definedName").enumerate() {
-            let (old, ok) = omnidoc_gostd::atoi_go(el.attr_or("localSheetId", ""));
+            let Ok(old) = el.attr_or("localSheetId", "").parse::<i64>() else {
+                continue;
+            };
             let n = remap(old);
-            if ok && (n < 0 || n != old) {
+            if n < 0 || n != old {
                 changes.push((i, n));
             }
         }
@@ -657,9 +659,11 @@ pub(crate) fn remove_children(parent: &mut Element, drop: impl Fn(&Element) -> b
 
 /// Go `nextRelID`: the first "rIdN" after each id of a rels tree.
 pub(crate) fn next_rel_id(rels: &Element) -> String {
-    let used = rels
-        .children_named("Relationship")
-        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(atoi));
+    let used = rels.children_named("Relationship").filter_map(|ch| {
+        ch.attr_or("Id", "")
+            .strip_prefix("rId")
+            .and_then(|n| n.parse().ok())
+    });
     format!("rId{}", next_free_id(used, 1, i64::MAX))
 }
 

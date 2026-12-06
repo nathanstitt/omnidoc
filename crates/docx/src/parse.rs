@@ -142,9 +142,9 @@ fn r_attr<'e>(e: &'e StartElement, local: &str) -> Option<&'e str> {
     e.attr_in(local, &[R_NS, ""])
 }
 
-/// Go `strconv.Atoi` of the trimmed value.
+/// The trimmed value as a decimal integer.
 fn atoi(v: &str) -> Option<i64> {
-    omnidoc_gostd::atoi(v.trim())
+    v.trim().parse().ok()
 }
 
 fn w_int(e: &StartElement, local: &str) -> Option<i64> {

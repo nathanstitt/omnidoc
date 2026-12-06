@@ -319,7 +319,7 @@ fn text_box(text: &str, style: Arc<ComputedStyle>) -> BoxNode {
 /// text.
 fn attr_span(e: ElementRef, name: &str, max: i64) -> i64 {
     e.attr(name)
-        .and_then(|v| omnidoc_gostd::atoi(v.trim()))
+        .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|&n| n >= 1)
         .map_or(1, |n| n.min(max))
 }

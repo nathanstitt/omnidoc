@@ -33,18 +33,16 @@ pub struct CfRule {
     pub raw: Vec<u8>,
 }
 
-/// An `int` attribute read as Go `strconv.Atoi(SelectAttrValue(name, dflt))`
-/// with the error ignored.
+/// An integer attribute, or `default` when it is absent (see
+/// [`int_or_limit`](crate::parse::int_or_limit) for other text).
 pub(crate) fn atoi_attr(el: &Element, key: &str, default: &str) -> i64 {
-    omnidoc_gostd::atoi_go(el.attr_or(key, default)).0
+    crate::parse::int_or_limit(el.attr_or(key, default))
 }
 
 /// A `dxfId` as an index of the differential formats.
 pub(crate) fn dxf(el: &Element, dxfs: &[Arc<Style>]) -> Option<Arc<Style>> {
-    match omnidoc_gostd::atoi_go(el.attr_or("dxfId", "")) {
-        (id, true) => usize::try_from(id).ok().and_then(|i| dxfs.get(i)).cloned(),
-        _ => None,
-    }
+    let id: i64 = el.attr_or("dxfId", "").parse().ok()?;
+    usize::try_from(id).ok().and_then(|i| dxfs.get(i)).cloned()
 }
 
 pub(crate) fn parse_cf(root: &Element, dxfs: &[Arc<Style>]) -> Vec<ConditionalFormatting> {

@@ -34,24 +34,18 @@ pub fn attr_last<'a>(el: &'a Element, local: &str) -> Option<&'a str> {
         .map(|a| a.value.as_str())
 }
 
-/// Go `copyValue` into an `int`: "" is 0, else `strconv.ParseInt` of the
-/// trimmed text.
+/// An integer value: "" is 0, else the trimmed text as a decimal `i64`.
 pub fn parse_int(v: &str) -> Result<i64, NumError> {
+    use std::num::IntErrorKind;
     if v.is_empty() {
         return Ok(0);
     }
     let t = v.trim();
-    match omnidoc_gostd::atoi_go(t) {
-        (n, true) => Ok(n),
-        (_, false) => {
-            let digits = t.strip_prefix(['+', '-']).unwrap_or(t);
-            if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
-                Err(NumError::Range(t.to_string()))
-            } else {
-                Err(NumError::Syntax(t.to_string()))
-            }
-        }
-    }
+    t.parse()
+        .map_err(|e: std::num::ParseIntError| match e.kind() {
+            IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => NumError::Range(t.to_string()),
+            _ => NumError::Syntax(t.to_string()),
+        })
 }
 
 /// Go `copyValue` into a `float64`: "" is 0, else `strconv.ParseFloat` of

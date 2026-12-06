@@ -1182,7 +1182,7 @@ fn hyperlink_url(inst: &[u8]) -> Option<Vec<u8>> {
 fn heading_of(style: &str, outline: i64) -> i64 {
     if let Some(lvl) = style
         .strip_prefix("heading ")
-        .and_then(omnidoc_gostd::atoi)
+        .and_then(|n| n.parse::<i64>().ok())
         .filter(|&l| l >= 1)
     {
         return lvl.min(6);

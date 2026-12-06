@@ -2,13 +2,11 @@
 
 use std::collections::HashMap;
 
-use omnidoc_gostd::atoi;
-
 use super::{found, found_mut, remove_children, File};
 use crate::coords::{cell_ref, parse_range, Range};
 use crate::dom::Element;
 use crate::parse::{
-    normalize_rgb, on_off, on_off_default, parse_ref, MAX_SHEET_COLS, MAX_SHEET_ROWS,
+    int_or_limit, normalize_rgb, on_off, on_off_default, parse_ref, MAX_SHEET_COLS, MAX_SHEET_ROWS,
 };
 use crate::{numfmt, DateTime, Error, Value, Visibility};
 
@@ -91,11 +89,6 @@ fn check_col(col: i64) -> Result<(), Error> {
     } else {
         Err(Error::ColumnOutOfRange(col))
     }
-}
-
-/// Go `strconv.Atoi(v)` with the error ignored: 0 on a syntax error.
-fn atoi0(v: &str) -> i64 {
-    omnidoc_gostd::atoi_go(v).0
 }
 
 impl<'a> SheetEdit<'a> {
@@ -204,8 +197,8 @@ impl<'a> SheetEdit<'a> {
             .and_then(|v| v.child("pane"));
         match pane {
             Some(p) if matches!(p.attr_or("state", ""), "frozen" | "frozenSplit") => (
-                atoi0(p.attr_or("ySplit", "0")),
-                atoi0(p.attr_or("xSplit", "0")),
+                int_or_limit(p.attr_or("ySplit", "0")),
+                int_or_limit(p.attr_or("xSplit", "0")),
             ),
             _ => (0, 0),
         }
@@ -315,7 +308,7 @@ impl<'a> SheetEdit<'a> {
                         return w;
                     }
                 }
-                if let Some(n) = atoi(pr.attr_or("baseColWidth", "")) {
+                if let Ok(n) = pr.attr_or("baseColWidth", "").parse::<i64>() {
                     if (0..=255).contains(&n) {
                         base = n;
                     }
@@ -631,7 +624,7 @@ impl<'a> SheetEdit<'a> {
         let sd = self.sheet_data_mut()?;
         let mut before = None;
         for i in sd.indices_named("row") {
-            let n = atoi0(found(sd, i).attr_or("r", "0"));
+            let n = int_or_limit(found(sd, i).attr_or("r", "0"));
             if n == row {
                 return sd.element_at_mut(i);
             }
@@ -791,7 +784,7 @@ impl<'a> SheetEdit<'a> {
     /// Go `cellData`.
     fn cell_data(&mut self, c: &Element) -> CellData {
         let mut out = CellData {
-            style_id: atoi0(c.attr_or("s", "0")),
+            style_id: int_or_limit(c.attr_or("s", "0")),
             ..Default::default()
         };
         let raw = c.child("v").map(Element::text).unwrap_or_default();
@@ -799,9 +792,9 @@ impl<'a> SheetEdit<'a> {
             out.formula = f.text();
         }
         out.value = match c.attr_or("t", "") {
-            "s" => match atoi(raw.trim()) {
-                Some(idx) => Value::String(self.file.shared_string(idx)),
-                None => Value::String(String::new()),
+            "s" => match raw.trim().parse() {
+                Ok(idx) => Value::String(self.file.shared_string(idx)),
+                Err(_) => Value::String(String::new()),
             },
             "str" => Value::String(raw),
             "inlineStr" => match c.child("is") {
@@ -844,12 +837,12 @@ impl<'a> SheetEdit<'a> {
         let Some(x) = usize::try_from(xf).ok().and_then(|i| xfs.get(i)) else {
             return String::new();
         };
-        let id = atoi0(x.attr_or("numFmtId", "0"));
+        let id = int_or_limit(x.attr_or("numFmtId", "0"));
         let mut custom = HashMap::new();
         if let Some(nfs) = root.child("numFmts") {
             for nf in nfs.children_named("numFmt") {
                 custom.insert(
-                    atoi0(nf.attr_or("numFmtId", "-1")),
+                    int_or_limit(nf.attr_or("numFmtId", "-1")),
                     nf.attr_or("formatCode", "").to_string(),
                 );
             }
@@ -1047,7 +1040,7 @@ fn active_pane(rows: i64, cols: i64) -> &'static str {
 fn row_index(sd: &Element, row: i64) -> Option<usize> {
     sd.indices_named("row")
         .into_iter()
-        .find(|&i| atoi0(found(sd, i).attr_or("r", "0")) == row)
+        .find(|&i| int_or_limit(found(sd, i).attr_or("r", "0")) == row)
 }
 
 /// Go `isBareRow`: a row element with no cells and no attribute but `r`
@@ -1058,7 +1051,10 @@ fn is_bare_row(el: &Element) -> bool {
 
 /// Go `colSpan`.
 fn col_span(c: &Element) -> (i64, i64) {
-    (atoi0(c.attr_or("min", "0")), atoi0(c.attr_or("max", "0")))
+    (
+        int_or_limit(c.attr_or("min", "0")),
+        int_or_limit(c.attr_or("max", "0")),
+    )
 }
 
 /// Go `findCol`: the token index of the first `col` that covers `col`.

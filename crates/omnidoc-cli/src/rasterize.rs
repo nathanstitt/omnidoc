@@ -295,17 +295,10 @@ pub(crate) fn resolve_pages(range: &str, single: i64, count: usize) -> Result<Ve
     Ok(indices)
 }
 
-/// Go `strconv.Atoi` with its error text.
+/// A decimal page number, with the parse error as text.
 fn atoi(s: &str) -> Result<i64, String> {
-    omnidoc_gostd::atoi(s).ok_or_else(|| {
-        let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-        let why = if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
-            "value out of range"
-        } else {
-            "invalid syntax"
-        };
-        format!("strconv.Atoi: parsing {s:?}: {why}")
-    })
+    s.parse()
+        .map_err(|e: std::num::ParseIntError| e.to_string())
 }
 
 /// Go `parseRangePart`: "N" or "N-M" (either order), in `[1, count]`.
@@ -372,7 +365,10 @@ mod tests {
         );
         assert_eq!(
             resolve_pages("99999999999999999999", 1, 3),
-            Err("bad page number \"99999999999999999999\": strconv.Atoi: parsing \"99999999999999999999\": value out of range".into())
+            Err(
+                "bad page number \"99999999999999999999\": number too large to fit in target type"
+                    .into()
+            )
         );
     }
 

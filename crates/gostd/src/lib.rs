@@ -143,31 +143,6 @@ fn parse_hex_float(s: &str) -> Option<f64> {
     Some(libm::scalbn(value as f64, exponent.saturating_add(scale)))
 }
 
-/// Go `strconv.Atoi`: an optional sign, then decimal digits. `None` for other
-/// text and for a value out of the range of `i64`.
-pub fn atoi(s: &str) -> Option<i64> {
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    s.parse().ok()
-}
-
-/// Go `strconv.Atoi` with the value that Go gives with its error: 0 for a
-/// syntax error, and the nearest limit of `i64` for a value out of range.
-/// The flag is true when Go gives no error.
-pub fn atoi_go(s: &str) -> (i64, bool) {
-    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if digits.is_empty() || !digits.bytes().all(|c| c.is_ascii_digit()) {
-        return (0, false);
-    }
-    match s.parse() {
-        Ok(v) => (v, true),
-        Err(_) if s.starts_with('-') => (i64::MIN, false),
-        Err(_) => (i64::MAX, false),
-    }
-}
-
 /// Go `unicode.ToLower` for one character: the simple (one to one) mapping.
 fn lower_char(c: char) -> char {
     if c.is_ascii() {
@@ -317,28 +292,6 @@ mod tests {
             "0x1p1_", "infinit",
         ] {
             assert_eq!(parse_float(word), None, "{word}");
-        }
-    }
-
-    #[test]
-    fn integers() {
-        assert_eq!(atoi("42"), Some(42));
-        assert_eq!(atoi("+7"), Some(7));
-        assert_eq!(atoi("-7"), Some(-7));
-        assert_eq!(atoi("-9223372036854775808"), Some(i64::MIN));
-        for bad in [
-            "",
-            "+",
-            "-",
-            "1_0",
-            " 1",
-            "1 ",
-            "0x1",
-            "9223372036854775808",
-            "1.0",
-            "--1",
-        ] {
-            assert_eq!(atoi(bad), None, "{bad}");
         }
     }
 

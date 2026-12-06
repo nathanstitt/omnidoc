@@ -13,8 +13,8 @@ fn parse_crop_size(s: &str) -> Result<(u32, u32), String> {
     let [w, h] = parts[..] else {
         return Err(format!("--crop-size {q}: want WxH, e.g. 720x720"));
     };
-    let positive = |v: &str| match omnidoc_gostd::atoi(v) {
-        Some(n) if n > 0 => Some(u32::try_from(n).unwrap_or(u32::MAX)),
+    let positive = |v: &str| match v.parse::<i64>() {
+        Ok(n) if n > 0 => Some(u32::try_from(n).unwrap_or(u32::MAX)),
         _ => None,
     };
     let w = positive(w).ok_or(format!("--crop-size {q}: width must be a positive integer"))?;

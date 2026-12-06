@@ -204,10 +204,7 @@ pub(crate) fn parse_filter_column(el: &Element, dxfs: &[Arc<Style>]) -> FilterCo
     if let Some(ic) = el.child("iconFilter") {
         let icon_id = match ic.attr_or("iconId", "") {
             "" => None,
-            v => match omnidoc_gostd::atoi_go(v) {
-                (n, true) => Some(n),
-                _ => None,
-            },
+            v => v.parse().ok(),
         };
         fc.icon = Some(IconFilter {
             icon_set: ic.attr_or("iconSet", "").into(),

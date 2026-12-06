@@ -298,7 +298,7 @@ fn paragraph_semantics(style_id: &str) -> (&'static str, i64) {
     let key = omnidoc_gostd::to_lower(&style_id.replace(' ', ""));
     if let Some(n) = key
         .strip_prefix("heading")
-        .and_then(omnidoc_gostd::atoi)
+        .and_then(|n| n.parse::<i64>().ok())
         .filter(|&n| n >= 1)
     {
         let n = n.min(6);

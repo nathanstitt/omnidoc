@@ -29,6 +29,20 @@ pub(crate) fn on_off(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
+/// A decimal integer, or the value the reader keeps for text that is not
+/// one: 0 for other text, and the nearest limit of `i64` for a value out
+/// of range.
+pub(crate) fn int_or_limit(s: &str) -> i64 {
+    match s.parse::<i64>() {
+        Ok(n) => n,
+        Err(e) => match e.kind() {
+            std::num::IntErrorKind::PosOverflow => i64::MAX,
+            std::num::IntErrorKind::NegOverflow => i64::MIN,
+            _ => 0,
+        },
+    }
+}
+
 /// An OOXML boolean with a default for "" and other values.
 pub(crate) fn on_off_default(v: &str, default: bool) -> bool {
     match v {
@@ -692,7 +706,7 @@ pub(crate) fn parse_sheet(
                         match a.key.as_str() {
                             "r" => (c.row, c.col) = parse_ref(&a.value),
                             "t" => c.typ = a.value.clone(),
-                            "s" => c.style_idx = omnidoc_gostd::atoi_go(&a.value).0,
+                            "s" => c.style_idx = int_or_limit(&a.value),
                             _ => {}
                         }
                     }
@@ -704,7 +718,7 @@ pub(crate) fn parse_sheet(
                     if let Some(c) = cur.as_mut() {
                         in_f = true;
                         for a in attrs.iter().filter(|a| a.key == "si") {
-                            if let (si, true) = omnidoc_gostd::atoi_go(&a.value) {
+                            if let Ok(si) = a.value.parse() {
                                 c.shared_si = si;
                             }
                         }
@@ -736,7 +750,7 @@ pub(crate) fn parse_sheet(
                                 }
                             }
                             "baseColWidth" => {
-                                if let (n @ 0..=255, true) = omnidoc_gostd::atoi_go(&a.value) {
+                                if let Ok(n @ 0..=255) = a.value.parse::<i64>() {
                                     base_col_width = n;
                                 }
                             }
@@ -838,10 +852,10 @@ pub(crate) fn parse_sheet(
 /// A one-based number of the file, 1 to `max`, as a zero-based index.
 /// (Go took `n - 1` of any number, which wraps.)
 fn zero_based(v: &str, max: i64) -> Option<i64> {
-    match omnidoc_gostd::atoi_go(v) {
-        (n, true) if (1..=max).contains(&n) => Some(n - 1),
-        _ => None,
-    }
+    v.parse::<i64>()
+        .ok()
+        .filter(|n| (1..=max).contains(n))
+        .map(|n| n - 1)
 }
 
 fn parse_row_element(
@@ -867,7 +881,7 @@ fn parse_row_element(
                     ht = Some(f);
                 }
             }
-            "s" => style_idx = omnidoc_gostd::atoi_go(&a.value).0,
+            "s" => style_idx = int_or_limit(&a.value),
             "customFormat" => custom_format = on_off(&a.value),
             "hidden" => hidden = on_off(&a.value),
             _ => {}
@@ -915,7 +929,7 @@ fn parse_col_element(
                 }
             }
             "style" => {
-                if let (n, true) = omnidoc_gostd::atoi_go(&a.value) {
+                if let Ok(n) = a.value.parse::<i64>() {
                     if n > 0 {
                         style = Some(n);
                     }
@@ -981,8 +995,8 @@ pub fn parse_ref(r: &str) -> (i64, i64) {
     if i == 0 || i == b.len() {
         return (-1, -1);
     }
-    match omnidoc_gostd::atoi_go(&r[i..]) {
-        (n, true) if (1..=MAX_SHEET_ROWS).contains(&n) => (n - 1, col - 1),
+    match r[i..].parse::<i64>() {
+        Ok(n) if (1..=MAX_SHEET_ROWS).contains(&n) => (n - 1, col - 1),
         _ => (-1, -1),
     }
 }
@@ -1006,6 +1020,23 @@ fn parse_merge_ref(r: &str) -> Option<Merge> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn int_or_limit_keeps_the_limit_of_a_value_out_of_range() {
+        for (s, want) in [
+            ("42", 42),
+            ("+7", 7),
+            ("-7", -7),
+            ("", 0),
+            ("+", 0),
+            (" 1", 0),
+            ("1_0", 0),
+            ("9223372036854775808", i64::MAX),
+            ("-9223372036854775809", i64::MIN),
+        ] {
+            assert_eq!(int_or_limit(s), want, "{s}");
+        }
+    }
 
     fn attrs(list: &[(&str, &str)]) -> Vec<crate::dom::Attr> {
         list.iter()

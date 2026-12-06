@@ -94,7 +94,7 @@ fn attr_int_or(c: &ReplacedContent, key: &str, default: i64) -> f64 {
     let n = c
         .attrs
         .get(key)
-        .and_then(|v| omnidoc_gostd::atoi(v.trim()))
+        .and_then(|v| v.trim().parse::<i64>().ok())
         .filter(|n| *n > 0);
     n.unwrap_or(default) as f64
 }

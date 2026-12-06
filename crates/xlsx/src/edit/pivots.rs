@@ -153,12 +153,6 @@ fn unmarshal(data: &[u8]) -> Option<Part> {
     Part::parse(data).ok().filter(|p| p.root().is_some())
 }
 
-/// Go `Atoi` as the reader uses it: the value, or 0 on an error (the
-/// clamped value on a range error).
-fn atoi_or_zero(s: &str) -> i64 {
-    omnidoc_gostd::atoi_go(s).0
-}
-
 impl File {
     /// Go `sheetRelTargets`: the target parts of every relationship of a
     /// type on a part, from the current state.
@@ -331,7 +325,7 @@ impl File {
         let rids: Vec<String> = wb
             .child("pivotCaches")?
             .children_named("pivotCache")
-            .filter(|pc| atoi_or_zero(pc.attr_or("cacheId", "-1")) == cache_id)
+            .filter(|pc| crate::parse::int_or_limit(pc.attr_or("cacheId", "-1")) == cache_id)
             .map(|pc| pc.attr_or("id", "").to_string())
             .collect();
         for rid in rids {
@@ -620,7 +614,7 @@ impl File {
         // `cacheId` is an `xsd:unsignedInt`.
         let cache_id = next_free_id(
             pcs.children_named("pivotCache")
-                .filter_map(|pc| omnidoc_gostd::atoi(pc.attr_or("cacheId", "0"))),
+                .filter_map(|pc| pc.attr_or("cacheId", "0").parse().ok()),
             1,
             i64::from(u32::MAX),
         );
@@ -670,7 +664,7 @@ impl File {
                 hidden: on_off(el.attr_or("hidden", "")),
                 local_sheet: match el.attr_or("localSheetId", "") {
                     "" => None,
-                    ls => omnidoc_gostd::atoi(ls),
+                    ls => ls.parse().ok(),
                 },
             })
             .collect()
@@ -1032,7 +1026,10 @@ impl SheetEdit<'_> {
             return true;
         }
         if let Some(rest) = name.strip_prefix(text).filter(|r| !r.is_empty()) {
-            if omnidoc_gostd::atoi(rest).is_some_and(|n| n >= 2 && n.to_string() == rest) {
+            if rest
+                .parse::<i64>()
+                .is_ok_and(|n| n >= 2 && n.to_string() == rest)
+            {
                 return true;
             }
         }

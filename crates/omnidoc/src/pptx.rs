@@ -137,8 +137,8 @@ impl Align {
 /// An `a:p`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paragraph {
-    /// The indent level from 0 (Go `strconv.Atoi` of `lvl`, so it can be
-    /// negative or a limit of `i64`).
+    /// The indent level from 0: the decimal `lvl`, so it can be negative
+    /// or a limit of `i64` (0 for text that is not a number).
     pub level: i64,
     pub bullet: Bullet,
     pub align: Option<Align>,
@@ -636,7 +636,7 @@ fn parse_table_row(dec: &mut Decoder) -> Result<Vec<TableCell>, PptxError> {
         for a in attrs {
             match a.key.as_str() {
                 "gridSpan" | "rowSpan" => {
-                    if let Some(n) = omnidoc_gostd::atoi(&a.value).filter(|&n| n > 1) {
+                    if let Some(n) = a.value.parse::<i64>().ok().filter(|&n| n > 1) {
                         if a.key == "gridSpan" {
                             cell.grid_span = n;
                         } else {
@@ -664,6 +664,20 @@ fn is_true(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
+/// A decimal integer: 0 for other text, and the nearest limit of `i64`
+/// for a value out of range.
+fn int_or_limit(s: &str) -> i64 {
+    use std::num::IntErrorKind;
+    match s.parse::<i64>() {
+        Ok(n) => n,
+        Err(e) => match e.kind() {
+            IntErrorKind::PosOverflow => i64::MAX,
+            IntErrorKind::NegOverflow => i64::MIN,
+            _ => 0,
+        },
+    }
+}
+
 /// Go `parseParagraph`: an `a:p` (its start is read), its properties and
 /// its runs.
 fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
@@ -685,7 +699,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                 "pPr" => {
                     for a in &attrs {
                         match (a.key.as_str(), a.value.as_str()) {
-                            ("lvl", v) => para.level = omnidoc_gostd::atoi_go(v).0,
+                            ("lvl", v) => para.level = int_or_limit(v),
                             ("algn", "ctr") => para.align = Some(Align::Center),
                             ("algn", "r") => para.align = Some(Align::Right),
                             ("algn", "just") => para.align = Some(Align::Justify),
@@ -716,7 +730,7 @@ fn parse_paragraph(dec: &mut Decoder) -> Result<Paragraph, PptxError> {
                                 "b" => run.bold = is_true(&a.value),
                                 "i" => run.italic = is_true(&a.value),
                                 "sz" => {
-                                    if let Some(n) = omnidoc_gostd::atoi(&a.value) {
+                                    if let Ok(n) = a.value.parse::<i64>() {
                                         run.size_pt = n as f64 / 100.0;
                                     }
                                 }
@@ -763,7 +777,7 @@ fn emu_attr(attrs: &[Attr], name: &str) -> f64 {
     attrs
         .iter()
         .filter(|a| a.key == name)
-        .find_map(|a| omnidoc_gostd::atoi(&a.value))
+        .find_map(|a| a.value.parse::<i64>().ok())
         .map_or(0.0, |n| n as f64 / EMU_PER_PT)
 }
 
