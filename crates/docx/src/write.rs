@@ -688,13 +688,10 @@ fn mark_attrs(sb: &mut String, m: &RevisionMark) {
     rev_attrs(sb, m.id, &m.author, &m.date);
 }
 
-/// A `w:r`; a run with no content is not written (a footnote or endnote
-/// reference of id 0 is no reference).
+/// A `w:r`; a run with empty text is not written.
 fn run(sb: &mut String, r: &Run, in_delete: bool) {
-    match &r.content {
-        RunContent::Text(t) if t.is_empty() => return,
-        RunContent::FootnoteRef(0) | RunContent::EndnoteRef(0) => return,
-        _ => {}
+    if matches!(&r.content, RunContent::Text(t) if t.is_empty()) {
+        return;
     }
     sb.push_str("<w:r>");
     rpr(sb, &r.props, true);
@@ -1357,5 +1354,58 @@ impl Document {
             },
         );
         id
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note_ref_doc(refs: &[RunContent]) -> Document {
+        let content = refs
+            .iter()
+            .map(|c| {
+                ParaChild::Run(Run {
+                    content: c.clone(),
+                    ..Run::default()
+                })
+            })
+            .collect();
+        let note = |id| Notes {
+            by_id: BTreeMap::from([(id, Vec::new())]),
+        };
+        Document {
+            body: vec![Block::Paragraph(Paragraph {
+                content,
+                ..Paragraph::default()
+            })],
+            footnotes: Some(note(0)),
+            endnotes: Some(note(0)),
+            ..Document::default()
+        }
+    }
+
+    // ECMA-376 Part 1 17.11.14 and 17.11.7: the `w:id` of a note reference
+    // is an ST_DecimalNumber that names a note of the notes part; 0 is an id
+    // like any other (Word gives its separator notes -1 and 0 only by
+    // convention, and their `w:type` marks them). The writer writes each
+    // reference that the model has, so a read of the result gives it again.
+    #[test]
+    fn note_reference_of_id_0_is_written() {
+        let refs = [RunContent::FootnoteRef(0), RunContent::EndnoteRef(0)];
+        let bytes = note_ref_doc(&refs).to_bytes().unwrap();
+        let back = Document::open_bytes(&bytes).unwrap();
+        let Some(Block::Paragraph(p)) = back.body.first() else {
+            panic!("no paragraph: {:?}", back.body);
+        };
+        let got: Vec<&RunContent> = p
+            .content
+            .iter()
+            .filter_map(|c| match c {
+                ParaChild::Run(r) => Some(&r.content),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(got, refs.iter().collect::<Vec<_>>());
     }
 }
