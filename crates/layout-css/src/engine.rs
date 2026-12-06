@@ -98,6 +98,62 @@ pub(crate) struct DeferredAbs<'a> {
     /// The place of the box in tree order (`Fragment::tree_order`): its
     /// layout comes after the flow that it is in.
     pub tree_order: u64,
+    /// The self-alignment of a child of a grid container that is its
+    /// containing block: in an axis whose two insets are `auto`, it aligns
+    /// the box in its grid area.
+    pub grid_align: Option<GridSelfAlign<'a>>,
+}
+
+/// The `justify-self` and `align-self` of an absolutely positioned child
+/// of a grid container (`auto` is the `*-items` of the container), and the
+/// directions that `start` and `self-start` follow.
+#[derive(Clone, Copy)]
+pub(crate) struct GridSelfAlign<'a> {
+    pub justify: &'a str,
+    pub align: &'a str,
+    pub rtl: bool,
+    pub self_rtl: bool,
+    /// The grid container, and its fragment after its layout.
+    pub grid: &'a BoxNode,
+    pub grid_frag: Option<FragId>,
+}
+
+impl GridSelfAlign<'_> {
+    /// The offsets of the margin box in its area, for the free space in
+    /// each axis (CSS Box Alignment 3 §6.1). There is no `safe`
+    /// alignment: a box larger than its area overflows at both sides for
+    /// `center`.
+    pub(crate) fn offsets(&self, free_x: f64, free_y: f64) -> (f64, f64) {
+        (
+            self_align_offset(self.justify, free_x, self.rtl, self.self_rtl),
+            self_align_offset(self.align, free_y, false, false),
+        )
+    }
+}
+
+/// The offset of a box with the self-alignment `value` in an axis with
+/// `free` space; `rtl` is the direction of the container and `self_rtl` of
+/// the box (for `self-start`). `left` and `right` are for the inline axis.
+pub(crate) fn self_align_offset(value: &str, free: f64, rtl: bool, self_rtl: bool) -> f64 {
+    let at_end = match value {
+        "center" => return free / 2.0,
+        "end" | "flex-end" => !rtl,
+        "self-start" => self_rtl,
+        "self-end" => !self_rtl,
+        "left" => false,
+        "right" => true,
+        // The fallback of `last baseline` is `safe end`: a box that is
+        // larger than the space is at the start.
+        "last baseline" => (!rtl && free > 0.0) || (rtl && free < 0.0),
+        // `start`, `normal`, `stretch` (the size is not stretched) and
+        // `baseline`.
+        _ => rtl,
+    };
+    if at_end {
+        free
+    } else {
+        0.0
+    }
 }
 
 impl<'a> DeferredAbs<'a> {
@@ -107,6 +163,7 @@ impl<'a> DeferredAbs<'a> {
             cb,
             area: GridAreaCb::default(),
             tree_order,
+            grid_align: None,
         }
     }
 }
@@ -213,6 +270,25 @@ impl<'a> Engine<'a> {
     /// Gives the author stylesheets of the document (`BoxTree::author_sheets`).
     pub fn set_author_sheets(&mut self, sheets: Vec<omnidoc_css::Stylesheet>) {
         self.author_sheets = sheets;
+    }
+
+    /// The rectangle that an absolutely positioned child of a grid
+    /// container is aligned in when its insets are `auto`: its containing
+    /// block if the grid is that block (its grid area), else the content
+    /// box of the grid (CSS Grid 2 §10.2). `None` if the grid has no
+    /// fragment.
+    fn static_rect(&self, ga: GridSelfAlign, owner: PosCbOwner, cb: Rect) -> Option<Rect> {
+        if owner.is_node(ga.grid) {
+            return Some(cb);
+        }
+        let f = &self.frags.0[ga.grid_frag?];
+        let ed = used_edges(ga.grid, f.w);
+        Some(Rect {
+            x: f.x + ed.bl + ed.pl,
+            y: f.y + ed.bt + ed.pt,
+            w: (f.w - ed.insets_x()).max(0.0),
+            h: (f.h - ed.insets_y()).max(0.0),
+        })
     }
 
     /// The next number in tree order (`Fragment::tree_order`).
@@ -511,6 +587,14 @@ impl<'a> Engine<'a> {
             }
         }
         let id = self.frags.push(frag);
+        for ga in pos_ctx.deferred[deferred_before..]
+            .iter_mut()
+            .filter_map(|d| d.grid_align.as_mut())
+        {
+            if std::ptr::eq(ga.grid, b) && ga.grid_frag.is_none() {
+                ga.grid_frag = Some(id);
+            }
+        }
         if stacking {
             for d in &mut pos_ctx.deferred[deferred_before..] {
                 if d.cb.is_node(b) && d.cb.frag.is_none() {
@@ -813,6 +897,7 @@ impl<'a> Engine<'a> {
         while i < pos_ctx.deferred.len() {
             let d = &pos_ctx.deferred[i];
             let (node, owner, area, tree_order) = (d.node, d.cb, d.area, d.tree_order);
+            let grid_align = d.grid_align;
             i += 1;
             let cb_frag = owner.frag.filter(|_| !owner.is_page);
             // The padding box of the positioned ancestor (CSS 2.1 §10.1),
@@ -894,10 +979,28 @@ impl<'a> Engine<'a> {
             if stretched {
                 self.frags.set_height(res.frag, border.h);
             }
+            // CSS Grid 2 §10.1, CSS Box Alignment 3 §6.1: in an axis whose
+            // two insets are `auto`, a child of a grid container is aligned
+            // in its grid area by its self-alignment.
+            if let Some((ga, rect)) =
+                grid_align.and_then(|ga| Some((ga, self.static_rect(ga, owner, cb)?)))
+            {
+                let f = &self.frags.0[res.frag];
+                let (fx, fy, fw, fh) = (f.x, f.y, f.w, f.h);
+                let (dx, dy) = ga.offsets(rect.w - fw - ed.ml - ed.mr, rect.h - fh - ed.mt - ed.mb);
+                let x_auto = is_auto(s.left) && is_auto(s.right);
+                let new_x = if x_auto { rect.x + ed.ml + dx } else { fx };
+                let new_y = if top_auto && bottom_auto {
+                    rect.y + ed.mt + dy
+                } else {
+                    fy
+                };
+                self.frags.translate(res.frag, new_x - fx, new_y - fy);
+            }
             if height_auto && top_auto && !bottom_auto {
                 self.log("css layout: abs-pos bottom-only auto-height box positioned against a provisional height (approximate)");
             }
-            if is_auto(s.left) && is_auto(s.right) {
+            if is_auto(s.left) && is_auto(s.right) && grid_align.is_none() {
                 self.log("css layout: abs-pos box with no horizontal offset placed at its containing block's left (static-position approximation)");
             }
             let f = &mut self.frags.0[res.frag];

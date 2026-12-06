@@ -994,3 +994,50 @@ fn percentage_row_gap_resolves_against_the_used_height() {
     assert_eq!(tops("min-height:100px"), [0.0, 90.0, 100.0]);
     assert_eq!(tops("height:100px"), [0.0, 90.0, 100.0]);
 }
+
+// Rule `css-grid-abspos-self-align`: CSS Grid 2 §10.1, CSS Box Alignment 3
+// §6.1: an absolutely positioned child of a grid container that is its
+// containing block, with `auto` insets in an axis, is aligned in its grid
+// area by `justify-self` and `align-self` (`auto` takes the `*-items` of
+// the container).
+#[test]
+fn absolute_grid_child_is_self_aligned_in_its_area() {
+    let origin = |container: &str, child: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:grid; position:relative; \
+             width:100px; height:100px; grid-template:20px 60px 20px / 20px 60px 20px; \
+             {container}'><div style='position:absolute; grid-area:2/2/3/3; width:10px; \
+             height:10px; background:rgb(255,0,0); {child}'></div></div></body></html>"
+        );
+        let page = &pages(&html, 200.0, 0.0)[0];
+        let r = backgrounds(page, rgb(255, 0, 0))[0];
+        (r.x_pt, r.y_pt)
+    };
+    assert_eq!(origin("", ""), (20.0, 20.0));
+    assert_eq!(
+        origin("", "align-self:center; justify-self:end"),
+        (70.0, 45.0)
+    );
+    assert_eq!(
+        origin("align-items:end; justify-items:center", ""),
+        (45.0, 70.0)
+    );
+    assert_eq!(origin("align-items:end", "align-self:start"), (20.0, 20.0));
+    assert_eq!(origin("direction:rtl", "justify-self:start"), (70.0, 20.0));
+    assert_eq!(origin("direction:rtl", "justify-self:left"), (20.0, 20.0));
+    // An inset in an axis places the box in that axis.
+    assert_eq!(
+        origin("", "align-self:end; top:5px; justify-self:end"),
+        (70.0, 25.0)
+    );
+    // A box larger than its area overflows at both sides for `center`.
+    assert_eq!(origin("", "align-self:center; height:80px"), (20.0, 10.0));
+    // §10.2: when the grid is not the containing block, the box is aligned
+    // in the content box of the grid.
+    let html = "<html><body style='margin:0'><div style='display:grid; width:100px; \
+                height:100px; padding:10px 20px; border:5px solid black; align-items:center; \
+                justify-items:end'><div style='position:absolute; width:10px; height:10px; \
+                background:rgb(255,0,0)'></div></div></body></html>";
+    let r = backgrounds(&pages(html, 300.0, 0.0)[0], rgb(255, 0, 0))[0];
+    assert_eq!((r.x_pt, r.y_pt), (115.0, 60.0));
+}

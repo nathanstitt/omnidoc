@@ -216,7 +216,10 @@ fn resolved_align<'b>(container: &'b BoxNode, item: &'b BoxNode) -> &'b str {
 
 fn cross_offset(align: &str, line_cross: f64, item_cross: f64, ax: FlexAxis) -> f64 {
     let off = match align {
-        "flex-end" | "end" => line_cross - item_cross,
+        "flex-end" | "end" | "self-end" => line_cross - item_cross,
+        // Last-baseline alignment is not done; its fallback is `safe end`
+        // (CSS Box Alignment 3 §9.3).
+        "last baseline" => (line_cross - item_cross).max(0.0),
         "center" => (line_cross - item_cross) / 2.0,
         _ => 0.0,
     };

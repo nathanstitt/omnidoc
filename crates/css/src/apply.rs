@@ -607,9 +607,7 @@ fn apply_known(
         // Each of the two that the value does not give is its initial value.
         "flex-flow" => (cs.flex_direction, cs.flex_wrap) = parse_flex_flow(value)?,
         "justify-content" | "align-items" | "align-self" | "justify-items" | "justify-self"
-        | "align-content" => {
-            *alignment_field(cs, property) = keyword(value, alignment_keywords(property))?
-        }
+        | "align-content" => *alignment_field(cs, property) = alignment_value(property, value)?,
         "column-gap" => cs.column_gap = parse_gap_length(value)?,
         "row-gap" => cs.row_gap = parse_gap_length(value)?,
         "flex-grow" => cs.flex_grow = parse_non_neg_number(value)?,
@@ -889,6 +887,25 @@ fn apply_flex_shorthand(cs: &mut ComputedStyle, value: &str) -> Option<()> {
     Some(())
 }
 
+/// The value of an alignment property: one of its keywords, with the words
+/// of `last baseline` separated by one space; `first baseline` is
+/// `baseline` (CSS Box Alignment 3 §4.2).
+fn alignment_value(property: &str, value: &str) -> Option<Text> {
+    let words: Vec<&str> = value.split_ascii_whitespace().collect();
+    match words.as_slice() {
+        [first, base] if first.eq_ignore_ascii_case("first") => {
+            keyword(base, alignment_keywords(property)).filter(|k| *k == "baseline")
+        }
+        [last, base]
+            if last.eq_ignore_ascii_case("last") && base.eq_ignore_ascii_case("baseline") =>
+        {
+            keyword("last baseline", alignment_keywords(property))
+        }
+        [one] => keyword(one, alignment_keywords(property)),
+        _ => None,
+    }
+}
+
 /// The keywords of an alignment property.
 fn alignment_keywords(property: &str) -> &'static [&'static str] {
     match property {
@@ -910,8 +927,11 @@ fn alignment_keywords(property: &str) -> &'static [&'static str] {
             "flex-end",
             "center",
             "baseline",
+            "last baseline",
             "start",
             "end",
+            "self-start",
+            "self-end",
             "normal",
         ],
         "align-self" => &[
@@ -921,8 +941,11 @@ fn alignment_keywords(property: &str) -> &'static [&'static str] {
             "flex-end",
             "center",
             "baseline",
+            "last baseline",
             "start",
             "end",
+            "self-start",
+            "self-end",
             "normal",
         ],
         "justify-items" => &[
@@ -931,8 +954,13 @@ fn alignment_keywords(property: &str) -> &'static [&'static str] {
             "center",
             "stretch",
             "baseline",
+            "last baseline",
             "flex-start",
             "flex-end",
+            "self-start",
+            "self-end",
+            "left",
+            "right",
             "normal",
         ],
         "justify-self" => &[
@@ -942,8 +970,13 @@ fn alignment_keywords(property: &str) -> &'static [&'static str] {
             "center",
             "stretch",
             "baseline",
+            "last baseline",
             "flex-start",
             "flex-end",
+            "self-start",
+            "self-end",
+            "left",
+            "right",
             "normal",
         ],
         "align-content" => &[
@@ -1781,6 +1814,31 @@ mod tests {
         assert_eq!(cs.flex_basis.unit, LengthUnit::Content);
         let cs = style(&[("display", "INLINE-Block")]);
         assert_eq!(cs.display.as_str(), "inline-block");
+    }
+
+    // Rule `css-grid-abspos-self-align`: CSS Box Alignment 3 §4.2, §6: the
+    // self-alignment keywords, `left` and `right` in the inline axis only,
+    // and the two-word baseline values.
+    #[test]
+    fn self_alignment_keywords() {
+        let one = |property: &str, value: &str| {
+            let cs = style(&[(property, "center"), (property, value)]);
+            let field = match property {
+                "justify-self" => cs.justify_self,
+                "justify-items" => cs.justify_items,
+                "align-items" => cs.align_items,
+                _ => cs.align_self,
+            };
+            field.as_str().to_string()
+        };
+        assert_eq!(one("justify-self", "Self-End"), "self-end");
+        assert_eq!(one("justify-items", "left"), "left");
+        assert_eq!(one("align-items", "self-start"), "self-start");
+        assert_eq!(one("align-self", "LAST  baseline"), "last baseline");
+        assert_eq!(one("align-self", "first baseline"), "baseline");
+        for bad in ["left", "first center", "last", "baseline last"] {
+            assert_eq!(one("align-self", bad), "center", "{bad}");
+        }
     }
 
     // Rule `css-border-longhands`: a `border-*-style` value must be a

@@ -8,7 +8,10 @@ use omnidoc_css::{
 };
 
 use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
-use crate::engine::{DeferredAbs, Engine, FlowCtx, GridAreaCb, Interior, PosCbOwner};
+use crate::engine::{
+    self_align_offset, DeferredAbs, Engine, FlowCtx, GridAreaCb, GridSelfAlign, Interior,
+    PosCbOwner,
+};
 use crate::flex::content_offsets;
 use crate::fragment::FragId;
 use crate::geom::{is_auto, len_or_zero, HeightLimits};
@@ -716,11 +719,27 @@ impl<'a> Engine<'a> {
                 PositionKind::Fixed => PosCbOwner::PAGE,
                 _ => return true,
             };
+            let order = self.next_tree_order();
             if it.position == PositionKind::Absolute && cb.is_node(b) {
                 in_areas.push((pos_ctx.deferred.len(), it));
             }
-            let order = self.next_tree_order();
-            pos_ctx.deferred.push(DeferredAbs::new(it, cb, order));
+            let own_or_items = |own: &'a str, items: &'a str| {
+                if matches!(own, "" | "auto") {
+                    items
+                } else {
+                    own
+                }
+            };
+            let mut d = DeferredAbs::new(it, cb, order);
+            d.grid_align = Some(GridSelfAlign {
+                justify: own_or_items(&it.style.justify_self, &s.justify_items),
+                align: own_or_items(&it.style.align_self, &s.align_items),
+                rtl,
+                self_rtl: effective_direction(it) == "rtl",
+                grid: b,
+                grid_frag: None,
+            });
+            pos_ctx.deferred.push(d);
             false
         });
         // The content height of the container, if it is definite; 0 if not:
@@ -911,11 +930,8 @@ impl<'a> Engine<'a> {
             if !auto_width {
                 used_w = self.frags.0[frags[i]].w;
             }
-            let x = match (ji, rtl) {
-                ("end", false) | ("start", true) => area_left + aw - used_w,
-                ("center", _) => area_left + (aw - used_w) / 2.0,
-                _ => area_left,
-            };
+            let item_rtl = effective_direction(it) == "rtl";
+            let x = area_left + self_align_offset(ji, aw - used_w, rtl, item_rtl);
             if percent_height && !laid_out_again {
                 frags[i] = in_area(self, used_w);
                 laid_out_again = true;
@@ -927,11 +943,7 @@ impl<'a> Engine<'a> {
                 }
                 used_h = ah;
             }
-            let y = match ai {
-                "end" => area_top + ah - used_h,
-                "center" => area_top + (ah - used_h) / 2.0,
-                _ => area_top,
-            };
+            let y = area_top + self_align_offset(ai, ah - used_h, false, false);
             let (fx, fy) = (self.frags.0[frags[i]].x, self.frags.0[frags[i]].y);
             self.frags.translate(frags[i], x - fx, y - fy);
             let f = &mut self.frags.0[frags[i]];
