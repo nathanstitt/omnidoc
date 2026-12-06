@@ -2392,6 +2392,21 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- CSS (found 2026-12-05, second batch):
+  - The rule scanner of `parse.rs` is not token-based: a `{` or `}` in a string
+    (`content: "}"`) breaks the rule.
+  - Length units are case-sensitive in `value.rs` `parse_length` (`1PX` is invalid).
+  - `line-height` and `transform` resolve `em` with the font size at that point of the
+    declaration order (`line-height: 2em; font-size: 20px` uses the old size).
+  - The legacy `<font size="++1">` is accepted.
+  - `ua.css` has no rules for `small` and `big`.
+  - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
+  - `crates/svg` has its own `font-weight` parser (not reviewed).
+  - `#123` is accepted as an id selector (Selectors 4 needs an id-type hash).
+  - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
+    an unset of one grid line also clears the area name.
+  - `object-position` takes no lengths.
+
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
 - CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
