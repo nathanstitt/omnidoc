@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use omnidoc_gostd::path;
 use omnidoc_xml::unmarshal::{attr_str, kids, root};
+use omnidoc_zip::path;
 use omnidoc_zip::Archive;
 
 use crate::{Error, Relationship};

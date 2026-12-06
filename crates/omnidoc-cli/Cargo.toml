@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 omnidoc = { path = "../omnidoc" }
 omnidoc-gostd = { path = "../gostd" }
+omnidoc-zip = { path = "../zip" }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "registry", "std"] }
 

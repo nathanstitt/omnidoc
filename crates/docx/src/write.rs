@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use omnidoc_gostd::path;
+use omnidoc_zip::path;
 
 use crate::model::*;
 use crate::parse::highlight_color;

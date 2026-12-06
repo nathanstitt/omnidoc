@@ -1,7 +1,7 @@
 //! Document formats. Port of Go `format.go`.
 
-use omnidoc_gostd::path::ext;
 use omnidoc_gostd::to_lower;
+use omnidoc_zip::path::ext;
 
 use crate::error::{Error, Repr};
 

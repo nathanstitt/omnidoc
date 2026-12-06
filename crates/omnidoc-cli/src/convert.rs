@@ -8,6 +8,7 @@ use omnidoc::{
     ImageOptions, MarkdownOptions, PdfOptions, RasterOptions, SvgOptions,
 };
 use omnidoc_gostd::quote;
+use omnidoc_zip::path;
 
 use crate::chain;
 use crate::crop::crop_options;
@@ -341,7 +342,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
 /// `dir` as given.
 fn image_link_prefix(dir: &str, output: &str) -> String {
     if output != "-" {
-        if let Some(rel) = rel(&omnidoc_gostd::path::dir(output), dir) {
+        if let Some(rel) = rel(&path::dir(output), dir) {
             return rel;
         }
     }
@@ -352,8 +353,8 @@ fn image_link_prefix(dir: &str, output: &str) -> String {
 /// when one is absolute and the other is not, or when `base` goes up
 /// past the start of `target`.
 fn rel(base: &str, target: &str) -> Option<String> {
-    let base = omnidoc_gostd::path::clean(base);
-    let targ = omnidoc_gostd::path::clean(target);
+    let base = path::clean(base);
+    let targ = path::clean(target);
     if targ == base {
         return Some(".".into());
     }
@@ -396,7 +397,7 @@ fn rel(base: &str, target: &str) -> Option<String> {
             up.push('/');
             up.push_str(&targ[t0..]);
         }
-        return Some(omnidoc_gostd::path::clean(&up));
+        return Some(path::clean(&up));
     }
     Some(targ[t0..].to_string())
 }

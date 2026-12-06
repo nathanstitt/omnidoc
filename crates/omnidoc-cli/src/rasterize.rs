@@ -148,7 +148,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
     // encoding, and an unknown extension keeps png.
     let mut format = fs.get_str("format").to_string();
     if !fs.is_set("format") {
-        match omnidoc_gostd::to_lower(omnidoc_gostd::path::ext(out)).as_str() {
+        match omnidoc_gostd::to_lower(omnidoc_zip::path::ext(out)).as_str() {
             ".jpg" | ".jpeg" => format = "jpg".into(),
             ".webp" => format = "webp".into(),
             _ => {}

@@ -1,10 +1,12 @@
 //! A reader of ZIP archives. Port of the reading part of Go `archive/zip`
 //! that omnidoc uses: `NewReader`, the file list, and `File.Open` read to
 //! the end (Go `io.ReadAll(io.LimitReader(rc, n))`). Stored and deflated
-//! entries; ZIP64; data descriptors; a prefix before the archive.
+//! entries; ZIP64; data descriptors; a prefix before the archive. Also the
+//! slash-separated paths of entry names ([`path`]).
 
 pub mod crc32;
 pub mod inflate;
+pub mod path;
 mod writer;
 
 pub use writer::{dos_time, Writer};

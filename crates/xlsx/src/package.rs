@@ -146,7 +146,7 @@ pub(crate) fn clean_part(name: &[u8]) -> Vec<u8> {
 
 /// Go `path.Clean` on bytes.
 pub(crate) fn path_clean(p: &[u8]) -> Vec<u8> {
-    omnidoc_gostd::path::clean_bytes(p)
+    omnidoc_zip::path::clean_bytes(p)
 }
 
 #[cfg(test)]

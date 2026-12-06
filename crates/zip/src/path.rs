@@ -1,7 +1,11 @@
-//! Go `path`: slash-separated paths (part names, references in a
-//! package).
+//! Slash-separated paths, such as the entry names of an archive and the
+//! references between the parts of a package. Each function works on the
+//! text only; none reads the file system, and `\` is not a separator.
 
-/// Go `path.Clean` on bytes.
+/// The shortest path with the same meaning: repeated slashes, `.`
+/// elements, and `..` elements with an element before them are removed,
+/// and `..` at the start of a rooted path is dropped. A trailing slash is
+/// removed (except for `/`), and an empty result is `.`.
 pub fn clean_bytes(p: &[u8]) -> Vec<u8> {
     if p.is_empty() {
         return b".".to_vec();
@@ -50,13 +54,14 @@ pub fn clean_bytes(p: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Go `path.Clean`.
+/// [`clean_bytes`] of a string.
 pub fn clean(p: &str) -> String {
-    String::from_utf8(clean_bytes(p.as_bytes())).expect("clean keeps UTF-8")
+    // Whole elements are kept or removed, so the result is UTF-8.
+    String::from_utf8_lossy(&clean_bytes(p.as_bytes())).into_owned()
 }
 
-/// Go `path.Join`: the elements that are not empty, joined and cleaned;
-/// "" when all are empty.
+/// The elements that are not empty, joined with `/` and cleaned; "" when
+/// all are empty.
 pub fn join(elems: &[&str]) -> String {
     let parts: Vec<&str> = elems.iter().copied().filter(|e| !e.is_empty()).collect();
     if parts.is_empty() {
@@ -65,19 +70,20 @@ pub fn join(elems: &[&str]) -> String {
     clean(&parts.join("/"))
 }
 
-/// Go `path.Dir`: all but the last element, cleaned.
+/// All but the last element, cleaned (`.` when there is one element).
 pub fn dir(p: &str) -> String {
     clean(p.rfind('/').map_or("", |i| &p[..=i]))
 }
 
-/// Go `path.Ext`: the suffix from the last dot of the last element, or "".
+/// The suffix from the last dot of the last element, with the dot (`.png`;
+/// all of `.bashrc`), or "".
 pub fn ext(p: &str) -> &str {
     let last = p.rfind('/').map_or(0, |i| i + 1);
     p[last..].rfind('.').map_or("", |i| &p[last + i..])
 }
 
-/// Go `path.Base`: the last element, with no trailing slashes; "." for
-/// "" and "/" for a path of slashes.
+/// The last element, with no trailing slashes; "." for "" and "/" for a
+/// path of slashes.
 pub fn base(p: &str) -> &str {
     if p.is_empty() {
         return ".";
@@ -94,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base_as_go() {
+    fn last_element() {
         for (p, want) in [
             ("", "."),
             ("/", "/"),
@@ -109,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn as_go() {
+    fn clean_join_dir_ext() {
         for (p, want) in [
             ("", "."),
             ("a/../..", ".."),

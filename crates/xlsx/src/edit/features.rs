@@ -72,7 +72,7 @@ pub(crate) fn path_base(p: &str) -> &str {
     }
 }
 
-pub(crate) use omnidoc_gostd::path::{clean as path_clean, dir as path_dir, join as path_join};
+pub(crate) use omnidoc_zip::path::{clean as path_clean, dir as path_dir, join as path_join};
 
 /// Go `sheetRelsName`: the rels part of a part.
 pub(crate) fn sheet_rels_name(sheet_part: &str) -> String {

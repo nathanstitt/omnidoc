@@ -10,9 +10,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use omnidoc_gostd::path;
 use omnidoc_resource::{LoadError, Resource, ResourceLoader};
 use omnidoc_xml::unmarshal::{attr_str, chardata, kids2};
+use omnidoc_zip::path;
 use regex::bytes::Regex;
 
 use crate::frontends::escape_into;

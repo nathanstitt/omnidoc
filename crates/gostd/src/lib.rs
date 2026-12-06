@@ -3,8 +3,6 @@
 //! It is used where a Go function decides what the input means, so that the
 //! same input gives the same result.
 
-pub mod path;
-
 /// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.
 ///
 /// The Go syntax has forms that `f64::from_str` does not have (underscores

@@ -26,7 +26,7 @@ impl ImageExporter {
             return None;
         }
         let reference = if reference.is_empty() {
-            omnidoc_gostd::path::base(dir).to_string()
+            omnidoc_zip::path::base(dir).to_string()
         } else {
             reference.to_string()
         };
@@ -68,7 +68,7 @@ impl ImageExporter {
         if let Err(e) = std::fs::write(&path, &res.data) {
             return keep(&format_args!("write {path:?}: {e}"));
         }
-        let reference = omnidoc_gostd::path::join(&[&self.reference, &name]);
+        let reference = omnidoc_zip::path::join(&[&self.reference, &name]);
         self.done
             .borrow_mut()
             .insert(src.to_string(), reference.clone());

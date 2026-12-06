@@ -8,10 +8,10 @@
 
 use std::collections::HashMap;
 
-use omnidoc_gostd::path;
 use omnidoc_xml::decoder::Decoder;
 use omnidoc_xml::dom::{Attr, Token};
 use omnidoc_xml::unmarshal::{attr_str, kids, kids2, parse_int, root};
+use omnidoc_zip::path;
 
 use crate::frontends::{base64, escape_into};
 

@@ -850,6 +850,7 @@ version = "2.0.0"
 dependencies = [
  "omnidoc",
  "omnidoc-gostd",
+ "omnidoc-zip",
  "png",
  "tracing",
  "tracing-subscriber",
