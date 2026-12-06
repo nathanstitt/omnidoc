@@ -3066,6 +3066,20 @@ Wrong output (fix):
     them, the code below them must be shown free of panics; a fuzz harness is the way to find
     the inputs that panic.
   - Many "Go `X`" doc comments and Go-style message texts remain.
+  - `omnidoc convert --margin 0` gives the default margin of 36 pt, not no margin (the help
+    says "0 for none"; Go has the same bug). `PdfOptions::margin_pt` is now an `Option`, so
+    the fix is in the CLI only (`crates/omnidoc-cli/src/convert.rs`).
+  - Sentinel values: the public options, the layout boxes, the DOCX model and the RTF and
+    XLSX readers use `Option`, enums and `usize` now. Sentinels that remain: the one-based
+    `i64` row and column of the XLSX editor API (about 29 functions; `column_name` and
+    `cell_ref` give "" below 1); `BoxNode::col_span`/`row_span` (0 when not a cell) and
+    `sem_tag` ("" for none); the `paged`/`explicit_size` bool pairs in `OpenOptions` and
+    `PagedConfig`; the `i64` sibling positions in `omnidoc_css::SiblingIndex`; the PPTX model
+    `level`, `grid_span` and font size 0; `Run::color` alpha 0 for "not set" in
+    `omnidoc_inline`; the margin box extent "0 or less".
+  - Global state: the proxy settings and the connection pool of `HttpLoader` were process
+    globals; each loader owns them now. The system font scan (`system_fonts()`) stays one
+    process-wide cache: a font installed after the first scan is not seen.
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.
