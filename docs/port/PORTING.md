@@ -332,9 +332,8 @@ Where `skrifa` and the Go library differ, `Program` reproduces Go:
   start if it is not there already. A Type 1 `closepath` adds that line and leaves the current
   point of the Go library where it was, so the next `moveto` adds it again.
 - A standalone CFF font has no character map, advance 0 and no metrics.
-- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`. A
-  font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
-  nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
+- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`
+  (also with no OS/2 table: rule `sfnt-no-os2-metrics`).
 
 PDF fonts: Go makes the glyph source of each font in the page resources of 48 fixture PDFs (54
 fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs` compares
@@ -2634,6 +2633,14 @@ Go defects that the port copied, then fixed. The tests are in
   shows `hyphendbl.alt`). Test: `type1_cmap_takes_the_standard_glyph_name` in
   `crates/font/src/program.rs`. No snapshot changes: the corpus text in the bundled Type 1 fonts
   is mapped by glyph name, not through this map.
+- `sfnt-no-os2-metrics`: an SFNT with no OS/2 table (or an OS/2 version above 5) got the default
+  metrics (0.8, 0.2, 0): the Go library dereferences a nil table and the Go caller recovers from
+  the panic. Apple TrueType fonts and many embedded subsets have no OS/2 table. Such a font now
+  takes the `hhea` ascender, descender and line gap over the `head` units per em, and a later
+  OS/2 version is read with the fields of version 5. Test: `sfnt_with_no_os2_table_uses_hhea`
+  in `crates/font/src/program.rs`. Snapshot: `htmldoc/index.html/p1.png`, the two rows of
+  bitmap emoji (`NotoColorEmoji-CBDT.ttf` has no OS/2 table) are about 1 px lower, from the
+  `hhea` ascent (in the tolerance of the corpus test; the file is written again).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2694,7 +2701,6 @@ Wrong output (fix):
   - `object-position` takes no lengths.
 
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
-- Fonts: an SFNT with no OS/2 table gets default metrics.
 - OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
   rejects it, and Go falls back although Arial is installed.
 - XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the

@@ -356,13 +356,10 @@ impl Program {
             Kind::Sfnt(..) => {
                 let sfnt = self.sfnt()?;
                 // The OS/2 typographic values if the font asks for them (and
-                // the table has data), else hhea.
-                //
-                // Quirk kept: a font with no OS/2 table (or a version above
-                // 5) gives no metrics. The Go library dereferences a nil
-                // table there, and the Go caller recovers from the panic.
-                let table = sfnt.os2().ok().filter(|t| t.version() <= 5)?;
-                let os2 = Some(table).filter(|t| {
+                // the table has data), else hhea. Apple TrueType fonts and
+                // many embedded subsets have no OS/2 table; they use hhea. A
+                // version above 5 has the fields of version 5.
+                let os2 = sfnt.os2().ok().filter(|t| {
                     t.fs_selection().contains(SelectionFlags::USE_TYPO_METRICS)
                         && (t.us_weight_class() != 0
                             || t.us_width_class() != 0
@@ -444,5 +441,25 @@ mod tests {
         }
         // A glyph name with no character is not in the map.
         assert_eq!(p.gid_for_rune(0), None);
+    }
+
+    // Rule `sfnt-no-os2-metrics`.
+    #[test]
+    fn sfnt_with_no_os2_table_uses_hhea() {
+        let data = include_bytes!("../assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = crate::parse_sfnt_tables(data).unwrap();
+        let hhea = FontRef::new(data).unwrap().hhea().unwrap();
+        let upm = 2048.0;
+        let want = (
+            f64::from(hhea.ascender().to_i16()) / upm,
+            -f64::from(hhea.descender().to_i16()) / upm,
+            f64::from(hhea.line_gap().to_i16()) / upm,
+        );
+        assert!(tables.remove(b"OS/2").is_some());
+        let stripped = crate::build_sfnt(flavor, &tables);
+        let p = Program::parse(&stripped, ProgramKind::TrueType).unwrap();
+        assert_eq!(p.units_per_em(), upm);
+        assert_eq!(p.metrics(), want);
+        assert_ne!(want, (0.8, 0.2, 0.0));
     }
 }

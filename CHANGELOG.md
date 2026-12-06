@@ -209,6 +209,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - Fonts: `type1-cmap-standard-names` (the Type 1 character map took the last glyph of each
   character, so `$` was `dollar.oldstyle`, and mapped U+0000 to a glyph; the standard glyph name
   now wins, and a name with no character is not mapped).
+- Fonts: `sfnt-no-os2-metrics` (an SFNT with no OS/2 table got the default ascent, descent and
+  line gap; it now uses `hhea`).
 
 ## [1.1.2] — 2026-10-29
 
