@@ -75,12 +75,19 @@ impl<'a> SceneBuilder<'a> {
         let mut ref_x = gradient_coord(el.attr("refX"), 0.0, true, vp.w);
         let mut ref_y = gradient_coord(el.attr("refY"), 0.0, true, vp.h);
         let mut view_box_m = Matrix::IDENTITY;
+        // The viewport of the content: the marker size, or the viewBox (a
+        // percentage in the content is of the viewBox, SVG 2 "Units").
+        let mut content_vp = Viewport {
+            w: width,
+            h: height,
+        };
         if let Some(vb_attr) = el.attr("viewBox") {
             match ViewBox::parse(vb_attr) {
                 Some(vb) => {
                     let par = el.attr("preserveAspectRatio").unwrap_or_default();
                     view_box_m = vb.matrix(width, height, par);
                     (ref_x, ref_y) = view_box_m.apply(ref_x, ref_y);
+                    content_vp = Viewport { w: vb.w, h: vb.h };
                 }
                 None => crate::warn(&format!(
                     "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or negative extent"
@@ -99,10 +106,7 @@ impl<'a> SceneBuilder<'a> {
         };
         let orient = marker_orient(el);
 
-        self.vp = Viewport {
-            w: width,
-            h: height,
-        };
+        self.vp = content_vp;
         let outer_cuts = std::mem::take(&mut self.marker_cuts);
         self.marker_depth += 1;
         let kids = self.build_kids_group(&el.kids, &self_style, &ctx);

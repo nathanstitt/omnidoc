@@ -830,4 +830,31 @@ mod tests {
         check(shapes[0], 500.0 / std::f64::consts::SQRT_2);
         check(shapes[1], 50.0 / std::f64::consts::SQRT_2);
     }
+
+    // Rule `svg-viewbox-viewport`: the viewBox of a pattern, a marker or a
+    // symbol is the viewport of its content, so a percentage there is of the
+    // viewBox (SVG 2, "Units"). The `x` and `y` of a pattern are in the user
+    // space of the element that uses it: a percentage there is of the
+    // viewport of that element.
+    #[test]
+    fn a_view_box_is_the_viewport_of_its_content() {
+        let content = r#"<rect width="50%" height="50%"/>"#;
+        let vb = r#"viewBox="0 0 10 20""#;
+        let src = format!(
+            r##"<svg {NS} width="200" height="100"><pattern id="p" patternUnits="userSpaceOnUse" x="50%" y="50%" width="40" height="40" {vb}>{content}</pattern><marker id="k" markerWidth="40" markerHeight="40" {vb}>{content}</marker><symbol id="s" {vb}>{content}</symbol><path d="M0 0L1 1" fill="url(#p)" marker-start="url(#k)"/><use href="#s" width="40" height="40"/></svg>"##
+        );
+        let scene = Scene::parse(src.as_bytes()).unwrap();
+        let shapes = all_shapes(&scene.root);
+        let max = |g: &Group| {
+            let b = all_shapes(g)[0].path.bounds().unwrap();
+            [b.max_x, b.max_y]
+        };
+        let pattern = shapes[0].fill_pattern.as_ref().expect("a pattern");
+        assert_eq!([pattern.x, pattern.y], [100.0, 50.0]);
+        assert_eq!(max(&pattern.tile), [5.0, 10.0]);
+        let marker = shapes[0].marker_start.as_ref().expect("a marker");
+        assert_eq!(max(&marker.kids), [5.0, 10.0]);
+        let b = shapes[1].path.bounds().unwrap();
+        assert_eq!([b.max_x, b.max_y], [5.0, 10.0]);
+    }
 }

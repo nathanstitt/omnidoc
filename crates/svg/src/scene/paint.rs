@@ -438,19 +438,26 @@ impl<'a> SceneBuilder<'a> {
             }
         }
 
-        // A viewBox replaces `patternContentUnits`.
+        // A viewBox replaces `patternContentUnits`, and is the viewport of
+        // the content: a percentage there is of the viewBox (SVG 2,
+        // "Units"). `x`, `y`, `width` and `height` above are in the user
+        // space of the element that uses the pattern, so a percentage there
+        // is of the viewport of that element.
         let mut content_m = Matrix::IDENTITY;
         let saved_vp = self.vp;
-        if let Some(vb_attr) = ps.attr("viewBox") {
-            match ViewBox::parse(vb_attr) {
-                Some(vb) => {
-                    let par = ps.attr("preserveAspectRatio").unwrap_or_default();
-                    content_m = vb.matrix(w, h, par);
-                }
-                None => crate::warn(&format!(
+        let view_box = ps.attr("viewBox").and_then(|vb_attr| {
+            let vb = ViewBox::parse(vb_attr);
+            if vb.is_none() {
+                crate::warn(&format!(
                     "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or negative extent"
-                )),
+                ));
             }
+            vb
+        });
+        if let Some(vb) = view_box {
+            let par = ps.attr("preserveAspectRatio").unwrap_or_default();
+            content_m = vb.matrix(w, h, par);
+            self.vp = Viewport { w: vb.w, h: vb.h };
         } else if content_units_bbox {
             content_m = Matrix::scale(bbox_w, bbox_h);
             self.vp = BBOX_VIEWPORT;

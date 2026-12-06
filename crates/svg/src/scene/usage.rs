@@ -200,11 +200,16 @@ impl<'a> SceneBuilder<'a> {
             return None;
         }
         let mut vm = Matrix::IDENTITY;
+        // The viewport of the content: the size of the instance, or the
+        // viewBox (a percentage in the content is of the viewBox, SVG 2
+        // "Units").
+        let mut content_vp = Viewport { w, h };
         if let Some(vb_attr) = sym.attr("viewBox") {
             match ViewBox::parse(vb_attr) {
                 Some(vb) => {
                     let par = sym.attr("preserveAspectRatio").unwrap_or_default();
                     vm = vb.matrix(w, h, par);
+                    content_vp = Viewport { w: vb.w, h: vb.h };
                 }
                 // SVG 2 §8.6: a width or height of 0 disables rendering.
                 None if ViewBox::disables_rendering(vb_attr) => return None,
@@ -215,7 +220,7 @@ impl<'a> SceneBuilder<'a> {
             }
         }
         let saved = self.vp;
-        self.vp = Viewport { w, h };
+        self.vp = content_vp;
         let kids = self.build_group(symbol, use_site, ctx);
         self.vp = saved;
 
