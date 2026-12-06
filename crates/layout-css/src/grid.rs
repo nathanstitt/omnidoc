@@ -370,10 +370,36 @@ fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> i64 {
     -1
 }
 
-struct Placer<'g> {
+/// The placement with each named line that names an area of
+/// `grid-template-areas` as its line number (CSS Grid 2 §8.3: an area
+/// `main` gives the implicit lines `main-start` and `main-end`, and a start
+/// line `main` is `main-start`, an end line `main-end`). A name of no area
+/// is `auto`: the explicit lines have no names here.
+fn area_lines(p: &GridPlacement, areas: &GridAreas) -> GridPlacement {
+    let line = |l: &GridLine, edge: fn(&omnidoc_css::GridRect) -> i64| {
+        if l.kind != LineKind::Name {
+            return l.clone();
+        }
+        match areas.named.get(&l.name) {
+            Some(r) => GridLine {
+                kind: LineKind::Num,
+                n: edge(r),
+                name: String::new(),
+            },
+            None => GridLine::default(),
+        }
+    };
+    GridPlacement {
+        col_start: line(&p.col_start, |r| r.col_start),
+        col_end: line(&p.col_end, |r| r.col_end + 1),
+        row_start: line(&p.row_start, |r| r.row_start),
+        row_end: line(&p.row_end, |r| r.row_end + 1),
+    }
+}
+
+struct Placer {
     explicit_cols: i64,
     explicit_rows: i64,
-    areas: &'g GridAreas,
     column_flow: bool,
     dense: bool,
     cols: i64,
@@ -383,39 +409,21 @@ struct Placer<'g> {
     occupancy: Occupancy,
 }
 
-impl Placer<'_> {
+impl Placer {
     fn grow(&mut self, a: GridArea) {
         self.cols = self.cols.max(a.col_end);
         self.rows = self.rows.max(a.row_end);
     }
 
-    /// The area of an item that a named area or line numbers on both axes
-    /// place.
+    /// The area of an item that line numbers on both axes place.
     fn resolve_definite(&self, p: &GridPlacement) -> Option<GridArea> {
-        let mut a = match self
-            .areas
-            .named
-            .get(&p.area_name)
-            .filter(|_| !p.area_name.is_empty())
-        {
-            Some(r) => GridArea {
-                col_start: r.col_start - 1,
-                col_end: r.col_end,
-                row_start: r.row_start - 1,
-                row_end: r.row_end,
-            },
-            None => {
-                let (col_start, col_end) =
-                    resolve_axis(&p.col_start, &p.col_end, self.explicit_cols)?;
-                let (row_start, row_end) =
-                    resolve_axis(&p.row_start, &p.row_end, self.explicit_rows)?;
-                GridArea {
-                    col_start,
-                    col_end,
-                    row_start,
-                    row_end,
-                }
-            }
+        let (col_start, col_end) = resolve_axis(&p.col_start, &p.col_end, self.explicit_cols)?;
+        let (row_start, row_end) = resolve_axis(&p.row_start, &p.row_end, self.explicit_rows)?;
+        let mut a = GridArea {
+            col_start,
+            col_end,
+            row_start,
+            row_end,
         };
         a.normalize();
         Some(a)
@@ -516,10 +524,10 @@ fn place_items(
     areas: &GridAreas,
     flow: &str,
 ) -> (Vec<GridArea>, i64, i64) {
+    let placements: Vec<GridPlacement> = placements.iter().map(|p| area_lines(p, areas)).collect();
     let mut placer = Placer {
         explicit_cols,
         explicit_rows,
-        areas,
         column_flow: matches!(flow, "column" | "column dense"),
         dense: matches!(flow, "row dense" | "column dense"),
         cols: explicit_cols.max(0),
@@ -535,7 +543,7 @@ fn place_items(
         placer.grow(*a);
         placer.occupancy.fill(*a);
     }
-    for (slot, p) in out.iter_mut().zip(placements) {
+    for (slot, p) in out.iter_mut().zip(&placements) {
         if slot.is_none() {
             let a = placer.auto_place(p);
             placer.occupancy.fill(a);

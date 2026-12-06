@@ -373,12 +373,10 @@ pub(crate) fn copy_longhand(to: &mut ComputedStyle, from: &ComputedStyle, name: 
         "grid-auto-columns" => copy!(grid_auto_columns),
         "grid-auto-rows" => copy!(grid_auto_rows),
         "grid-auto-flow" => copy!(grid_auto_flow),
-        // An area name stands for all four lines, so it does not stay
-        // when one of them changes.
-        "grid-row-start" => copy!(grid_placement.row_start, grid_placement.area_name),
-        "grid-row-end" => copy!(grid_placement.row_end, grid_placement.area_name),
-        "grid-column-start" => copy!(grid_placement.col_start, grid_placement.area_name),
-        "grid-column-end" => copy!(grid_placement.col_end, grid_placement.area_name),
+        "grid-row-start" => copy!(grid_placement.row_start),
+        "grid-row-end" => copy!(grid_placement.row_end),
+        "grid-column-start" => copy!(grid_placement.col_start),
+        "grid-column-end" => copy!(grid_placement.col_end),
         "border-collapse" => copy!(border_collapse),
         "border-spacing" => copy!(border_spacing_h, border_spacing_v),
         "table-layout" => copy!(table_layout),

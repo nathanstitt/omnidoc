@@ -270,6 +270,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   computed font size of the element).
 - CSS: `css-object-position-lengths` (`object-position: 10px 2em` was invalid; it is now a
   `<position>` with lengths; `ImageItem` has `pos_x_px` and `pos_y_px`).
+- CSS: `css-grid-area-lines` (`grid-area: main; grid-row: 1` ignored the `grid-row`, and
+  `grid-row: main` did not use the area; `grid-area: main` now sets the four lines to `main`;
+  `GridPlacement::area_name` is removed).
 
 ## [1.1.2] — 2026-10-29
 

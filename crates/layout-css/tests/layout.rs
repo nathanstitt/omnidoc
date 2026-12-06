@@ -84,6 +84,24 @@ fn grid_abspos_child_is_not_an_item() {
     );
 }
 
+// CSS Grid 2 §8.3 and §8.4: `grid-area: d` sets the four lines to `d`, so a
+// later `grid-row` changes the rows only; `grid-row: d` alone places the
+// rows of the area `d`, and the column is placed by the flow.
+#[test]
+fn grid_area_name_is_four_lines() {
+    let html = r#"<html><body style="margin:0">
+        <div style="display:grid; grid-template-columns:100px 100px; grid-template-rows:20px 20px;
+                    grid-template-areas:'a b' 'c d'; width:200px">
+          <div style="grid-area:d; grid-row:1; background:rgb(255,0,0)"></div>
+          <div style="grid-row:d; background:rgb(0,0,255)"></div>
+        </div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let red: Vec<_> = backgrounds(page, rgb(255, 0, 0)).iter().map(rect).collect();
+    let blue: Vec<_> = backgrounds(page, rgb(0, 0, 255)).iter().map(rect).collect();
+    assert_eq!(red, [(100.0, 0.0, 100.0, 20.0)]);
+    assert_eq!(blue, [(0.0, 20.0, 100.0, 20.0)]);
+}
+
 /// The heights of the background rectangles of one colour.
 fn heights(page: &Page, color: Rgba8) -> Vec<f64> {
     backgrounds(page, color).iter().map(|r| r.h_pt).collect()

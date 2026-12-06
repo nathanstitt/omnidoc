@@ -2839,6 +2839,17 @@ Go defects that the port copied, then fixed. The tests are in
   `others` in `crates/css/src/apply.rs`, `object_position_lengths` in
   `crates/layout-paint/src/lib.rs`. No snapshot changes; no WPT test changes (no test of the
   set has `object-position`).
+- `css-grid-area-lines`: `grid-area: <name>` was an area name beside the four lines, and the
+  layout used it before the lines, so `grid-area: main; grid-row: 1` ignored the `grid-row`;
+  an unset of one line cleared the name. A named line (`grid-row: main`) was not resolved.
+  CSS Grid 2 §8.4: `grid-area: main` sets the four lines to `main`, and a line that is not
+  given copies the line it follows if that is a name (`main / 2` has the row end `main`);
+  §8.3: the area gives the implicit lines `main-start` and `main-end`, which a start or end
+  line `main` names. `GridPlacement::area_name` is removed; `area_lines` in
+  `crates/layout-css/src/grid.rs` gives each named line of an area its line number. A name of
+  no area is `auto`, as before: the lines of a track list have no names in this engine.
+  Tests: `grid_area_name_is_four_lines` in `crates/layout-css/tests/layout.rs`, `track_lists`
+  in `crates/css/src/grid.rs`. No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2914,8 +2925,6 @@ Wrong output (fix):
 
 - CSS (found 2026-12-05, second batch):
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
-  - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
-    an unset of one grid line also clears the area name.
 
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an

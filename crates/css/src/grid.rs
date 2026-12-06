@@ -400,8 +400,6 @@ pub struct GridPlacement {
     pub col_end: GridLine,
     pub row_start: GridLine,
     pub row_end: GridLine,
-    /// `grid-area: name`.
-    pub area_name: String,
 }
 
 /// `grid-template-areas`: one string for each row. Each row must have the
@@ -526,27 +524,14 @@ pub(crate) fn parse_grid_column_row(s: &str) -> Option<(GridLine, GridLine)> {
     Some((parse_grid_line(start)?, parse_grid_line(end)?))
 }
 
-/// `grid-area`: an area name, or one to four lines (row start, column
-/// start, row end, column end).
+/// `grid-area`: one to four lines (row start, column start, row end,
+/// column end). CSS Grid 2 §8.4: a line that is not given is a copy of the
+/// line it follows (the column start of the row start, each end of its
+/// start) if that line is a name, else `auto`; so `grid-area: main` sets
+/// the four lines to `main`, which the layout resolves with the area.
 pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
     let s = s.trim();
-    let Some(parts) = split_slash_parts(s) else {
-        let mut tz = Tokenizer::new(s);
-        let tok = tz.next_non_whitespace();
-        if tok.kind == TokenKind::Ident
-            && !tok.text.eq_ignore_ascii_case("auto")
-            && tz.next_non_whitespace().kind == TokenKind::Eof
-        {
-            return Some(GridPlacement {
-                area_name: tok.text.to_string(),
-                ..Default::default()
-            });
-        }
-        return Some(GridPlacement {
-            row_start: parse_grid_line(s)?,
-            ..Default::default()
-        });
-    };
+    let parts = split_slash_parts(s).unwrap_or_else(|| vec![s]);
     if parts.len() > 4 {
         return None;
     }
@@ -555,20 +540,21 @@ pub(crate) fn parse_grid_area(s: &str) -> Option<GridPlacement> {
         .map(|p| parse_grid_line(p))
         .collect::<Option<_>>()?;
     let mut lines = lines.into_iter();
-    let mut p = GridPlacement {
-        row_start: lines.next()?,
-        ..Default::default()
-    };
-    p.col_start = lines.next().unwrap_or_default();
-    // An end that is not given is the name of its start, if that is a name.
-    let or_name = |end: Option<GridLine>, start: &GridLine| match end {
-        Some(end) => end,
-        None if start.kind == LineKind::Name => start.clone(),
+    let or_name = |line: Option<GridLine>, copied: &GridLine| match line {
+        Some(line) => line,
+        None if copied.kind == LineKind::Name => copied.clone(),
         None => GridLine::default(),
     };
-    p.row_end = or_name(lines.next(), &p.row_start);
-    p.col_end = or_name(lines.next(), &p.col_start);
-    Some(p)
+    let row_start = lines.next()?;
+    let col_start = or_name(lines.next(), &row_start);
+    let row_end = or_name(lines.next(), &row_start);
+    let col_end = or_name(lines.next(), &col_start);
+    Some(GridPlacement {
+        col_start,
+        col_end,
+        row_start,
+        row_end,
+    })
 }
 
 #[cfg(test)]
@@ -726,7 +712,19 @@ mod tests {
         assert_eq!(parse_grid_column_row("1 / 2 / 3"), None);
         assert_eq!(parse_grid_column_row("1 /"), None);
 
-        assert_eq!(parse_grid_area("main").unwrap().area_name, "main");
+        // CSS Grid 2 §8.4: a name sets the lines that are not given.
+        let main = GridLine {
+            kind: LineKind::Name,
+            n: 0,
+            name: "main".into(),
+        };
+        let p = parse_grid_area("main").unwrap();
+        assert_eq!(
+            [&p.row_start, &p.col_start, &p.row_end, &p.col_end],
+            [&main; 4]
+        );
+        let p = parse_grid_area("main / 2").unwrap();
+        assert_eq!((&p.row_end, p.col_end.kind), (&main, LineKind::Auto));
         let p = parse_grid_area("1 / a / 3").unwrap();
         assert_eq!(
             (
