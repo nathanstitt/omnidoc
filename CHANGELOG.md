@@ -297,6 +297,7 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS, layout: `background-repeat-style` (`background-repeat` had no `space`, no `round` and
   no two-value form; `ComputedStyle::background_repeat` is a list of `BackgroundRepeat`, and
   `BackgroundImageItem::repeat_x`/`repeat_y` are a `TileRepeat`).
+- CSS: `css-wide-keywords` (`inherit`, `initial` and `unset` were not valid values).
 
 ## [1.1.2] — 2026-10-29
 

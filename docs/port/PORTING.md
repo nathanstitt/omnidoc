@@ -2926,6 +2926,14 @@ Go defects that the port copied, then fixed. The tests are in
   in `crates/css/src/apply.rs`, `round_tiles` in `crates/layout/src/lib.rs`, `space_tiles` in
   `crates/layout-paint/src/background.rs`. WPT: 5 now pass (`background-repeat-round-1a`,
   `-1e`, `background-repeat-space-2`, `-6`, `-10`). No snapshot changes.
+- `css-wide-keywords` (found with the WPT set): the cascade did not know `inherit`, `initial`
+  and `unset`, so a declaration with one of them was not valid (or, for `font-family`, named
+  a family "inherit"). CSS Cascade 4 §7.3: each longhand of the property takes the computed
+  value of the parent, the initial value, or (for `unset`) the one of the two that the
+  property takes when it is not given. `revert` is not supported and stays not valid. Test:
+  `css_wide_keywords` in `crates/css/src/cascade.rs`. WPT: 2 now pass
+  (`css-tables/row-group-margin-border-padding`, `CSS2/text/text-transform-005`). No snapshot
+  changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

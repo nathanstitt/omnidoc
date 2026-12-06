@@ -242,7 +242,22 @@ impl Resolver {
         // substituted value. A declaration with no `var()` that is not
         // valid changes nothing (it is invalid at parse time).
         let unset = cs.clone();
+        let initial = ComputedStyle::initial();
         for (d, value) in ordered.iter().zip(&values) {
+            // A CSS-wide keyword (CSS Cascade 4 §7.3) sets each longhand of
+            // the property to the computed value of the parent (`inherit`),
+            // the initial value (`initial`), or the one of the two that
+            // the longhand takes when it is not given (`unset`).
+            let wide = value
+                .as_deref()
+                .filter(|_| !custom(d))
+                .and_then(|v| css_wide_source(v, parent, &initial, &unset));
+            if let Some(source) = wide {
+                for name in longhands(&d.property) {
+                    copy_longhand(&mut cs, source, name);
+                }
+                continue;
+            }
             let applied = value
                 .as_deref()
                 .is_some_and(|v| apply_with_base(&mut cs, &d.property, v, base));
@@ -280,6 +295,29 @@ impl FontBase {
                 weight: parent.font_weight,
             },
         }
+    }
+}
+
+/// The style that a CSS-wide keyword takes its values from; `None` if the
+/// value is not `inherit`, `initial` or `unset`. `unset` is the style
+/// before the declarations: the inherited properties of the parent and the
+/// initial value of the others. (`revert` is not supported: it is not
+/// valid here.)
+fn css_wide_source<'s>(
+    value: &str,
+    parent: &'s ComputedStyle,
+    initial: &'s ComputedStyle,
+    unset: &'s ComputedStyle,
+) -> Option<&'s ComputedStyle> {
+    let v = value.trim();
+    if v.eq_ignore_ascii_case("inherit") {
+        Some(parent)
+    } else if v.eq_ignore_ascii_case("initial") {
+        Some(initial)
+    } else if v.eq_ignore_ascii_case("unset") {
+        Some(unset)
+    } else {
+        None
     }
 }
 
@@ -494,6 +532,33 @@ mod tests {
             (24415, false, 24416, true)
         );
         assert_eq!(cs.color, Rgba8::new(0, 0, 0, 255));
+    }
+
+    // CSS Cascade 4 §7.3: `inherit` takes the computed value of the parent,
+    // also for a property that is not inherited and for each longhand of a
+    // shorthand; `initial` the initial value; `unset` the one of the two
+    // that the property takes when it is not given. Keywords are in ASCII
+    // case.
+    #[test]
+    fn css_wide_keywords() {
+        let r = resolver(
+            "",
+            "html { color: red; padding: 7px; font-family: mono; margin: 3px } \
+             p { padding: INHERIT; color: initial; font-family: unset; margin: 1px; \
+                 margin-left: unset; font-size: 20px; font-size: inherit }",
+        );
+        let html = el("html", "", "", &[]);
+        let root = r.compute_root(&html);
+        let html: &'static El = Box::leak(Box::new(html));
+        let mut p = el("p", "", "", &[]);
+        p.parent = Some(html);
+        let cs = r.compute(&p, &root);
+        let px = |v| Length::new(v, LengthUnit::Px);
+        assert_eq!((cs.padding_top, cs.padding_left), (px(7.0), px(7.0)));
+        assert_eq!(cs.color, Rgba8::new(0, 0, 0, 255));
+        assert_eq!(cs.font_family.as_str(), "mono");
+        assert_eq!((cs.margin_top, cs.margin_left), (px(1.0), px(0.0)));
+        assert_eq!(cs.font_size_pt, 16.0);
     }
 
     // CSS Variables 1 §3.1 and Cascade 5 §1.2: an invalid `var()` in a

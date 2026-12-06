@@ -174,7 +174,6 @@ css/CSS2/text/letter-spacing-102.xht 1009 pixels differ
 css/CSS2/text/text-indent-115-ref-inline-margin.xht 1056 pixels differ
 css/CSS2/text/text-indent-intrinsic-004.xht blank
 css/CSS2/text/text-indent-wrap-001.xht 44625 pixels differ
-css/CSS2/text/text-transform-005.xht 3929 pixels differ
 css/CSS2/text/text-transform-lowercase-001.xht 1417 pixels differ
 css/CSS2/text/white-space-collapsing-breaks-001.xht 1600 pixels differ
 css/CSS2/values/numbers-units-004.xht 9312 pixels differ
@@ -217,7 +216,7 @@ css/css-backgrounds/background-image-006.html 465 pixels differ
 css/css-backgrounds/background-margin-iframe-root.html blank
 css/css-backgrounds/background-multiple-layers-table-cell.html 420 pixels differ
 css/css-backgrounds/background-origin-004.html 6240 pixels differ
-css/css-backgrounds/background-origin-008.html 4465 pixels differ
+css/css-backgrounds/background-origin-008.html 2640 pixels differ
 css/css-backgrounds/background-origin/origin-border-box_with_size.html 91458 pixels differ
 css/css-backgrounds/background-origin/origin-content-box_with_size.html 146732 pixels differ
 css/css-backgrounds/background-origin/origin-padding-box_with_size.html 121416 pixels differ
@@ -294,7 +293,7 @@ css/css-break/borders-006.html 40870 pixels differ
 css/css-break/borders-007.html 40900 pixels differ
 css/css-break/borders-008.html 15949 pixels differ
 css/css-break/box-decoration-break-clone-009.html 2330 pixels differ
-css/css-break/box-decoration-break-clone-split-inline.html 9181 pixels differ
+css/css-break/box-decoration-break-clone-split-inline.html 2692 pixels differ
 css/css-break/break-inside-avoid-multicol-001-print.html blank
 css/css-break/break-nested-float-in-table-001-print.html blank
 css/css-break/contain-strict-with-opacity-and-oof.html 14800 pixels differ
@@ -435,7 +434,7 @@ css/css-flexbox/flex-vertical-align-effect.html 284 pixels differ
 css/css-flexbox/flexbox-align-self-baseline-horiz-001b.xhtml 118991 pixels differ
 css/css-flexbox/flexbox-align-self-baseline-horiz-004.xhtml 574 pixels differ
 css/css-flexbox/flexbox-align-self-baseline-horiz-007.xhtml 5753 pixels differ
-css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml 67841 pixels differ
+css/css-flexbox/flexbox-align-self-horiz-001-table.xhtml 68136 pixels differ
 css/css-flexbox/flexbox-align-self-horiz-004.xhtml 16281 pixels differ
 css/css-flexbox/flexbox-align-self-vert-003.xhtml 4104 pixels differ
 css/css-flexbox/flexbox-baseline-multi-item-horiz-001a.html 34044 pixels differ
@@ -820,7 +819,6 @@ css/css-tables/min-height-table-2.html 92350 pixels differ
 css/css-tables/min-height-table.html 4054 pixels differ
 css/css-tables/min-max-size-table-content-box.html 12174 pixels differ
 css/css-tables/paint/col-paint-vrl-rtl.html 332 pixels differ
-css/css-tables/row-group-margin-border-padding.html 2252 pixels differ
 css/css-tables/rowspan-cell-border-after-color.html 306 pixels differ
 css/css-tables/subpixel-collapsed-borders-001.html 1892 pixels differ
 css/css-tables/subpixel-collapsed-borders-002.html 1892 pixels differ
