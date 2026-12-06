@@ -3142,6 +3142,39 @@ Wrong output (fix):
       `HTML` (RTF reader, Go `html.EscapeString`) and `HTML_SERIALIZE` (`omnidoc-html`).
       The SVG writer now depends on `omnidoc-xml`. Not unified, because the output would
       change: the XLSX editor keeps a character that XML does not allow (see below).
+    - The `zip` crate: done (2026-12-06), decision: keep `crates/zip`. `zip` 9.9.0
+      (`default-features = false`, feature `deflate`) was compared with our reader and writer,
+      by its source and by a test on hand-made archives. These guarantees are lost:
+      - Duplicate names: `ZipArchive` keeps the entries in an `IndexMap` by name, so two
+        entries `a` become one (the later data at the place of the first). Our list keeps
+        both, and the XLSX editor writes both again. The `zip` writer refuses a duplicate
+        name.
+      - The record count: `zip` reads exactly the count of the end record (and falls back to
+        an earlier end record when a header fails). An end record with count 1 before a
+        directory of 2 headers opens with 1 entry; ours refuses it ("unexpected end of
+        data"). Our low-16-bit rule (more than 65535 entries without ZIP64) is lost.
+      - The disk number: `zip` refuses an end record with disk number 1 ("Multi-disk ZIP
+        files are not supported"); ours ignores it.
+      - Checksums: `zip` checks a CRC of 0 (an entry with CRC 0 in both headers gives
+        "Invalid checksum"); ours skips the check, as the format rule says. `zip` does not
+        read the data descriptor; ours checks its CRC (a descriptor flag with no descriptor
+        is an error for us and is accepted by `zip`).
+      - The errors are `std::io::Error` texts after the first read, so the variants of
+        `omnidoc_zip::Error` (`Checksum`, `Format`, `UnexpectedEof`, `Corrupt`), which are
+        in the public `omnidoc::Error`, cannot be given back with certainty.
+      - The writer output changes: version 10 (stored) where ours writes 20, the host system
+        (by default Unix, or DOS on a Windows build; an option can set it) and the permission
+        bits in the external attributes, and a different deflate encoder
+        (`zlib-rs`, not `miniz_oxide`), so each DOCX, XLSX, PPTX and EPUB file that omnidoc
+        writes changes. Names must be `str`: a name that is not UTF-8 (the XLSX editor writes
+        the name of the input part again) cannot be written.
+      - Kept, or possible with a wrapper: the size limits against zip bombs (a `take` of
+        the limit around the entry reader; `zip` also stops at the declared size), names as
+        bytes (`name_raw`), the raw bytes of an entry (`data_start` and the compressed size).
+      The dependency is removed again. `zip` 9.9.0 also brings `zopfli`, `typed-path`,
+      `indexmap`, `nix`, `getrandom` and others to the tree. The recorded transcript test
+      that the "ZIP archives" section names (`crates/zip/tests/zip.rs`) is not in the
+      repository; the compare test is not kept either.
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.

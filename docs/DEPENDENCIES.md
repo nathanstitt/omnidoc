@@ -43,14 +43,16 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 tests. The crate
 `omnidoc-testlog` (not published) collects the messages of the `tracing` events in tests.
 
-Planned, not added yet: `zip`, `wuff`, `moxcms`, `rayon`.
+Planned, not added yet: `wuff`, `moxcms`, `rayon`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
 Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower
 and coarser antialiasing than `vello_cpu` on the recorded corpus); `hayro-ccitt` and `weezl` (the
 Go CCITT and LZW decoders are project code, and a direct port gives the Go result on damaged
 streams); `flate2` (its streaming decoder accepts a match distance before the start of the
-output).
+output); `zip` 9.9 (it merges entries with the same name, refuses a disk number other than
+0, checks a CRC of 0, does not check the data descriptor, and changes the bytes that the
+writers give; see `port/PORTING.md`, "Own code where a crate exists").
 
 ## Licences of the full tree
 
