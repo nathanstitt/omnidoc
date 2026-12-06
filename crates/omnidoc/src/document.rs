@@ -845,9 +845,8 @@ fn reflow_page_pixels(
 }
 
 fn pdf_page(doc: &omnidoc_pdf::Document, index: usize) -> Result<&omnidoc_pdf::Page, Error> {
-    // The kind is not PageOutOfRange for a PDF.
     doc.page(index)
-        .ok_or_else(|| page_out_of_range(index, doc.page_count()).with_kind(ErrorKind::Other))
+        .ok_or_else(|| page_out_of_range(index, doc.page_count()))
 }
 
 /// The font provider when the caller gives none: the fonts in the
