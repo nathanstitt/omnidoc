@@ -2888,6 +2888,13 @@ Go defects that the port copied, then fixed. The tests are in
   `height`. Test: `stretched_absolute_box_has_a_definite_height` in
   `crates/layout-css/tests/layout.rs`. WPT: `css-flexbox/flex-abspos-inset-nested-002` now
   passes. No snapshot changes.
+- `replaced-percent-height-auto`: a percentage height of a replaced box with no definite basis
+  fell back to the `height` attribute, and a log line said that the box had "no basis". CSS
+  2.1 §10.5: the percentage behaves as `auto`, and the attribute is a presentational hint that
+  the percentage won over, so the box takes its intrinsic size and ratio. This is the
+  specified behaviour, so the log line is removed. Test:
+  `replaced_percentage_height_with_no_basis_is_auto` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2945,8 +2952,6 @@ Wrong output (fix):
   - `add_column_hint` stops at `MAX_GRID_COLS` with no log line.
   - In a vertical writing mode, `own_height` uses the raw value.
   - `background-repeat` has no two-value syntax and no `space` or `round`.
-  - The replaced "percentage height … no basis" log line also comes when the basis is
-    indefinite.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`

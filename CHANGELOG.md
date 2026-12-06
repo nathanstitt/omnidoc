@@ -286,6 +286,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `box-sizing`, `min-height` and `max-height` of the container).
 - Layout: `abs-stretched-definite-height` (an absolute box with `top`, `bottom` and an auto
   height gave its children no definite height).
+- Layout: `replaced-percent-height-auto` (a percentage height of a replaced box with no
+  definite basis used the `height` attribute; it is now `auto`, with no log line).
 
 ## [1.1.2] — 2026-10-29
 

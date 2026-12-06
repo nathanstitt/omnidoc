@@ -555,3 +555,19 @@ fn stretched_absolute_box_has_a_definite_height() {
     let page = &pages(html, 400.0, 0.0)[0];
     assert_eq!(heights(page, rgb(255, 0, 0)), [45.0]);
 }
+
+// CSS 2.1 §10.5: a percentage height with no definite containing block
+// height behaves as `auto`. The `height` attribute is a presentational hint
+// that the percentage won over in the cascade, so it does not apply.
+#[test]
+fn replaced_percentage_height_with_no_basis_is_auto() {
+    const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    let html = format!(
+        r#"<html><body style="margin:0">
+        <div style="background:rgb(255,0,0); line-height:0">
+          <img src="{PNG}" height="100" style="display:block; width:30px; height:50%">
+        </div></body></html>"#
+    );
+    let page = &pages(&html, 400.0, 0.0)[0];
+    assert_eq!(heights(page, rgb(255, 0, 0)), [30.0]);
+}

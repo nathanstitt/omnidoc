@@ -27,12 +27,15 @@ fn attr_px(s: &str) -> f64 {
     }
 }
 
-/// The width or height that the style or the attribute gives.
+/// The width or height that the style gives, or for `auto` the attribute
+/// (a presentational hint, which a value of the style wins over). `None`
+/// for `auto` with no attribute, and for a percentage with no definite
+/// basis, which behaves as `auto` (CSS 2.1 §10.5).
 fn specified_len(b: &BoxNode, l: Length, attr: &str, fs: f64, basis: Option<f64>) -> Option<f64> {
-    if l.unit != LengthUnit::Percent || basis.is_some() {
-        if let Some(v) = resolve_len(l, fs, basis.unwrap_or(0.0)) {
-            return Some(v.max(0.0));
-        }
+    match (l.unit, basis) {
+        (LengthUnit::Auto, _) => {}
+        (LengthUnit::Percent, None) => return None,
+        (_, basis) => return resolve_len(l, fs, basis.unwrap_or(0.0)).map(|v| v.max(0.0)),
     }
     let s = b.replaced.as_ref()?.attrs.get(attr)?;
     let v = attr_px(s);
@@ -159,13 +162,7 @@ impl<'a> Engine<'a> {
         let s = &*b.style;
         let fs = s.font_size_pt;
         let spec_w = specified_len(b, s.width, "width", fs, Some(pct_basis));
-        let height = self.height_of(b);
-        let spec_h = specified_len(b, height, "height", fs, self.cb_height);
-        if spec_h.is_none() && height.unit == LengthUnit::Percent {
-            self.log(
-                "css layout: percentage height on replaced element has no basis; treating as auto",
-            );
-        }
+        let spec_h = specified_len(b, self.height_of(b), "height", fs, self.cb_height);
         let is_control = b
             .replaced
             .as_ref()
