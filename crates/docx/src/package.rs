@@ -1,5 +1,5 @@
-//! The OPC package (Go `zip.go` and the relationship lookups of
-//! `parse.go`).
+//! The OPC package: the parts of the ZIP archive and the relationship
+//! lookups.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -27,7 +27,7 @@ fn clean_part(name: &[u8]) -> &[u8] {
     name.strip_prefix(b"/").unwrap_or(name)
 }
 
-/// Go `joinPart`: the elements joined and cleaned, with no leading `/`.
+/// The elements joined and cleaned, with no leading `/`.
 fn join_part(elems: &[&str]) -> String {
     let joined = path::join(elems);
     joined.strip_prefix('/').unwrap_or(&joined).to_string()
@@ -42,8 +42,8 @@ fn split_part(name: &str) -> (&str, &str) {
 }
 
 /// The part that an internal target names. A target that starts with `/`
-/// is from the root of the package (Go joins it to the directory of the
-/// source part).
+/// is from the root of the package; another target is from the directory
+/// of the source part.
 fn resolve_target(dir: &str, target: &str) -> String {
     if target.starts_with('/') {
         join_part(&[target])
@@ -104,9 +104,9 @@ impl<'a> Package<'a> {
         out
     }
 
-    /// The relationship elements of a part: (Id, Type, Target, TargetMode)
-    /// as Go `xml.Unmarshal` reads them; `None` when the relationship part
-    /// is absent or does not parse.
+    /// The directory of a part and its relationship elements: (Id, Type,
+    /// Target, TargetMode), an absent attribute as ""; `None` when the
+    /// relationship part is absent or does not parse.
     fn rels_elements(&self, part_name: &str) -> Option<(String, Vec<[String; 4]>)> {
         let part_name = clean_part(part_name.as_bytes());
         let part_name = String::from_utf8_lossy(part_name).into_owned();
@@ -126,7 +126,7 @@ impl<'a> Package<'a> {
         Some((dir.to_string(), rels))
     }
 
-    /// Go `mainDocumentPart`: the officeDocument target of the package
+    /// The main document part: the officeDocument target of the package
     /// relationships when it exists, else `word/document.xml`.
     pub(crate) fn main_document_part(&self) -> Result<String, Error> {
         const OFFICE_DOC: &str =
@@ -149,8 +149,8 @@ impl<'a> Package<'a> {
         Err(Error::MissingPart("word/document.xml".into()))
     }
 
-    /// Go `relsForByType`: the target of the first relationship of a type,
-    /// or "".
+    /// The target part of the first relationship of a type from a part, or
+    /// "".
     pub(crate) fn rel_by_type(&self, part_name: &str, kind: &str) -> String {
         let Some((dir, rels)) = self.rels_elements(part_name) else {
             return String::new();
@@ -161,7 +161,8 @@ impl<'a> Package<'a> {
             .unwrap_or_default()
     }
 
-    /// Go `resolveByType`.
+    /// The target part of the first relationship of a type from `main`, or
+    /// `fallback` when there is none.
     pub(crate) fn part_by_type(&self, main: &str, kind: &str, fallback: &str) -> String {
         let name = self.rel_by_type(main, kind);
         if name.is_empty() {
@@ -171,7 +172,7 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Go `allRels`: each relationship by id (a later one with the same id
+    /// Each relationship of a part by id (a later one with the same id
     /// wins), internal targets as part names.
     pub(crate) fn all_rels(&self, part_name: &str) -> BTreeMap<String, Relationship> {
         let Some((dir, rels)) = self.rels_elements(part_name) else {

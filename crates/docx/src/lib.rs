@@ -1,5 +1,5 @@
 //! WordprocessingML (.docx) documents: the model, the reader and the
-//! writer. Port of Go `pkg/docx`.
+//! writer.
 //!
 //! [`Document::open_bytes`] reads a package into the model. Unknown
 //! elements are dropped; a part that is not well-formed XML is an error.
@@ -68,18 +68,18 @@ pub enum Error {
 }
 
 /// The deepest nesting of tables, content controls and revisions that the
-/// reader accepts. (Go has no limit; the recursion of the reader, the
-/// lowering and the layout needs one.)
+/// reader accepts. The recursion of the reader, the lowering and the layout
+/// needs a limit.
 pub const MAX_NESTING: usize = 64;
 
 impl Document {
-    /// Reads a .docx package (Go `OpenBytes`).
+    /// Reads a .docx package.
     pub fn open_bytes(data: &[u8]) -> Result<Document, Error> {
         let pkg = package::Package::open(data)?;
         parse::parse_package(&pkg)
     }
 
-    /// Writes the document as a .docx package (Go `Bytes`). The inverse of
+    /// Writes the document as a .docx package. The inverse of
     /// [`Document::open_bytes`] for the model: a read of the result gives
     /// the document again, with new ids for the relationships of hyperlinks
     /// that have only a target. Two writes of one document give the same

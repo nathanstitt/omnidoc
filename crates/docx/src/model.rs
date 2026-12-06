@@ -1,6 +1,6 @@
-//! The document model (Go `model.go`, `styles.go`, `numbering.go`,
-//! `footnotes.go`, `parts.go`). A Go `Has…` flag and its value are one
-//! `Option`; a Go struct with "exactly one field set" is an enum.
+//! The document model: the body, the styles, the numbering, the notes and
+//! the other parts. A property that can be absent is an `Option`; a value
+//! that is one of several kinds is an enum.
 
 use std::collections::BTreeMap;
 

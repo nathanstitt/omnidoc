@@ -1,7 +1,7 @@
-//! The parts of a package to the model (Go `parse.go`, `parse_styles.go`,
-//! `numbering.go`, `footnotes.go`, `parts.go`). Each reader takes the
-//! tokens of one element to its end, as the Go reader does; an element of
-//! another namespace, or an unknown one, is skipped.
+//! The parts of a package to the model: the body, the styles, the
+//! numbering, the notes and the other parts. Each reader takes the tokens
+//! of one element to its end; an element of another namespace, or an
+//! unknown one, is skipped.
 
 use std::collections::BTreeMap;
 
@@ -231,8 +231,8 @@ fn border(e: &StartElement) -> Border {
     }
 }
 
-/// Go `applyTblW`: a `pct` width or a `dxa` (or untyped) width; a width of
-/// 0 is not set.
+/// The width of a `w:tblW` or `w:tcW`: a `pct` width or a `dxa` (or
+/// untyped) width; a width of 0 is not set.
 fn table_width(e: &StartElement) -> Option<TableWidth> {
     let v = w_int(e, "w").filter(|&v| v != 0)?;
     Some(if w_attr(e, "type") == Some("pct") {
@@ -294,7 +294,8 @@ impl<'a> Reader<'a> {
 
     /// The `w:` children of an element to its end: `on` takes each start
     /// element and reports whether it read the element to its end (else it
-    /// is skipped). Go `case xml.EndElement: if local == end`.
+    /// is skipped). The end element matches by local name, in any
+    /// namespace.
     fn children(
         &mut self,
         end: &str,
@@ -339,7 +340,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `appendBlockChild`: a paragraph, a table, or the blocks of a
+    /// Appends a block child: a paragraph, a table, or the blocks of a
     /// content control; the section that a paragraph ends.
     fn append_block(&mut self, s: &StartElement, blocks: &mut Vec<Block>) -> Result<Sect> {
         match s.name.local.as_str() {
@@ -368,7 +369,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseSdtBlocks`: the blocks of `w:sdtContent` as if the control
+    /// The blocks of `w:sdtContent` as if the control
     /// were not there.
     fn parse_sdt_blocks(&mut self, blocks: &mut Vec<Block>) -> Result<Sect> {
         let mut last = None;
@@ -449,7 +450,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseParaChild`.
+    /// A child of a paragraph: a run (with its drawings), a hyperlink (with
+    /// the comment markers moved out of it), a revision, a comment marker,
+    /// or the children of an inline content control. Another child is
+    /// skipped.
     fn parse_para_child(&mut self, s: &StartElement) -> Result<Vec<ParaChild>> {
         match s.name.local.as_str() {
             "r" => {
@@ -493,7 +497,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseInlineSdt`.
+    /// The paragraph children of an inline `w:sdtContent`, as if the
+    /// control were not there.
     fn parse_inline_sdt(&mut self) -> Result<Vec<ParaChild>> {
         let mut out = Vec::new();
         loop {
@@ -559,7 +564,7 @@ impl<'a> Reader<'a> {
 
     // -------------------------------------------------------- properties
 
-    /// Go `parsePPr`: the properties and the section of a `w:pPr`.
+    /// The properties and the section of a `w:pPr`.
     fn parse_ppr(&mut self) -> Result<(ParagraphProps, Sect)> {
         let mut props = ParagraphProps::default();
         let mut sect = None;
@@ -599,8 +604,8 @@ impl<'a> Reader<'a> {
         Ok((props, sect))
     }
 
-    /// Go `applyNumPr`. An error ends the element; it stays in the decoder
-    /// for the caller.
+    /// Reads the `w:ilvl` and `w:numId` of a `w:numPr` into `props`. An
+    /// error ends the element; it stays in the decoder for the caller.
     fn apply_num_pr(&mut self, props: &mut ParagraphProps) {
         loop {
             match self.dec.next_token() {
@@ -629,7 +634,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `applyTabs`.
+    /// Appends the `w:tab` stops of a `w:tabs` to `props`. An error ends the
+    /// element; it stays in the decoder for the caller.
     fn apply_tabs(&mut self, props: &mut ParagraphProps) {
         loop {
             match self.dec.next_token() {
@@ -649,7 +655,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseRPr`.
+    /// The properties of a `w:rPr`, with the previous properties of a
+    /// `w:rPrChange`.
     fn parse_rpr(&mut self) -> Result<RunProps> {
         let mut props = RunProps::default();
         self.children("rPr", |r, s| {
@@ -677,7 +684,8 @@ impl<'a> Reader<'a> {
         Ok(props)
     }
 
-    /// Go `parseBorders`.
+    /// The four edges of a border element that ends at `end` (`start` and
+    /// `end` are left and right).
     fn parse_borders(&mut self, end: &str) -> Result<BoxBorders> {
         let mut b = BoxBorders::default();
         self.children(end, |_, s| {
@@ -746,7 +754,7 @@ impl<'a> Reader<'a> {
 
     // -------------------------------------------------------------- runs
 
-    /// Go `parseRun`: the text between breaks and references as runs, and
+    /// A `w:r`: the text between breaks and references as runs, and
     /// the drawings of the run.
     fn parse_run(&mut self) -> Result<(Vec<Run>, Vec<Drawing>)> {
         let mut props = RunProps::default();
@@ -829,7 +837,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseDrawing`: the elements are matched by local name in any
+    /// A `w:drawing`: the elements are matched by local name in any
     /// namespace. `None` when there is no `blip` with an `embed`.
     fn parse_drawing(&mut self) -> Result<Option<Drawing>> {
         let mut dr = Drawing::default();
@@ -888,7 +896,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseHyperlink`: the runs, and the comment markers in the link
+    /// A `w:hyperlink`: the runs, and the comment markers in the link
     /// moved to before and after it.
     fn parse_hyperlink(
         &mut self,
@@ -1036,7 +1044,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseTcPr`: the properties, the span, the vertical merge and the
+    /// A `w:tcPr`: the properties, the span, the vertical merge and the
     /// revision marks of a cell.
     fn parse_tc_pr(&mut self, cell: &mut TableCell) -> Result<()> {
         self.children("tcPr", |r, s| {
@@ -1050,7 +1058,7 @@ impl<'a> Reader<'a> {
                     }
                 }
                 // A `w:vMerge` with no value continues the merge
-                // (ECMA-376 §17.4.85); Go reads it as a restart.
+                // (ECMA-376 §17.4.85).
                 "vMerge" => {
                     cell.v_merge = match w_attr(s, "val") {
                         None | Some("continue") => VMerge::Continue,
@@ -1106,7 +1114,8 @@ fn attr_i64(e: &StartElement, local: &str) -> Option<i64> {
     atoi(e.attr_any(local)?)
 }
 
-/// Go `applyPPrChild`: the properties that are attributes of one element.
+/// Applies a child of a `w:pPr` whose properties are attributes of the one
+/// element.
 fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
     match e.name.local.as_str() {
         "pStyle" => props.style_id = w_val(e).to_string(),
@@ -1161,7 +1170,8 @@ fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
     }
 }
 
-/// Go `applyRPrChild`.
+/// Applies a child of a `w:rPr` (bold, italic, underline, size, colour,
+/// fonts and the other run properties) to `props`.
 fn apply_rpr_child(props: &mut RunProps, e: &StartElement) {
     match e.name.local.as_str() {
         "b" => props.bold = Some(on_off(w_val(e))),
@@ -1417,7 +1427,8 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
 }
 
 impl Reader<'_> {
-    /// Go `parseLvl`.
+    /// A `w:lvl` of a numbering definition: the format, the text, the start
+    /// and the indents.
     fn parse_lvl(&mut self) -> Result<NumLevel> {
         let mut lvl = NumLevel::default();
         self.children("lvl", |r, s| {
@@ -1443,7 +1454,7 @@ impl Reader<'_> {
                     }
                 }
                 "pPr" => {
-                    // Go `applyLvlPPr`: an error ends the element.
+                    // The `w:ind` of the level; an error ends the element.
                     loop {
                         match r.dec.next_token() {
                             Err(_) => break,

@@ -1,5 +1,4 @@
-//! The writer (Go `write.go`, `write_body.go`, `write_parts.go`): a
-//! [`Document`] as a WordprocessingML package.
+//! The writer: a [`Document`] as a WordprocessingML package.
 //!
 //! The parts are built as text with explicit escapes, in a fixed order, and
 //! each map is written in key order, so two writes of one document give
@@ -41,15 +40,16 @@ const ROOT_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"y
 
 const XML_HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
 
-/// The number of an "rIdN" relationship id (Go `strconv.Atoi`).
+/// The number of an "rIdN" relationship id, or `None` if the text after
+/// "rId" is not a decimal integer.
 pub(crate) fn rel_num(id: &str) -> Option<i64> {
     id.strip_prefix("rId")?.parse().ok()
 }
 
-/// The order of the relationships part. Go sorts two "rIdN" ids by number
-/// and other pairs as text, which is not a total order when an id that
-/// starts with "rId" is not a number ("rId1x"); such ids go before or after
-/// the numbered ids by their fourth character.
+/// The order of the relationships part: the "rIdN" ids by number, and the
+/// other ids as text. An id that starts with "rId" but is not a number
+/// ("rId1x") goes before or after the numbered ids by its fourth
+/// character, so that the order is total.
 fn rel_order(id: &str) -> (u8, i64, &str) {
     if let Some(n) = rel_num(id) {
         return (2, n, "");
@@ -688,8 +688,8 @@ fn mark_attrs(sb: &mut String, m: &RevisionMark) {
     rev_attrs(sb, m.id, &m.author, &m.date);
 }
 
-/// A `w:r`; a run with no content is not written (Go reads a footnote or
-/// endnote reference of id 0 as no reference).
+/// A `w:r`; a run with no content is not written (a footnote or endnote
+/// reference of id 0 is no reference).
 fn run(sb: &mut String, r: &Run, in_delete: bool) {
     match &r.content {
         RunContent::Text(t) if t.is_empty() => return,
@@ -1189,7 +1189,7 @@ pub(crate) fn package(doc: &Document) -> Result<Vec<u8>, Error> {
     zw.finish().map_err(Error::TooLarge)
 }
 
-/// The curated style table of a new document (Go `DefaultStyles`): the
+/// The curated style table of a new document: the
 /// style ids that the reader maps back to headings, quotes, code and rules,
 /// with the look of the DOCX export.
 pub fn default_styles() -> Styles {
@@ -1323,8 +1323,8 @@ pub fn default_styles() -> Styles {
 
 impl Document {
     /// Adds an image as the media part `word/media/<name>` with an image
-    /// relationship, and returns the relationship id for a [`Drawing`]
-    /// (Go `AddImage`). A second add of one name gives the relationship of
+    /// relationship, and returns the relationship id for a [`Drawing`]. A
+    /// second add of one name gives the relationship of
     /// the first and keeps the first bytes.
     pub fn add_image(&mut self, name: &str, data: Vec<u8>) -> String {
         let part = format!("word/media/{name}");
