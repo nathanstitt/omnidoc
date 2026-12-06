@@ -3048,6 +3048,69 @@ Go defects that the port copied, then fixed. The tests are in
   takes the place of the body in the positioned list of the page root. Test:
   `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
   No snapshot changes. WPT: no change.
+- SVG, CSS and layout (2026-12-06). WPT: 373 of 1205 passed before, 435 pass now; each fix
+  writes `testdata/wpt/expected-fail.txt` again.
+  - `svg-memo-viewport`: the clip, mask, marker and filter memos had the element id as their
+    only key, so a reference in a second viewport used the result of the first. The key holds
+    the viewport. Snapshot: `svg/resvg/…/recursive-5` (marker), now correct.
+  - `svg-mask-cycle-cascade`: `mask_ref_cycles` read the raw `mask` attribute; it reads the
+    cascaded property, so a `mask` from `style` or a sheet is in the cycle check.
+  - `svg-display-referenced`: `display: none` on a `clipPath`, a `marker` or an ancestor hid the
+    referenced content; `display` does not apply there (SVG 2 §15.5, §11.6).
+  - `svg-stroke-percent`: percentage `stroke-width`, `stroke-dasharray` and
+    `stroke-dashoffset` resolved against 0; they resolve against the viewport diagonal.
+    Snapshot: `svg/resvg/…/stroke-dashoffset/percent-units`, now correct.
+  - `svg-viewbox-viewport`: content inside a `viewBox` resolves percentages against the
+    `viewBox`. The `x`/`y` percentages of a pattern with a `viewBox` were correct; a test
+    shows it.
+  - `svg-style-import`: an SVG `<style>` reads its `@import` rules with the loader of the
+    document; an SVG image (no other resource) skips them with a log line.
+  - `css-single-token`: `parse_grid_line` and `first_length` accepted tokens after the value.
+  - `css-keyword-case`: keywords such as `line-height: NORMAL` are ASCII case-insensitive.
+  - `css-border-longhands`: invalid `border-*-style` and `border-width` values are refused.
+  - `css-inset`: the `inset` shorthand is read.
+  - `html-sheet-order`: `<style>` sheets came before all `<link>` sheets, and `<link media>`
+    was ignored. The sheets are in document order with their media; a link that is not
+    `stylesheet`, or is `alternate`, is skipped. Test:
+    `style_and_link_sheets_are_in_document_order`.
+  - `css-clip`: `clip: rect()` (commas or spaces, `auto` sides) clips absolute and fixed boxes;
+    the painter skips the content of an empty clip, which it ignored before. Test:
+    `clip_rect_clips_an_absolute_box`. WPT: +9 (`clip-004` …). `abspos-overflow-hidden-001-print`
+    now fails: `vh` is not supported, so the outer box is 0 high and its `overflow: hidden`
+    correctly hides the child; it passed only because the empty clip was ignored.
+  - `css-positioned-tree-order`: relative and absolute boxes with the same z-order paint in
+    tree order (`(z, tree_order)`).
+  - `css-flex-column-max-height-wrap`: a column flex container with an auto height wraps at
+    its `max-height` (`HeightLimits`). Test: `column_flex_wraps_at_its_max_height`.
+  - `css-grid-percent-row-gap`: a percentage row gap in an auto-height grid is 0 while the
+    height is found, then resolves against the used height. Test:
+    `percentage_row_gap_resolves_against_the_used_height`.
+  - `css-grid-abspos-self-align`: an absolutely positioned grid child with two auto insets on
+    an axis is self-aligned in its grid area; `self-start`, `self-end`, `left`, `right` and
+    `last baseline` are read. WPT: +12.
+  - `css-grid-implicit-before`: a grid line before the explicit grid was clamped to line 1; it
+    makes implicit tracks there (the auto-track list in reverse).
+  - `css-grid-item-margins`: grid track sizing and placement ignored item margins, padding
+    and border; auto margins take the free space, and a stretched height stays in its min/max.
+    Test: `grid_item_margins_are_in_the_grid_area`. Snapshot: `htmldoc/index.html` p1, the
+    content below the fieldset moves 2 px (the legend margin counts). WPT: +14.
+  - `css-content-distribution-normal`: the initial `justify-content`, `align-content`,
+    `align-items` and `justify-items` were start or stretch; they are `normal`. In grid only
+    `auto` max tracks stretch (§12.8), a replaced item aligns to start, and an auto-width
+    inline grid shrinks to its columns. Test: `normal_content_distribution_stretches`. WPT:
+    +9; `positioned-grid-items-negative-indices-003` now fails from a pixel seam (the layout
+    is exact; see the painter item below).
+  - `min-content-empty-line`: in `measure_content_uncached`, an empty line took one glyph, so
+    "a bcdef" after a leading space measured as "a" and "bcdef". Test:
+    `min_content_measures_the_word_after_a_leading_space`.
+  - `bg-natural-size`: an SVG background with no width, height or ratio is sized by CSS Images
+    3 §5.3.2 (`NaturalSize::concrete`); a gradient has no natural size. Test:
+    `missing_natural_sizes_come_from_the_area`. WPT: +18.
+  - `split-bfc-floats`: a block that is a formatting context and breaks across pages gave its
+    `floats` list to both parts, so each float was painted on each page and cut by the part's
+    clip. `distribute_floats` gives each float to its part, which grows to hold it. Test:
+    `split_formatting_context_gives_each_float_to_its_part`.
+  - `css-gap-legacy-aliases`: `grid-gap`, `grid-row-gap` and `grid-column-gap` are aliases.
 - `xlsx-date-layout-no-panic`: `next_date_chunk` (`crates/xlsx/src/time.rs`) panicked on a
   layout that is not a date layout. It returns `Option`, and `parse_date` gives no match.
   Tests: `non_date_layouts_match_nothing`, `cache_name_layouts_are_date_layouts`.
@@ -3292,20 +3355,31 @@ Wrong output (fix):
       No dependency is added. The recorded test that the frontends section names
       (`tests/image_config.rs`) is not in the repository, and `image_config.rs` has no unit
       tests.
-- CSS and layout (found 2026-12-05, with the WPT set):
-  - `clip` is not supported.
-  - The z-order of relatively positioned boxes against absolutely positioned boxes.
-  - `parse_grid_line` and `first_length` accept trailing tokens; `line-height: NORMAL` is
-    case-sensitive; the `border-*-style` longhands are not validated; `inset` is not read.
-  - A column flex container does not wrap at its `max-height`. A percentage row gap with a
-    height that is not definite has no second pass (`grid-gutters-011`).
-  - An SVG `<style>` does not read `@import`. `<style>` sheets come before `<link>` sheets,
-    not in document order. `<link media=…>` is ignored.
-  - The static position and self-alignment of an absolutely positioned grid child
-    (css-grid/abspos, 38 WPT tests); the default size of an SVG background with no size or a
-    percentage size (CSS Images 3 §5.3, 17 WPT tests).
-  - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (see that
-    entry), for example `margin-left-044`: negative margins with borders.
+- CSS and layout (found 2026-12-05 and 2026-12-06, with the WPT set):
+  - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (for example
+    `margin-left-044`) fail in their references, not in the layout: the 8 references put
+    `<![CDATA[ … ]]>` in `<style>` of an `.xht` file, which the harness parses as HTML, so the
+    first rule is invalid and the reference is blank (125 `.xht` files of the WPT tree use
+    CDATA). The fix is an XHTML (XML) parse path, used for `.xht`.
+  - Leading collapsible spaces are not removed at the start of a line (CSS Text 3 §4.1.2):
+    in `<div>   foo</div>` the first glyph is at x=4 (`anonymous-grid-items-001`). The fix
+    changes many snapshots.
+  - The painter does not snap to pixels: backgrounds that overlap at a fractional edge show a
+    seam (`positioned-grid-items-negative-indices-003`).
+  - A table does not stretch as a grid or flex item; it keeps its shrink-to-fit width.
+  - Not supported: `fit-content()` grid tracks; `width`/`max-width: min-content |
+    max-content | fit-content`; `vh` and `vw` (64 WPT tests); `calc()` (`grid-gutters-011`).
+    `grid-gutters-016`: an inline grid with a percentage column gap shrinks with no new
+    layout.
+  - A `min-content` track uses the max-content contributions when it sizes its limit. The
+    height of a stretched grid item is not definite for its children, so a nested grid with
+    `1fr` rows is 0 high.
+  - The static position of an absolutely positioned box in a block is approximate (the
+    start of the containing block). `media_from_prelude` gives All for an unknown media type.
+  - Seen in the code, not tested: in `split`, `set_height` keeps the old clip height (its
+    only caller lays out at the definite height); `slice_wrapper_for_page` makes a wrapper
+    higher but not its `clip_rect` (no wrong result found: the clip covers the content of the
+    unsplit wrapper).
 - Office formats and fonts (found 2026-12-05 and 2026-12-06):
   - `crates/heif/src/meta.rs` (about lines 378, 457, 473): file offsets and lengths use
     `wrapping_add`; they must use checked arithmetic.
@@ -3341,22 +3415,10 @@ Wrong output (fix):
     Serif flag is never set for a Type 1 face (bundled TeX Gyre Termes); Symbolic is decided
     from the drawn characters, not from all glyphs of the program.
 
-- SVG (found 2026-12-05):
-  - The clip, mask and marker memos have the id as their only key: content built in one
-    viewport (a symbol, a marker, bounding-box units) is used again in another viewport.
-  - `mask_ref_cycles` reads the raw `mask` attribute of each mask, not the cascaded value; a
-    `mask` set by `style` or a sheet is not followed in the cycle check.
-  - `display: none` on a `clipPath` or `marker`, or on an ancestor, hides its content (CSS
-    Masking §6.1 says `display` does not apply there).
-  - A percentage `stroke-width`, and units or percentages in `stroke-dasharray`, resolve against
-    0 or are rejected (`style.rs` `parse_length(val, 0.0)`).
-  - `x`/`y` percentages of a `pattern` with a `viewBox` use the outer viewport (not checked
-    against the specification).
-
-- Layout (found 2026-12-05):
-  - Seen in the code, not tested: a split block that is a formatting context gives its
-    `floats` list to both parts; `slice_wrapper_for_page` makes a wrapper higher but not its
-    `clip_rect`.
+- SVG (found 2026-12-06):
+  - A `<style>` in an inline `<svg>` is not part of the HTML cascade.
+  - `em` is fixed at 16 px. Marker `refX` percentages use the outer viewport.
+  - The clip and mask memos depend on the set of elements cut during a cycle check.
 
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an

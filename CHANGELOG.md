@@ -468,6 +468,44 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   image from a file was not drawn).
 - Layout: `paged-positioned-body` (in pages, a relatively positioned body was painted whole
   again on the first page, with its absolutely positioned children).
+- SVG: `svg-memo-viewport` (clip paths, masks, markers and filters used in two viewports
+  render correctly in each).
+- SVG: `svg-mask-cycle-cascade` (mask cycles are found also when the mask comes from CSS).
+- SVG: `svg-display-referenced` (`display: none` on a clipPath, a marker or their ancestors
+  does not hide the referenced content).
+- SVG: `svg-stroke-percent` (percentage stroke-width, dasharray and dashoffset resolve against
+  the viewport diagonal).
+- SVG: `svg-viewbox-viewport` (content inside a viewBox resolves percentages against the
+  viewBox).
+- SVG: `svg-style-import` (an SVG `<style>` reads its `@import` rules).
+- CSS: `css-single-token` (a value with extra tokens after its grammar is invalid).
+- CSS: `css-keyword-case` (keywords such as `line-height: NORMAL` are case-insensitive).
+- CSS: `css-border-longhands` (invalid `border-*-style` and `border-width` values are refused).
+- CSS: `css-inset` (the `inset` shorthand is supported).
+- HTML: `html-sheet-order` (`<style>` and `<link>` sheets cascade in document order, and
+  `<link media>` applies).
+- CSS: `css-clip` (the `clip` property clips absolutely positioned boxes).
+- CSS: `css-positioned-tree-order` (relative and absolute boxes with the same z-order paint in
+  tree order).
+- CSS: `css-flex-column-max-height-wrap` (a column flex container with an auto height wraps at
+  its `max-height`).
+- CSS: `css-grid-percent-row-gap` (a percentage row gap in an auto-height grid resolves against
+  the used height).
+- CSS: `css-grid-abspos-self-align` (absolutely positioned grid children are self-aligned in
+  their grid area).
+- CSS: `css-grid-implicit-before` (a grid line before the explicit grid makes implicit tracks).
+- CSS: `css-grid-item-margins` (grid items keep their margins, auto margins and min/max sizes,
+  and tracks size to the margin box).
+- CSS: `css-content-distribution-normal` (the initial content and item alignment is `normal`:
+  auto grid tracks and flex lines stretch, replaced grid items align to start).
+- CSS: `min-content-empty-line` (the min-content width does not split a word after a leading
+  space).
+- CSS: `bg-natural-size` (an SVG background with no width, height or ratio is sized by CSS
+  Images 3).
+- Layout: `split-bfc-floats` (a float in a block that breaks across pages is painted once, on
+  its page, and is not cut).
+- CSS: `css-gap-legacy-aliases` (`grid-gap`, `grid-row-gap` and `grid-column-gap` are
+  supported).
 - XLSX: `xlsx-date-layout-no-panic` (a date layout that is not known matches no date; it does
   not panic).
 - PPTX: `pptx-indent-level-range` (a paragraph level outside 0 to 8 is clamped to that range).
