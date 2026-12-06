@@ -1,6 +1,6 @@
 //! The grammar of a CSS `filter` value: a list of filter functions (Filter
-//! Effects 1 §5). Port of Go `pkg/internal/filtereffects`. The HTML layout
-//! and the SVG crate use it; it does no rendering.
+//! Effects 1 §5). The HTML layout and the SVG crate use it; it does no
+//! rendering.
 
 use omnidoc_xml::case::to_lower;
 use omnidoc_xml::number::parse_float;
@@ -214,7 +214,6 @@ mod tests {
         tok.strip_suffix("px")?.parse().ok()
     }
 
-    // Go TestParse*.
     #[test]
     fn functions() {
         assert_eq!(parse(" none ", &px), Some(vec![]));
