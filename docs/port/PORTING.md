@@ -2565,6 +2565,18 @@ rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
+- SVG (found 2026-12-05):
+  - The clip, mask and marker memos have the id as their only key: content built in one
+    viewport (a symbol, a marker, bounding-box units) is used again in another viewport.
+  - `mask_ref_cycles` reads the raw `mask` attribute of each mask, not the cascaded value; a
+    `mask` set by `style` or a sheet is not followed in the cycle check.
+  - `display: none` on a `clipPath` or `marker`, or on an ancestor, hides its content (CSS
+    Masking §6.1 says `display` does not apply there).
+  - A percentage `stroke-width`, and units or percentages in `stroke-dasharray`, resolve against
+    0 or are rejected (`style.rs` `parse_length(val, 0.0)`).
+  - `x`/`y` percentages of a `pattern` with a `viewBox` use the outer viewport (not checked
+    against the specification).
+
 - Layout (found 2026-12-05):
   - `resolve_absolute` uses the content box of the positioned ancestor; CSS 2.1 §10.1 says the
     padding box.
