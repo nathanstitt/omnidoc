@@ -33,6 +33,7 @@ use omnidoc_render::{
     LineJoin, MaskPath, Matrix, Path, Pixmap, Rgba8, Segment, Shader, ShadingDesc, ShadingKind,
     ShadingStop, SpreadMode, StrokePaint,
 };
+use omnidoc_xml::escape::Escape;
 
 /// The largest image that the writer samples (a shading with no native
 /// form), as in the raster backend.
@@ -897,26 +898,7 @@ fn alpha_to_pixmap(m: &AlphaMask) -> Option<Pixmap> {
 /// Go `escapeText`, with the characters that XML does not allow dropped
 /// (rule xml-chars).
 fn escape_text(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            '\t'
-            | '\n'
-            | '\r'
-            | '\u{20}'..='\u{D7FF}'
-            | '\u{E000}'..='\u{FFFD}'
-            | '\u{10000}'.. => {
-                out.push(c);
-            }
-            _ => {}
-        }
-    }
-    out
+    Escape::XML_QUOTES.escape(s)
 }
 
 #[cfg(test)]

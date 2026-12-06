@@ -13,6 +13,8 @@ use quick_xml::events::attributes::AttrError;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::Reader;
 
+use crate::escape::{is_xml_char, Escape};
+
 /// Why XML data is not well-formed, or is refused.
 #[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -597,7 +599,7 @@ impl Element {
             out.push(' ');
             out.push_str(&a.full_key());
             out.push_str("=\"");
-            escape(out, &a.value);
+            Escape::ETREE.escape_into(out, &a.value);
             out.push('"');
         }
         if self.children.is_empty() {
@@ -623,7 +625,7 @@ impl Node {
                 out.push_str(data);
                 out.push_str("]]>");
             }
-            Node::Text { data, .. } => escape(out, data),
+            Node::Text { data, .. } => Escape::ETREE.escape_into(out, data),
             Node::Comment(c) => {
                 out.push_str("<!--");
                 out.push_str(c);
@@ -647,38 +649,14 @@ impl Node {
     }
 }
 
-/// etree `escapeString` in its normal mode.
-fn escape(out: &mut String, s: &str) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '\'' => out.push_str("&apos;"),
-            '"' => out.push_str("&quot;"),
-            '\t' | '\n' | '\r' => out.push(c),
-            c if is_xml_char(c) => out.push(c),
-            _ => out.push('\u{FFFD}'),
-        }
-    }
-}
-
 /// Go `Decoder.text`: character data, a CDATA section or an attribute
 /// value (its references resolved) with a character that XML does not
 /// allow is an error.
 fn checked(s: String) -> Result<String, XmlError> {
-    match s
-        .chars()
-        .find(|&c| !matches!(c, '\t' | '\n' | '\r') && !is_xml_char(c))
-    {
+    match s.chars().find(|&c| !is_xml_char(c)) {
         Some(c) => Err(XmlError::IllegalChar(c)),
         None => Ok(s),
     }
-}
-
-/// Go `isInCharacterRange`.
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..='\u{10FFFF}')
 }
 
 /// A parsed part: the tokens at the top level, the root element among them.

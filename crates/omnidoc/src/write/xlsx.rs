@@ -12,6 +12,7 @@ use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_xlsx::column_name;
+use omnidoc_xml::escape::{self, is_xml_char};
 use omnidoc_xml::number::format_g;
 
 use super::boxwalk::{build_occupancy_grid, cell_plain_text, collect_tables};
@@ -65,26 +66,6 @@ fn caption_text(table: &BoxNode) -> String {
         .find(|c| c.display == DisplayKind::TableCaption)
         .map(cell_plain_text)
         .unwrap_or_default()
-}
-
-/// A character that XML 1.0 allows. Go writes the others, and Excel then
-/// cannot read the part (rule `xml-chars`, `docs/port/PORTING.md`).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-fn escape(s: &str, attr: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attr => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 /// The most characters of a sheet name (Excel counts UTF-16 units).
@@ -207,7 +188,7 @@ fn write_cell(sb: &mut String, r: usize, c: usize, text: &str, header: bool) {
     let _ = write!(
         sb,
         "<c r=\"{at}\"{style} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-        escape(text, false)
+        escape::text(text)
     );
 }
 
@@ -228,7 +209,7 @@ fn package(sheets: &[(String, String)]) -> Result<Vec<u8>, omnidoc_zip::Error> {
         let _ = write!(
             wb_sheets,
             "<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>",
-            escape(name, true)
+            escape::attr(name)
         );
         let _ = writeln!(wb_rels, "<Relationship Id=\"rId{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>");
         let _ = writeln!(ct_sheets, "<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");

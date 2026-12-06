@@ -23,6 +23,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use omnidoc_xml::escape::Escape;
+
 use crate::frontends::base64;
 
 /// The data does not start with `{\rtf`.
@@ -245,22 +247,6 @@ fn fields_joined(s: &[u8]) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Go `html.EscapeString`.
-fn escape_html(s: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(s.len());
-    for &b in s {
-        match b {
-            b'&' => out.extend_from_slice(b"&amp;"),
-            b'\'' => out.extend_from_slice(b"&#39;"),
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            b'"' => out.extend_from_slice(b"&#34;"),
-            _ => out.push(b),
-        }
-    }
-    out
 }
 
 /// Go `strings.Map` that drops spaces and tabs: a byte that is not UTF-8
@@ -817,7 +803,7 @@ impl Converter<'_> {
             self.pn_marker.extend_from_slice(s);
             return;
         }
-        self.append_raw(&escape_html(s));
+        self.append_raw(&Escape::HTML.escape_bytes(s));
     }
 
     /// HTML in the current run; a change of format starts a run.
@@ -991,7 +977,9 @@ impl Converter<'_> {
         let mut close = String::new();
         if !st.href.is_empty() {
             open.push_str("<a href=\"");
-            open.push_str(&String::from_utf8_lossy(&escape_html(&st.href)));
+            open.push_str(&String::from_utf8_lossy(
+                &Escape::HTML.escape_bytes(&st.href),
+            ));
             open.push_str("\">");
         }
         if !styles.is_empty() {
@@ -1211,7 +1199,10 @@ fn marker_is_ordered(m: &[u8]) -> bool {
 /// A family name as a CSS string in an HTML attribute.
 fn quote_font_family(name: &[u8]) -> String {
     let name: Vec<u8> = name.iter().copied().filter(|&b| b != b'\'').collect();
-    format!("'{}'", String::from_utf8_lossy(&escape_html(&name)))
+    format!(
+        "'{}'",
+        String::from_utf8_lossy(&Escape::HTML.escape_bytes(&name))
+    )
 }
 
 fn is_mono_family(name: &[u8]) -> bool {

@@ -3084,6 +3084,14 @@ Wrong output (fix):
   - Own code where a crate exists (phase 4):
     - The command line flags: done (2026-12-06). The port of Go `flag` is replaced by `clap`
       (see "Command line").
+    - One escaper: done (2026-12-06). `omnidoc_xml::escape` is the one escape of XML and HTML
+      output: `text` and `attr` (the OOXML and EPUB writers; the characters that XML does not
+      allow are dropped), and an `Escape` constant for each other rule set that a writer had,
+      so that no output changes: `XML_QUOTES` (SVG writer), `ETREE` (`dom`), `MARKUP_TEXT`
+      and `MARKUP_ATTR` (HTML writer, the HTML that the readers build, the XLSX editor),
+      `HTML` (RTF reader, Go `html.EscapeString`) and `HTML_SERIALIZE` (`omnidoc-html`).
+      `omnidoc-svgwrite` now depends on `omnidoc-xml`. Not unified, because the output would
+      change: the XLSX editor keeps a character that XML does not allow (see below).
 - CSS and layout (found 2026-12-05, with the WPT set):
   - `clip` is not supported.
   - The z-order of relatively positioned boxes against absolutely positioned boxes.
@@ -3109,6 +3117,9 @@ Wrong output (fix):
   - Wrapping arithmetic is still in `crates/docx` (parse.rs, write.rs), `omnidoc/src/docx.rs`,
     `omnidoc/src/pptx.rs` (`level + 1`) and `crates/zip` (offsets).
   - `set_row_height` and `clear_row_height` accept a row past 1048576.
+  - The XLSX editor (`xml_escape` in `crates/xlsx/src/edit/features.rs`: notes, pivot
+    tables) writes a character that XML 1.0 does not allow; Excel then cannot read the part
+    (the writers drop it, rule `xml-chars`). Found 2026-12-06.
   - The paragraph that names `crates/xlsx/tests/reader.rs` (564 recorded workbooks) is stale:
     that folder does not exist.
 

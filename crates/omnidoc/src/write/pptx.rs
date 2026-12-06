@@ -15,6 +15,7 @@ use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
+use omnidoc_xml::escape;
 
 use super::boxwalk::{
     build_occupancy_grid, cell_blocks, coalesce, collapse_ws, collect_runs_of,
@@ -504,7 +505,7 @@ impl<'a> Writer<'a> {
             let _ = write!(
                 sb,
                 "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"Picture\" descr=\"{}\"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed=\"rId{}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>",
-                escape(&p.alt, true),
+                escape::attr(&p.alt),
                 100 + p.media,
                 emu(margin_x),
                 emu(*y),
@@ -656,26 +657,6 @@ fn emu(pt: f64) -> i64 {
     (pt * 12700.0 + 0.5) as i64
 }
 
-/// A character that XML 1.0 allows. Go writes the others, and a consumer
-/// cannot read the part (rule xml-chars).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-fn escape(s: &str, attr: bool) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' if attr => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 fn frame_xml(x: f64, y: f64, w: f64, h: f64) -> String {
     format!(
         "<p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>",
@@ -726,7 +707,7 @@ fn write_para(
         if r.state.italic {
             sb.push_str(" i=\"1\"");
         }
-        let _ = write!(sb, "/><a:t>{}</a:t></a:r>", escape(&r.text, false));
+        let _ = write!(sb, "/><a:t>{}</a:t></a:r>", escape::text(&r.text));
     }
     sb.push_str("</a:p>");
 }

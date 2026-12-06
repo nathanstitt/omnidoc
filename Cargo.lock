@@ -1181,6 +1181,7 @@ dependencies = [
  "omnidoc-raster",
  "omnidoc-render",
  "omnidoc-testlog",
+ "omnidoc-xml",
  "png",
  "tracing",
 ]

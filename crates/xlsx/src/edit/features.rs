@@ -5,6 +5,8 @@
 
 use std::collections::HashMap;
 
+use omnidoc_xml::escape::Escape;
+
 use super::sheet::{quote_sheet_name, SheetEdit, WORKSHEET_ORDER};
 use super::{next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
 use crate::autofilter::{parse_auto_filter, parse_filter_column, strip_anchors};
@@ -122,12 +124,10 @@ pub(crate) fn escape_url(u: &str) -> String {
     String::from_utf8(out).expect("escapes of ASCII bytes")
 }
 
-/// Go `xmlEscape`.
+/// Go `xmlEscape`: `&`, `<`, `>` and `"`; a character that XML does not
+/// allow is kept.
 pub(super) fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    Escape::MARKUP_ATTR.escape(s)
 }
 
 /// Go `absoluteRange`: `$A$1:$C$5`.

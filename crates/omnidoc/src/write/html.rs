@@ -4,6 +4,7 @@
 use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
+use omnidoc_xml::escape::Escape;
 
 use super::boxwalk::{
     cell_blocks, cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows,
@@ -189,7 +190,7 @@ impl<'a, 'b> Writer<'a, 'b> {
 
     fn code_block(&mut self, b: &BoxNode, depth: usize) {
         let text = raw_text(b);
-        let text = escape_text(text.trim_end_matches('\n'));
+        let text = Escape::MARKUP_TEXT.escape(text.trim_end_matches('\n'));
         self.line(depth, &format!("<pre><code>{text}</code></pre>"));
     }
 
@@ -219,9 +220,9 @@ impl<'a, 'b> Writer<'a, 'b> {
         if src.is_empty() {
             return String::new();
         }
-        let mut s = format!("<img src=\"{}\"", escape_attr(&src));
+        let mut s = format!("<img src=\"{}\"", Escape::MARKUP_ATTR.escape(&src));
         if let Some(alt) = r.attrs.get("alt") {
-            s.push_str(&format!(" alt=\"{}\"", escape_attr(alt)));
+            s.push_str(&format!(" alt=\"{}\"", Escape::MARKUP_ATTR.escape(alt)));
         }
         s.push_str(if self.opts.xhtml { "/>" } else { ">" });
         s
@@ -380,7 +381,7 @@ fn render_run(r: &StyledRun) -> String {
         return r.literal.clone();
     }
     let st = &r.state;
-    let mut s = escape_text(&r.text);
+    let mut s = Escape::MARKUP_TEXT.escape(&r.text);
     if st.code {
         s = format!("<code>{s}</code>");
     }
@@ -394,19 +395,10 @@ fn render_run(r: &StyledRun) -> String {
         s = format!("<s>{s}</s>");
     }
     if !st.href.is_empty() {
-        s = format!("<a href=\"{}\">{s}</a>", escape_attr(&st.href));
+        s = format!(
+            "<a href=\"{}\">{s}</a>",
+            Escape::MARKUP_ATTR.escape(&st.href)
+        );
     }
     s
-}
-
-/// Go `escapeText`: `&`, `<` and `>`.
-fn escape_text(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Go `escapeAttr`: `escape_text` and `"`.
-fn escape_attr(s: &str) -> String {
-    escape_text(s).replace('"', "&quot;")
 }

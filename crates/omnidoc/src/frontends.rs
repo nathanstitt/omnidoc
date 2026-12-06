@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use omnidoc_layout::{Item, Page, Pages, VectorItem};
+use omnidoc_xml::escape::Escape;
 
 use crate::error::{Error, Repr};
 use crate::format::Format;
@@ -12,16 +13,10 @@ use crate::image_config::decode_config;
 
 const BOM: &[u8] = b"\xef\xbb\xbf";
 
-/// Go `strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")`.
+/// Go `strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")`: the
+/// text of the HTML that a reader builds.
 pub(crate) fn escape_into(out: &mut Vec<u8>, s: &[u8]) {
-    for &b in s {
-        match b {
-            b'&' => out.extend_from_slice(b"&amp;"),
-            b'<' => out.extend_from_slice(b"&lt;"),
-            b'>' => out.extend_from_slice(b"&gt;"),
-            _ => out.push(b),
-        }
-    }
+    Escape::MARKUP_TEXT.escape_bytes_into(out, s);
 }
 
 /// Go `strings.ToValidUTF8(s, "\u{FFFD}")`: each run of bytes that are not

@@ -9,6 +9,7 @@ description = "SVG backend: the render Device that writes paint calls as SVG mar
 [dependencies]
 omnidoc-render = { path = "../render" }
 omnidoc-raster = { path = "../raster" }
+omnidoc-xml = { path = "../xml" }
 png = "0.18"
 base64 = "0.22"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }

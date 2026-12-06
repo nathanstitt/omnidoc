@@ -14,6 +14,7 @@ use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind};
 use omnidoc_resource::ResourceLoader;
+use omnidoc_xml::escape::{self, is_xml_char};
 
 use super::boxwalk::{collapse_spaces, collect_runs, is_list_container, is_paragraph, InlineState};
 use super::html;
@@ -147,27 +148,6 @@ fn heading_text(h: &BoxNode) -> String {
     collapse_spaces(&text)
 }
 
-/// A character that XML 1.0 allows. Go writes the others, and a reader
-/// cannot read the part (rule xml-chars).
-fn is_xml_char(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
-}
-
-/// Go `escXML`.
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars().filter(|&c| is_xml_char(c)) {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// The images of the book: the `href` of each fetched `src`, and the
 /// parts (href, media type, data).
 #[derive(Default)]
@@ -242,7 +222,7 @@ impl Writer<'_> {
         )];
         let mut opf = format!(
             "{XML_DECL}<package xmlns=\"http://www.idpf.org/2007/opf\" version=\"3.0\" unique-identifier=\"pub-id\">\n<metadata xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n<dc:identifier id=\"pub-id\">urn:omnidoc:generated</dc:identifier>\n<dc:title>{}</dc:title>\n<dc:language>en</dc:language>\n<meta property=\"dcterms:modified\">2000-01-01T00:00:00Z</meta>\n</metadata>\n<manifest>\n<item id=\"nav\" href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/>\n",
-            esc(title)
+            escape::attr(title)
         );
         for i in 1..=chapters.len() {
             let _ = writeln!(opf, "<item id=\"chap{i}\" href=\"chap{i}.xhtml\" media-type=\"application/xhtml+xml\"/>");
@@ -263,14 +243,14 @@ impl Writer<'_> {
 
         let mut nav = format!(
             "{XML_DECL}<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\">\n<head><title>{}</title></head>\n<body><nav epub:type=\"toc\"><ol>\n",
-            esc(title)
+            escape::attr(title)
         );
         for (i, ch) in chapters.iter().enumerate() {
             let _ = writeln!(
                 nav,
                 "<li><a href=\"chap{}.xhtml\">{}</a></li>",
                 i + 1,
-                esc(&ch.title)
+                escape::attr(&ch.title)
             );
         }
         nav.push_str("</ol></nav></body>\n</html>\n");
@@ -279,7 +259,7 @@ impl Writer<'_> {
         for (i, (ch, body)) in chapters.iter().zip(bodies).enumerate() {
             let mut doc = format!(
                 "{XML_DECL}<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\">\n<head><title>{}</title></head>\n<body>\n",
-                esc(&ch.title)
+                escape::attr(&ch.title)
             );
             if !body.is_empty() {
                 doc.push_str(body);
