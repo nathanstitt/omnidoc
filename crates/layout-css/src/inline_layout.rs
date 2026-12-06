@@ -1,7 +1,6 @@
 //! Inline formatting contexts: runs, lines and their placement. Port of
 //! Go `inline.go` and `measure.go`.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -337,7 +336,7 @@ impl<'a> Engine<'a> {
             }
             lines.push(LineFragment {
                 baseline_y,
-                glyphs: Rc::new(RefCell::new(emitted)),
+                glyphs: Rc::new(emitted),
                 vertical: false,
             });
             pen_y += lh;
@@ -456,7 +455,7 @@ impl<'a> Engine<'a> {
         (
             vec![LineFragment {
                 baseline_y: content_top_y,
-                glyphs: Rc::new(RefCell::new(emitted)),
+                glyphs: Rc::new(emitted),
                 vertical: true,
             }],
             height,

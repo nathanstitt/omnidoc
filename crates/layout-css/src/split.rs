@@ -3,11 +3,10 @@
 //! `pagemodel.go`.
 //!
 //! A part of a split fragment is a copy that shares the children of the
-//! fragment (by index), as the shallow copies of Go do.
+//! fragment (by index), as the shallow copies of Go do. Its own content
+//! (lines, background layers) is its own.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 use omnidoc_layout::{BorderItem, EdgeSide};
 
@@ -647,18 +646,12 @@ impl<'a> Engine<'a> {
     }
 
     /// A copy of a fragment and of its subtree. A fragment that is in more
-    /// than one list is copied one time. The copy has its own glyph lists;
-    /// the background layers stay shared, as in Go.
+    /// than one list is copied one time.
     pub(crate) fn clone_deep(&mut self, id: FragId, seen: &mut HashMap<FragId, FragId>) -> FragId {
         if let Some(existing) = seen.get(&id) {
             return *existing;
         }
-        let mut cloned = self.fr(id).clone();
-        for line in &mut cloned.lines {
-            let own = line.glyphs.borrow().clone();
-            line.glyphs = Rc::new(RefCell::new(own));
-        }
-        let copy = self.frags.push(cloned);
+        let copy = self.frags.push(self.fr(id).clone());
         seen.insert(id, copy);
         let (children, floats, positioned) = {
             let f = self.fr(id);

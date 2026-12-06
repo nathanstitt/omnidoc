@@ -404,10 +404,7 @@ impl<'a> Engine<'a> {
             },
             &ed,
         );
-        frag.bg_images = layers
-            .into_iter()
-            .map(|l| std::rc::Rc::new(std::cell::RefCell::new(l)))
-            .collect();
+        frag.bg_images = layers;
         frag.collapsed = inner.collapsed_borders;
         for border in &mut frag.collapsed {
             border.y_pt += content_top_y + leading_gap;

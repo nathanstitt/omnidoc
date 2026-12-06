@@ -6,7 +6,7 @@ use std::sync::Arc;
 use omnidoc_css::Media;
 use omnidoc_html::Document;
 use omnidoc_layout::{BackgroundImageItem, Item, Page, RuleItem};
-use omnidoc_layout_css::{build, propagate_canvas_background, Engine};
+use omnidoc_layout_css::{build, propagate_canvas_background, Engine, PagedConfig};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
 
@@ -327,4 +327,54 @@ fn anonymous_fragment_has_the_identity_transform() {
     assert_eq!(transforms, 0);
     let p = raster(page, 100, 40);
     assert_eq!(pixel(&p, 20, 10), [255, 0, 0]);
+}
+
+/// The pages of `html` with its `@page` rules, on pages of `w`×`h` points
+/// if no rule gives a size.
+fn doc_pages(html: &str, w: f64, h: f64) -> Vec<Page> {
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let mut tree = build(&doc, None, Media::Print);
+    propagate_canvas_background(&mut tree.root);
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), None);
+    engine.set_author_sheets(tree.author_sheets.clone());
+    let cfg = PagedConfig {
+        paged: true,
+        fallback_w: w,
+        fallback_h: h,
+        explicit_size: false,
+        pages: tree.pages.clone(),
+        running: Some(&tree.running),
+    };
+    engine.layout_paged_doc(&tree.root, &cfg).pages
+}
+
+/// Four blocks of 40 points in a box with the style `style`: on pages of
+/// 100 points the box splits after the second block.
+fn split_box(page_style: &str, style: &str) -> String {
+    let rows = r#"<div style="height:40px"></div>"#.repeat(4);
+    format!(
+        r#"<html><head><style>{page_style}</style></head><body style="margin:0">
+        <div style="{style}">{rows}</div></body></html>"#
+    )
+}
+
+// CSS Fragmentation 3 §5.4 (`box-decoration-break: slice`): the background
+// of a split box is painted as if the box were not split, and each part
+// shows its own slice of it.
+#[test]
+fn split_box_background_is_sliced() {
+    let html = split_box(
+        "@page { size: 200px 120px; margin: 10px }",
+        "background-image: linear-gradient(rgb(255,0,0), rgb(0,0,255))",
+    );
+    let pages = doc_pages(&html, 200.0, 120.0);
+    assert_eq!(pages.len(), 2);
+    let geometry = |page: &Page| {
+        let [b] = background_images(page)[..] else {
+            panic!("one background layer");
+        };
+        (b.origin_y, b.origin_h, b.clip_y, b.clip_h)
+    };
+    assert_eq!(geometry(&pages[0]), (10.0, 160.0, 10.0, 80.0));
+    assert_eq!(geometry(&pages[1]), (-70.0, 160.0, 10.0, 80.0));
 }

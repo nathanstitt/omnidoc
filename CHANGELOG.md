@@ -162,6 +162,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   zero matrix and was not drawn; an anonymous box now has the identity transform).
 - Layout: `bidi-l2` (a number or an embedding in right-to-left text was in the wrong visual
   order; the line order is now the full rule L2 of UAX #9).
+- Layout: `fragment-own-background` (the background image or gradient of a box that a page break
+  splits was displaced; each part now paints its slice of the background).
 
 ## [1.1.2] — 2026-10-29
 

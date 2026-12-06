@@ -6,7 +6,6 @@
 //! fragment after it is in the list of its parent, of its float context
 //! and of its stacking context.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -119,10 +118,10 @@ pub struct BackgroundImageContent {
 pub struct LineFragment {
     /// The page Y of the baseline. For a vertical line: the top of the line.
     pub baseline_y: f64,
-    /// A copy of a line shares the glyphs with the line, as the slices of
-    /// Go do: the parts of a block that a page break splits, and the
-    /// block, have the same glyphs.
-    pub glyphs: Rc<RefCell<Vec<GlyphFragment>>>,
+    /// A copy of a line shares the glyphs with the line until one of them
+    /// moves: the move copies them (`Rc::make_mut`). In Go the copies
+    /// shared the glyphs, and a move of one moved the other.
+    pub glyphs: Rc<Vec<GlyphFragment>>,
     pub vertical: bool,
 }
 
@@ -166,10 +165,12 @@ pub struct Fragment<'a> {
     pub image: Option<ImageContent>,
     pub vector: Option<VectorContent>,
     pub control: Option<Box<ControlContent>>,
-    /// The background image layers. A copy of a fragment shares them with
-    /// the fragment, as the pointers of Go do: pagination moves the layers
-    /// of the two parts of a split block together.
-    pub bg_images: Vec<Rc<RefCell<BackgroundImageContent>>>,
+    /// The background image layers, with the origin and the clip of the
+    /// whole box. A copy of a fragment (a part of a split block) has its
+    /// own layers, so each part moves its layers to its page and paints its
+    /// slice of the background (rule fragment-own-background; in Go the
+    /// parts shared them).
+    pub bg_images: Vec<BackgroundImageContent>,
     pub debug_tag: &'static str,
     pub radii: CornerRadii,
     pub node: Option<&'a BoxNode>,
@@ -334,10 +335,14 @@ impl Fragment<'_> {
         }
         let rounded = !self.radii.is_zero();
         for bg in &self.bg_images {
-            let bg = bg.borrow();
             if bg.img.is_none() && bg.scene.is_none() && bg.gradient.is_none() {
                 continue;
             }
+            // A part of a split box has the clip of the whole box; it
+            // paints the slice in its own border box.
+            let top = bg.clip.y.max(self.y);
+            let bottom = (bg.clip.y + bg.clip.h).min(self.y + self.h);
+            let (clip_y, clip_h) = (top, (bottom - top).max(0.0));
             if rounded {
                 dst.push(Item::ClipPush(self.rule(Rgba8::default(), self.radii)));
             }
@@ -354,9 +359,9 @@ impl Fragment<'_> {
                 origin_w: bg.origin.w,
                 origin_h: bg.origin.h,
                 clip_x: bg.clip.x,
-                clip_y: bg.clip.y,
+                clip_y,
                 clip_w: bg.clip.w,
-                clip_h: bg.clip.h,
+                clip_h,
                 size_kind: bg.size_kind,
                 size_w: bg.size_w,
                 size_h: bg.size_h,
@@ -389,7 +394,7 @@ impl Fragment<'_> {
     fn append_self_content(&self, dst: &mut Vec<Item>) {
         for line in &self.lines {
             append_inline_box_decorations(dst, line);
-            for g in line.glyphs.borrow().iter() {
+            for g in line.glyphs.iter() {
                 if g.outline.is_none() && !has_color_ink(g.face.as_deref(), g.gid) {
                     continue;
                 }
@@ -477,7 +482,7 @@ fn append_deco_rules(
     if line.vertical {
         return;
     }
-    let glyphs = line.glyphs.borrow();
+    let glyphs = &line.glyphs;
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -521,7 +526,7 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
     if line.vertical {
         return;
     }
-    let glyphs = line.glyphs.borrow();
+    let glyphs = &line.glyphs;
     let mut i = 0;
     while i < glyphs.len() {
         let first = &glyphs[i];
@@ -814,8 +819,10 @@ impl<'a> Frags<'a> {
         f.y += dy;
         for line in &mut f.lines {
             line.baseline_y += dy;
-            for g in line.glyphs.borrow_mut().iter_mut() {
-                g.x += dx;
+            if dx != 0.0 {
+                for g in Rc::make_mut(&mut line.glyphs) {
+                    g.x += dx;
+                }
             }
         }
         if let Some(i) = &mut f.image {
@@ -834,8 +841,7 @@ impl<'a> Frags<'a> {
             f.clip_rect.x += dx;
             f.clip_rect.y += dy;
         }
-        for bg in &f.bg_images {
-            let mut bg = bg.borrow_mut();
+        for bg in &mut f.bg_images {
             bg.origin.x += dx;
             bg.origin.y += dy;
             bg.clip.x += dx;

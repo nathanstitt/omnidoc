@@ -526,9 +526,6 @@ Design differences from Go:
 
 Quirks kept:
 
-- The two parts of a block that a page break splits share their background layers: each part
-  moves the layers when it moves to its page, so a background image or gradient of a split
-  block is displaced.
 - A relatively positioned block that is split is painted whole on the page of its top (the
   stacking context has the fragment before the split), with the X of its glyphs moved by the
   page margin and its Y not.
@@ -617,9 +614,9 @@ Design differences from Go:
   in Go it is in `Layout`.
 - No cancellation (see "Cancellation") and no panic recovery in `layout`.
 - A copy of a fragment (a part of a split block, the root and body of a page) shares its
-  children by index, and its background layers and glyph lists by `Rc<RefCell<…>>`, as the
-  shallow copies of Go share them by pointer. So `Engine` and `Frags` are not `Send`; the pages
-  that they give are.
+  children by index, as the shallow copies of Go do. Its background layers are its own, and its
+  glyph lists are shared by `Rc` until a move copies them (Go shared both by pointer). So
+  `Engine` and `Frags` are not `Send`; the pages that they give are.
 - The margin boxes of a page are in slot order (`BTreeMap`). In Go the order is that of a map
   iteration.
 - The caller takes the canvas background (`propagate_canvas_background`) before a paged layout
@@ -2461,6 +2458,17 @@ Go defects that the port copied, then fixed. The tests are in
   (L4). Test: `number_in_rtl_text` in `crates/inline/src/bidi.rs` (levels 1 to 3, and the L1
   trailing white space of an RTL line). No snapshot changes: the corpus has no number or
   embedding in right-to-left text.
+- `fragment-own-background`: the two parts of a block that a page break splits, and the copies
+  of the root and the body for each page, shared the background layers of the box
+  (`Rc<RefCell>`). Each part moved the shared layers to its page, so the layers were moved two
+  times (a page margin displaced them), and the head painted the background of the whole box
+  below its bottom. CSS Fragmentation 3 §5.4 (`box-decoration-break: slice`): the background of
+  a split box is drawn as if the box were not split, and each part shows its slice. Now each
+  copy owns its layers (with the origin of the whole box), and a layer is clipped to the border
+  box of its part when it is painted. The glyph lists of a copy are shared until a move, which
+  copies them (`Rc::make_mut`), so a move of one copy does not move the other. Test:
+  `split_box_background_is_sliced` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
+  the corpus has no split box with a background image or gradient.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2488,8 +2496,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- Layout: split blocks share displaced backgrounds, a relative split block is painted whole, root
-  children move again on each page.
+- Layout: a relative split block is painted whole, root children move again on each page.
 - SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
@@ -2548,8 +2555,8 @@ SVG scene (Go quirks kept):
 - A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
 - A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
 
-- Pagination: give each part of a split block its own background layers; paginate a relatively
-  positioned block that is split; do not move the shared children of the root for each page.
+- Pagination: paginate a relatively positioned block that is split; do not move the shared
+  children of the root for each page.
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
