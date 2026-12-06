@@ -1,4 +1,4 @@
-//! The outlines of the basic shapes. Port of Go `shapes.go`.
+//! The outlines of the basic shapes.
 
 use omnidoc_render::Path;
 
@@ -30,7 +30,7 @@ fn positive(v: f64) -> bool {
 /// with no area that the specification does not draw, for a value that is
 /// not finite, and for another element. A percentage is of the `viewport`
 /// (width, height): SVG 2 §8.9.
-pub fn shape_path<'a>(
+pub(crate) fn shape_path<'a>(
     local: &str,
     attr: &dyn Fn(&str) -> Option<&'a str>,
     viewport: (f64, f64),

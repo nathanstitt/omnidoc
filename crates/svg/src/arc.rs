@@ -1,5 +1,4 @@
 //! An elliptical arc as cubic curves (SVG implementation notes, F.6).
-//! Port of Go `arc.go`.
 
 use omnidoc_render::Path;
 
@@ -100,8 +99,7 @@ pub(crate) fn arc_segments(p: &mut Path, (x1, y1): (f64, f64), arc: ArcTo) {
         let (ex, ey) = (-rx * libm::sin(t), ry * libm::cos(t));
         (cos_p * ex - sin_p * ey, sin_p * ex + cos_p * ey)
     };
-    // `as` gives 0 for NaN; Go gives a large negative number. The two are
-    // below 1.
+    // `as` gives 0 for NaN, so a NaN sweep gives one curve.
     let n = ((d_theta.abs() / (pi / 2.0)).ceil() as i64).max(1);
     let step = d_theta / n as f64;
     let k = 4.0 / 3.0 * libm::tan(step / 4.0);

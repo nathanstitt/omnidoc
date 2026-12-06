@@ -1,6 +1,5 @@
 //! The SVG cascade: presentation attributes, then the rules of the author
-//! stylesheets, then the `style` attribute. Port of Go `cascade.go` and
-//! `hints.go`.
+//! stylesheets, then the `style` attribute.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,8 +14,8 @@ use crate::index::DocIndex;
 const INLINE_IMPORTANT_IDS: i64 = 1 << 20;
 
 /// The attributes that are style properties (SVG 2, "Presentation
-/// attributes"), in the order of Go.
-pub const PRESENTATION_ATTRS: [&str; 49] = [
+/// attributes"), in a fixed order.
+pub(crate) const PRESENTATION_ATTRS: [&str; 49] = [
     "color",
     "fill",
     "fill-opacity",
@@ -79,9 +78,8 @@ pub struct HostElement {
     pub sibling: Option<SiblingIndex>,
 }
 
-/// The data of the host document of an inline `<svg>`. Go has a `css.Node`
-/// for the parent; here the ancestors are a list, so the SVG code does not
-/// depend on the type of the host tree.
+/// The data of the host document of an inline `<svg>`. The ancestors are a
+/// list, so the SVG code does not depend on the type of the host tree.
 #[derive(Debug, Clone, Default)]
 pub struct HostContext {
     /// The stylesheets of the host. They are before the sheets of the SVG
@@ -112,7 +110,7 @@ impl HostContext {
 /// ancestor in the host document. The names are compared as written: SVG
 /// names have upper-case letters (`linearGradient`, `viewBox`).
 #[derive(Debug, Clone, Copy)]
-pub enum CssNode<'a> {
+pub(crate) enum CssNode<'a> {
     Svg {
         doc: &'a Document,
         id: ElId,
@@ -123,7 +121,7 @@ pub enum CssNode<'a> {
 }
 
 impl<'a> CssNode<'a> {
-    pub fn new(doc: &'a Document, id: ElId, host: &'a [HostElement]) -> CssNode<'a> {
+    pub(crate) fn new(doc: &'a Document, id: ElId, host: &'a [HostElement]) -> CssNode<'a> {
         CssNode::Svg { doc, id, host }
     }
 }
@@ -192,7 +190,7 @@ impl<'a> Node<'a> for CssNode<'a> {
 
     fn sibling_index(&self) -> Option<SiblingIndex> {
         match *self {
-            // Go gives no structural position for an SVG element.
+            // An SVG element has no structural position.
             CssNode::Svg { .. } => None,
             CssNode::Host { chain } => chain[0].sibling,
         }

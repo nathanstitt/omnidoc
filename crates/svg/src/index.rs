@@ -1,5 +1,5 @@
 //! The data of the whole document that the scene builder needs before it
-//! starts: the author stylesheets and the id tables. Port of Go `index.go`.
+//! starts: the author stylesheets and the id tables.
 
 use std::collections::HashMap;
 
@@ -31,7 +31,7 @@ impl DocIndex {
             return idx;
         }
         // The elements are in document order, and a parent is before its
-        // children, so one pass gives the result of the Go pre-order walk.
+        // children, so one pass gives the result of a pre-order walk.
         let mut in_defs = vec![false; doc.elements.len()];
         for (id, el) in doc.elements.iter().enumerate() {
             if let Some(parent) = el.parent {

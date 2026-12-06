@@ -1,4 +1,4 @@
-//! The computed style of an SVG element. Port of Go `style.go`.
+//! The computed style of an SVG element.
 //!
 //! A value that does not parse is ignored with a log message, and the
 //! inherited value stays.
@@ -14,7 +14,7 @@ use crate::doc::ElId;
 use crate::geom::{parse_length, parse_number, parse_number_list};
 
 /// The font size of the root, in points (CSS `medium`).
-pub const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
+pub(crate) const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
 /// The limit of `letter-spacing`, `word-spacing` and `baseline-shift`.
 pub(crate) const MAX_SPACING_PT: f64 = 1e6;
 /// `baseline-shift: sub` and `super`, as a fraction of the font size.
@@ -93,7 +93,7 @@ keywords! {
 }
 
 keywords! {
-    /// `Horizontal` has the empty text, as the Go field.
+    /// `Horizontal`, the default, has the empty text.
     pub enum WritingMode {
         #[default]
         Horizontal = "",
@@ -103,7 +103,7 @@ keywords! {
 }
 
 keywords! {
-    /// `Mixed` has the empty text, as the Go field.
+    /// `Mixed`, the default, has the empty text.
     pub enum TextOrientation {
         #[default]
         Mixed = "",
@@ -294,7 +294,7 @@ fn prop<'a>(attr: &'a Resolved, name: &str) -> Option<&'a str> {
     attr.get(name).filter(|v| *v != "inherit")
 }
 
-/// Go `strings.ToLower(strings.TrimSpace(v))`.
+/// `v` in lower case, without the white space at its two ends.
 fn fold(v: &str) -> String {
     to_lower(v.trim())
 }
@@ -434,22 +434,13 @@ impl Style {
     }
 
     /// The fill colour with `fill-opacity`.
-    pub fn fill_rgba(&self) -> Rgba8 {
+    pub(crate) fn fill_rgba(&self) -> Rgba8 {
         compose_alpha(self.fill, self.fill_opacity)
     }
 
     /// The stroke colour with `stroke-opacity`.
-    pub fn stroke_rgba(&self) -> Rgba8 {
+    pub(crate) fn stroke_rgba(&self) -> Rgba8 {
         compose_alpha(self.stroke, self.stroke_opacity)
-    }
-
-    /// The paint server of the fill, if the fill is a `url()`.
-    pub fn fill_server(&self) -> Option<&str> {
-        (!self.fill_server.is_empty()).then_some(self.fill_server.as_str())
-    }
-
-    pub fn stroke_server(&self) -> Option<&str> {
-        (!self.stroke_server.is_empty()).then_some(self.stroke_server.as_str())
     }
 
     /// The solid fill; `None` if the element has no fill or is not visible.
@@ -476,15 +467,9 @@ impl Style {
         })
     }
 
-    /// This style with another opacity.
-    pub fn with_opacity(mut self, v: f64) -> Style {
-        self.opacity = clamp(v, 0.0, 1.0);
-        self
-    }
-
     /// True if a new viewport clips its content: `overflow` is not
     /// `visible` and not `scroll`.
-    pub fn wants_viewport_clip(&self) -> bool {
+    pub(crate) fn wants_viewport_clip(&self) -> bool {
         !matches!(self.overflow, Overflow::Visible | Overflow::Scroll)
     }
 
@@ -511,7 +496,7 @@ impl Style {
 
     /// This style with each decoration line declared by this style: for a
     /// subtree that is drawn with another style than its ancestors (`use`).
-    pub fn rebase_decorations(mut self) -> Style {
+    pub(crate) fn rebase_decorations(mut self) -> Style {
         if self.decorations.is_empty() {
             return self;
         }
@@ -530,7 +515,7 @@ impl Style {
 
     /// This style at the start of a text chunk that does not continue the
     /// baseline of its ancestors.
-    pub fn reset_baselines(mut self) -> Style {
+    pub(crate) fn reset_baselines(mut self) -> Style {
         self.baseline_shift_pt = 0.0;
         if !self.set_dominant_baseline {
             self.dominant_baseline = Baseline::Auto;

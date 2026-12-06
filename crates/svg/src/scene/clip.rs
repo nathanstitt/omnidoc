@@ -1,4 +1,4 @@
-//! Clip paths. Port of Go `clippath.go`.
+//! Clip paths.
 
 use std::sync::Arc;
 
@@ -194,7 +194,7 @@ impl<'a> SceneBuilder<'a> {
         if !st.display || !st.visible {
             return None;
         }
-        // A `text` target has no outline here (as in Go).
+        // A `text` target has no outline here.
         let path = self.shape_path(target)?;
         let x = gradient_coord(el.attr("x"), 0.0, true, self.vp.w);
         let y = gradient_coord(el.attr("y"), 0.0, true, self.vp.h);

@@ -1,21 +1,18 @@
-//! Numbers, lengths, angles, transforms and the viewBox. Port of Go
-//! `length.go`, `transform.go` and `viewbox.go`.
+//! Numbers, lengths, angles, transforms and the viewBox.
 //!
 //! These are public for the modules of the crate that use them.
 
 use omnidoc_render::{nan_max, nan_min, Matrix};
 
-pub use crate::pathdata::parse_path_data;
-pub use crate::shapes::shape_path;
-
 /// CSS pixels for each inch.
-pub const PX_PER_IN: f64 = 96.0;
+pub(crate) const PX_PER_IN: f64 = 96.0;
 
 fn is_separator(c: char) -> bool {
     matches!(c, ',' | ' ' | '\t' | '\n' | '\r' | '\x0C')
 }
 
-/// A finite number, as Go `strconv.ParseFloat` reads it.
+/// `s` as a finite number, without the white space at its two ends, or
+/// `None`.
 pub fn parse_number(s: &str) -> Option<f64> {
     parse_finite(s.trim_matches(is_trim_space))
 }
@@ -26,8 +23,8 @@ fn parse_finite(s: &str) -> Option<f64> {
     omnidoc_xml::number::parse_float(s).filter(|v| v.is_finite())
 }
 
-/// Whether `c` is white space that is trimmed from a value: the characters
-/// of Go `strings.TrimSpace`.
+/// Whether `c` is white space that is trimmed from a value: the white space
+/// of Latin-1 (with U+0085 and U+00A0) and the Unicode white space above it.
 fn is_trim_space(c: char) -> bool {
     matches!(
         c,
@@ -37,7 +34,7 @@ fn is_trim_space(c: char) -> bool {
 
 /// Numbers with commas or white space between them. `None` for an empty
 /// list and for a list with text that is not a number.
-pub fn parse_number_list(s: &str) -> Option<Vec<f64>> {
+pub(crate) fn parse_number_list(s: &str) -> Option<Vec<f64>> {
     let fields: Vec<&str> = s.split(is_separator).filter(|f| !f.is_empty()).collect();
     if fields.is_empty() {
         return None;
@@ -72,7 +69,7 @@ pub fn parse_length(s: &str, reference: f64) -> Option<f64> {
 }
 
 /// An angle in radians; a number with no unit is degrees.
-pub fn parse_angle(s: &str) -> Option<f64> {
+pub(crate) fn parse_angle(s: &str) -> Option<f64> {
     let s = s.trim_matches(is_trim_space);
     if s.is_empty() {
         return None;
@@ -135,7 +132,7 @@ pub fn parse_transform(s: &str) -> Option<Matrix> {
 
 /// A `viewBox`: the rectangle of user space that maps to the viewport.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct ViewBox {
+pub(crate) struct ViewBox {
     pub min_x: f64,
     pub min_y: f64,
     pub w: f64,
@@ -144,7 +141,7 @@ pub struct ViewBox {
 
 impl ViewBox {
     /// Four numbers, with a width and a height above 0.
-    pub fn parse(s: &str) -> Option<ViewBox> {
+    pub(crate) fn parse(s: &str) -> Option<ViewBox> {
         let n = parse_number_list(s)?;
         let [min_x, min_y, w, h] = n[..] else {
             return None;
@@ -155,7 +152,7 @@ impl ViewBox {
     /// Reports whether a `viewBox` has a width or a height of 0 (and no
     /// negative one). Such a viewBox disables the rendering of its element
     /// (SVG 2 §8.6); a negative or unparseable one is ignored.
-    pub fn disables_rendering(s: &str) -> bool {
+    pub(crate) fn disables_rendering(s: &str) -> bool {
         let Some(n) = parse_number_list(s) else {
             return false;
         };
@@ -165,7 +162,7 @@ impl ViewBox {
     /// The matrix from the viewBox to a viewport of a size, for a
     /// `preserveAspectRatio` value. The identity for a viewBox with no
     /// area.
-    pub fn matrix(&self, vp_w: f64, vp_h: f64, preserve_aspect_ratio: &str) -> Matrix {
+    pub(crate) fn matrix(&self, vp_w: f64, vp_h: f64, preserve_aspect_ratio: &str) -> Matrix {
         let positive = |v: f64| v.is_finite() && v > 0.0;
         if !positive(self.w) || !positive(self.h) {
             return Matrix::IDENTITY;

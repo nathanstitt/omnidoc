@@ -1,5 +1,4 @@
-//! Paint servers: gradients and patterns. Port of Go `paintserver.go`,
-//! `stops.go`, `gradient.go` and `pattern.go`.
+//! Paint servers: gradients and patterns.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -49,7 +48,7 @@ pub(super) struct ResolvedServer<'a> {
 }
 
 impl<'a> ResolvedServer<'a> {
-    pub fn is_pattern(&self) -> bool {
+    pub(super) fn is_pattern(&self) -> bool {
         self.kind == ServerKind::Pattern
     }
 
@@ -66,7 +65,7 @@ pub(super) struct Servers<'a> {
 }
 
 impl<'a> Servers<'a> {
-    pub fn new(doc: &'a Document, idx: &'a DocIndex) -> Servers<'a> {
+    pub(super) fn new(doc: &'a Document, idx: &'a DocIndex) -> Servers<'a> {
         Servers {
             doc,
             idx,
@@ -74,7 +73,7 @@ impl<'a> Servers<'a> {
         }
     }
 
-    pub fn resolve(&mut self, id: &str) -> Option<Arc<ResolvedServer<'a>>> {
+    pub(super) fn resolve(&mut self, id: &str) -> Option<Arc<ResolvedServer<'a>>> {
         if let Some(known) = self.memo.get(id) {
             return known.clone();
         }
@@ -162,7 +161,7 @@ struct Stop {
 
 /// The colour stops of a gradient.
 #[derive(Debug, Clone, PartialEq)]
-pub struct StopRamp {
+pub(super) struct StopRamp {
     stops: Vec<Stop>,
 }
 
@@ -180,7 +179,7 @@ fn lerp(a: f64, b: f64, f: f64) -> f64 {
 
 impl StopRamp {
     /// The colour at `t`, as four components in 0..1.
-    pub fn eval(&self, t: f64) -> Vec<f64> {
+    pub(super) fn eval(&self, t: f64) -> Vec<f64> {
         let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else {
             return vec![0.0; 4];
         };

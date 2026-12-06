@@ -1,5 +1,5 @@
 //! The characters of a `text` element, with the style and the position
-//! attributes of each. Port of Go `text.go`. The glyphs are laid out when
+//! attributes of each. The glyphs are laid out when
 //! the scene is drawn.
 
 use std::collections::HashMap;

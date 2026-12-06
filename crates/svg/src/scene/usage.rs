@@ -1,4 +1,4 @@
-//! `use` and `symbol`. Port of Go `use.go`.
+//! `use` and `symbol`.
 
 use omnidoc_render::{Matrix, Path};
 

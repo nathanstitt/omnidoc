@@ -1,5 +1,4 @@
-//! The walk of the element tree that makes the scene. Port of the scene
-//! builder of Go `svg.go`.
+//! The walk of the element tree that makes the scene.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -25,7 +24,7 @@ pub(super) struct Viewport {
 impl Viewport {
     /// The reference of a percentage that is not along one axis (SVG 2,
     /// "Units").
-    pub fn diag(self) -> f64 {
+    pub(super) fn diag(self) -> f64 {
         libm::sqrt(self.w * self.w + self.h * self.h) / std::f64::consts::SQRT_2
     }
 }
@@ -109,7 +108,7 @@ fn is_unsupported(local: &str) -> bool {
 }
 
 impl<'a> SceneBuilder<'a> {
-    pub fn new(
+    pub(super) fn new(
         doc: &'a Document,
         idx: &'a DocIndex,
         warned: HashSet<String>,
@@ -140,7 +139,7 @@ impl<'a> SceneBuilder<'a> {
 
     /// A cascade with the sheets of the document and no host: for content
     /// that is referenced (clip paths, masks, markers, patterns, filters).
-    pub fn plain_ctx(&self) -> CascadeCtx<'a> {
+    pub(super) fn plain_ctx(&self) -> CascadeCtx<'a> {
         CascadeCtx {
             doc: self.doc,
             idx: Some(self.idx),
@@ -148,23 +147,23 @@ impl<'a> SceneBuilder<'a> {
         }
     }
 
-    pub fn el(&self, id: ElId) -> &'a Element {
+    pub(super) fn el(&self, id: ElId) -> &'a Element {
         self.doc.el(id)
     }
 
     /// The SVG element with this id.
-    pub fn svg_element(&self, id: &str) -> Option<(ElId, &'a Element)> {
+    pub(super) fn svg_element(&self, id: &str) -> Option<(ElId, &'a Element)> {
         let el_id = *self.idx.ids.get(id)?;
         let el = self.doc.el(el_id);
         el.is_svg().then_some((el_id, el))
     }
 
-    pub fn build_group(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Group {
+    pub(super) fn build_group(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Group {
         let kids = &self.el(id).kids;
         self.build_kids_group(kids, parent, ctx)
     }
 
-    pub fn build_kids_group(
+    pub(super) fn build_kids_group(
         &mut self,
         kids: &[ElId],
         parent: &Style,
@@ -179,7 +178,12 @@ impl<'a> SceneBuilder<'a> {
         }
     }
 
-    pub fn build_node(&mut self, id: ElId, parent: &Style, ctx: &CascadeCtx<'a>) -> Option<Node> {
+    pub(super) fn build_node(
+        &mut self,
+        id: ElId,
+        parent: &Style,
+        ctx: &CascadeCtx<'a>,
+    ) -> Option<Node> {
         let el = self.el(id);
         if !el.is_svg() {
             return None;
@@ -277,14 +281,14 @@ impl<'a> SceneBuilder<'a> {
     }
 
     /// The outline of a shape element.
-    pub fn shape_path(&self, id: ElId) -> Option<Path> {
+    pub(super) fn shape_path(&self, id: ElId) -> Option<Path> {
         let el = self.el(id);
         shape_path(&el.local, &|name| el.attr(name), (self.vp.w, self.vp.h))
     }
 
     /// The gradient or the pattern with this id, for a shape with this
     /// outline.
-    pub fn resolve_paint(
+    pub(super) fn resolve_paint(
         &mut self,
         id: &str,
         path: &Path,
@@ -300,7 +304,7 @@ impl<'a> SceneBuilder<'a> {
     }
 
     /// The `transform` of an element; the identity if it does not parse.
-    pub fn element_transform(&self, id: ElId) -> Matrix {
+    pub(super) fn element_transform(&self, id: ElId) -> Matrix {
         let el = self.el(id);
         let Some(s) = el.attr("transform").filter(|s| !s.is_empty()) else {
             return Matrix::IDENTITY;
@@ -314,12 +318,12 @@ impl<'a> SceneBuilder<'a> {
         })
     }
 
-    pub fn warn_once(&mut self, name: &str) {
+    pub(super) fn warn_once(&mut self, name: &str) {
         self.warn_once_msg(name, &format!("svg: <{name}> not yet supported (skipped)"));
     }
 
     /// Logs a message the first time that its key occurs.
-    pub fn warn_once_msg(&mut self, key: &str, msg: &str) {
+    pub(super) fn warn_once_msg(&mut self, key: &str, msg: &str) {
         if self.warned.insert(key.to_string()) {
             crate::warn(msg);
         }
@@ -327,7 +331,7 @@ impl<'a> SceneBuilder<'a> {
 
     /// The style that an element inherits where it is in the document: for
     /// an element that is referenced, not drawn in place.
-    pub fn inherited_style_for(&self, id: ElId, ctx: &CascadeCtx<'a>) -> Style {
+    pub(super) fn inherited_style_for(&self, id: ElId, ctx: &CascadeCtx<'a>) -> Style {
         let mut chain = Vec::new();
         let mut cur = self.el(id).parent;
         while let Some(a) = cur {

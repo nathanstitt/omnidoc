@@ -1,9 +1,8 @@
 //! The scene of an SVG document: groups, shapes and text with resolved
-//! styles, paint servers, clip paths, masks, markers and filters. Port of
-//! Go `svg.go` and the files of the scene builder.
+//! styles, paint servers, clip paths, masks, markers and filters.
 //!
 //! A clip path, a mask, a marker and a filter are built one time for each
-//! id and shared (`Arc`), as the Go pointers.
+//! id and shared (`Arc`).
 
 mod builder;
 mod clip;
@@ -23,8 +22,6 @@ use crate::doc::{Document, Error};
 use crate::geom::{parse_length, ViewBox};
 use crate::index::DocIndex;
 use crate::style::Style;
-
-pub use paint::StopRamp;
 
 /// The size of the viewport if the root has no size and no viewBox (CSS
 /// replaced elements).
@@ -212,8 +209,8 @@ pub enum FilterInput {
 }
 
 impl Default for FilterInput {
-    /// The zero value of the Go struct: the result with index 0. An input
-    /// that a primitive does not read has this value.
+    /// The result with index 0. An input that a primitive does not read has
+    /// this value.
     fn default() -> FilterInput {
         FilterInput::Result(0)
     }

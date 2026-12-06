@@ -1,11 +1,9 @@
-//! The element tree of an SVG document. Port of Go `xml.go`.
+//! The element tree of an SVG document.
 //!
 //! The XML reader is `quick-xml` (owner decision, 2026-12-01: a Rust XML
-//! crate, and a malformed document can be rejected). Go used `encoding/xml`
-//! in its non-strict mode. The structure of the Go reader stays: an error
-//! before the root element is an error, and an error after it gives the
-//! elements that were read, with a log message. The two tokenizers do not
-//! stop at the same place in each malformed document.
+//! crate, and a malformed document can be rejected). An error before the
+//! root element is an error, and an error after it gives the elements that
+//! were read, with a log message.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +14,7 @@ use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::NsReader;
 
 /// The SVG namespace.
-pub const SVG_NS: &str = "http://www.w3.org/2000/svg";
+pub(crate) const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// The XLink namespace of the legacy `xlink:href` attribute.
 const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
 /// The namespace of `xml:space`.
@@ -25,10 +23,10 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 /// The largest depth of an element. A document that is deeper is cut: the
 /// elements before the first one that is too deep stay, and a message is
 /// logged.
-pub const MAX_ELEMENT_DEPTH: usize = 1024;
+pub(crate) const MAX_ELEMENT_DEPTH: usize = 1024;
 
 /// The index of an element in its [`Document`].
-pub type ElId = usize;
+pub(crate) type ElId = usize;
 
 /// Why a document did not parse.
 #[derive(Debug, thiserror::Error)]
@@ -87,7 +85,7 @@ impl Element {
     }
 
     /// True for an element of the SVG namespace.
-    pub fn is_svg(&self) -> bool {
+    pub(crate) fn is_svg(&self) -> bool {
         self.space == SVG_NS
     }
 }
@@ -99,7 +97,7 @@ pub struct Document {
 }
 
 impl Document {
-    pub const ROOT: ElId = 0;
+    pub(crate) const ROOT: ElId = 0;
 
     /// Parses an SVG document. A warning is logged if the document is cut:
     /// at [`MAX_ELEMENT_DEPTH`], or at an error after the root element.
@@ -131,7 +129,7 @@ impl Document {
                     let space = match ns {
                         ResolveResult::Bound(ns) => ns.into_inner().to_string(),
                         ResolveResult::Unbound => String::new(),
-                        // Go gives the prefix that has no declaration.
+                        // A prefix that has no declaration is the namespace.
                         ResolveResult::Unknown(prefix) => prefix,
                     };
                     let local = start.local_name().into_inner().to_string();
@@ -191,7 +189,7 @@ impl Document {
                         Ok(None) => match resolve_predefined_entity(&r) {
                             Some(v) => v,
                             // A name that is not known stays as it is
-                            // written, as in Go.
+                            // written.
                             None => {
                                 doc.push_text(&stack, &format!("&{};", &*r));
                                 continue;
@@ -293,9 +291,8 @@ fn read_attrs(
 }
 
 /// The value of an attribute: the references are replaced and the line
-/// ends are `\n`. The other white space stays as written (Go does not
-/// normalize an attribute value). A reference that is not known stays as
-/// written.
+/// ends are `\n`. The other white space stays as written: the value is not
+/// normalized. A reference that is not known stays as written.
 fn attr_value(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw;
@@ -332,7 +329,7 @@ fn attr_value(raw: &str) -> String {
     out
 }
 
-/// Go `strings.Fields`: the white space of Unicode divides the classes.
+/// The classes of a `class` value: the white space of Unicode divides them.
 fn split_classes(v: &str) -> Vec<String> {
     v.split_whitespace().map(str::to_string).collect()
 }

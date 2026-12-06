@@ -1,4 +1,4 @@
-//! Markers. Port of Go `marker.go`.
+//! Markers.
 
 use std::sync::Arc;
 

@@ -1,6 +1,5 @@
 //! Filters: the `filter` element with its primitives, and CSS filter
-//! function lists. Port of Go `filter.go`, `filterprims.go`,
-//! `filterfunc.go` and `dropshadow.go`.
+//! function lists.
 
 use std::collections::HashMap;
 use std::sync::Arc;

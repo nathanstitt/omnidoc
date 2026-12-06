@@ -1,4 +1,4 @@
-//! Masks. Port of Go `mask.go`.
+//! Masks.
 
 use std::collections::HashSet;
 use std::sync::Arc;

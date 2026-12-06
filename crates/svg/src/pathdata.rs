@@ -1,4 +1,4 @@
-//! Path data (the `d` attribute). Port of Go `pathdata.go`.
+//! Path data (the `d` attribute).
 
 use omnidoc_render::Path;
 
@@ -105,7 +105,7 @@ fn quad_to(p: &mut Path, (x0, y0): (f64, f64), (qx, qy): (f64, f64), (x2, y2): (
 
 /// The path of a `d` attribute. At an error the path up to the error
 /// stays (SVG error handling).
-pub fn parse_path_data(d: &str) -> Path {
+pub(crate) fn parse_path_data(d: &str) -> Path {
     let mut p = Path::new();
     let mut sc = Scanner {
         s: d.as_bytes(),
