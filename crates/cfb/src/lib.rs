@@ -1,5 +1,5 @@
 //! A reader of Compound File Binary (CFB, OLE2) containers, as in legacy
-//! Office files. Port of Go `pkg/internal/cfb`.
+//! Office files.
 
 use std::collections::HashSet;
 
@@ -389,8 +389,9 @@ impl<'a> File<'a> {
         Ok(())
     }
 
-    /// The entries of a storage, from its red-black tree (in the order of
-    /// the Go walk).
+    /// The entries of a storage, from its red-black tree, in pre-order (an
+    /// entry, then its left subtree, then its right subtree). An entry that
+    /// shows a second time is skipped.
     fn children(&self, parent: u32) -> Vec<u32> {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
