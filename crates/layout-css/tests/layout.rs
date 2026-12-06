@@ -482,3 +482,23 @@ fn absolute_box_uses_the_padding_box() {
     assert_eq!(red, [(5.0, 5.0, 70.0, 10.0)]);
     assert_eq!(blue, [(135.0, 95.0, 10.0, 10.0)]);
 }
+
+// CSS 2.1 §9.3.2: a `top` or `bottom` percentage of a relative box is of the
+// containing block height; with no definite height it is `auto`.
+#[test]
+fn relative_percentage_offset_uses_a_definite_height() {
+    let html = r#"<html><body style="margin:0">
+        <div style="height:200px">
+          <div style="position:relative; top:10%; height:10px; background:rgb(255,0,0)"></div>
+          <div style="position:relative; bottom:25%; height:10px; background:rgb(0,0,255)"></div>
+        </div>
+        <div><div style="position:relative; top:50%; bottom:10px; height:10px;
+                         background:rgb(0,255,0)"></div></div>
+        </body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let ys = |c| -> Vec<f64> { backgrounds(page, c).iter().map(|r| rect(r).1).collect() };
+    assert_eq!(ys(rgb(255, 0, 0)), [20.0]);
+    assert_eq!(ys(rgb(0, 0, 255)), [-40.0]);
+    // `top` is `auto` here, so `bottom` gives the offset.
+    assert_eq!(ys(rgb(0, 255, 0)), [190.0]);
+}

@@ -278,6 +278,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   replace the `bold` field, and `<b>` and `<strong>` are `bolder`).
 - Layout: `abs-cb-padding-box` (an absolutely positioned box used the content box of its
   positioned ancestor as its containing block, not the padding box).
+- Layout: `rel-offset-percent-height` (a relative `top` or `bottom` percentage was 0 also with
+  a definite containing block height; with no definite height it is now `auto`).
 
 ## [1.1.2] — 2026-10-29
 

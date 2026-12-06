@@ -325,18 +325,26 @@ pub(crate) fn debug_tag(b: &BoxNode) -> &'static str {
     }
 }
 
-fn axis_relative(start: Length, end: Length, fs: f64, basis: f64) -> f64 {
-    if let Some(v) = resolve_len(start, fs, basis) {
+/// One axis of a relative offset. A percentage with no definite basis is
+/// `auto` (CSS 2.1 §9.3.2).
+fn axis_relative(start: Length, end: Length, fs: f64, basis: Option<f64>) -> f64 {
+    let resolve = |l: Length| match basis {
+        Some(basis) => resolve_len(l, fs, basis),
+        None if l.unit == LengthUnit::Percent => None,
+        None => resolve_len(l, fs, 0.0),
+    };
+    if let Some(v) = resolve(start) {
         return v;
     }
-    resolve_len(end, fs, basis).map_or(0.0, |v| -v)
+    resolve(end).map_or(0.0, |v| -v)
 }
 
-/// The offset of a relatively positioned box.
-pub(crate) fn relative_offset(b: &BoxNode, cb_w: f64, cb_h: f64) -> (f64, f64) {
+/// The offset of a relatively positioned box. `cb_h` is the containing
+/// block height if it is definite.
+pub(crate) fn relative_offset(b: &BoxNode, cb_w: f64, cb_h: Option<f64>) -> (f64, f64) {
     let s = &*b.style;
     (
-        axis_relative(s.left, s.right, s.font_size_pt, cb_w),
+        axis_relative(s.left, s.right, s.font_size_pt, Some(cb_w)),
         axis_relative(s.top, s.bottom, s.font_size_pt, cb_h),
     )
 }

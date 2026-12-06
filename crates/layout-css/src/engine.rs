@@ -672,7 +672,7 @@ impl<'a> Engine<'a> {
             }
             out.children.push(res.frag);
             if child.position == PositionKind::Relative {
-                let (dx, dy) = relative_offset(child, content_w, 0.0);
+                let (dx, dy) = relative_offset(child, content_w, self.cb_height);
                 let f = &mut self.frags.0[res.frag];
                 f.is_positioned = true;
                 f.is_stacking_context = true;
@@ -736,7 +736,7 @@ impl<'a> Engine<'a> {
         }
         if child.position == PositionKind::Relative {
             f.is_positioned = true;
-            (f.rel_offset_x, f.rel_offset_y) = relative_offset(child, cb_width, 0.0);
+            (f.rel_offset_x, f.rel_offset_y) = relative_offset(child, cb_width, self.cb_height);
         }
         fc.floats.last_mut().expect("the float was placed").frag = Some(res.frag);
     }

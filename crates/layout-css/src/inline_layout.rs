@@ -607,7 +607,7 @@ impl<'a> Engine<'a> {
         if b.position != PositionKind::Relative {
             return;
         }
-        let (dx, dy) = relative_offset(b, cb_w, 0.0);
+        let (dx, dy) = relative_offset(b, cb_w, self.cb_height);
         if dx != 0.0 || dy != 0.0 {
             self.warn_once("rel-inline-box", || {
                 format!(

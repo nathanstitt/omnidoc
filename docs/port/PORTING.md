@@ -2863,6 +2863,12 @@ Go defects that the port copied, then fixed. The tests are in
   padding. CSS 2.1 §10.1: it is the padding box. Test: `absolute_box_uses_the_padding_box` in
   `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test passes or fails from
   it (the pixel counts of 5 failing tests change).
+- `rel-offset-percent-height`: a relative `top` or `bottom` percentage was of 0, also when the
+  containing block height was definite. CSS 2.1 §9.3.2: it is of the containing block height,
+  and it is `auto` when that height is not definite (then the other offset applies).
+  `relative_offset` takes the definite height (`cb_height`) or `None`. Test:
+  `relative_percentage_offset_uses_a_definite_height` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes; no WPT test changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2917,8 +2923,6 @@ Wrong output (fix):
   - The outer `box-shadow` of a rounded box is painted rectangular.
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).
-  - A relative `top`/`bottom` percentage is 0, also when the containing block height is
-    definite.
   - `add_column_hint` stops at `MAX_GRID_COLS` with no log line.
   - In a vertical writing mode, `own_height` uses the raw value.
   - `background-repeat` has no two-value syntax and no `space` or `round`.
