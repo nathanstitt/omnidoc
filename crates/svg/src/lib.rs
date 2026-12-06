@@ -16,6 +16,8 @@ mod index;
 pub mod scene;
 pub mod style;
 
+pub use index::ImportSheets;
+
 mod arc;
 mod pathdata;
 mod shapes;

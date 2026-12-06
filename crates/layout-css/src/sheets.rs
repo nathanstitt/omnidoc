@@ -76,6 +76,23 @@ pub(crate) fn add_author_sheet(
     });
 }
 
+/// A `<style>` sheet of an SVG document with the sheets that it imports,
+/// in cascade order: the [`omnidoc_svg::ImportSheets`] of an SVG document
+/// whose URLs are relative to the loader (an inline `<svg>`, or an SVG
+/// file opened on its own).
+pub fn svg_style_imports(loader: &dyn ResourceLoader, sheet: Stylesheet) -> Vec<Stylesheet> {
+    let mut out = Vec::new();
+    add_author_sheet(
+        &mut out,
+        sheet,
+        None,
+        Media::All,
+        Some(loader),
+        &mut Vec::new(),
+    );
+    out.into_iter().map(|s| s.sheet).collect()
+}
+
 /// `reference` resolved against the URL `base` of a stylesheet (CSS Values
 /// 4 §4.5.1). An absolute reference, a fragment (`#id`, in the document)
 /// and a path from the root stay as they are. A relative `base` is relative

@@ -20,7 +20,7 @@ use omnidoc_render::{BlendMode, FillRule, Matrix, Path, Rgba8, Shader};
 use crate::cascade::{CascadeCtx, HostContext};
 use crate::doc::{Document, Error};
 use crate::geom::{parse_length, ViewBox};
-use crate::index::DocIndex;
+use crate::index::{DocIndex, ImportSheets};
 use crate::style::Style;
 
 /// The size of the viewport if the root has no size and no viewBox (CSS
@@ -353,6 +353,16 @@ impl Scene {
     /// Parses an inline `<svg>` with the sheets and the inherited values of
     /// its host document.
     pub fn parse_with_host(data: &[u8], host: Option<&HostContext>) -> Result<Scene, Error> {
+        Scene::parse_with(data, host, None)
+    }
+
+    /// As [`Scene::parse_with_host`]; `imports` reads the `@import` rules
+    /// of the `<style>` sheets of the document.
+    pub fn parse_with(
+        data: &[u8],
+        host: Option<&HostContext>,
+        imports: Option<ImportSheets<'_>>,
+    ) -> Result<Scene, Error> {
         let doc = Document::parse(data)?;
         let root = doc.root();
 
@@ -374,7 +384,7 @@ impl Scene {
         });
 
         let mut warned = std::collections::HashSet::new();
-        let idx = DocIndex::build(&doc, &mut |key, msg| {
+        let idx = DocIndex::build_with_imports(&doc, imports, &mut |key, msg| {
             if warned.insert(key.to_string()) {
                 crate::warn(&msg);
             }

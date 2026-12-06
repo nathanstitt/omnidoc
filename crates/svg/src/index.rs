@@ -26,6 +26,16 @@ impl DocIndex {
     /// `warn` gets a key and a message for each problem, each time; the
     /// caller drops the repeats of a key.
     pub fn build(doc: &Document, warn: &mut dyn FnMut(&str, String)) -> DocIndex {
+        DocIndex::build_with_imports(doc, None, warn)
+    }
+
+    /// As [`DocIndex::build`]; `imports` reads the `@import` rules of the
+    /// `<style>` sheets. With `None` they are skipped with a warning.
+    pub fn build_with_imports(
+        doc: &Document,
+        imports: Option<ImportSheets<'_>>,
+        warn: &mut dyn FnMut(&str, String),
+    ) -> DocIndex {
         let mut idx = DocIndex::default();
         if doc.elements.is_empty() {
             return idx;
@@ -45,7 +55,7 @@ impl DocIndex {
                 idx.record_id(doc, id, in_defs[id], warn);
             }
             if el.local == "style" {
-                idx.add_sheet(doc, id, warn);
+                idx.add_sheet(doc, id, imports, warn);
             }
         }
         idx
@@ -72,7 +82,13 @@ impl DocIndex {
         }
     }
 
-    fn add_sheet(&mut self, doc: &Document, id: ElId, warn: &mut dyn FnMut(&str, String)) {
+    fn add_sheet(
+        &mut self,
+        doc: &Document,
+        id: ElId,
+        imports: Option<ImportSheets<'_>>,
+        warn: &mut dyn FnMut(&str, String),
+    ) {
         let el = doc.el(id);
         let ty = el.attr("type").unwrap_or_default();
         if !is_css_type(ty) {
@@ -86,25 +102,40 @@ impl DocIndex {
         if src.trim().is_empty() {
             return;
         }
-        if has_import_rule(src) {
-            warn(
-                "svg-style-import",
-                "svg: <style> @import is not supported (skipped)".to_string(),
-            );
-        }
         let sheet = Stylesheet::parse(src);
-        for u in &sheet.unsupported {
-            warn(
-                &format!("svg-selector:{}", u.construct),
-                format!(
-                    "svg: <style> {} is not supported; rules using it are ignored (first: {:?})",
-                    u.construct, u.selector
-                ),
-            );
+        let sheets = match imports {
+            Some(imports) => imports(sheet),
+            None => {
+                if !sheet.imports.is_empty() {
+                    warn(
+                        "svg-style-import",
+                        "svg: <style> @import is not read (an SVG image, or no resource loader; skipped)"
+                            .to_string(),
+                    );
+                }
+                vec![sheet]
+            }
+        };
+        for sheet in sheets {
+            for u in &sheet.unsupported {
+                warn(
+                    &format!("svg-selector:{}", u.construct),
+                    format!(
+                        "svg: <style> {} is not supported; rules using it are ignored (first: {:?})",
+                        u.construct, u.selector
+                    ),
+                );
+            }
+            self.sheets.push(sheet);
         }
-        self.sheets.push(sheet);
     }
 }
+
+/// Reads the `@import` rules of a `<style>` sheet (CSS Cascade 4 §2.1): the
+/// sheets that it imports, each after the sheets that it imports in turn,
+/// then the sheet itself. The host gives it: it knows the URL of the
+/// document and how to load a file.
+pub type ImportSheets<'a> = &'a dyn Fn(Stylesheet) -> Vec<Stylesheet>;
 
 /// True if the `type` of a `<style>` is CSS: empty, or `text/css` with no
 /// regard to ASCII case and to parameters (`;charset=...`).
@@ -114,12 +145,6 @@ fn is_css_type(t: &str) -> bool {
     }
     let t = t.split(';').next().unwrap_or_default();
     t.trim().eq_ignore_ascii_case("text/css")
-}
-
-/// True if the text contains `@import` in any ASCII case, also in a comment
-/// or a string: the result decides a warning only.
-fn has_import_rule(src: &str) -> bool {
-    src.to_ascii_lowercase().contains("@import")
 }
 
 #[cfg(test)]
@@ -172,7 +197,9 @@ mod tests {
     fn style_type_and_import_are_ascii_case_insensitive() {
         assert!(is_css_type("TEXT/Css ; charset=utf-8"));
         assert!(!is_css_type("text/c\u{17F}s"));
-        assert!(has_import_rule("@ImPoRt url(a.css);"));
-        assert!(!has_import_rule("@\u{130}mport url(a.css);"));
+        assert_eq!(Stylesheet::parse("@ImPoRt url(a.css);").imports.len(), 1);
+        assert!(Stylesheet::parse("@\u{130}mport url(a.css);")
+            .imports
+            .is_empty());
     }
 }

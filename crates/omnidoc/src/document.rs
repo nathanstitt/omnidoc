@@ -989,14 +989,21 @@ pub(crate) fn open_detected(
             let opts = opts.with_page_size_first(f64::from(w), f64::from(h));
             html_document(&html, opts).map(|d| d.with_format(format))
         }
-        Format::Svg => Ok(Document {
-            renderer: Renderer::Reflow {
-                pages: frontends::svg_pages(&data)?,
-                root: None,
-                loader: None,
-            },
-            format: Format::Svg,
-        }),
+        Format::Svg => {
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
+            Ok(Document {
+                renderer: Renderer::Reflow {
+                    pages: frontends::svg_pages(&data, opts.loader.as_deref())?,
+                    root: None,
+                    loader: None,
+                },
+                format: Format::Svg,
+            })
+        }
         Format::Unknown => Err(Repr::Undetected.into()),
     }
 }

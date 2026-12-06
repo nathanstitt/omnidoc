@@ -10,7 +10,10 @@ use omnidoc_render::{Device, Matrix};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
+use omnidoc_svg::ImportSheets;
 use omnidoc_svg_draw::Renderer;
+
+use crate::sheets::svg_style_imports;
 
 const SVG_CONTENT_TYPE: &str = "image/svg+xml";
 /// The largest SVG source. A larger one is not parsed.
@@ -80,8 +83,10 @@ impl<'a> SvgCache<'a> {
         if omnidoc_xml::case::to_lower(content_type) != SVG_CONTENT_TYPE {
             return ParsedSvg::default();
         }
+        // An SVG image loads no other resource (HTML, "SVG images": secure
+        // static mode), so its `@import` rules are not read.
         ParsedSvg {
-            scene: parse_svg_bytes(&resource.data, reference, None),
+            scene: parse_svg_bytes(&resource.data, reference, None, None),
             was_svg: true,
         }
     }
@@ -101,10 +106,16 @@ impl<'a> SvgCache<'a> {
                 was_svg: true,
             };
         }
+        // The markup is part of the document: its `@import` rules are
+        // relative to the document.
+        let imports = self
+            .loader
+            .map(|loader| move |sheet| svg_style_imports(loader, sheet));
+        let imports = imports.as_ref().map(|f| f as ImportSheets<'_>);
         self.by_markup
             .entry((markup.to_string(), host_key))
             .or_insert_with(|| ParsedSvg {
-                scene: parse_svg_bytes(markup.as_bytes(), "", host),
+                scene: parse_svg_bytes(markup.as_bytes(), "", host, imports),
                 was_svg: true,
             })
             .clone()
@@ -113,7 +124,12 @@ impl<'a> SvgCache<'a> {
 
 /// Parses SVG source. `None` (with a log message) for a source that is too
 /// large or that does not parse.
-fn parse_svg_bytes(data: &[u8], reference: &str, host: Option<&HostContext>) -> Option<Arc<Scene>> {
+fn parse_svg_bytes(
+    data: &[u8],
+    reference: &str,
+    host: Option<&HostContext>,
+    imports: Option<ImportSheets<'_>>,
+) -> Option<Arc<Scene>> {
     let place = if reference.is_empty() {
         "inline <svg>".to_string()
     } else {
@@ -126,7 +142,7 @@ fn parse_svg_bytes(data: &[u8], reference: &str, host: Option<&HostContext>) -> 
         );
         return None;
     }
-    match Scene::parse_with_host(data, host) {
+    match Scene::parse_with(data, host, imports) {
         Ok(scene) => Some(Arc::new(scene)),
         Err(e) => {
             tracing::warn!("css layout: parse {place} failed: {}", ErrorChain(&e));

@@ -269,8 +269,12 @@ fn is_animated_webp(data: &[u8]) -> bool {
 const SVGZ_MAX_SIZE: usize = 64 << 20;
 
 /// The pages of an SVG file: one page of the SVG viewport size, with the scene as
-/// its only item. A gzip stream (`.svgz`) is read first.
-pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
+/// its only item. A gzip stream (`.svgz`) is read first. `loader` reads the
+/// `@import` rules of its `<style>` sheets; with `None` they are skipped.
+pub(crate) fn svg_pages(
+    data: &[u8],
+    loader: Option<&dyn omnidoc_resource::ResourceLoader>,
+) -> Result<Pages, Error> {
     let unzipped;
     let data = if data.starts_with(&[0x1f, 0x8b]) {
         unzipped = gzip::read_all(data, SVGZ_MAX_SIZE + 1).map_err(Repr::Svgz)?;
@@ -281,7 +285,10 @@ pub(crate) fn svg_pages(data: &[u8]) -> Result<Pages, Error> {
     } else {
         data
     };
-    let scene = omnidoc_svg::scene::Scene::parse(data).map_err(Repr::Svg)?;
+    let imports =
+        loader.map(|loader| move |sheet| omnidoc_layout_css::svg_style_imports(loader, sheet));
+    let imports = imports.as_ref().map(|f| f as omnidoc_svg::ImportSheets<'_>);
+    let scene = omnidoc_svg::scene::Scene::parse_with(data, None, imports).map_err(Repr::Svg)?;
     let (w, h) = (scene.width_pt, scene.height_pt);
     let renderer = omnidoc_svg_draw::Renderer::new(Arc::new(scene));
     Ok(Pages {

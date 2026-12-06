@@ -46,3 +46,4 @@ pub use fragment::Fragment;
 pub use geom::Rect;
 pub use images::decode_image_bytes;
 pub use paginate::PagedConfig;
+pub use sheets::svg_style_imports;
