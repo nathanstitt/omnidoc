@@ -80,8 +80,8 @@ struct TableGrid<'a> {
 
 /// The largest grid of a table, in slots (rows × columns): the grid keeps
 /// one slot for each column of each row, and a document is user input. A
-/// cell that does not fit is dropped; a column past `MAX_GRID_COLS` is
-/// not made. Go has no limit (docs/port/PORTING.md, the DOCX section).
+/// cell that does not fit is dropped, with one log line for the table (rule
+/// table-grid-budget-log); a column past `MAX_GRID_COLS` is not made. Go has no limit (docs/port/PORTING.md, the DOCX section).
 const MAX_GRID_SLOTS: usize = 1 << 22;
 const MAX_GRID_COLS: usize = 1 << 16;
 
@@ -217,6 +217,7 @@ impl<'a> TableGrid<'a> {
             i = j;
         }
 
+        let mut dropped = 0usize;
         for (ri, (row, _)) in visual.iter().enumerate() {
             let mut grid_row = GridRow {
                 node: row,
@@ -239,6 +240,7 @@ impl<'a> TableGrid<'a> {
                 let row_span =
                     (cell.row_span.clamp(1, MAX_ROW_SPAN) as usize).min(visual.len() - ri);
                 if !g.fits(ri + row_span - 1, col + col_span - 1) {
+                    dropped += 1;
                     continue;
                 }
                 let index = g.cells.len();
@@ -260,6 +262,16 @@ impl<'a> TableGrid<'a> {
                 col += col_span;
             }
             g.rows.push(grid_row);
+        }
+        if dropped > 0 {
+            let cells = if dropped == 1 {
+                "cell makes"
+            } else {
+                "cells make"
+            };
+            tracing::warn!(
+                "css layout: table: {dropped} {cells} the grid larger than {MAX_GRID_SLOTS} slots or {MAX_GRID_COLS} columns; dropped"
+            );
         }
         let (n_cols, n_rows) = (g.cols.len(), g.rows.len());
         for cell in &mut g.cells {
@@ -988,7 +1000,14 @@ mod tests {
         let mut rows = vec![vec![1000; 1000]];
         rows.extend(std::iter::repeat_n(vec![1], 5000));
         let t = table(rows);
-        let g = TableGrid::build(&t);
+        let (g, log) = omnidoc_testlog::messages(|| TableGrid::build(&t));
+        let dropped = 1000 - 65 + 5000 - (MAX_GRID_SLOTS / 65_000 - 1);
+        assert_eq!(
+            log,
+            [format!(
+                "css layout: table: {dropped} cells make the grid larger than 4194304 slots or 65536 columns; dropped"
+            )]
+        );
         let cols = g.cols.len();
         assert!(cols <= MAX_GRID_COLS);
         assert!(g.cell_map.len() * cols <= MAX_GRID_SLOTS);

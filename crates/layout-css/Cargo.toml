@@ -28,6 +28,7 @@ tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 omnidoc-layout-font = { path = "../layout-font" }
+omnidoc-testlog = { path = "../testlog" }
 
 [lints]
 workspace = true

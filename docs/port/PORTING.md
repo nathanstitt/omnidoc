@@ -1440,7 +1440,8 @@ Go defects not reproduced (each is a `fixed/` case with its own check):
 - A `gridSpan` above 1000 is 1000, as the HTML `colspan` limit, in the lowering and in the table
   layout (which now caps the spans of each frontend). The grid of a table also has a budget
   (owner decision, 2026-12-04): at most 2^22 slots (rows × columns) and 2^16 columns. A cell that
-  does not fit is dropped, and a `<col>` column past the limit is not made. Without it, a first
+  does not fit is dropped (with a log line, rule `table-grid-budget-log`), and a `<col>` column
+  past the limit is not made. Without it, a first
   row of 1000 cells with `colspan="1000"` and 5000 short rows makes 10^9 slots; with it, the
   document opens and rasters in 0.1 s (`tests/limits.rs`, unit tests in `table.rs`). Go keeps 2000000000, and its layout of the
   fuzz seed uses many gigabytes (a frontend run used 133 GB). Rust lays out and rasters it in
@@ -2382,6 +2383,12 @@ Go defects that the port copied, then fixed. The tests are in
   in `crates/css/src/longhand.rs` applies a value of each property that the style models and
   checks that its longhands hold each field that it sets. No snapshot changes: the corpus has no
   invalid `var()`.
+- `table-grid-budget-log`: the CSS table layout (`crates/layout-css/src/table.rs`,
+  `TableGrid::build`) drops a cell that makes the grid larger than `MAX_GRID_SLOTS` slots or
+  `MAX_GRID_COLS` columns, and the drop was silent. It now logs one line for the table with the
+  count of dropped cells, as `writer-grid-budget-log` does for the writers. Test:
+  `grid_budget_drops_cells` in `crates/layout-css/src/table.rs`. No snapshot changes: no table of
+  the corpus is past the budget.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2409,8 +2416,6 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- CSS tables (`layout-css/src/table.rs`, `fits`): a cell past the grid budget is dropped with no
-  log line. Log it, as `writer-grid-budget-log` does for the writers.
 - Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
   children as items; split blocks share displaced backgrounds, a relative split block is painted
   whole, root children move again on each page; percentage `height` of the width; background

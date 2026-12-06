@@ -139,6 +139,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-var-shorthand-unset` (an invalid `var()` unset only declarations with the same
   property name; now it unsets each longhand of a shorthand, and a longhand of an earlier
   shorthand, in its place in the cascade).
+- Layout: `table-grid-budget-log` (a table cell past the grid budget of the CSS table layout was
+  dropped with no log line).
 
 ## [1.1.2] — 2026-10-29
 

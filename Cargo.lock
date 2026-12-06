@@ -985,6 +985,7 @@ dependencies = [
  "omnidoc-resource",
  "omnidoc-svg",
  "omnidoc-svg-draw",
+ "omnidoc-testlog",
  "png",
  "tracing",
  "zune-jpeg",
