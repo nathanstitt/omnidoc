@@ -1044,7 +1044,7 @@ impl SheetEdit<'_> {
                 let (y, m, d) = time.ymd();
                 CACHE_NAME_LAYOUTS
                     .iter()
-                    .any(|l| omnidoc_gostd::time::parse_date(l, name) == Some((y, m, d)))
+                    .any(|l| crate::time::parse_date(l, name) == Some((y, m, d)))
             }
             _ => false,
         }

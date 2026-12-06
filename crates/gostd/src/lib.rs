@@ -4,7 +4,6 @@
 //! same input gives the same result.
 
 pub mod path;
-pub mod time;
 pub mod url;
 
 /// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.

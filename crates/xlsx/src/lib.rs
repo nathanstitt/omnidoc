@@ -28,6 +28,7 @@ mod formula;
 mod hyperlinks;
 mod package;
 mod parse;
+mod time;
 use omnidoc_xml::unmarshal;
 mod value;
 
@@ -43,7 +44,7 @@ pub use colwidth::default_col_width_for;
 pub use comments::Comment;
 pub use coords::{cell_ref, column_name, parse_cell_ref, parse_range, BadRef, Range};
 pub use hyperlinks::Hyperlink;
-pub use omnidoc_gostd::time::Time as DateTime;
+pub use time::DateTime;
 pub use value::{serial_1900, serial_from_1900};
 
 /// An error of the reader or the editor.

@@ -1203,7 +1203,7 @@ mod tests {
     use super::*;
 
     fn date(y: i64, m: i64, d: i64, h: i64) -> DateTime {
-        DateTime::date(y, m, d, h, 0, 0, 0).unwrap()
+        DateTime::new(y, m, d, h, 0, 0, 0).unwrap()
     }
 
     #[test]

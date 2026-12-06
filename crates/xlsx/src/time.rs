@@ -1,10 +1,10 @@
-//! The part of Go `time` that the spreadsheet readers use: a UTC time,
-//! `time.Date`, adding days and seconds, the date and the clock, and
-//! `Format` for the layouts of the spreadsheet date text.
+//! The date and time of a spreadsheet cell: a UTC time, made from its
+//! fields, moved by days and seconds, split into the date and the clock,
+//! and written as date text. Also the reader of the date text of a pivot
+//! cache name.
 //!
 //! The calendar is the proleptic Gregorian calendar. The arithmetic is
-//! checked: a time whose seconds do not fit an `i64` is `None`. (Go wraps
-//! its `int`, so a far serial gave a meaningless date.)
+//! checked: a time whose seconds do not fit an `i64` is `None`.
 
 const SECONDS_PER_DAY: i128 = 86_400;
 /// Seconds from 0001-01-01 to 1970-01-01.
@@ -13,18 +13,18 @@ const UNIX_TO_INTERNAL: i128 = 62_135_596_800;
 const DAYS_0000_03_01_TO_UNIX: i128 = 719_468;
 const DAYS_PER_400_YEARS: i128 = 146_097;
 
-/// A Go `time.Time` in UTC with no monotonic reading. Its seconds since
-/// January 1 of year 1, and since 1970, each fit an `i64`.
+/// A time in UTC, to the nanosecond. Its seconds since January 1 of year
+/// 1, and since 1970, each fit an `i64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Time {
+pub struct DateTime {
     /// Seconds since January 1 of year 1.
     ext: i64,
     /// 0 to 999 999 999.
     nsec: i32,
 }
 
-/// Go `norm`: moves the overflow of `lo` (in units of `base`) into `hi`,
-/// so that `lo` is in `0..base`.
+/// Moves the overflow of `lo` (in units of `base`) into `hi`, so that `lo`
+/// is in `0..base`.
 fn norm(hi: i128, lo: i128, base: i128) -> (i128, i128) {
     (hi + lo.div_euclid(base), lo.rem_euclid(base))
 }
@@ -55,21 +55,22 @@ fn civil_from_days(days: i128) -> (i128, u32, u32) {
     (year, month, day)
 }
 
-impl Time {
+impl DateTime {
     /// A time from seconds since January 1 of year 1, or `None` when it
     /// is out of the range of the type.
-    fn from_ext(ext: i128, nsec: i32) -> Option<Time> {
+    fn from_ext(ext: i128, nsec: i32) -> Option<DateTime> {
         i64::try_from(ext - UNIX_TO_INTERNAL).ok()?;
-        Some(Time {
+        Some(DateTime {
             ext: i64::try_from(ext).ok()?,
             nsec,
         })
     }
 
-    /// Go `time.Date(year, month, day, hour, min, sec, nsec, time.UTC)`:
-    /// a field out of its range moves into the next field, as in Go.
-    /// `None` when the time is out of the range of the type.
-    pub fn date(
+    /// The time of the fields in UTC. A field out of its range moves into
+    /// the next field (month 13 is January of the next year, second -1 is
+    /// the last second of the minute before). `None` when the time is out
+    /// of the range of the type.
+    pub fn new(
         year: i64,
         month: i64,
         day: i64,
@@ -77,7 +78,7 @@ impl Time {
         min: i64,
         sec: i64,
         nsec: i64,
-    ) -> Option<Time> {
+    ) -> Option<DateTime> {
         let (year, m) = norm(year.into(), i128::from(month) - 1, 12);
         let (sec, nsec) = norm(sec.into(), nsec.into(), 1_000_000_000);
         let (min, sec) = norm(min.into(), sec, 60);
@@ -86,10 +87,10 @@ impl Time {
         let days = days_from_civil(year, m + 1) + day - 1;
         let unix = days * SECONDS_PER_DAY + hour * 3600 + min * 60 + sec;
         // `nsec` is in 0..1e9 after `norm`.
-        Time::from_ext(unix + UNIX_TO_INTERNAL, nsec as i32)
+        DateTime::from_ext(unix + UNIX_TO_INTERNAL, nsec as i32)
     }
 
-    /// Seconds since 1970-01-01 (Go `Unix`).
+    /// Seconds since 1970-01-01.
     pub fn unix(&self) -> i64 {
         // `from_ext` checked that this fits.
         (i128::from(self.ext) - UNIX_TO_INTERNAL) as i64
@@ -104,44 +105,42 @@ impl Time {
         )
     }
 
-    /// The year, month (1 to 12) and day (Go `Date`).
+    /// The year, month (1 to 12) and day.
     pub fn ymd(&self) -> (i64, u32, u32) {
         let (year, month, day) = civil_from_days(self.day_and_second().0);
         // The year of an `i64` of seconds fits an `i64`.
         (year as i64, month, day)
     }
 
-    /// The hour, minute and second (Go `Clock`).
+    /// The hour, minute and second.
     pub fn hms(&self) -> (u32, u32, u32) {
         let sec = self.day_and_second().1 as u32;
         (sec / 3600, sec % 3600 / 60, sec % 60)
     }
 
-    /// Go `AddDate(0, 0, days)` (in UTC, a day is 86 400 seconds), or
-    /// `None` when the time is out of range.
-    pub fn add_days(&self, days: i64) -> Option<Time> {
+    /// The time `days` days of 86 400 seconds later, or `None` when it is
+    /// out of range.
+    pub fn add_days(&self, days: i64) -> Option<DateTime> {
         self.add_seconds(days.checked_mul(86_400)?)
     }
 
-    /// Go `Add(time.Duration(secs) * time.Second)`, or `None` when the
-    /// time is out of range. (Go wraps the product, and stops the sum at
-    /// the limits of the time.)
-    pub fn add_seconds(&self, secs: i64) -> Option<Time> {
-        Time::from_ext(i128::from(self.ext) + i128::from(secs), self.nsec)
+    /// The time `secs` seconds later, or `None` when it is out of range.
+    pub fn add_seconds(&self, secs: i64) -> Option<DateTime> {
+        DateTime::from_ext(i128::from(self.ext) + i128::from(secs), self.nsec)
     }
 
-    /// The nanoseconds in the second (Go `Nanosecond`).
+    /// The nanoseconds in the second.
     pub fn nanosecond(&self) -> u32 {
         self.nsec as u32
     }
 
-    /// `self - u` in nanoseconds. (Go `Sub` gives the limits of an `i64`
-    /// duration, about 292 years, when the difference does not fit.)
-    pub fn sub(&self, u: &Time) -> i128 {
+    /// `self - u` in nanoseconds (exact for each pair of times).
+    pub fn sub(&self, u: &DateTime) -> i128 {
         (i128::from(self.ext) - i128::from(u.ext)) * 1_000_000_000 + i128::from(self.nsec - u.nsec)
     }
 
-    /// Go `Format("2006-01-02")`.
+    /// The date as `YYYY-MM-DD` (a negative year has a `-` and four
+    /// digits at least).
     pub fn format_date(&self) -> String {
         let (y, m, d) = self.ymd();
         let mut out = String::new();
@@ -153,20 +152,20 @@ impl Time {
         out
     }
 
-    /// Go `Format("15:04:05")`.
+    /// The clock as `HH:MM:SS`.
     pub fn format_time(&self) -> String {
         let (h, mi, s) = self.hms();
         format!("{h:02}:{mi:02}:{s:02}")
     }
 
-    /// Go `Format("2006-01-02 15:04")`.
+    /// The date and the clock as `YYYY-MM-DD HH:MM`.
     pub fn format_date_minute(&self) -> String {
         let (h, mi, _) = self.hms();
         format!("{} {h:02}:{mi:02}", self.format_date())
     }
 }
 
-/// Go `appendInt`: a sign, then the digits padded with zeros to `width`.
+/// A sign, then the digits padded with zeros to `width`.
 fn append_int(out: &mut String, x: i64, width: usize) {
     if x < 0 {
         out.push('-');
@@ -175,7 +174,7 @@ fn append_int(out: &mut String, x: i64, width: usize) {
     out.push_str(&format!("{u:0width$}"));
 }
 
-/// The month names of Go `time`.
+/// The English month names.
 const LONG_MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -191,21 +190,29 @@ const LONG_MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// A field of a date layout (Go `stdNumMonth`, `stdZeroMonth`, ...).
+/// A field of a date layout.
 #[derive(Clone, Copy, PartialEq)]
 enum DateField {
+    /// `1`: the month with one or two digits.
     NumMonth,
+    /// `01`: the month with two digits.
     ZeroMonth,
+    /// `Jan`: the short month name.
     Month,
+    /// `January`: the month name.
     LongMonth,
+    /// `2`: the day with one or two digits.
     Day,
+    /// `02`: the day with two digits.
     ZeroDay,
+    /// `06`: the year with two digits.
     Year,
+    /// `2006`: the year with four digits.
     LongYear,
 }
 
-/// Go `nextStdChunk` for the date fields: the literal text before the
-/// next field, the field, and the rest of the layout.
+/// The literal text before the next field of a date layout, the field, and
+/// the rest of the layout.
 ///
 /// # Panics
 ///
@@ -263,7 +270,7 @@ fn next_date_chunk(layout: &str) -> (&str, Option<DateField>, &str) {
     (layout, None, "")
 }
 
-/// Go `getnum`: one or two leading digits (two when `fixed`).
+/// One or two leading digits (two when `fixed`), and the rest.
 fn getnum(s: &[u8], fixed: bool) -> Option<(i64, &[u8])> {
     let digit = |k: usize| {
         s.get(k)
@@ -278,7 +285,7 @@ fn getnum(s: &[u8], fixed: bool) -> Option<(i64, &[u8])> {
     }
 }
 
-/// Go `time.atoi`: an optional sign and digits, all of `s`.
+/// An optional sign and digits, all of `s`.
 fn time_atoi(s: &[u8]) -> Option<i64> {
     let (neg, digits) = match s.first() {
         Some(b'-') => (true, &s[1..]),
@@ -295,7 +302,8 @@ fn time_atoi(s: &[u8]) -> Option<i64> {
     Some(if neg { -x } else { x })
 }
 
-/// Go `lookup` of a month name: ASCII case is ignored.
+/// The month (1 to 12) of the name at the start of `val`, and the rest.
+/// ASCII case is ignored.
 fn lookup_month<'a>(names: &[&str], val: &'a [u8]) -> Option<(i64, &'a [u8])> {
     names.iter().enumerate().find_map(|(i, n)| {
         let n = n.as_bytes();
@@ -304,8 +312,8 @@ fn lookup_month<'a>(names: &[&str], val: &'a [u8]) -> Option<(i64, &'a [u8])> {
     })
 }
 
-/// Go `skip`: the literal text of the layout; a space matches one or more
-/// spaces.
+/// `value` after the literal text `prefix` of the layout; a space matches
+/// one or more spaces.
 fn skip<'a>(mut value: &'a [u8], mut prefix: &[u8]) -> Option<&'a [u8]> {
     let cutspace = |s: &'a [u8]| -> &'a [u8] {
         let n = s.iter().take_while(|&&c| c == b' ').count();
@@ -339,14 +347,17 @@ fn days_in(month: i64, year: i64) -> i64 {
     }
 }
 
-/// Go `time.Parse(layout, value)` for a layout of date fields only
-/// (`1`, `01`, `2`, `02`, `06`, `2006`, `Jan`, `January`): the year, month
-/// and day, or `None` where Go gives an error.
+/// The year, month and day of `value` read with a layout of date fields
+/// (`1`, `01`, `2`, `02`, `06`, `2006`, `Jan`, `January`, as in
+/// "January 2, 2006"), or `None` when the text does not match the layout
+/// or is not a date. A two-digit year below 69 is in the 2000s, else in
+/// the 1900s; `01` and `02` need two digits, `1` and `2` take one or two;
+/// month names are in any ASCII case; a space matches one or more spaces.
 ///
 /// # Panics
 ///
 /// On a layout with a clock, zone or week-day field.
-pub fn parse_date(layout: &str, value: &str) -> Option<(i64, u32, u32)> {
+pub(crate) fn parse_date(layout: &str, value: &str) -> Option<(i64, u32, u32)> {
     let mut layout = layout;
     let mut value = value.as_bytes();
     let (mut year, mut month, mut day) = (0i64, -1i64, -1i64);
@@ -418,7 +429,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_date_as_go() {
+    fn parse_date_layouts() {
         assert_eq!(parse_date("1/2/06", "12/6/24"), Some((2024, 12, 6)));
         assert_eq!(parse_date("1/2/06", "12/6/68"), Some((2068, 12, 6)));
         assert_eq!(parse_date("1/2/06", "12/6/69"), Some((1969, 12, 6)));
@@ -439,19 +450,19 @@ mod tests {
 
     #[test]
     fn excel_epoch() {
-        let t = Time::date(1899, 12, 30, 0, 0, 0, 0).unwrap();
+        let t = DateTime::new(1899, 12, 30, 0, 0, 0, 0).unwrap();
         assert_eq!(t.unix(), -2_209_161_600);
         assert_eq!(t.add_days(45_000).unwrap().format_date(), "2023-03-15");
         let t1 = t.add_days(1).and_then(|t| t.add_seconds(3661)).unwrap();
         assert_eq!(t1.format_date_minute(), "1899-12-31 01:01");
         assert_eq!(t1.format_time(), "01:01:01");
-        let t0 = Time::date(1, 1, 1, 0, 0, 0, 0).unwrap();
+        let t0 = DateTime::new(1, 1, 1, 0, 0, 0, 0).unwrap();
         assert_eq!(t0.add_days(-400).unwrap().format_date(), "-0001-11-28");
     }
 
     #[test]
     fn fields_out_of_range_move_on() {
-        let d = |y, mo, d, h, mi, s| Time::date(y, mo, d, h, mi, s, 0).unwrap();
+        let d = |y, mo, d, h, mi, s| DateTime::new(y, mo, d, h, mi, s, 0).unwrap();
         assert_eq!(d(2024, 13, 1, 0, 0, 0), d(2025, 1, 1, 0, 0, 0));
         assert_eq!(d(2024, 0, 1, 0, 0, 0), d(2023, 12, 1, 0, 0, 0));
         assert_eq!(d(2024, 3, 0, 0, 0, 0), d(2024, 2, 29, 0, 0, 0));
@@ -460,26 +471,26 @@ mod tests {
         assert_eq!(d(2000, 1, 1, 0, 0, -1).hms(), (23, 59, 59));
         assert_eq!(d(1600, 2, 29, 0, 0, 0).ymd(), (1600, 2, 29));
         assert_eq!(d(1970, 1, 1, 0, 0, 0).unix(), 0);
-        let ns = Time::date(1970, 1, 1, 0, 0, 0, -1).unwrap();
+        let ns = DateTime::new(1970, 1, 1, 0, 0, 0, -1).unwrap();
         assert_eq!((ns.unix(), ns.nanosecond()), (-1, 999_999_999));
     }
 
-    // Go wraps its `int`: a far date came back as another date, and `Sub`
-    // stopped at about 292 years. The arithmetic is now checked.
+    // A far date must not wrap to another date, and a far difference must
+    // not stop at a limit.
     #[test]
     fn far_times_do_not_wrap() {
-        assert_eq!(Time::date(i64::MAX, 1, 1, 0, 0, 0, 0), None);
-        assert_eq!(Time::date(2000, 1, 1, 0, 0, i64::MAX, 0), None);
-        assert_eq!(Time::date(2000, 1, i64::MIN, 0, 0, 0, 0), None);
-        let t = Time::date(1899, 12, 30, 0, 0, 0, 0).unwrap();
+        assert_eq!(DateTime::new(i64::MAX, 1, 1, 0, 0, 0, 0), None);
+        assert_eq!(DateTime::new(2000, 1, 1, 0, 0, i64::MAX, 0), None);
+        assert_eq!(DateTime::new(2000, 1, i64::MIN, 0, 0, 0, 0), None);
+        let t = DateTime::new(1899, 12, 30, 0, 0, 0, 0).unwrap();
         assert_eq!(t.add_days(i64::MAX), None);
         assert_eq!(t.add_seconds(i64::MAX), None);
         assert_eq!(t.add_seconds(i64::MIN), None);
-        let far = Time::date(9999, 12, 31, 0, 0, 0, 0).unwrap();
+        let far = DateTime::new(9999, 12, 31, 0, 0, 0, 0).unwrap();
         assert_eq!(far.sub(&t), 2_958_465 * 86_400 * 1_000_000_000);
         assert_eq!(t.sub(&far), -2_958_465 * 86_400 * 1_000_000_000);
         // The largest time has a year that `ymd` gives without overflow.
-        let max = Time {
+        let max = DateTime {
             ext: i64::MAX,
             nsec: 0,
         };

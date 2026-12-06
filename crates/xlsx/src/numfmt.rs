@@ -2,7 +2,7 @@
 //! builtin formats, the date test, the conversion of a serial to a time,
 //! and the display text of a number. Port of Go `pkg/internal/numfmt`.
 
-use omnidoc_gostd::time::Time;
+use crate::DateTime;
 
 /// The code of builtin format `id` (ECMA-376 §18.8.30; BIFF8 uses the same
 /// ids). Id 0 (General) is `Some("")`; an id with no fixed code is `None`.
@@ -52,13 +52,13 @@ pub fn builtin_display(id: i64) -> Option<&'static str> {
 
 /// Serial 0 of the date system: 1899-12-30 (so that each serial from
 /// 1900-03-01 is correct, with the Lotus leap day of 1900) or 1904-01-01.
-pub fn epoch(date1904: bool) -> Time {
+pub fn epoch(date1904: bool) -> DateTime {
     let (y, m, d) = if date1904 {
         (1904, 1, 1)
     } else {
         (1899, 12, 30)
     };
-    Time::date(y, m, d, 0, 0, 0, 0).expect("the epoch is in the range of a time")
+    DateTime::new(y, m, d, 0, 0, 0, 0).expect("the epoch is in the range of a time")
 }
 
 /// The serials of a date, from -9999-01-01 to before 10000-01-01
@@ -82,7 +82,7 @@ pub fn date_value(serial: f64, date1904: bool) -> crate::Value {
 
 /// A serial as a UTC time: whole days, then the fraction rounded to a
 /// second. `None` for a serial out of the date range (it is a number).
-pub fn serial_to_time(serial: f64, date1904: bool) -> Option<Time> {
+pub fn serial_to_time(serial: f64, date1904: bool) -> Option<DateTime> {
     if !date_serials(date1904).contains(&serial) {
         return None;
     }
