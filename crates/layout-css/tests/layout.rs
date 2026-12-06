@@ -974,3 +974,23 @@ fn column_flex_wraps_at_its_max_height() {
     assert_eq!(reverse("max-height:100px", &[40, 80]), [40.0, 0.0]);
     assert_eq!(reverse("min-height:100px", &[40]), [60.0]);
 }
+
+// Rule `css-grid-percent-row-gap`: CSS Box Alignment 3 §8.1, CSS Grid 2
+// §10.1: a percentage row gap of a grid with an `auto` height is 0 for the
+// height of the grid, then is of that height for the layout of the rows.
+#[test]
+fn percentage_row_gap_resolves_against_the_used_height() {
+    let tops = |container: &str| {
+        let html = format!(
+            "<html><body style='margin:0'><div style='display:grid; grid-template-rows:40px 40px; \
+             row-gap:50%; {container}'><div style='background:rgb(1,0,0)'></div>\
+             <div style='background:rgb(2,0,0)'></div></div>\
+             <div style='height:5px; background:rgb(0,0,255)'></div></body></html>"
+        );
+        let page = &pages(&html, 200.0, 0.0)[0];
+        [rgb(1, 0, 0), rgb(2, 0, 0), rgb(0, 0, 255)].map(|c| backgrounds(page, c)[0].y_pt)
+    };
+    assert_eq!(tops(""), [0.0, 80.0, 80.0]);
+    assert_eq!(tops("min-height:100px"), [0.0, 90.0, 100.0]);
+    assert_eq!(tops("height:100px"), [0.0, 90.0, 100.0]);
+}

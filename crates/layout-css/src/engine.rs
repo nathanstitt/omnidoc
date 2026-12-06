@@ -597,7 +597,7 @@ impl<'a> Engine<'a> {
                     pos_ctx,
                     pos_cb,
                 };
-                self.layout_grid(b, content_w, content_x, child_band, flow)
+                self.layout_grid(b, content_w, content_x, auto_h, flow)
             }
         };
         if new_bfc {

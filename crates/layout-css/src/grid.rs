@@ -11,7 +11,7 @@ use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
 use crate::engine::{DeferredAbs, Engine, FlowCtx, GridAreaCb, Interior, PosCbOwner};
 use crate::flex::content_offsets;
 use crate::fragment::FragId;
-use crate::geom::{is_auto, len_or_zero};
+use crate::geom::{is_auto, len_or_zero, HeightLimits};
 use crate::inline_layout::effective_direction;
 
 /// A growth limit that is not set yet.
@@ -694,7 +694,7 @@ impl<'a> Engine<'a> {
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
-        _band: f64,
+        auto_h: Option<HeightLimits>,
         flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let s = &*b.style;
@@ -844,6 +844,18 @@ impl<'a> Engine<'a> {
             row_left(&row_sizes),
             n_rows.max(0) as usize,
         );
+        // CSS Box Alignment 3 §8.1: a percentage gap against a height that
+        // is not definite is 0 for the size of the grid, then is of the
+        // height that the grid gets.
+        let zero_gap_height = (self.cb_height.is_none() && s.row_gap.unit == LengthUnit::Percent)
+            .then(|| sum(&row_sizes));
+        let row_gap = match zero_gap_height {
+            Some(h) => {
+                let used = auto_h.map_or(h, |l| l.clamp(h));
+                len_or_zero(s.row_gap, fs, used).max(0.0)
+            }
+            None => row_gap,
+        };
         let mut col_pos = track_positions(&col_sizes, col_gap, col_lead, col_between);
         let row_pos = track_positions(&row_sizes, row_gap, row_lead, row_between);
         for &(d, it) in &in_areas {
@@ -950,9 +962,13 @@ impl<'a> Engine<'a> {
                 .collect();
             row_shift += self.align_baseline_group(&group);
         }
-        let content_height = row_pos.last().map_or(0.0, |last| {
-            last + row_sizes[row_sizes.len() - 1] + row_shift
-        });
+        // The gaps of the second pass overflow the grid.
+        let content_height = match zero_gap_height {
+            Some(h) => h + row_shift,
+            None => row_pos.last().map_or(0.0, |last| {
+                last + row_sizes[row_sizes.len() - 1] + row_shift
+            }),
+        };
         let intrinsic_width = if b.display == DisplayKind::InlineGrid {
             sum(&col_sizes) + col_total_gap
         } else {

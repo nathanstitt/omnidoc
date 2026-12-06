@@ -540,10 +540,10 @@ css/css-grid/abspos/positioned-grid-items-023.html 650 pixels differ
 css/css-grid/alignment/grid-baseline-002.html 71043 pixels differ
 css/css-grid/alignment/grid-baseline-align-001.html 24765 pixels differ
 css/css-grid/alignment/grid-block-axis-alignment-auto-margins-explicit-row.html 10400 pixels differ
-css/css-grid/alignment/grid-gutters-009.html 31890 pixels differ
+css/css-grid/alignment/grid-gutters-009.html 22760 pixels differ
 css/css-grid/alignment/grid-gutters-011.html 20380 pixels differ
 css/css-grid/alignment/grid-gutters-014.html 7415 pixels differ
-css/css-grid/alignment/grid-gutters-016.html 10410 pixels differ
+css/css-grid/alignment/grid-gutters-016.html 8170 pixels differ
 css/css-grid/alignment/grid-item-auto-margins-overflow-002.html 100 pixels differ
 css/css-grid/alignment/grid-justify-baseline-001.html 4959 pixels differ
 css/css-grid/anonymous-grid-items-001.html 338 pixels differ
@@ -596,7 +596,7 @@ css/css-grid/placement/grid-template-areas-must-keep-named-columns-order-001.htm
 css/css-grid/stretch-grid-item-checkbox-input.html 77 pixels differ
 css/css-grid/subgrid/abs-pos-002.html 23946 pixels differ
 css/css-grid/subgrid/auto-track-sizing-002.html 3840 pixels differ
-css/css-grid/subgrid/grid-gap-003.html 4476 pixels differ
+css/css-grid/subgrid/grid-gap-003.html 4776 pixels differ
 css/css-grid/subgrid/grid-gap-011.html 25000 pixels differ
 css/css-grid/subgrid/grid-gap-larger-001.html 139852 pixels differ
 css/css-grid/subgrid/grid-gap-normal-001.html 42140 pixels differ
