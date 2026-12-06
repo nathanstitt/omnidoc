@@ -3087,7 +3087,7 @@ Wrong output (fix):
     - One escaper: done (2026-12-06). `omnidoc_xml::escape` is the one escape of XML and HTML
       output: `text` and `attr` (the OOXML and EPUB writers; the characters that XML does not
       allow are dropped), and an `Escape` constant for each other rule set that a writer had,
-      so that no output changes: `XML_QUOTES` (SVG writer), `ETREE` (`dom`), `MARKUP_TEXT`
+      so that no output changes: `XML_QUOTES` (SVG writer), `DOM` (`dom`; named `ETREE` until phase 4), `MARKUP_TEXT`
       and `MARKUP_ATTR` (HTML writer, the HTML that the readers build, the XLSX editor),
       `HTML` (RTF reader, Go `html.EscapeString`) and `HTML_SERIALIZE` (`omnidoc-html`).
       The SVG writer now depends on `omnidoc-xml`. Not unified, because the output would

@@ -1,5 +1,5 @@
-//! What Go `xml.Unmarshal` does with the struct shapes that the reader
-//! uses. A field matches by local name, with any prefix. A repeated child
+//! The rules that map an element to the struct shapes that the readers
+//! use. A field matches by local name, with any prefix. A repeated child
 //! that maps to one value is read again into the same value, so a later
 //! attribute replaces an earlier one and an absent one keeps it. A text
 //! field takes the character data of the element itself, not of its
@@ -111,11 +111,10 @@ pub fn kids2<'a>(
     kids(el, outer).flat_map(move |o| kids(o, inner))
 }
 
-/// The root element as Go `xml.Unmarshal` reads it: the tokens before the
-/// first start element are skipped, a DOCTYPE is ignored, and the bytes
-/// after the end of the root are not read. As in Go, an `<?xml?>`
-/// declaration of another version than 1.0, or of an encoding other than
-/// UTF-8, is an error. A document with no element is
+/// The root element of a document: the tokens before the first start
+/// element are skipped, a DOCTYPE is ignored, and the bytes after the end
+/// of the root are not read. An `<?xml?>` declaration of another version
+/// than 1.0, or of an encoding other than UTF-8, is an error. A document with no element is
 /// [`XmlError::NoElement`].
 pub fn root(data: &[u8]) -> Result<Element, XmlError> {
     let mut stack: Vec<Element> = Vec::new();

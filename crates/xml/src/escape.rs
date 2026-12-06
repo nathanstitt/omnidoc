@@ -41,7 +41,7 @@ pub struct Escape {
 impl Escape {
     /// XML character data: `&`, `<`, `>`; the characters that XML does
     /// not allow are removed. The OOXML writers.
-    pub const XML_TEXT: Escape = Escape {
+    pub(crate) const XML_TEXT: Escape = Escape {
         quot: None,
         apos: None,
         cr: None,
@@ -50,7 +50,7 @@ impl Escape {
 
     /// An XML attribute value in double quotes: [`Escape::XML_TEXT`] and
     /// `"` as `&quot;`. The OOXML and EPUB writers.
-    pub const XML_ATTR: Escape = Escape {
+    pub(crate) const XML_ATTR: Escape = Escape {
         quot: Some("&quot;"),
         ..Escape::XML_TEXT
     };
@@ -62,10 +62,9 @@ impl Escape {
         ..Escape::XML_ATTR
     };
 
-    /// The serializer of [`crate::dom`] (etree `escapeString`):
-    /// [`Escape::XML_QUOTES`], but a character that XML does not allow
-    /// becomes U+FFFD.
-    pub const ETREE: Escape = Escape {
+    /// The serializer of [`crate::dom`]: [`Escape::XML_QUOTES`], but a
+    /// character that XML does not allow becomes U+FFFD.
+    pub(crate) const DOM: Escape = Escape {
         invalid: Invalid::Replace,
         ..Escape::XML_QUOTES
     };
@@ -86,8 +85,8 @@ impl Escape {
         ..Escape::MARKUP_TEXT
     };
 
-    /// Go `html.EscapeString`: `&`, `'` as `&#39;`, `<`, `>`, `"` as
-    /// `&#34;`.
+    /// HTML text and attribute values in either quote: `&`, `'` as
+    /// `&#39;`, `<`, `>`, `"` as `&#34;`.
     pub const HTML: Escape = Escape {
         quot: Some("&#34;"),
         apos: Some("&#39;"),
@@ -184,7 +183,7 @@ mod tests {
                 "a&amp;b&lt;c&gt;d&quot;e&apos;f\rghi\té",
             ),
             (
-                Escape::ETREE,
+                Escape::DOM,
                 "a&amp;b&lt;c&gt;d&quot;e&apos;f\rg\u{FFFD}h\u{FFFD}i\té",
             ),
             (
@@ -221,7 +220,7 @@ mod tests {
             b"&lt;\xff&amp;\"\x01\xe9"
         );
         assert_eq!(Escape::XML_TEXT.escape_bytes(s), b"&lt;\xff&amp;\"\xe9");
-        assert_eq!(Escape::ETREE.escape_bytes(b"\x01"), "\u{FFFD}".as_bytes());
+        assert_eq!(Escape::DOM.escape_bytes(b"\x01"), "\u{FFFD}".as_bytes());
         // A UTF-8 text gives the same bytes as its string escape.
         for rules in [
             Escape::HTML_SERIALIZE,

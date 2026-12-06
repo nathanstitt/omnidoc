@@ -138,6 +138,8 @@ A Rust workspace replaces the Go module. The record of the port is in
     `Face::notdef_glyph`; `Face::v_metrics` is removed (no user).
   - `omnidoc_hevc`: `split_annex_b`, `Frame::y_at` and `Frame::c_at` are removed (no user).
   - `omnidoc_render`: `SeparableBlend`, `NonSeparableBlend`.
+  - `omnidoc_xml`: `Escape::XML_TEXT`, `Escape::XML_ATTR`, `Escape::ETREE` (now `DOM`; use
+    `escape::text` and `escape::attr`), `dom::Element::full_tag`.
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where
