@@ -41,7 +41,7 @@ pub(crate) fn flate_decode(data: &[u8], limit: u64) -> Result<Vec<u8>, StageErro
     }
 }
 
-/// The header test of Go `compress/zlib`: deflate method, window of 32 KiB at
+/// The zlib header test (RFC 1950): deflate method, window of 32 KiB at
 /// most, a valid check value, and no preset dictionary.
 fn zlib_header_ok(data: &[u8]) -> bool {
     let [cmf, flg, ..] = *data else { return false };
@@ -55,7 +55,7 @@ fn zlib_header_ok(data: &[u8]) -> bool {
 /// the memory of a bomb is never allocated.
 ///
 /// The output is one non-wrapping buffer, so a match distance that points
-/// before the start of the output is an error, as it is in Go. (The streaming
+/// before the start of the output is an error. (The streaming
 /// decoder of `flate2` copies from a zero-filled window and gives no error.)
 fn inflate(data: &[u8], limit: u64) -> (Vec<u8>, End) {
     let cap = usize::try_from(limit.saturating_add(1)).unwrap_or(usize::MAX);

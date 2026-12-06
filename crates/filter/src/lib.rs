@@ -1,8 +1,7 @@
 //! PDF stream filters: Flate, LZW, ASCIIHex, ASCII85, RunLength, CCITTFax
 //! and the PNG/TIFF predictors.
 //!
-//! Port of Go `pkg/internal/filter`. `DecodeJBIG2` is not ported yet; it
-//! belongs to the image path.
+//! JBIG2 is not decoded here; it belongs to the image path.
 
 mod ascii;
 mod ccitt;
@@ -192,7 +191,7 @@ pub struct CcittParams {
     /// Each encoded row starts on a byte boundary.
     pub encoded_byte_align: bool,
     /// An end-of-block pattern ends the stream. The decoder stops at such a
-    /// pattern in each case (as the Go decoder does); it does not read this.
+    /// pattern in each case; it does not read this.
     pub end_of_block: bool,
 }
 
@@ -230,9 +229,6 @@ pub fn decode<'a>(raw: &'a [u8], stages: &[Stage]) -> Result<Cow<'a, [u8]>, Erro
 /// The size is checked after each stage, so a chain cannot expand past
 /// `limit` in steps. The Flate decoder also stops at the limit while it
 /// reads, so it does not allocate the output of a bomb.
-///
-/// (Go has the limit in a package variable that a test hook changes. Here it
-/// is a parameter.)
 pub fn decode_with_limit<'a>(
     raw: &'a [u8],
     stages: &[Stage],
@@ -258,7 +254,7 @@ pub fn decode_with_limit<'a>(
 }
 
 /// Decodes one stage. `None` means that the stage gives its input back
-/// unchanged (Go returns the same slice).
+/// unchanged, with no copy.
 fn decode_stage(data: &[u8], st: &Stage, limit: u64) -> Result<Option<Vec<u8>>, StageError> {
     match st.name.as_str() {
         "FlateDecode" | "Fl" => {

@@ -82,8 +82,8 @@ fn png(data: Vec<u8>, g: &Geometry) -> Result<Vec<u8>, StageError> {
     let stride = row_len + 1;
     let n_rows = data.len() / stride;
     if n_rows == 0 {
-        // Go allocates two rows of `row_len` bytes first, which a hostile
-        // `Columns` makes very large.
+        // Return before the two rows of `row_len` bytes are allocated: a
+        // hostile `Columns` makes them very large.
         return Ok(Vec::new());
     }
 

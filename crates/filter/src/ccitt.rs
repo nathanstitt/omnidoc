@@ -1,6 +1,5 @@
-//! CCITTFaxDecode (ITU-T T.4 / T.6). Port of Go `ccitt.go` and
-//! `ccitt_tables.go`. The decoder is lenient in the same places as the Go
-//! decoder, so it gives the Go result on damaged data.
+//! CCITTFaxDecode (ITU-T T.4 / T.6). The decoder is lenient on damaged data
+//! in fixed places, so that the output of earlier versions does not change.
 
 use crate::{CcittError, CcittParams, StageError};
 
@@ -14,7 +13,7 @@ enum RowError {
 /// Decodes to packed 1-bit rows, MSB first, each row padded to a byte.
 ///
 /// `limit` stops the output of a hostile stream (a row can cost one bit of
-/// input). Go has no limit in the decoder and checks the size after the stage.
+/// input).
 pub(crate) fn ccitt_decode(
     data: &[u8],
     params: Option<&CcittParams>,
@@ -196,7 +195,7 @@ impl Decoder<'_> {
     fn decode_2d(&mut self, reference: &[usize]) -> Result<Vec<usize>, RowError> {
         let columns = self.columns;
         let mut changes = Vec::new();
-        // `None` is the imaginary element before the first column (Go: -1).
+        // `None` is the imaginary element before the first column.
         let mut a0: Option<usize> = None;
         let mut white = true;
         while a0.is_none_or(|a| a < columns) {
@@ -343,8 +342,8 @@ fn pack_row(
     }
 }
 
-/// `(code, length, run)`. Go builds a map from the terminating, shared
-/// make-up and make-up tables, in that order.
+/// `(code, length, run)`: the terminating codes, then the shared make-up
+/// codes, then the make-up codes.
 const WHITE_CODES: &[(u16, u8, u16)] = &[
     (0x35, 8, 0),
     (0x7, 6, 1),
@@ -451,8 +450,8 @@ const WHITE_CODES: &[(u16, u8, u16)] = &[
     (0x18, 6, 1664),
     (0x9B, 9, 1728),
 ];
-/// `(code, length, run)`. Go builds a map from the terminating, shared
-/// make-up and make-up tables, in that order.
+/// `(code, length, run)`: the terminating codes, then the shared make-up
+/// codes, then the make-up codes.
 const BLACK_CODES: &[(u16, u8, u16)] = &[
     (0x37, 10, 0),
     (0x2, 3, 1),
@@ -563,7 +562,7 @@ const BLACK_CODES: &[(u16, u8, u16)] = &[
 mod tests {
     use super::*;
 
-    // The Go tables are maps: a duplicate key would make the order matter.
+    // A duplicate code would make the order of the table matter.
     #[test]
     fn codes_are_unique_and_prefix_free() {
         for table in [WHITE_CODES, BLACK_CODES] {

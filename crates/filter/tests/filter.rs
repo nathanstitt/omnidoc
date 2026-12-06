@@ -1,5 +1,5 @@
-//! Port of Go `pkg/internal/filter/filter_test.go`. Test names keep the Go
-//! names.
+//! Tests of the stream filters, the predictors, the error kinds and the
+//! size limit.
 
 use omnidoc_filter::{
     decode, decode_with_limit, is_image_filter, ErrorKind, Params, Stage, StageError,
@@ -31,8 +31,8 @@ fn flate_decode() {
     assert_eq!(&*got, b"the quick brown fox jumps over the lazy dog");
 }
 
-// --- Not in the Go file: rule `zlib-ignore-checksum`. Go checks the
-// Adler-32 and decodes the data again as raw deflate on a zlib error. ---
+// --- Rule `zlib-ignore-checksum`: the Adler-32 is not checked, and data
+// that fails to inflate is not decoded again as raw deflate. ---
 
 #[test]
 fn zlib_bad_checksum_is_ignored() {
@@ -84,8 +84,7 @@ fn ascii85_zero_shortcut() {
     );
 }
 
-// --- Not in the Go file: rule `ascii85-overflow-error`. Go wraps a group
-// above `s8W-!` to 32 bits. ---
+// --- Rule `ascii85-overflow-error`: a group above `s8W-!` is an error. ---
 
 #[test]
 fn ascii85_largest_group() {
@@ -132,8 +131,8 @@ fn filter_chain() {
     assert_eq!(&*got, &[10, 15], "row 1 is Up of row 0");
 }
 
-// --- Not in the Go file: rule `predictor-params-error`. Go wraps the
-// parameter arithmetic as `int` and reads 0 as "not specified". ---
+// --- Rule `predictor-params-error`: predictor parameters out of the range of
+// ISO 32000-1 Table 8, or a row size that overflows, are an error. ---
 
 #[test]
 fn predictor_defaults() {
@@ -257,8 +256,8 @@ fn lzw_early_change_distinct() {
     }
 }
 
-// Rule `no-go-int-wrap-pdf`: Go adds `EarlyChange` to the table size with
-// wrapping `int` arithmetic, so any value was accepted.
+// Rule `no-go-int-wrap-pdf`: `EarlyChange` other than 0 or 1 is an error
+// (ISO 32000-1 Table 8).
 #[test]
 fn lzw_early_change_out_of_range_is_an_error() {
     for early_change in [2, -1, i64::MAX, i64::MIN] {
@@ -271,7 +270,7 @@ fn lzw_early_change_out_of_range_is_an_error() {
     }
 }
 
-// --- Not in the Go file: the contract of the error kinds and the limit. ---
+// --- The contract of the error kinds and the limit. ---
 
 #[test]
 fn error_names_the_stage() {

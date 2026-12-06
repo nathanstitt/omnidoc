@@ -28,8 +28,8 @@ pub(crate) fn lzw_decode(data: &[u8], early_change: i64) -> Result<Vec<u8>, Stag
         t
     };
     let mut table = new_table();
-    // Go lets the table grow without limit. The entries above 4095 are never
-    // read, so only their count is kept here.
+    // The entries above 4095 are never read, so only their count is kept
+    // here.
     let mut table_len = table.len();
     let mut code_width = 9;
     let mut prev: Option<Vec<u8>> = None;
