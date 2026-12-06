@@ -294,6 +294,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   a percentage or `em` height as points).
 - Layout: `outer-shadow-rounded` (the outer `box-shadow` of a rounded box was a rectangle; it
   now has the radii of the border box grown by the spread; `CornerRadii::spread` is new).
+- CSS, layout: `background-repeat-style` (`background-repeat` had no `space`, no `round` and
+  no two-value form; `ComputedStyle::background_repeat` is a list of `BackgroundRepeat`, and
+  `BackgroundImageItem::repeat_x`/`repeat_y` are a `TileRepeat`).
 
 ## [1.1.2] — 2026-10-29
 

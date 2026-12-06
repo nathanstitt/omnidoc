@@ -38,7 +38,8 @@ mod varsubst;
 
 pub use apply::{font_weight, is_bold_weight};
 pub use background::{
-    layer_value, BackgroundLayer, BackgroundPos, BackgroundSize, BackgroundSizeKind, BgList,
+    layer_value, BackgroundLayer, BackgroundPos, BackgroundRepeat, BackgroundSize,
+    BackgroundSizeKind, BgList, RepeatKind,
 };
 pub use boxshadow::BoxShadow;
 pub use cascade::{compute_margin_box, Origin, OriginSheet, Resolver};

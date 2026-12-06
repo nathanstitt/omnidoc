@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use omnidoc_css::Media;
 use omnidoc_html::Document;
-use omnidoc_layout::{BackgroundImageItem, Item, Page, RuleItem};
+use omnidoc_layout::{BackgroundImageItem, Item, Page, RuleItem, TileRepeat};
 use omnidoc_layout_css::{build, propagate_canvas_background, Engine, PagedConfig};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
@@ -169,8 +169,9 @@ fn background_images(page: &Page) -> Vec<&BackgroundImageItem> {
 type Layer = ((bool, bool), (f64, f64), (f64, f64), (f64, f64));
 
 fn layer(b: &BackgroundImageItem) -> Layer {
+    let repeats = |r| r != TileRepeat::NoRepeat;
     (
-        (b.repeat_x, b.repeat_y),
+        (repeats(b.repeat_x), repeats(b.repeat_y)),
         (b.size_w, b.size_h),
         (b.pos_x_px, b.pos_y_px),
         (b.origin_x, b.clip_x),

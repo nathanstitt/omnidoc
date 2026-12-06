@@ -11,9 +11,10 @@ use std::borrow::Cow;
 use omnidoc_render::Rgba8;
 
 use crate::background::{
-    is_position_component, normalize_box_value, parse_background_image,
+    is_position_component, is_repeat_component, normalize_box_value, parse_background_image,
     parse_background_image_list, parse_background_position, parse_background_size, parse_bg_list,
-    parse_position, BackgroundLayer, BackgroundPos, BackgroundSize, BgList, INITIAL_POSITION,
+    parse_position, parse_repeat_style, BackgroundLayer, BackgroundPos, BackgroundRepeat,
+    BackgroundSize, BgList, INITIAL_POSITION,
 };
 use crate::boxshadow::parse_box_shadow;
 use crate::color::parse_color;
@@ -229,10 +230,8 @@ fn apply_known(
         // layer (CSS Backgrounds 3 §2.2).
         "background-repeat" => {
             cs.background_repeat = parse_bg_list(value, |v| {
-                keyword(
-                    &v.to_ascii_lowercase(),
-                    &["repeat", "repeat-x", "repeat-y", "no-repeat"],
-                )
+                let comps = split_components(v);
+                parse_repeat_style(&comps.iter().map(String::as_str).collect::<Vec<_>>())
             })?
         }
         "background-position" => {
@@ -1083,7 +1082,7 @@ struct BackgroundShorthand {
     has_color: bool,
     image: Text,
     gradient: Option<Box<Gradient>>,
-    repeat: Text,
+    repeat: BackgroundRepeat,
     position: BackgroundPos,
     size: BackgroundSize,
     origin: Text,
@@ -1134,7 +1133,7 @@ fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
         has_color: false,
         image: Text::EMPTY,
         gradient: None,
-        repeat: "repeat".into(),
+        repeat: BackgroundRepeat::default(),
         position: INITIAL_POSITION,
         size: BackgroundSize::default(),
         origin: "padding-box".into(),
@@ -1151,9 +1150,15 @@ fn parse_background_shorthand(value: &str) -> Option<BackgroundShorthand> {
         let comp = &comps[i];
         let lower = comp.to_ascii_lowercase();
         i += 1;
-        if let Some(k) = keyword(&lower, &["repeat", "repeat-x", "repeat-y", "no-repeat"]) {
+        if is_repeat_component(comp) {
+            // A `<repeat-style>` is one or two components.
             once(&mut repeat)?;
-            out.repeat = k;
+            let start = i - 1;
+            if comps.get(i).is_some_and(|c| is_repeat_component(c)) {
+                i += 1;
+            }
+            let parts: Vec<&str> = comps[start..i].iter().map(String::as_str).collect();
+            out.repeat = parse_repeat_style(&parts)?;
         } else if let Some(k) = keyword(&lower, &["scroll", "fixed", "local"]) {
             once(&mut attach)?;
             out.attach = k;
@@ -1769,7 +1774,12 @@ mod tests {
         // the layers.
         let texts = |l: &[Text]| l.iter().map(|t| t.to_string()).collect::<Vec<_>>();
         assert_eq!(cs.background_image.as_str(), "a.png");
-        assert_eq!(texts(&cs.background_repeat), ["no-repeat", "repeat"]);
+        let rep = |x, y| crate::BackgroundRepeat { x, y };
+        use crate::RepeatKind::{NoRepeat, Repeat, Round, Space};
+        assert_eq!(
+            &cs.background_repeat[..],
+            [rep(NoRepeat, NoRepeat), rep(Repeat, Repeat)]
+        );
         assert_eq!(texts(&cs.background_attach), ["fixed", "scroll"]);
         assert_eq!(texts(&cs.background_origin), ["content-box", "padding-box"]);
         assert_eq!(texts(&cs.background_clip), ["content-box", "border-box"]);
@@ -1791,7 +1801,27 @@ mod tests {
             ("background-clip", "content-box"),
             ("background-attachment", "fixed, local"),
         ]);
-        assert_eq!(texts(&cs.background_repeat), ["no-repeat", "repeat-x"]);
+        assert_eq!(
+            &cs.background_repeat[..],
+            [rep(NoRepeat, NoRepeat), rep(Repeat, NoRepeat)]
+        );
+        // CSS Backgrounds 3 §2.4: one or two of repeat | space | round |
+        // no-repeat; `repeat-x` and `repeat-y` are alone.
+        let repeat = |v| style(&[("background-repeat", v)]).background_repeat[0];
+        assert_eq!(repeat("space"), rep(Space, Space));
+        assert_eq!(repeat("ROUND no-repeat"), rep(Round, NoRepeat));
+        assert_eq!(repeat("repeat-y"), rep(NoRepeat, Repeat));
+        for bad in ["repeat-x repeat", "space round repeat", "repeat-x repeat-y"] {
+            assert_eq!(repeat(bad), rep(Repeat, Repeat), "{bad}");
+        }
+        assert_eq!(
+            style(&[("background", "url(a) round space")]).background_repeat[0],
+            rep(Round, Space)
+        );
+        assert_eq!(
+            style(&[("background", "url(a) round space repeat")]),
+            ComputedStyle::initial()
+        );
         assert_eq!(
             (
                 cs.background_position.len(),
@@ -1847,9 +1877,14 @@ mod tests {
                 cs.background_image.as_str(),
                 cs.background_size[0].w,
                 cs.background_size[0].h,
-                cs.background_repeat[0].as_str()
+                cs.background_repeat[0]
             ),
-            ("b", Length::percent(50.0), Length::AUTO, "no-repeat")
+            (
+                "b",
+                Length::percent(50.0),
+                Length::AUTO,
+                rep(NoRepeat, NoRepeat)
+            )
         );
         for bad in [
             "url(a) / cover",

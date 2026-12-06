@@ -15,7 +15,7 @@ use omnidoc_inline::{InlineBoxStyle, InlineEdge};
 use omnidoc_layout::{
     BackgroundGradient, BackgroundImageItem, BgSizeKind, BorderItem, BorderRing, BorderStyle,
     CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, ObjectFit, Page, RuleItem,
-    Runes, ShadowItem, VectorItem, VectorScene,
+    Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
 };
 use omnidoc_render::{Matrix, Path, Pixmap, Rgba8};
 
@@ -113,8 +113,8 @@ pub struct BackgroundImageContent {
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: TileRepeat,
+    pub repeat_y: TileRepeat,
 }
 
 #[derive(Clone, Default)]

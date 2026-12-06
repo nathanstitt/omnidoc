@@ -265,13 +265,67 @@ pub struct BackgroundImageItem {
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: TileRepeat,
+    pub repeat_y: TileRepeat,
+}
+
+/// How a background image repeats on one axis (CSS Backgrounds 3 §2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileRepeat {
+    #[default]
+    Repeat,
+    /// As many whole tiles as fit in the positioning area, with equal
+    /// space between them; the first and the last touch its edges.
+    Space,
+    /// The tile is scaled so that a whole number of tiles fills the
+    /// positioning area.
+    Round,
+    NoRepeat,
 }
 
 impl BackgroundImageItem {
-    /// The size of one tile. (0, 0) if the source has no size.
+    /// The size of one tile, after `round` (CSS Backgrounds 3 §3.9). (0, 0)
+    /// if the source has no size.
     pub fn tile_size(&self) -> (f64, f64) {
+        let (mut tw, mut th) = self.sized_tile();
+        if tw <= 0.0 || th <= 0.0 {
+            return (tw, th);
+        }
+        // A whole number of tiles, at least one, fills the area.
+        let round = |tile: f64, area: f64| {
+            if area <= 0.0 {
+                return tile;
+            }
+            area / (area / tile).round().max(1.0)
+        };
+        let (rx, ry) = (
+            self.repeat_x == TileRepeat::Round,
+            self.repeat_y == TileRepeat::Round,
+        );
+        let (w0, h0) = (tw, th);
+        if rx {
+            tw = round(tw, self.origin_w);
+        }
+        if ry {
+            th = round(th, self.origin_h);
+        }
+        // With `round` on one axis and an auto size on the other, the other
+        // axis keeps the ratio.
+        let (auto_w, auto_h) = match self.size_kind {
+            BgSizeKind::Auto => (true, true),
+            BgSizeKind::Explicit => (self.size_w <= 0.0, self.size_h <= 0.0),
+            BgSizeKind::Cover | BgSizeKind::Contain => (false, false),
+        };
+        if rx && !ry && auto_h {
+            th = h0 * tw / w0;
+        } else if ry && !rx && auto_w {
+            tw = w0 * th / h0;
+        }
+        (tw, th)
+    }
+
+    /// The size of one tile from `background-size`.
+    fn sized_tile(&self) -> (f64, f64) {
         let (iw, ih) = (self.intrinsic_w, self.intrinsic_h);
         if iw <= 0.0 || ih <= 0.0 {
             return (0.0, 0.0);
@@ -365,6 +419,40 @@ pub struct VectorItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // CSS Backgrounds 3 §3.9: with `round`, a whole number of tiles fills
+    // the area; with `round` on one axis and an auto size on the other,
+    // that axis keeps the ratio.
+    #[test]
+    fn round_tiles() {
+        let item = |repeat_x, repeat_y, size_kind, size_h| BackgroundImageItem {
+            intrinsic_w: 30.0,
+            intrinsic_h: 20.0,
+            origin_w: 100.0,
+            origin_h: 45.0,
+            size_kind,
+            size_w: 30.0,
+            size_h,
+            repeat_x,
+            repeat_y,
+            ..Default::default()
+        };
+        use TileRepeat::{Repeat, Round};
+        let auto = BgSizeKind::Auto;
+        assert_eq!(
+            item(Round, Round, auto, 0.0).tile_size(),
+            (100.0 / 3.0, 22.5)
+        );
+        let (w, h) = item(Round, Repeat, auto, 0.0).tile_size();
+        assert_eq!(w, 100.0 / 3.0);
+        assert!((h - 200.0 / 9.0).abs() < 1e-9, "{h}");
+        let explicit = BgSizeKind::Explicit;
+        assert_eq!(
+            item(Round, Repeat, explicit, 20.0).tile_size(),
+            (100.0 / 3.0, 20.0)
+        );
+        assert_eq!(item(Repeat, Repeat, auto, 0.0).tile_size(), (30.0, 20.0));
+    }
 
     #[test]
     fn runes() {

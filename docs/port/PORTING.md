@@ -2915,6 +2915,17 @@ Go defects that the port copied, then fixed. The tests are in
   `crates/layout-css/tests/layout.rs`, `spread_radii` in `crates/layout/src/radii.rs`. No
   snapshot changes; no WPT test passes or fails from it (`box-shadow-border-radius-001` has
   10 fewer different pixels).
+- `background-repeat-style`: `background-repeat` took only `repeat`, `repeat-x`, `repeat-y`
+  and `no-repeat`, so `space`, `round` and a two-value `<repeat-style>` made the declaration
+  invalid. CSS Backgrounds 3 §2.4: one or two of `repeat | space | round | no-repeat`.
+  The style keeps a `BackgroundRepeat` (a `RepeatKind` for each axis), also from the
+  `background` shorthand; `BackgroundImageItem` has a `TileRepeat` for each axis. `round`
+  scales the tile so that a whole number of tiles fills the positioning area, and an auto size
+  on the other axis keeps the ratio (§3.9); `space` puts the whole tiles that fit from edge
+  to edge with equal gaps, or one tile at its position if only one fits. Tests: `backgrounds`
+  in `crates/css/src/apply.rs`, `round_tiles` in `crates/layout/src/lib.rs`, `space_tiles` in
+  `crates/layout-paint/src/background.rs`. WPT: 5 now pass (`background-repeat-round-1a`,
+  `-1e`, `background-repeat-space-2`, `-6`, `-10`). No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2968,7 +2979,6 @@ Wrong output (fix):
 - Layout (found 2026-12-05):
   - An absolutely positioned grid child with grid lines does not use its grid area as its
     containing block (CSS Grid §9.1).
-  - `background-repeat` has no two-value syntax and no `space` or `round`.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`

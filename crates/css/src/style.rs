@@ -3,7 +3,9 @@
 
 use omnidoc_render::Rgba8;
 
-use crate::background::{BackgroundLayer, BackgroundPos, BackgroundSize, BgList, INITIAL_POSITION};
+use crate::background::{
+    BackgroundLayer, BackgroundPos, BackgroundRepeat, BackgroundSize, BgList, INITIAL_POSITION,
+};
 use crate::boxshadow::BoxShadow;
 use crate::counter::{ContentPart, CounterOp};
 use crate::customprop::CustomProps;
@@ -39,7 +41,7 @@ pub struct ComputedStyle {
     pub background_gradient: Option<Box<Gradient>>,
     /// The lists of the other background longhands: the value of layer `i`
     /// is [`crate::layer_value`] of the list.
-    pub background_repeat: BgList<Text>,
+    pub background_repeat: BgList<BackgroundRepeat>,
     pub background_position: BgList<BackgroundPos>,
     pub background_size: BgList<BackgroundSize>,
     pub background_origin: BgList<Text>,
@@ -207,7 +209,7 @@ impl ComputedStyle {
             word_break: "normal".into(),
             list_style_type: "disc".into(),
             list_style_position: "outside".into(),
-            background_repeat: BgList::from(["repeat".into()]),
+            background_repeat: BgList::from([BackgroundRepeat::default()]),
             background_position: BgList::from([INITIAL_POSITION]),
             background_size: BgList::from([BackgroundSize::default()]),
             background_origin: BgList::from(["padding-box".into()]),

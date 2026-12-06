@@ -1,9 +1,20 @@
 //! Background images and gradients of a box. Port of Go `background.go`.
 
 use omnidoc_css::{
-    layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, Text,
+    layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, RepeatKind, Text,
 };
-use omnidoc_layout::{BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop};
+use omnidoc_layout::{
+    BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop, TileRepeat,
+};
+
+fn tile_repeat(k: RepeatKind) -> TileRepeat {
+    match k {
+        RepeatKind::Repeat => TileRepeat::Repeat,
+        RepeatKind::Space => TileRepeat::Space,
+        RepeatKind::Round => TileRepeat::Round,
+        RepeatKind::NoRepeat => TileRepeat::NoRepeat,
+    }
+}
 
 use crate::boxtree::BoxNode;
 use crate::engine::Engine;
@@ -201,19 +212,19 @@ impl Engine<'_> {
             .unwrap_or_default();
         (bg.pos_x_frac, bg.pos_x_px) = pos_axis(p.x, p.x_from_end, fs);
         (bg.pos_y_frac, bg.pos_y_px) = pos_axis(p.y, p.y_from_end, fs);
-        (bg.repeat_x, bg.repeat_y) = match text(&s.background_repeat) {
-            "repeat-x" => (true, false),
-            "repeat-y" => (false, true),
-            "no-repeat" => (false, false),
-            _ => (true, true),
-        };
-        if bg.scene.is_some() && (bg.repeat_x || bg.repeat_y) {
+        let repeat = layer_value(&s.background_repeat, i)
+            .copied()
+            .unwrap_or_default();
+        (bg.repeat_x, bg.repeat_y) = (tile_repeat(repeat.x), tile_repeat(repeat.y));
+        let repeats = |r| r != TileRepeat::NoRepeat;
+        if bg.scene.is_some() && (repeats(bg.repeat_x) || repeats(bg.repeat_y)) {
             self.warn_once("bg-svg-repeat", || {
                 format!("css layout: background-repeat of an SVG background is not supported; painting {reference:?} once")
             });
-            (bg.repeat_x, bg.repeat_y) = (false, false);
+            (bg.repeat_x, bg.repeat_y) = (TileRepeat::NoRepeat, TileRepeat::NoRepeat);
         }
         if let Some(g) = gradient {
+            // The tile after `round`, which the gradient fills.
             let (tw, th) = BackgroundImageItem {
                 intrinsic_w: bg.intrinsic_w,
                 intrinsic_h: bg.intrinsic_h,
@@ -222,6 +233,8 @@ impl Engine<'_> {
                 size_kind: bg.size_kind,
                 size_w: bg.size_w,
                 size_h: bg.size_h,
+                repeat_x: bg.repeat_x,
+                repeat_y: bg.repeat_y,
                 ..Default::default()
             }
             .tile_size();

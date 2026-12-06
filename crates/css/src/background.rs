@@ -34,6 +34,60 @@ pub struct BackgroundSize {
     pub h: Length,
 }
 
+/// How a background image repeats on one axis (CSS Backgrounds 3 §2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RepeatKind {
+    #[default]
+    Repeat,
+    Space,
+    Round,
+    NoRepeat,
+}
+
+/// A `<repeat-style>`: the repeat of each axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct BackgroundRepeat {
+    pub x: RepeatKind,
+    pub y: RepeatKind,
+}
+
+impl RepeatKind {
+    fn parse(keyword: &str) -> Option<RepeatKind> {
+        Some(match keyword.to_ascii_lowercase().as_str() {
+            "repeat" => RepeatKind::Repeat,
+            "space" => RepeatKind::Space,
+            "round" => RepeatKind::Round,
+            "no-repeat" => RepeatKind::NoRepeat,
+            _ => return None,
+        })
+    }
+}
+
+/// A `<repeat-style>` (CSS Backgrounds 3 §2.4): `repeat-x`, `repeat-y`, or
+/// one or two of `repeat | space | round | no-repeat` (one value is for
+/// both axes); keywords in ASCII case. `None` if it is not valid.
+pub(crate) fn parse_repeat_style(comps: &[&str]) -> Option<BackgroundRepeat> {
+    use RepeatKind::{NoRepeat, Repeat};
+    let (x, y) = match comps {
+        [one] if one.eq_ignore_ascii_case("repeat-x") => (Repeat, NoRepeat),
+        [one] if one.eq_ignore_ascii_case("repeat-y") => (NoRepeat, Repeat),
+        [one] => {
+            let k = RepeatKind::parse(one)?;
+            (k, k)
+        }
+        [x, y] => (RepeatKind::parse(x)?, RepeatKind::parse(y)?),
+        _ => return None,
+    };
+    Some(BackgroundRepeat { x, y })
+}
+
+/// Reports whether a component can start or end a `<repeat-style>`.
+pub(crate) fn is_repeat_component(comp: &str) -> bool {
+    RepeatKind::parse(comp).is_some()
+        || comp.eq_ignore_ascii_case("repeat-x")
+        || comp.eq_ignore_ascii_case("repeat-y")
+}
+
 /// The image of one layer of a background: an item of the
 /// `background-image` list. The other values of the layer are in the lists
 /// of the other longhands ([`layer_value`]).
