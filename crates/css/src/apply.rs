@@ -1303,18 +1303,39 @@ fn line_height_value(value: &str, font_size_pt: f64) -> Option<Length> {
     })
 }
 
-/// A `font-weight` (CSS Fonts 4 §2.2: normal | bold | bolder | lighter |
-/// <number [1,1000]>) as whether it is bold; `None` if it is not valid. The
-/// style models two weights, 400 and 700, so a weight above 500 is bold:
-/// the face that font matching selects among 400 and 700 (§5.2). `bolder`
-/// of 400 is 700 and of 700 is 900; `lighter` of 400 is 100 and of 700 is
-/// 400 (§2.2, the table of relative weights).
-fn font_weight_is_bold(value: &str) -> Option<bool> {
+/// The computed `font-weight` (CSS Fonts 4 §2.2: normal | bold | bolder |
+/// lighter | <number [1,1000]>, keywords in ASCII case) of an element whose
+/// parent has the weight `parent`; `None` if the value is not valid.
+/// `bolder` and `lighter` follow the table of relative weights.
+pub fn font_weight(value: &str, parent: f64) -> Option<f64> {
     Some(match value.to_ascii_lowercase().as_str() {
-        "normal" | "lighter" => false,
-        "bold" | "bolder" => true,
-        _ => parse_number(value).filter(|w| (1.0..=1000.0).contains(w))? > 500.0,
+        "normal" => 400.0,
+        "bold" => 700.0,
+        "bolder" if parent < 350.0 => 400.0,
+        "bolder" if parent < 550.0 => 700.0,
+        "bolder" if parent < 900.0 => 900.0,
+        "bolder" => parent,
+        "lighter" if parent < 100.0 => parent,
+        "lighter" if parent < 550.0 => 100.0,
+        "lighter" if parent < 750.0 => 400.0,
+        "lighter" => 700.0,
+        _ => parse_number(value).filter(|w| (1.0..=1000.0).contains(w))?,
     })
+}
+
+/// True if a weight selects the bold face. The faces have two weights, 400
+/// and 700, and font matching (CSS Fonts 4 §5.2) selects 700 for a weight
+/// above 500.
+pub fn is_bold_weight(weight: f64) -> bool {
+    weight > 500.0
+}
+
+/// A `font-weight` as whether it is bold; `None` if it is not valid. The
+/// style models two weights, 400 and 700, so the parent weight is one of
+/// them: `bolder` of 400 is 700 and of 700 is 900, both bold; `lighter` of
+/// 400 is 100 and of 700 is 400, both not bold. So 400 gives the result.
+fn font_weight_is_bold(value: &str) -> Option<bool> {
+    font_weight(value, 400.0).map(is_bold_weight)
 }
 
 /// A `font-style` (CSS Fonts 4 §2.4: normal | italic | oblique

@@ -688,7 +688,9 @@ per-character positioning, `text-anchor`, and font resolution:
   values, named keywords, and the zero/negative cases.
 - `font-weight/` (12) — `normal`/`bold`, numeric, and the relative
   `bolder`/`lighter` keywords including both clamping ends and the
-  no-parent case.
+  no-parent case. `bolder-without-parent.svg` did not match (its `bolder`
+  line was 500, not bold) until the Rust port fixed it (rule
+  `svg-font-weight`, 2026-12-05).
 - `font-style/` (3), `font-family/` (6), `direction/` (1),
   `unicode-bidi/` (1).
 

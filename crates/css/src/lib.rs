@@ -36,6 +36,7 @@ mod util;
 mod value;
 mod varsubst;
 
+pub use apply::{font_weight, is_bold_weight};
 pub use background::{
     layer_value, BackgroundLayer, BackgroundPos, BackgroundSize, BackgroundSizeKind, BgList,
 };

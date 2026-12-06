@@ -15,8 +15,6 @@ use crate::geom::{parse_length, parse_number, parse_number_list};
 
 /// The font size of the root, in points (CSS `medium`).
 pub const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
-/// A font weight from this value is bold.
-const BOLD_WEIGHT_THRESHOLD: i32 = 600;
 /// The limit of `letter-spacing`, `word-spacing` and `baseline-shift`.
 pub(crate) const MAX_SPACING_PT: f64 = 1e6;
 /// `baseline-shift: sub` and `super`, as a fraction of the font size.
@@ -201,7 +199,9 @@ pub struct Style {
     pub font_size_pt: f64,
     pub font_bold: bool,
     pub font_italic: bool,
-    pub font_weight: i32,
+    /// The computed weight (CSS Fonts 4 §2.2), for `bolder` and `lighter`
+    /// of the children; `font_bold` is the face it selects.
+    pub font_weight: f64,
     pub text_anchor: TextAnchor,
     pub direction: Direction,
     /// Not inherited.
@@ -267,7 +267,7 @@ impl Default for Style {
             font_size_pt: DEFAULT_FONT_SIZE_PT,
             font_bold: false,
             font_italic: false,
-            font_weight: 400,
+            font_weight: 400.0,
             text_anchor: TextAnchor::Start,
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
@@ -850,27 +850,18 @@ fn clean_family_list(val: &str) -> String {
     out.join(", ")
 }
 
-fn step_weight(w: i32, dir: i32) -> i32 {
-    (w + dir * 100).clamp(100, 900)
-}
-
-fn apply_font_weight(s: &mut Style, parent_weight: i32, attr: &Resolved) {
+/// `font-weight` by the parser of the CSS crate (CSS Fonts 4 §2.2).
+fn apply_font_weight(s: &mut Style, parent_weight: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "font-weight") else {
         return;
     };
-    let val = &fold(val);
-    let w = match val.as_str() {
-        "normal" => 400,
-        "bold" => 700,
-        "bolder" => step_weight(parent_weight, 1),
-        "lighter" => step_weight(parent_weight, -1),
-        _ => match parse_number(val) {
-            Some(n) if (1.0..=1000.0).contains(&n) => n as i32,
-            _ => return unparseable("font-weight", val),
-        },
-    };
-    s.font_weight = w;
-    s.font_bold = w >= BOLD_WEIGHT_THRESHOLD;
+    match omnidoc_css::font_weight(val.trim(), parent_weight) {
+        Some(w) => {
+            s.font_weight = w;
+            s.font_bold = omnidoc_css::is_bold_weight(w);
+        }
+        None => unparseable("font-weight", val),
+    }
 }
 
 fn apply_font_style(s: &mut Style, attr: &Resolved) {
@@ -1109,7 +1100,7 @@ fn apply_kerning(s: &mut Style, attr: &Resolved) {
 
 /// The `font` shorthand: `[style] [variant] [weight] [stretch] size[/line-height] family`.
 /// A shorthand that does not parse changes nothing.
-fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: i32, attr: &Resolved) {
+fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "font") else {
         return;
     };
@@ -1124,7 +1115,12 @@ fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: i32, attr:
         return;
     }
     let fields: Vec<&str> = val.split_whitespace().collect();
-    let (mut italic, mut bold, mut weight) = (false, false, 400);
+    let (mut italic, mut weight) = (false, 400.0);
+    // A number is the weight if a size follows it; else it is the size.
+    let is_size = |token: &str| {
+        let token = token.split('/').next().unwrap_or_default();
+        resolve_font_size_token(token, parent_pt).is_some()
+    };
     let (mut variant_ignored, mut stretch_ignored) = (false, false);
     let mut i = 0;
     while i < fields.len() {
@@ -1137,10 +1133,21 @@ fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: i32, attr:
                     "svg: font shorthand's small-caps ignored: no small-caps face is bundled"
                 );
             }
-            "bold" => (weight, bold) = (700, true),
-            word @ ("bolder" | "lighter") => {
-                weight = step_weight(parent_weight, if word == "lighter" { -1 } else { 1 });
-                bold = weight >= BOLD_WEIGHT_THRESHOLD;
+            word @ ("bold" | "bolder" | "lighter") => {
+                weight = omnidoc_css::font_weight(word, parent_weight).unwrap_or(weight);
+            }
+            word if parse_number(word).is_some()
+                && fields.get(i + 1).is_some_and(|next| is_size(next)) =>
+            {
+                match omnidoc_css::font_weight(word, parent_weight) {
+                    Some(w) => weight = w,
+                    None => {
+                        crate::warn(&format!(
+                            "svg: ignoring font={val:?}: unparseable font-weight {word:?}"
+                        ));
+                        return;
+                    }
+                }
             }
             "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
             | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {
@@ -1178,7 +1185,7 @@ fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: i32, attr:
     s.font_family = family;
     s.font_italic = italic;
     s.font_weight = weight;
-    s.font_bold = bold;
+    s.font_bold = omnidoc_css::is_bold_weight(weight);
     s.font_variant_ignored = variant_ignored;
     s.font_stretch_ignored = stretch_ignored;
 }
@@ -1192,4 +1199,69 @@ fn resolve_font_size_token(token: &str, parent_pt: f64) -> Option<f64> {
         return Some(parent_pt * f);
     }
     parse_font_rel_length(token, parent_pt).filter(|v| *v >= 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Document;
+
+    /// The weight and the boldness of a group with `attr="value"` in a
+    /// group with `font-weight="parent"`.
+    fn weight(parent: &str, attr: &str, value: &str) -> (f64, bool) {
+        let src = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><g font-weight="{parent}"><g {attr}="{value}"/></g></svg>"#
+        );
+        let doc = Document::parse(src.as_bytes()).unwrap();
+        let ctx = CascadeCtx {
+            doc: &doc,
+            idx: None,
+            host: None,
+        };
+        let s = [Document::ROOT, 1, 2]
+            .into_iter()
+            .fold(Style::default(), |s, id| s.apply(id, &ctx));
+        (s.font_weight, s.font_bold)
+    }
+
+    // Rule `svg-font-weight`: `font-weight` follows CSS Fonts 4 §2.2:
+    // normal | bold | bolder | lighter | <number [1,1000]>, keywords in
+    // ASCII case, `bolder` and `lighter` by the table of relative weights,
+    // and a weight above 500 selects the bold face (§5.2). An invalid value
+    // keeps the inherited weight.
+    #[test]
+    fn font_weight_follows_css_fonts_4() {
+        for (parent, value, want) in [
+            ("400", "BOLD", (700.0, true)),
+            ("400", "550", (550.0, true)),
+            ("400", "500", (500.0, false)),
+            ("400", "450.5", (450.5, false)),
+            ("300", "bolder", (400.0, false)),
+            ("400", "bolder", (700.0, true)),
+            ("600", "bolder", (900.0, true)),
+            ("950", "bolder", (950.0, true)),
+            ("50", "lighter", (50.0, false)),
+            ("500", "lighter", (100.0, false)),
+            ("600", "lighter", (400.0, false)),
+            ("800", "lighter", (700.0, true)),
+            ("700", "bogus", (700.0, true)),
+            ("700", "0", (700.0, true)),
+            ("700", "1001", (700.0, true)),
+        ] {
+            assert_eq!(
+                weight(parent, "font-weight", value),
+                want,
+                "{parent} {value}"
+            );
+        }
+        // The `font` shorthand takes the same weights.
+        for (parent, value, want) in [
+            ("400", "600 12px serif", (600.0, true)),
+            ("400", "550 12px serif", (550.0, true)),
+            ("700", "bolder 12px serif", (900.0, true)),
+            ("700", "12 serif", (400.0, false)),
+        ] {
+            assert_eq!(weight(parent, "font", value), want, "{parent} {value}");
+        }
+    }
 }

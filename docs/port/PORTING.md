@@ -2542,6 +2542,19 @@ Go defects that the port copied, then fixed. The tests are in
   it. The function now skips CSS white space first. Test: `mask_url_with_white_space` in
   `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus value has white space before
   `url(`.
+- `svg-font-weight`: `crates/svg` had its own `font-weight` parser (Go `style.go`): `bolder`
+  and `lighter` added or took 100 (limited to 100..900), a weight of 600 or more was bold, the
+  keywords were lower-cased with Unicode folding, and the `font` shorthand took no number
+  weight (`font="600 12px serif"` read 600 as the size). CSS Fonts 4 §2.2: `font-weight` is
+  normal | bold | bolder | lighter | <number [1,1000]>, with keywords in ASCII case;
+  `bolder` and `lighter` follow the table of relative weights (`bolder` of 400 is 700, of 600
+  is 900); with the faces 400 and 700, font matching (§5.2) selects bold above 500. The CSS
+  crate now exports its parser as `font_weight(value, parent)` and `is_bold_weight` (rule
+  `css-font-keywords` uses them, with no change of result), and the SVG style uses them; the
+  weight is an `f64`. In the shorthand a number is the weight if a size follows it. Test:
+  `font_weight_follows_css_fonts_4` in `crates/svg/src/style.rs`. Snapshot:
+  `text/font-weight/bolder-without-parent.svg` (the `bolder` line is bold, was 500 and
+  regular; the file compares it with a line of weight 700).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2584,7 +2597,6 @@ Wrong output (fix):
   - The legacy `<font size="++1">` is accepted.
   - `ua.css` has no rules for `small` and `big`.
   - The font weight is a bool, so `bolder` on a parent of weight 300 gives bold.
-  - `crates/svg` has its own `font-weight` parser (not reviewed).
   - `#123` is accepted as an id selector (Selectors 4 needs an id-type hash).
   - `grid-area: <name>` is an area name that wins over a later `grid-row` or `grid-column`, so
     an unset of one grid line also clears the area name.

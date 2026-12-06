@@ -183,6 +183,9 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   `objectBoundingBox` content).
 - SVG: `svg-mask-url-space` (a `mask="  url(#id)"` with white space before `url(` on a `mask`
   element gave a wrong id, so a cycle of masks was not found; the white space is now skipped).
+- SVG: `svg-font-weight` (`bolder` and `lighter` stepped the weight by 100, so `bolder` text
+  in a normal parent was not bold, a weight from 501 to 599 was not bold, and a number in the
+  `font` shorthand was not a weight; SVG text now uses the CSS Fonts 4 parser of the CSS crate).
 
 ## [1.1.2] — 2026-10-29
 
