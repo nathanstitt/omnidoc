@@ -81,7 +81,7 @@ impl<'a> PosCbOwner<'a> {
         }
     }
 
-    fn is_node(&self, b: &BoxNode) -> bool {
+    pub(crate) fn is_node(&self, b: &BoxNode) -> bool {
         self.node.is_some_and(|n| std::ptr::eq(n, b))
     }
 }
@@ -90,7 +90,27 @@ impl<'a> PosCbOwner<'a> {
 pub(crate) struct DeferredAbs<'a> {
     pub node: &'a BoxNode,
     pub cb: PosCbOwner<'a>,
+    /// The grid area that is the containing block, if the owner of `cb`
+    /// is a grid container (CSS Grid 2 §9.1).
+    pub area: GridAreaCb,
 }
+
+impl<'a> DeferredAbs<'a> {
+    pub fn new(node: &'a BoxNode, cb: PosCbOwner<'a>) -> DeferredAbs<'a> {
+        DeferredAbs {
+            node,
+            cb,
+            area: GridAreaCb::default(),
+        }
+    }
+}
+
+/// The edges (left, top, right, bottom) of the grid area of an absolutely
+/// positioned child of a grid container, from the content box of the
+/// container. `None` is the padding edge of the container: the edge of an
+/// `auto` line (CSS Grid 2 §9.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct GridAreaCb(pub [Option<f64>; 4]);
 
 /// A relatively positioned fragment on its way to the nearest stacking
 /// context, with the clips of the ancestors that it passed.
@@ -574,17 +594,13 @@ impl<'a> Engine<'a> {
             }
             match child.position {
                 PositionKind::Absolute => {
-                    flow.pos_ctx.deferred.push(DeferredAbs {
-                        node: child,
-                        cb: flow.pos_cb,
-                    });
+                    let d = DeferredAbs::new(child, flow.pos_cb);
+                    flow.pos_ctx.deferred.push(d);
                     continue;
                 }
                 PositionKind::Fixed => {
-                    flow.pos_ctx.deferred.push(DeferredAbs {
-                        node: child,
-                        cb: PosCbOwner::PAGE,
-                    });
+                    let d = DeferredAbs::new(child, PosCbOwner::PAGE);
+                    flow.pos_ctx.deferred.push(d);
                     continue;
                 }
                 _ => {}
@@ -758,19 +774,27 @@ impl<'a> Engine<'a> {
         };
         let mut i = 0;
         while i < pos_ctx.deferred.len() {
-            let (node, owner) = (pos_ctx.deferred[i].node, pos_ctx.deferred[i].cb);
+            let d = &pos_ctx.deferred[i];
+            let (node, owner, area) = (d.node, d.cb, d.area);
             i += 1;
             let cb_frag = owner.frag.filter(|_| !owner.is_page);
-            // The padding box of the positioned ancestor (CSS 2.1 §10.1).
+            // The padding box of the positioned ancestor (CSS 2.1 §10.1),
+            // or the grid area in it.
             let cb = match (cb_frag, owner.node) {
                 (Some(id), Some(owner_node)) => {
                     let f = &self.frags.0[id];
                     let ed = used_edges(owner_node, f.w);
+                    let (x0, y0) = (f.x + ed.bl, f.y + ed.bt);
+                    let (x1, y1) = (f.x + f.w - ed.br, f.y + f.h - ed.bb);
+                    let (cx, cy) = (x0 + ed.pl, y0 + ed.pt);
+                    let [l, t, r, b] = area.0;
+                    let (x0, y0) = (l.map_or(x0, |v| cx + v), t.map_or(y0, |v| cy + v));
+                    let (x1, y1) = (r.map_or(x1, |v| cx + v), b.map_or(y1, |v| cy + v));
                     Rect {
-                        x: f.x + ed.bl,
-                        y: f.y + ed.bt,
-                        w: f.w - ed.bl - ed.br,
-                        h: f.h - ed.bt - ed.bb,
+                        x: x0,
+                        y: y0,
+                        w: (x1 - x0).max(0.0),
+                        h: (y1 - y0).max(0.0),
                     }
                 }
                 _ => page_rect,

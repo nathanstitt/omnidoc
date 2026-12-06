@@ -2976,6 +2976,20 @@ Go defects that the port copied, then fixed. The tests are in
   `linked_sheets_import_and_resolve_urls` (`crates/layout-css/tests/layout.rs`). WPT: 5 now
   pass (`CSS2/cascade/at-import-002`, `-006`, `CSS2/media/media-dependency-002`, `-004`,
   `-005`). No snapshot changes.
+- `grid-abspos-area-cb` (Layout, found 2026-12-05): an absolutely positioned child of a grid
+  container with grid lines used the padding box of the grid as its containing block. CSS
+  Grid 2 §9.1: its containing block is its grid area; an `auto` line, a line that is not in
+  the grid (also by a span), and a span from an `auto` line are the padding edge; lines in the
+  wrong order change places and an end line equal to the start line is removed (§8.3.1). A
+  line between two tracks is the edge of the track in the area, not of the gap.
+  `DeferredAbs::area` (`GridAreaCb`) has the edges, from the content box of the grid; RTL
+  mirrors the columns. A grid with no items now has its explicit tracks (before, it had no
+  content). Test: `absolute_grid_child_uses_its_grid_area` in
+  `crates/layout-css/tests/layout.rs`. WPT: 1 now passes
+  (`css-grid/abspos/positioned-grid-items-negative-indices-003`); 4 others differ in fewer
+  pixels. Most of the other `css-grid/abspos` tests use `#grid > div`: the child combinator
+  is not supported, so the positions do not apply. `subgrid/abs-pos-002` differs in more
+  pixels: subgrid is not supported, so the area comes from wrong tracks. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -3024,8 +3038,6 @@ Wrong output (fix):
     against the specification).
 
 - Layout (found 2026-12-05):
-  - An absolutely positioned grid child with grid lines does not use its grid area as its
-    containing block (CSS Grid §9.1).
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`

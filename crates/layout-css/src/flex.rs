@@ -497,7 +497,7 @@ impl<'a> Engine<'a> {
                 PositionKind::Fixed => PosCbOwner::PAGE,
                 _ => return true,
             };
-            pos_ctx.deferred.push(DeferredAbs { node: it, cb });
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
             false
         });
         if items.is_empty() {

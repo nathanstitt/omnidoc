@@ -307,6 +307,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - HTML: `css-import-sheet-urls` (`@import` was not read; a URL in a linked sheet was resolved
   against the document, not the sheet; `Stylesheet::imports`, `Stylesheet::map_urls` and
   `omnidoc_css::Import` are new).
+- Layout: `grid-abspos-area-cb` (an absolutely positioned grid child with grid lines used the
+  padding box of the grid, not its grid area, as its containing block).
 
 ## [1.1.2] — 2026-10-29
 

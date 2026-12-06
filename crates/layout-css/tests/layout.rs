@@ -297,6 +297,27 @@ fn linked_sheets_import_and_resolve_urls() {
     assert_eq!(cycles, 3, "{log:?}");
 }
 
+// CSS Grid 2 §9.1: the containing block of an absolutely positioned child
+// of a grid container is its grid area; an `auto` line is the padding
+// edge, and so is a line that is not in the grid.
+#[test]
+fn absolute_grid_child_uses_its_grid_area() {
+    let html = r#"<html><body style="margin:0">
+        <div style="display:grid; position:relative; width:300px; height:100px;
+             padding:10px; grid-template-columns:100px 100px 100px;
+             grid-template-rows:50px 50px">
+          <div style="position:absolute; top:0; right:0; bottom:0; left:0; grid-column:2 / 4; grid-row:2;
+               background:rgb(255,0,0)"></div>
+          <div style="position:absolute; top:0; right:0; bottom:0; left:0; grid-column:auto / 2; grid-row:1 / 9;
+               background:rgb(0,0,255)"></div>
+        </div></body></html>"#;
+    let page = &pages(html, 800.0, 0.0)[0];
+    let rects = |c| -> Vec<_> { backgrounds(page, c).iter().map(rect).collect() };
+    // `grid-row: 2` has the end line `auto`: the bottom padding edge.
+    assert_eq!(rects(rgb(255, 0, 0)), [(110.0, 60.0, 200.0, 60.0)]);
+    assert_eq!(rects(rgb(0, 0, 255)), [(0.0, 10.0, 110.0, 110.0)]);
+}
+
 // CSS Tables 3 §3.9.2: the width of a column box is the least width of its
 // column, also when no cell is in the column.
 #[test]

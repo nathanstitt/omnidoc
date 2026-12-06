@@ -9,7 +9,7 @@ use omnidoc_css::{
 };
 
 use crate::boxtree::{BoxNode, DisplayKind, PositionKind};
-use crate::engine::{DeferredAbs, Engine, FlowCtx, Interior, PosCbOwner};
+use crate::engine::{DeferredAbs, Engine, FlowCtx, GridAreaCb, Interior, PosCbOwner};
 use crate::flex::content_offsets;
 use crate::fragment::FragId;
 use crate::geom::{is_auto, len_or_zero};
@@ -370,6 +370,63 @@ fn locked_line(start: &GridLine, end: &GridLine, explicit: i64) -> i64 {
     -1
 }
 
+/// The lines (start, end) of one axis of an absolutely positioned child
+/// whose containing block is the grid (CSS Grid 2 §9.1); `None` is `auto`,
+/// the padding edge. A line that is not in the grid of `total` tracks,
+/// also by a span, is `auto`, and so is a span from an `auto` line. As
+/// for an item (§8.3.1), lines in the wrong order change places, and an
+/// end line equal to the start line is removed.
+fn abs_lines(
+    start: &GridLine,
+    end: &GridLine,
+    explicit: i64,
+    total: i64,
+) -> (Option<i64>, Option<i64>) {
+    let num = |l: &GridLine| {
+        (l.kind == LineKind::Num).then(|| if l.n > 0 { l.n - 1 } else { explicit + 1 + l.n })
+    };
+    let span = |l: &GridLine| (l.kind == LineKind::Span).then(|| l.n.max(1));
+    let (mut s, mut e) = (num(start), num(end));
+    match (s, e, span(start), span(end)) {
+        (Some(a), Some(b), ..) if a == b => e = None,
+        (Some(a), Some(b), ..) if a > b => (s, e) = (e, s),
+        (Some(a), None, _, Some(n)) => e = Some(a + n),
+        (None, Some(b), Some(n), _) => s = Some(b - n),
+        _ => {}
+    }
+    let exists = |v: &i64| (0..=total).contains(v);
+    (s.filter(exists), e.filter(exists))
+}
+
+/// The edges of the lines (start, end) of an axis whose tracks are at
+/// `pos` with the sizes `sizes`, from the content edge. A line between two
+/// tracks is the edge of the track in the area, not of the gap.
+fn area_edges(
+    pos: &[f64],
+    sizes: &[f64],
+    lines: (Option<i64>, Option<i64>),
+) -> (Option<f64>, Option<f64>) {
+    let n = sizes.len();
+    let end_of = |i: usize| pos[i] + sizes[i];
+    let start = lines.0.filter(|_| n > 0).map(|l| {
+        let l = l as usize;
+        if l < n {
+            pos[l]
+        } else {
+            end_of(n - 1)
+        }
+    });
+    let end = lines.1.filter(|_| n > 0).map(|l| {
+        let l = l as usize;
+        if l > 0 {
+            end_of(l - 1)
+        } else {
+            pos[0]
+        }
+    });
+    (start, end)
+}
+
 /// The placement with each named line that names an area of
 /// `grid-template-areas` as its line number (CSS Grid 2 §8.3: an area
 /// `main` gives the implicit lines `main-start` and `main-end`, and a start
@@ -650,18 +707,21 @@ impl<'a> Engine<'a> {
             pos_ctx, pos_cb, ..
         } = flow;
         let mut items: Vec<&'a BoxNode> = b.children.iter().collect();
+        // The children whose containing block is a grid area of this
+        // container: (the index in the deferred list, the child).
+        let mut in_areas: Vec<(usize, &'a BoxNode)> = Vec::new();
         items.retain(|it| {
             let cb = match it.position {
                 PositionKind::Absolute => pos_cb,
                 PositionKind::Fixed => PosCbOwner::PAGE,
                 _ => return true,
             };
-            pos_ctx.deferred.push(DeferredAbs { node: it, cb });
+            if it.position == PositionKind::Absolute && cb.is_node(b) {
+                in_areas.push((pos_ctx.deferred.len(), it));
+            }
+            pos_ctx.deferred.push(DeferredAbs::new(it, cb));
             false
         });
-        if items.is_empty() {
-            return Interior::default();
-        }
         let col_gap = len_or_zero(s.column_gap, fs, 0.0).max(0.0);
         let row_gap = len_or_zero(s.row_gap, fs, 0.0).max(0.0);
         // The content height of the container, if it is definite; 0 if not:
@@ -673,10 +733,11 @@ impl<'a> Engine<'a> {
         let row_tracks = s.grid_template_rows.expand_gap(row_avail, row_gap);
         let placements: Vec<&GridPlacement> =
             items.iter().map(|it| &it.style.grid_placement).collect();
+        let (explicit_cols, explicit_rows) = (col_tracks.len() as i64, row_tracks.len() as i64);
         let (areas, n_cols, n_rows) = place_items(
             &placements,
-            col_tracks.len() as i64,
-            row_tracks.len() as i64,
+            explicit_cols,
+            explicit_rows,
             &s.grid_template_areas,
             &s.grid_auto_flow,
         );
@@ -782,6 +843,18 @@ impl<'a> Engine<'a> {
         );
         let mut col_pos = track_positions(&col_sizes, col_gap, col_lead, col_between);
         let row_pos = track_positions(&row_sizes, row_gap, row_lead, row_between);
+        for &(d, it) in &in_areas {
+            let p = area_lines(&it.style.grid_placement, &s.grid_template_areas);
+            let cols = abs_lines(&p.col_start, &p.col_end, explicit_cols, n_cols);
+            let rows = abs_lines(&p.row_start, &p.row_end, explicit_rows, n_rows);
+            let (mut left, mut right) = area_edges(&col_pos, &col_sizes, cols);
+            if rtl {
+                let mirror = |v: Option<f64>| v.map(|v| content_w - v);
+                (left, right) = (mirror(right), mirror(left));
+            }
+            let (top, bottom) = area_edges(&row_pos, &row_sizes, rows);
+            pos_ctx.deferred[d].area = GridAreaCb([left, top, right, bottom]);
+        }
         if rtl {
             for (pos, size) in col_pos.iter_mut().zip(&col_sizes) {
                 *pos = content_w - *pos - size;
