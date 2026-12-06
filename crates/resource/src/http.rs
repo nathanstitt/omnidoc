@@ -18,7 +18,7 @@ use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use omnidoc_gostd::url::{self, Url};
+use crate::url::{self, Url};
 
 use crate::dataurl::decode_data_url;
 use crate::proxy::{CgiProxy, ProxyConfig, ProxyFunc};
@@ -80,9 +80,9 @@ pub fn redact(u: &Url) -> String {
     if !r.raw_query.is_empty() || r.force_query {
         r.raw_query.clear();
         r.force_query = false;
-        return r.string() + "?…";
+        return r.to_string() + "?…";
     }
-    r.string()
+    r.to_string()
 }
 
 /// Go `HTTPLoader.fetch`.
@@ -230,7 +230,7 @@ fn get(first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
             let mut r = target.clone();
             r.fragment.clear();
             r.raw_fragment.clear();
-            r.string()
+            r.to_string()
         });
         target = next;
     }
@@ -242,7 +242,7 @@ fn request_url(u: &Url) -> String {
     r.user = None;
     r.fragment.clear();
     r.raw_fragment.clear();
-    r.string()
+    r.to_string()
 }
 
 /// The scheme, the host and the port (with the default port) of two URLs
@@ -273,7 +273,7 @@ fn agent(target: &Url) -> Result<ureq::Agent, FetchError> {
     static AGENTS: OnceLock<Mutex<HashMap<String, ureq::Agent>>> = OnceLock::new();
     let proxy = proxies()
         .proxy_for(target)?
-        .map(|p| p.string())
+        .map(|p| p.to_string())
         .unwrap_or_default();
     let mut agents = AGENTS
         .get_or_init(Default::default)

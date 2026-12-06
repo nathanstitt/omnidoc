@@ -1,13 +1,14 @@
 //! Loads the resources that a document refers to (stylesheets, images,
 //! fonts) from a reference. Port of Go `pkg/resource`.
 //!
-//! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs and (with
-//! the feature `http`) [`HttpLoader`].
+//! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs, the URL
+//! parser ([`url`]) and (with the feature `http`) [`HttpLoader`].
 
 mod dataurl;
 #[cfg(feature = "http")]
 mod http;
 pub mod proxy;
+pub mod url;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -366,7 +366,7 @@ impl Document {
         if raw_url.is_empty() {
             return Err(Repr::EmptyUrl.into());
         }
-        let u = omnidoc_gostd::url::parse(raw_url).map_err(Repr::Url)?;
+        let u = omnidoc_resource::url::parse(raw_url).map_err(Repr::Url)?;
         if u.scheme != "http" && u.scheme != "https" {
             return Err(Repr::Scheme {
                 url: raw_url.to_string(),

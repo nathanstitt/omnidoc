@@ -4,7 +4,6 @@
 //! same input gives the same result.
 
 pub mod path;
-pub mod url;
 
 /// Go `strconv.ParseFloat(word, 64)`: a word is a number if this accepts it.
 ///
@@ -451,19 +450,23 @@ mod tests {
 
     #[test]
     fn error_chain_joins_the_sources() {
-        let inner = std::io::Error::other("c");
-        let e = url::ParseError {
-            url: "u".into(),
-            kind: url::ParseErrorKind::Host(url::AddrError {
-                addr: "a".into(),
-                reason: "b",
-                at: None,
-            }),
-        };
-        assert_eq!(
-            ErrorChain(&e).to_string(),
-            r#"invalid URL "u": invalid host: invalid IP address "a": b"#
+        #[derive(Debug)]
+        struct Wrap(&'static str, Option<Box<Wrap>>);
+        impl std::fmt::Display for Wrap {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.0)
+            }
+        }
+        impl std::error::Error for Wrap {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.1.as_deref().map(|e| e as _)
+            }
+        }
+        let e = Wrap(
+            "a",
+            Some(Box::new(Wrap("b", Some(Box::new(Wrap("c", None)))))),
         );
-        assert_eq!(ErrorChain(&inner).to_string(), "c");
+        assert_eq!(ErrorChain(&e).to_string(), "a: b: c");
+        assert_eq!(ErrorChain(&Wrap("c", None)).to_string(), "c");
     }
 }

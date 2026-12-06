@@ -930,7 +930,6 @@ name = "omnidoc-gostd"
 version = "0.0.0"
 dependencies = [
  "libm",
- "thiserror",
 ]
 
 [[package]]

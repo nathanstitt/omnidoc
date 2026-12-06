@@ -1,10 +1,11 @@
-//! The part of Go `net/url` that the resource loaders use: `Parse`,
-//! `ResolveReference`, `String`, `EscapedPath`, the user information, and
-//! the error text. A URL here is a Go URL, not a WHATWG URL: the `url`
-//! crate resolves and writes URLs by other rules.
+//! RFC 3986 URLs as the loaders read them: [`parse`], reference resolution
+//! ([`Url::resolve_reference`]), the text of a URL (its `Display`), the
+//! escaped path, and the user information. The parser keeps the parts as
+//! they are written (no WHATWG normalization: the `url` crate resolves and
+//! writes URLs by other rules).
 //!
 //! A decoded part (`path`, `fragment`, `host`, the user name and password)
-//! is a Go string, so it can hold bytes that are not UTF-8 (`%FF`).
+//! is bytes, because an escape can give bytes that are not UTF-8 (`%FF`).
 
 /// A URL that did not parse: the URL, and the cause as the source.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -71,7 +72,7 @@ fn lossy(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
 
-/// The parts of a URL that are escaped by their own rules (Go `encoding`).
+/// The parts of a URL that are escaped by their own rules.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Path,
@@ -81,7 +82,8 @@ enum Mode {
     Fragment,
 }
 
-/// Go `shouldEscape` (`gen_encoding_table.go`).
+/// True when byte `c` must be written as `%XX` in a part of the given
+/// kind (RFC 3986 2.2, 2.3 and 3.2.2).
 fn should_escape(c: u8, mode: Mode) -> bool {
     if c.is_ascii_alphanumeric() {
         return false;
@@ -130,7 +132,9 @@ fn unhex(c: u8) -> u8 {
     }
 }
 
-/// Go `unescape`.
+/// The bytes of a part with each `%XX` decoded. An escape that is not
+/// two hex digits, an escape that a host does not allow, and a host
+/// character that must be escaped are errors.
 fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, ParseErrorKind> {
     let mut i = 0;
     while i < s.len() {
@@ -180,7 +184,7 @@ fn unescape(s: &[u8], mode: Mode) -> Result<Vec<u8>, ParseErrorKind> {
     Ok(out)
 }
 
-/// Go `escape`.
+/// A part with each byte that must be escaped written as `%XX`.
 fn escape(s: &[u8], mode: Mode) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(s.len());
@@ -196,7 +200,7 @@ fn escape(s: &[u8], mode: Mode) -> String {
     out
 }
 
-/// Go `url.Userinfo`.
+/// The user information of a URL (`user:password@`), decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Userinfo {
     pub username: Vec<u8>,
@@ -204,36 +208,49 @@ pub struct Userinfo {
     pub password: Option<Vec<u8>>,
 }
 
-impl Userinfo {
-    /// Go `Userinfo.String`.
-    pub fn string(&self) -> String {
-        let mut s = escape(&self.username, Mode::UserPassword);
+/// The escaped user name, and `:` and the escaped password when there is
+/// one.
+impl std::fmt::Display for Userinfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&escape(&self.username, Mode::UserPassword))?;
         if let Some(p) = &self.password {
-            s.push(':');
-            s.push_str(&escape(p, Mode::UserPassword));
+            write!(f, ":{}", escape(p, Mode::UserPassword))?;
         }
-        s
+        Ok(())
     }
 }
 
-/// Go `url.URL`.
+/// A URL split into its parts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Url {
+    /// In lower case; empty for a relative URL.
     pub scheme: String,
+    /// The text after `scheme:` when it does not start with `/`
+    /// (`mailto:a@b`).
     pub opaque: String,
     pub user: Option<Userinfo>,
+    /// The decoded host and port (an IPv6 host in brackets).
     pub host: Vec<u8>,
+    /// The decoded path.
     pub path: Vec<u8>,
+    /// The path as written, when the escapes of `path` do not give it
+    /// back; else empty.
     pub raw_path: String,
+    /// `scheme:/path` with no `//`.
     pub omit_host: bool,
+    /// A `?` with an empty query.
     pub force_query: bool,
+    /// The query as written, with no `?`.
     pub raw_query: String,
+    /// The decoded fragment.
     pub fragment: Vec<u8>,
+    /// The fragment as written, when the escapes of `fragment` do not give
+    /// it back; else empty.
     pub raw_fragment: String,
 }
 
-/// Go `url.Parse`. The error names the part of the URL that failed (the
-/// URL with no fragment, unless the fragment failed).
+/// Parses an absolute or relative URL. The error names the part of the URL
+/// that failed (the URL with no fragment, unless the fragment failed).
 pub fn parse(raw: &str) -> Result<Url, ParseError> {
     let (u, frag) = match raw.split_once('#') {
         Some((u, f)) => (u, Some(f)),
@@ -250,7 +267,8 @@ pub fn parse(raw: &str) -> Result<Url, ParseError> {
     Ok(url)
 }
 
-/// Go `getScheme`.
+/// The scheme (letters, then letters, digits, `+`, `-` and `.`, before a
+/// `:`) and the rest; an empty scheme when there is none.
 fn get_scheme(raw: &str) -> Result<(&str, &str), ParseErrorKind> {
     for (i, c) in raw.bytes().enumerate() {
         match c {
@@ -264,7 +282,7 @@ fn get_scheme(raw: &str) -> Result<(&str, &str), ParseErrorKind> {
     Ok(("", raw))
 }
 
-/// Go `parse(rawURL, false)`.
+/// Parses a URL that has no fragment.
 fn parse_no_fragment(raw: &str) -> Result<Url, ParseErrorKind> {
     if raw.bytes().any(|b| b < b' ' || b == 0x7f) {
         return Err(ParseErrorKind::ControlChar);
@@ -308,7 +326,8 @@ fn parse_no_fragment(raw: &str) -> Result<Url, ParseErrorKind> {
     Ok(url)
 }
 
-/// Go `validUserinfo`.
+/// True when the user information has only the characters of RFC 3986
+/// 3.2.1 (and `@`).
 fn valid_userinfo(s: &str) -> bool {
     s.chars().all(|r| {
         r.is_ascii_alphanumeric()
@@ -335,7 +354,7 @@ fn valid_userinfo(s: &str) -> bool {
     })
 }
 
-/// Go `parseAuthority`.
+/// The user information and the host of an authority (`user@host:port`).
 fn parse_authority(authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), ParseErrorKind> {
     let at = authority.rfind('@');
     let host = parse_host(at.map_or(authority, |i| &authority[i + 1..]))?;
@@ -359,13 +378,14 @@ fn parse_authority(authority: &str) -> Result<(Option<Userinfo>, Vec<u8>), Parse
     Ok((Some(user), host))
 }
 
-/// Go `validOptionalPort`.
+/// True for "" or `:` and digits.
 fn valid_optional_port(port: &str) -> bool {
     port.is_empty() || (port.starts_with(':') && port[1..].bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Go `parseHost` (with `urlstrictcolons=1`, the default of Go 1.26: the
-/// port starts at the first colon).
+/// The decoded host and port. The port starts at the first colon (after
+/// the `]` of an IPv6 literal); an IPv6 literal must be a valid address,
+/// with an optional zone after `%25`.
 fn parse_host(host: &str) -> Result<Vec<u8>, ParseErrorKind> {
     let invalid_port = |p: &str| ParseErrorKind::Port(p.to_string());
     match host.rfind('[') {
@@ -411,14 +431,16 @@ fn parse_host(host: &str) -> Result<Vec<u8>, ParseErrorKind> {
     unescape(host.as_bytes(), Mode::Host)
 }
 
-/// Go `netip.ParseAddr`: the address and its zone (after `%`).
+/// An IPv4 address (four decimal fields, no leading zeros) or an IPv6
+/// address (with an optional embedded IPv4 address and an optional zone
+/// after `%`), and its zone.
 pub fn parse_addr(s: &[u8]) -> Result<(std::net::IpAddr, Option<String>), AddrError> {
     let is_v4 = check_addr(s)?;
     let (addr, zone) = match s.iter().position(|&c| c == b'%') {
         Some(i) => (&s[..i], Some(lossy(&s[i + 1..]))),
         None => (s, None),
     };
-    // The Go checks passed: the text is an address that Rust can read.
+    // The checks passed: the text is an address that `std` can read.
     let fail = || AddrError {
         addr: lossy(s),
         reason: "unable to parse IP",
@@ -433,7 +455,8 @@ pub fn parse_addr(s: &[u8]) -> Result<(std::net::IpAddr, Option<String>), AddrEr
     Ok((ip, zone))
 }
 
-/// The checks of Go `netip.ParseAddr`: true for an IPv4 address.
+/// The syntax checks of [`parse_addr`], with the reason of a failure: true
+/// for an IPv4 address.
 fn check_addr(s: &[u8]) -> Result<bool, AddrError> {
     let fail = |reason: &'static str, at: Option<&[u8]>| AddrError {
         addr: lossy(s),
@@ -453,7 +476,8 @@ fn check_addr(s: &[u8]) -> Result<bool, AddrError> {
 
 type Fail<'a> = dyn Fn(&'static str, Option<&[u8]>) -> AddrError + 'a;
 
-/// Go `parseIPv4Fields`.
+/// Checks the four decimal fields of an IPv4 address in
+/// `input[off..end]`.
 fn parse_ipv4_fields(input: &[u8], off: usize, end: usize, fail: &Fail) -> Result<(), AddrError> {
     let s = &input[off..end];
     let (mut val, mut pos, mut digits) = (0u32, 0, 0);
@@ -492,7 +516,9 @@ fn parse_ipv4_fields(input: &[u8], off: usize, end: usize, fail: &Fail) -> Resul
     Ok(())
 }
 
-/// Go `parseIPv6`, without the address.
+/// Checks the syntax of an IPv6 address: eight groups of up to four hex
+/// digits, one `::` at most, an IPv4 address in place of the last two
+/// groups, and a zone after `%`.
 fn parse_ipv6(input: &[u8], fail: &Fail) -> Result<(), AddrError> {
     let mut s = input;
     let mut zone_len = None;
@@ -588,7 +614,9 @@ fn parse_ipv6(input: &[u8], fail: &Fail) -> Result<(), AddrError> {
     }
 }
 
-/// Go `validEncoded`.
+/// True when `s` is a valid escaped form of a part: each byte is a
+/// sub-delimiter, `:`, `@`, `[`, `]`, `%` or a byte the part does not
+/// escape.
 fn valid_encoded(s: &str, mode: Mode) -> bool {
     s.bytes().all(|c| {
         matches!(
@@ -613,7 +641,8 @@ fn valid_encoded(s: &str, mode: Mode) -> bool {
 }
 
 impl Url {
-    /// Go `setPath`.
+    /// Sets the path from its escaped text; `raw_path` keeps the text when
+    /// its escapes differ from the default ones.
     pub fn set_path(&mut self, p: &str) -> Result<(), ParseErrorKind> {
         self.path = unescape(p.as_bytes(), Mode::Path)?;
         self.raw_path = if escape(&self.path, Mode::Path) == p {
@@ -624,7 +653,7 @@ impl Url {
         Ok(())
     }
 
-    /// Go `setFragment`.
+    /// Sets the fragment from its escaped text, as [`Url::set_path`].
     fn set_fragment(&mut self, f: &str) -> Result<(), ParseErrorKind> {
         self.fragment = unescape(f.as_bytes(), Mode::Fragment)?;
         self.raw_fragment = if escape(&self.fragment, Mode::Fragment) == f {
@@ -635,7 +664,8 @@ impl Url {
         Ok(())
     }
 
-    /// Go `EscapedPath`.
+    /// The escaped path: `raw_path` when it is a valid escaped form of the
+    /// path, else the path with the default escapes.
     pub fn escaped_path(&self) -> String {
         if !self.raw_path.is_empty()
             && valid_encoded(&self.raw_path, Mode::Path)
@@ -649,7 +679,7 @@ impl Url {
         escape(&self.path, Mode::Path)
     }
 
-    /// Go `EscapedFragment`.
+    /// The escaped fragment, as [`Url::escaped_path`].
     pub fn escaped_fragment(&self) -> String {
         if !self.raw_fragment.is_empty()
             && valid_encoded(&self.raw_fragment, Mode::Fragment)
@@ -661,8 +691,11 @@ impl Url {
         escape(&self.fragment, Mode::Fragment)
     }
 
-    /// Go `URL.String`.
-    pub fn string(&self) -> String {
+    /// The URL text: the escaped parts, with `//` when there is an
+    /// authority, `%2F` for a path that starts with `//` and has no
+    /// authority, and `./` before a relative path whose first segment has a
+    /// colon.
+    fn text(&self) -> String {
         let mut buf = String::new();
         if !self.scheme.is_empty() {
             buf.push_str(&self.scheme);
@@ -677,7 +710,7 @@ impl Url {
                     buf.push_str("//");
                 }
                 if let Some(u) = &self.user {
-                    buf.push_str(&u.string());
+                    buf.push_str(&u.to_string());
                     buf.push('@');
                 }
                 buf.push_str(&escape(&self.host, Mode::Host));
@@ -706,7 +739,7 @@ impl Url {
         buf
     }
 
-    /// Go `ResolveReference`: `r` resolved against `self` (RFC 3986 5.2).
+    /// `r` resolved against `self` (RFC 3986 5.2).
     pub fn resolve_reference(&self, r: &Url) -> Url {
         let mut url = r.clone();
         if r.scheme.is_empty() {
@@ -744,7 +777,14 @@ impl Url {
     }
 }
 
-/// Go `resolvePath`: the dot segments removed (RFC 3986 5.2.4).
+impl std::fmt::Display for Url {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+/// `r` merged with `base` (RFC 3986 5.2.3), then the dot segments removed
+/// (5.2.4).
 fn resolve_path(base: &str, r: &str) -> String {
     let full = if r.is_empty() {
         base.to_string()
@@ -798,7 +838,7 @@ mod tests {
         parse(base)
             .unwrap()
             .resolve_reference(&parse(r).unwrap())
-            .string()
+            .to_string()
     }
 
     #[test]
@@ -846,7 +886,7 @@ mod tests {
         );
     }
 
-    /// URLs that no parse gives; the texts are from Go 1.26 `URL.String`.
+    /// URLs that no parse gives.
     #[test]
     fn string_of_built_urls() {
         let built = |scheme: &str, omit_host: bool, host: &str, path: &str| {
@@ -857,7 +897,7 @@ mod tests {
                 ..Url::default()
             };
             u.set_path(path).unwrap();
-            u.string()
+            u.to_string()
         };
         assert_eq!(built("s", true, "", "//x/y"), "s:%2F/x/y");
         assert_eq!(built("", true, "", "//x"), "%2F/x");
@@ -875,7 +915,7 @@ mod tests {
         assert_eq!(user.password.as_deref(), Some(&b"p:w"[..]));
         assert_eq!(u.path, b"/a/b");
         assert_eq!(
-            u.string(),
+            u.to_string(),
             "https://us%40er:p%3Aw@h.example/a%2Fb?x=1#f%20g"
         );
     }

@@ -113,7 +113,7 @@ pub(crate) enum Repr {
     #[error("empty URL")]
     EmptyUrl,
     #[error(transparent)]
-    Url(omnidoc_gostd::url::ParseError),
+    Url(omnidoc_resource::url::ParseError),
     #[error("unsupported URL scheme {scheme:?} in {url:?}")]
     Scheme { url: String, scheme: String },
     #[error(transparent)]

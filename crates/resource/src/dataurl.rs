@@ -9,7 +9,7 @@ use crate::{DataUrlError, LoadError, Resource};
 /// As in Go, the URL is parsed as a URL first: a control character makes it
 /// invalid, and the data stops at the first `?` or `#`.
 pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
-    match omnidoc_gostd::url::parse(raw_url) {
+    match crate::url::parse(raw_url) {
         Ok(u) if u.scheme == "data" => decode_data_url(&u.opaque),
         _ => Err(LoadError::DataUrl(DataUrlError::NotDataUrl(
             raw_url.to_string(),

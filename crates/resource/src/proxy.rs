@@ -7,7 +7,7 @@
 
 use std::net::IpAddr;
 
-use omnidoc_gostd::url::{self, Url};
+use crate::url::{self, Url};
 
 /// The proxy settings (Go `httpproxy.Config`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -316,7 +316,7 @@ mod tests {
         let p = |u: &str| {
             f.proxy_for(&url::parse(u).unwrap())
                 .unwrap()
-                .map(|u| u.string())
+                .map(|u| u.to_string())
         };
         assert_eq!(p("http://a.example.com/"), None);
         assert_eq!(p("http://10.1.1.1/"), None);

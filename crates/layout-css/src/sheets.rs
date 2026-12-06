@@ -86,12 +86,12 @@ pub(crate) fn resolve_against(base: &str, reference: &str) -> String {
         return reference.to_string();
     }
     if has_scheme(base) {
-        let parsed = omnidoc_gostd::url::parse(base)
+        let parsed = omnidoc_resource::url::parse(base)
             .ok()
             .filter(|b| b.opaque.is_empty())
-            .zip(omnidoc_gostd::url::parse(reference_t).ok());
+            .zip(omnidoc_resource::url::parse(reference_t).ok());
         return match parsed {
-            Some((b, r)) => b.resolve_reference(&r).string(),
+            Some((b, r)) => b.resolve_reference(&r).to_string(),
             // A `data:` sheet is no base.
             None => reference.to_string(),
         };
