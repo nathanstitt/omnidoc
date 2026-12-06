@@ -1,5 +1,5 @@
-//! Form controls in box generation. Port of the classification code of Go
-//! `control.go`.
+//! Form controls: their classification in box generation, and their layout
+//! and paint.
 
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ fn text_of(e: ElementRef) -> String {
     out
 }
 
-// ---- Layout and paint of a control (Go `control.go`, second part) ----
+// ---- Layout and paint of a control ----
 
 /// The inner padding of a text field, left and right, and top and bottom.
 const PAD_X: f64 = 2.0;

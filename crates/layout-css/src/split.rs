@@ -1,9 +1,8 @@
-//! Splitting a fragment at a page break. Port of Go `fragmentpage.go`,
-//! `tablepage.go`, `flexgridpage.go` and the fragment copy of
-//! `pagemodel.go`.
+//! Splitting a fragment at a page break: blocks, tables, and flex and grid
+//! containers.
 //!
 //! A part of a split fragment is a copy that shares the children of the
-//! fragment (by index), as the shallow copies of Go do. Its own content
+//! fragment (by index). Its own content
 //! (lines, background layers) is its own.
 
 use std::collections::{HashMap, HashSet};
@@ -51,7 +50,7 @@ impl SplitResult {
         }
     }
 
-    pub fn parts(&self) -> Option<(FragId, FragId)> {
+    pub(crate) fn parts(&self) -> Option<(FragId, FragId)> {
         self.head.zip(self.tail)
     }
 }

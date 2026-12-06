@@ -1,10 +1,9 @@
-//! The fragment tree (the result of layout) and its paint order. Port of
-//! Go `fragment.go`.
+//! The fragment tree (the result of layout) and its paint order.
 //!
 //! The fragments of one layout are in an arena ([`Frags`]); a fragment
-//! names another by its index. In Go they are pointers: the layout moves a
-//! fragment after it is in the list of its parent, of its float context
-//! and of its stacking context.
+//! names another by its index. So the layout can move a fragment after it
+//! is in the list of its parent, of its float context and of its stacking
+//! context.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,7 +23,7 @@ use crate::control::ControlContent;
 use crate::geom::Rect;
 
 /// The index of a fragment in its arena.
-pub type FragId = usize;
+pub(crate) type FragId = usize;
 
 const SIDES: [EdgeSide; 4] = [
     EdgeSide::Top,
@@ -120,8 +119,8 @@ pub struct LineFragment {
     /// The page Y of the baseline. For a vertical line: the top of the line.
     pub baseline_y: f64,
     /// A copy of a line shares the glyphs with the line until one of them
-    /// moves: the move copies them (`Rc::make_mut`). In Go the copies
-    /// shared the glyphs, and a move of one moved the other.
+    /// moves: the move copies them (`Rc::make_mut`), so a move of one does
+    /// not move the other.
     pub glyphs: Rc<Vec<GlyphFragment>>,
     pub vertical: bool,
 }
@@ -169,8 +168,7 @@ pub struct Fragment<'a> {
     /// The background image layers, with the origin and the clip of the
     /// whole box. A copy of a fragment (a part of a split block) has its
     /// own layers, so each part moves its layers to its page and paints its
-    /// slice of the background (rule fragment-own-background; in Go the
-    /// parts shared them).
+    /// slice of the background (rule fragment-own-background).
     pub bg_images: Vec<BackgroundImageContent>,
     pub debug_tag: &'static str,
     pub radii: CornerRadii,
@@ -588,7 +586,7 @@ fn append_inline_box_decorations(dst: &mut Vec<Item>, line: &LineFragment) {
 
 /// Moves items by (dx, dy): each item, with its rules (underlines, the
 /// borders of inline boxes) and the origin of its transforms (rule
-/// relative-offset-rules; Go left them in place).
+/// relative-offset-rules).
 pub(crate) fn translate_items(items: &mut [Item], dx: f64, dy: f64) {
     for item in items {
         let (x, y) = match item {

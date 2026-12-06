@@ -1,5 +1,5 @@
-//! Lengths, box edges and the sizes that come from them. Port of the
-//! helper functions of Go `block.go` and `positioning.go`.
+//! Lengths, box edges and the sizes that come from them, for block layout
+//! and positioning.
 
 use omnidoc_css::{ComputedStyle, Length, LengthUnit};
 use omnidoc_layout::{BorderStyle, CornerRadii};
@@ -33,12 +33,12 @@ pub(crate) struct Edges {
 
 impl Edges {
     /// Padding and border, left and right.
-    pub fn insets_x(&self) -> f64 {
+    pub(crate) fn insets_x(&self) -> f64 {
         self.pl + self.pr + self.bl + self.br
     }
 
     /// Padding and border, top and bottom.
-    pub fn insets_y(&self) -> f64 {
+    pub(crate) fn insets_y(&self) -> f64 {
         self.pt + self.pb + self.bt + self.bb
     }
 }
@@ -472,7 +472,6 @@ pub(crate) fn specified_fixed_width(b: &BoxNode) -> Option<f64> {
 mod tests {
     use super::*;
 
-    // Go TestCollapseMargins.
     #[test]
     fn margins_collapse() {
         assert_eq!(collapse_margins(10.0, 20.0), 20.0);
@@ -480,7 +479,6 @@ mod tests {
         assert_eq!(collapse_margins(-10.0, -4.0), -10.0);
     }
 
-    // Go TestAxisAbs*.
     #[test]
     fn absolute_axis() {
         let none = (false, false);

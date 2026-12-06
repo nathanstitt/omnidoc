@@ -1,5 +1,4 @@
-//! The images of a document: load, decode and cache. Port of Go
-//! `image.go`.
+//! The images of a document: load, decode and cache.
 //!
 //! PNG, JPEG, GIF, WebP and HEIF are decoded.
 
@@ -18,7 +17,7 @@ pub(crate) struct ImageCache<'a> {
 }
 
 impl<'a> ImageCache<'a> {
-    pub fn new(loader: Option<&'a dyn ResourceLoader>) -> ImageCache<'a> {
+    pub(crate) fn new(loader: Option<&'a dyn ResourceLoader>) -> ImageCache<'a> {
         ImageCache {
             loader,
             by_ref: HashMap::new(),
@@ -27,7 +26,7 @@ impl<'a> ImageCache<'a> {
 
     /// The image of a reference; `None` if it does not load or decode. The
     /// failure is logged one time.
-    pub fn get(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
+    pub(crate) fn get(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
         if reference.is_empty() {
             return None;
         }
@@ -40,7 +39,7 @@ impl<'a> ImageCache<'a> {
     }
 
     /// The bytes and the content type of a reference. `None` is logged.
-    pub fn load(&self, reference: &str) -> Option<omnidoc_resource::Resource> {
+    pub(crate) fn load(&self, reference: &str) -> Option<omnidoc_resource::Resource> {
         let loaded = if reference.starts_with("data:") {
             load_data_url(reference)
         } else if let Some(loader) = self.loader {
@@ -89,7 +88,8 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Ima
         "image/png" | "image/jpeg" | "image/gif" | "image/heic" | "image/heif" | "image/webp" => {
             content_type
         }
-        // The magic strings of the Go decoders (`image.RegisterFormat`).
+        // With no known content type, the format comes from the magic
+        // string at the start of the data.
         _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
         _ if data.starts_with(b"\xff\xd8") => "image/jpeg",
         _ if data.starts_with(b"GIF8") && data.get(5) == Some(&b'a') => "image/gif",
@@ -174,9 +174,9 @@ fn decode_jpeg(data: &[u8]) -> Result<Pixmap, ImageError> {
     })
 }
 
-/// A HEIF image. A 16-bit image is converted to 8 bits as the Go recorder
-/// of the Device calls reads a Go `NRGBA64`: premultiplied with 16 bits,
-/// then divided again.
+/// A HEIF image. A 16-bit image is converted to 8 bits: premultiplied with
+/// 16 bits, then divided again, so that the pixels do not change from
+/// earlier versions.
 fn decode_heif(data: &[u8]) -> Result<Pixmap, ImageError> {
     let (width, height, pixels) = match omnidoc_heif::decode(data).map_err(ImageError::Heif)? {
         omnidoc_heif::Image::Rgba8 {
@@ -211,8 +211,8 @@ fn decode_heif(data: &[u8]) -> Result<Pixmap, ImageError> {
     })
 }
 
-/// The first frame of a GIF, in the rectangle of the frame (as Go
-/// `gif.Decode`). A transparent pixel is (0, 0, 0, 0).
+/// The first frame of a GIF, in the rectangle of the frame. A transparent
+/// pixel is (0, 0, 0, 0).
 fn decode_gif(data: &[u8]) -> Result<Pixmap, ImageError> {
     decode_errors::gif_header(data)?;
     let mut options = gif::DecodeOptions::new();
@@ -238,7 +238,8 @@ fn decode_gif(data: &[u8]) -> Result<Pixmap, ImageError> {
     })
 }
 
-/// Go `color.YCbCr.RGBA`, as 8 bits.
+/// A full-range YCbCr colour (JFIF) as 8-bit RGB, in 16.16 fixed point:
+/// the high byte of each clipped 16-bit channel.
 fn ycbcr_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
     let yy1 = i32::from(y) * 0x10101;
     let (cb1, cr1) = (i32::from(cb) - 128, i32::from(cr) - 128);
@@ -272,7 +273,8 @@ fn riff_chunk<'d>(data: &'d [u8], name: &[u8; 4]) -> Option<&'d [u8]> {
 }
 
 /// A WebP file of one image chunk. For a lossless chunk with `alpha`, the
-/// `alpha_is_used` bit of its header is set (Go ignores the bit).
+/// `alpha_is_used` bit of its header is set, so that the alpha of the data
+/// is kept whatever the bit was.
 fn simple_webp(id: &[u8; 4], payload: &[u8], alpha: bool) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + 21);
     out.extend_from_slice(b"RIFF");
@@ -293,11 +295,12 @@ fn simple_webp(id: &[u8; 4], payload: &[u8], alpha: bool) -> Vec<u8> {
     out
 }
 
-/// A still WebP image. An animated one is an error, as in Go.
+/// A still WebP image. An animated one is an error.
 ///
-/// A lossy image is `YCbCr` in Go: its colours are converted here with the
-/// Go formula and the nearest chroma sample, from the planes of the VP8
-/// decoder. The alpha plane and a lossless image are exact in both.
+/// The colours of a lossy image are converted from the planes of the VP8
+/// decoder with `ycbcr_to_rgb` and the nearest chroma sample, so that the
+/// pixels do not change from earlier versions. The alpha plane and a
+/// lossless image are exact.
 fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
     const VP8X_ANIMATION: u8 = 1 << 1;
     if data.get(12..16) == Some(b"VP8X") && data.get(20).is_some_and(|f| f & VP8X_ANIMATION != 0) {
@@ -306,9 +309,9 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
     let image = decode_errors::webp_container(data)?;
     let cut = image.cut;
     let webp_error = |e: image_webp::DecodingError| decode_errors::webp_error(e, cut);
-    // Go decodes the image chunk that it finds, after any other chunks, and
-    // keeps the alpha of a lossless image. The decoder is given a file of
-    // that chunk only, with the alpha flag of a lossless header set.
+    // The image chunk is decoded also after other chunks, and a lossless
+    // image keeps its alpha. The decoder is given a file of that chunk
+    // only, with the alpha flag of a lossless header set.
     let simple = match (image.lossless, image.alpha) {
         (true, _) => Some(simple_webp(b"VP8L", image.payload, true)),
         (false, false) => Some(simple_webp(b"VP8 ", image.payload, false)),
@@ -363,10 +366,10 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
 mod tests {
     use super::*;
 
-    // Values of Go `color.YCbCr.RGBA` (the high byte of each channel),
-    // with values that clip.
+    // Known conversions (the high byte of each channel), with values that
+    // clip.
     #[test]
-    fn ycbcr_like_go() {
+    fn ycbcr_known_values() {
         assert_eq!(ycbcr_to_rgb(0, 128, 128), [0, 0, 0]);
         assert_eq!(ycbcr_to_rgb(255, 128, 128), [255, 255, 255]);
         assert_eq!(ycbcr_to_rgb(81, 90, 240), [238, 14, 13]);

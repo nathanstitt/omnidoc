@@ -1,4 +1,4 @@
-//! Table layout (CSS 2.1 §17). Port of Go `table.go` and `tableborder.go`.
+//! Table layout (CSS 2.1 §17), with the collapsing border model.
 
 use omnidoc_css::LengthUnit;
 use omnidoc_layout::{BorderItem, BorderStyle, EdgeSide};
@@ -81,7 +81,8 @@ struct TableGrid<'a> {
 /// The largest grid of a table, in slots (rows × columns): the grid keeps
 /// one slot for each column of each row, and a document is user input. A
 /// cell that does not fit is dropped, with one log line for the table (rule
-/// table-grid-budget-log); a column past `MAX_GRID_COLS` is not made. Go has no limit (docs/port/PORTING.md, the DOCX section).
+/// table-grid-budget-log); a column past `MAX_GRID_COLS` is not made
+/// (docs/port/PORTING.md, the DOCX section).
 const MAX_GRID_SLOTS: usize = 1 << 22;
 const MAX_GRID_COLS: usize = 1 << 16;
 
@@ -792,7 +793,7 @@ impl<'a> Engine<'a> {
             let res = self.layout_block(node, table_content_w, content_x, 0.0, 0.0, flow);
             // The relatively positioned descendants are painted by the
             // caption, as those of a cell by the cell (rule
-            // caption-positioned; Go dropped them).
+            // caption-positioned).
             let f = &mut self.frags.0[res.frag];
             consume_pending_positioned(f, res.pending_positioned);
             let h = f.h;
@@ -961,7 +962,6 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    // Go TestResolveCollapsedEdge.
     #[test]
     fn collapsed_edges() {
         let b = |width, style, owner| CollapsedBorder {

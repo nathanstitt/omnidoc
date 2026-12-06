@@ -1,6 +1,5 @@
-//! The layout engine: block layout, floats and positioning. Port of Go
-//! `block.go` and the engine parts of `positioning.go`, `filter.go` and
-//! `boxshadow.go`.
+//! The layout engine: block layout, floats and positioning, with the
+//! filters and box shadows of a box.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -38,7 +37,7 @@ pub struct Engine<'a> {
     pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
     warned: HashSet<&'static str>,
     /// A definite height that a flex or grid container gives to an item
-    /// for one layout. (Go changes the style of the box and puts it back.)
+    /// for one layout. The style of the box does not change.
     height_overrides: HashMap<*const BoxNode, f64>,
     /// The style that page margin boxes start from: the font and colour of
     /// the root box. `None` before a paged layout.
@@ -67,7 +66,7 @@ pub(crate) struct PosCbOwner<'a> {
 }
 
 impl<'a> PosCbOwner<'a> {
-    pub const PAGE: PosCbOwner<'static> = PosCbOwner {
+    pub(crate) const PAGE: PosCbOwner<'static> = PosCbOwner {
         frag: None,
         node: None,
         is_page: true,
@@ -96,7 +95,7 @@ pub(crate) struct DeferredAbs<'a> {
 }
 
 impl<'a> DeferredAbs<'a> {
-    pub fn new(node: &'a BoxNode, cb: PosCbOwner<'a>) -> DeferredAbs<'a> {
+    pub(crate) fn new(node: &'a BoxNode, cb: PosCbOwner<'a>) -> DeferredAbs<'a> {
         DeferredAbs {
             node,
             cb,
@@ -137,7 +136,7 @@ pub(crate) struct FlowCtx<'f, 'a> {
 impl<'f, 'a> FlowCtx<'f, 'a> {
     /// Contexts in which the page is the containing block of the absolutely
     /// positioned boxes.
-    pub fn page(fc: &'f mut FloatContext, pos_ctx: &'f mut PositionedContext<'a>) -> Self {
+    pub(crate) fn page(fc: &'f mut FloatContext, pos_ctx: &'f mut PositionedContext<'a>) -> Self {
         FlowCtx {
             fc,
             pos_ctx,
@@ -146,7 +145,7 @@ impl<'f, 'a> FlowCtx<'f, 'a> {
     }
 
     /// A shorter borrow of the same contexts, for one call.
-    pub fn reborrow(&mut self) -> FlowCtx<'_, 'a> {
+    pub(crate) fn reborrow(&mut self) -> FlowCtx<'_, 'a> {
         FlowCtx {
             fc: &mut *self.fc,
             pos_ctx: &mut *self.pos_ctx,
@@ -284,7 +283,7 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out a box tree; gives the fragment of the root.
-    pub fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
+    pub(crate) fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
         self.root_font_size_pt = root.style.font_size_pt;
         self.cb_height = self.icb_height;
         let mut fc = FloatContext::new(0.0, viewport_w);
@@ -1078,8 +1077,8 @@ pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
 mod tests {
     use super::filter_length;
 
-    // A filter length is a CSS number and a unit (CSS Syntax 3 §4.3.12),
-    // not a Go float.
+    // A filter length is a CSS number and a unit (CSS Syntax 3 §4.3.12).
+    // Other float forms are not valid.
     #[test]
     fn filter_lengths_use_the_css_number_grammar() {
         assert_eq!(filter_length("1e1PX", 16.0, 0.0), Some(10.0));

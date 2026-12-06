@@ -1,5 +1,5 @@
 //! SVG content in an HTML document: an inline `<svg>`, an `<img>` of an SVG
-//! document, and an SVG background. Port of Go `svg.go`.
+//! document, and an SVG background.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,7 +37,7 @@ pub(crate) struct SvgCache<'a> {
 }
 
 impl<'a> SvgCache<'a> {
-    pub fn new(loader: Option<&'a dyn ResourceLoader>) -> SvgCache<'a> {
+    pub(crate) fn new(loader: Option<&'a dyn ResourceLoader>) -> SvgCache<'a> {
         SvgCache {
             loader,
             by_ref: HashMap::new(),
@@ -48,7 +48,7 @@ impl<'a> SvgCache<'a> {
     /// The SVG document of a reference. A reference that does not load, or
     /// that is not SVG, gives `was_svg` false with no log: the image path
     /// tries it next and reports.
-    pub fn get(&mut self, reference: &str) -> ParsedSvg {
+    pub(crate) fn get(&mut self, reference: &str) -> ParsedSvg {
         if reference.is_empty() {
             return ParsedSvg::default();
         }
@@ -89,7 +89,7 @@ impl<'a> SvgCache<'a> {
     /// The SVG document of inline markup. The parse depends on the host
     /// (its sheets reach the content, and the content inherits from it),
     /// so `host_key` is in the cache key.
-    pub fn get_inline(
+    pub(crate) fn get_inline(
         &mut self,
         markup: &str,
         host: Option<&HostContext>,

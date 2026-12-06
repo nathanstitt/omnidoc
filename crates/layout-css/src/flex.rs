@@ -1,5 +1,5 @@
-//! Flex layout (CSS Flexbox 1). Port of Go `flex.go` and of
-//! `alignBaselineGroup` of `baseline.go`.
+//! Flex layout (CSS Flexbox 1), with the baseline alignment of a group of
+//! items.
 
 use omnidoc_css::{Length, LengthUnit};
 
@@ -394,7 +394,7 @@ impl<'a> Engine<'a> {
         } else {
             (s.min_width, s.max_width)
         };
-        // A negative maximum is none, as in Go.
+        // A negative maximum is none.
         let max_main = (max_l.unit != LengthUnit::Auto)
             .then(|| len_or_zero(max_l, fs, 0.0))
             .filter(|&v| v >= 0.0);
@@ -712,7 +712,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveFlexibleLengths*.
     #[test]
     fn flexible_lengths() {
         let grow = [

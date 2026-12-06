@@ -1,5 +1,4 @@
-//! Replaced elements: images, inline SVG and form controls. Port of Go
-//! `replaced.go`.
+//! Replaced elements: images, inline SVG and form controls.
 
 use std::sync::Arc;
 
@@ -309,7 +308,6 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
-    // Go TestConstrainRatio.
     #[test]
     fn ratio_constraints() {
         assert_eq!(

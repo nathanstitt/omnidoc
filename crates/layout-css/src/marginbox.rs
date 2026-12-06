@@ -1,5 +1,4 @@
-//! Page margin boxes and running elements. Port of Go `marginbox.go` and
-//! `runningelement.go`.
+//! Page margin boxes and running elements.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -381,7 +380,6 @@ fn default_margin_style() -> ComputedStyle {
 mod tests {
     use super::*;
 
-    // Go TestResolveMarginContent and TestSplitContentComponents.
     #[test]
     fn margin_content() {
         let strings = PageStrings::default();

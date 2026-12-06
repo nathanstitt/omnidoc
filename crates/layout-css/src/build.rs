@@ -1,4 +1,4 @@
-//! Box generation: an HTML document to a box tree. Port of Go `build.go`.
+//! Box generation: an HTML document to a box tree.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

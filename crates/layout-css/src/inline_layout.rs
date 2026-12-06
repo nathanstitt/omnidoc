@@ -1,5 +1,5 @@
-//! Inline formatting contexts: runs, lines and their placement. Port of
-//! Go `inline.go` and `measure.go`.
+//! Inline formatting contexts: runs, lines and their placement, and the
+//! min-content and max-content widths of a box.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -96,8 +96,8 @@ fn text_indent_pt(b: &BoxNode, content_w: f64) -> f64 {
     }
 }
 
-/// Go `strings.ToUpper` and `ToLower` change one character to one
-/// character. A character whose Unicode mapping is longer stays.
+/// Changes the case of each character to one character. A character whose
+/// Unicode mapping is longer stays.
 fn map_case(s: &str, upper: bool) -> String {
     s.chars().map(|c| one_char_case(c, upper)).collect()
 }
@@ -691,8 +691,7 @@ impl<'a> Engine<'a> {
                 .map(|c| self.measure_content(c, want_max) + horizontal_edges(c));
             return widths.fold(0.0, f64::max);
         }
-        // Go lays out the atomic boxes here too; their fragments are not
-        // used.
+        // This lays out the atomic boxes too; their fragments are not used.
         let (mut runs, mut atomics) = (Vec::new(), Vec::new());
         self.gather_inline_runs(b, 1e9, &mut runs, &mut atomics, None);
         if runs.is_empty() {
@@ -714,7 +713,8 @@ impl<'a> Engine<'a> {
         while !rest.is_empty() {
             let (mut line, mut after) = inline::break_next(rest, 0.0);
             if line.is_empty() {
-                // Go takes one glyph of what is left after the break.
+                // An empty line takes one glyph of what is left after the
+                // break.
                 (line, after) = if after.is_empty() {
                     rest.split_at(1)
                 } else {

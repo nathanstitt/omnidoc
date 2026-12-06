@@ -1,4 +1,4 @@
-//! CSS counters, list markers and `content`. Port of Go `counters.go`.
+//! CSS counters, list markers and `content`.
 
 use std::collections::HashMap;
 use std::sync::Arc;

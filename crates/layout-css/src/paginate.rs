@@ -1,5 +1,5 @@
-//! Pagination: the blocks of the body in pages. Port of Go `paginate.go`,
-//! `pagemodel.go`, `stringsnapshot.go` and `cropmarks.go`.
+//! Pagination: the blocks of the body in pages, with the page model, the
+//! named strings of each page and the crop marks.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -138,7 +138,7 @@ pub(crate) struct PageStrings {
 
 impl PageStrings {
     /// The value of `string(name, keyword)`.
-    pub fn value(&self, name: &str, keyword: &str) -> &str {
+    pub(crate) fn value(&self, name: &str, keyword: &str) -> &str {
         let found = match keyword {
             "first" => self.first.get(name).or(self.start.get(name)),
             "start" => self.start.get(name),
@@ -647,8 +647,7 @@ impl<'a> Engine<'a> {
 
     /// The positioned fragments of the root and of the body (a positioned
     /// body owns those of its containing block), with the parts of each
-    /// that a page break split (rule fragment-relative-split; Go kept the
-    /// whole fragment, and painted it on the page of its top). The flag is
+    /// that a page break split (rule fragment-relative-split). The flag is
     /// true for a fragment of the body.
     fn positioned_leaves(&self, root: FragId) -> Vec<(FragId, (PositionedInfo, bool))> {
         let body = self.fr(root).children.last().copied();
@@ -790,8 +789,7 @@ impl<'a> Engine<'a> {
     /// that has the blocks of the page; then the margin boxes and the
     /// marks. Each fragment of the page is moved one time: the other
     /// children of the root are on the first page only (rule
-    /// paginate-root-children-once; in Go each page had them, and moved
-    /// them again).
+    /// paginate-root-children-once).
     fn page_items(
         &mut self,
         RootAndBody { root, body }: RootAndBody,

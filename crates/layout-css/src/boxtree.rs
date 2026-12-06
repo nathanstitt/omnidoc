@@ -1,4 +1,4 @@
-//! The box tree. Port of Go `pkg/internal/layout/cssbox`.
+//! The box tree.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl BoxKind {
         )
     }
 
-    pub fn is_inline_level(self) -> bool {
+    pub(crate) fn is_inline_level(self) -> bool {
         matches!(
             self,
             BoxKind::Inline | BoxKind::AnonInline | BoxKind::Text | BoxKind::Replaced
@@ -127,7 +127,7 @@ pub enum ControlKind {
 
 /// The attribute of a replaced box that has the markup of an inline
 /// `<svg>`. It cannot be an HTML attribute name.
-pub const INLINE_SVG_ATTR: &str = "-inline-svg";
+pub(crate) const INLINE_SVG_ATTR: &str = "-inline-svg";
 
 /// The content of a replaced box.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

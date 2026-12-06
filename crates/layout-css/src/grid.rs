@@ -1,5 +1,4 @@
-//! Grid layout (CSS Grid 1). Port of Go `grid.go`, `grid_track.go` and
-//! `grid_place.go`.
+//! Grid layout (CSS Grid 1): track sizing, item placement and layout.
 
 use std::collections::HashSet;
 
@@ -18,7 +17,7 @@ use crate::inline_layout::effective_direction;
 /// A growth limit that is not set yet.
 const INF: f64 = f64::MAX;
 
-// ---- Track sizing (Go `grid_track.go`) ----
+// ---- Track sizing ----
 
 /// The sizing of one track, from its min and max sizing functions.
 #[derive(Debug, Clone, Copy, Default)]
@@ -62,7 +61,7 @@ fn is_content_sizing(fn_: SizingFn) -> bool {
 fn track_specs(tracks: &[TrackSize], available: f64, fs: f64) -> Vec<TrackSpec> {
     let spec = |t: &TrackSize| TrackSpec {
         base_floor: sizing_len(t.min, available, fs).unwrap_or(0.0),
-        // A NaN max stays fixed, with no limit, as in Go.
+        // A NaN max stays fixed, with no limit.
         max_fixed: sizing_len(t.max, available, fs).filter(|&v| v >= 0.0 || v.is_nan()),
         is_flex: t.max.kind == TrackKind::Flex,
         fr: t.max.fr,
@@ -146,8 +145,9 @@ fn sum(xs: &[f64]) -> f64 {
     xs.iter().fold(0.0, |s, x| s + x)
 }
 
-/// The track sizes of one axis (CSS Grid §11, simplified as in Go).
-/// `gap` is the total of the gaps.
+/// The track sizes of one axis (CSS Grid §11, simplified): the intrinsic
+/// sizes span by span, then the free space in equal parts, then the flex
+/// tracks. `gap` is the total of the gaps.
 fn resolve_track_sizes(
     specs: &[TrackSpec],
     items: &[TrackItem],
@@ -225,7 +225,7 @@ fn resolve_track_sizes(
     base
 }
 
-// ---- Placement (Go `grid_place.go`) ----
+// ---- Placement ----
 
 /// The tracks of an item: start inclusive, end exclusive, from 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -614,7 +614,7 @@ fn place_items(
     )
 }
 
-// ---- Layout (Go `grid.go`) ----
+// ---- Layout ----
 
 /// The explicit tracks, and the implicit tracks up to `n`: the implicit
 /// tracks take the sizes of the `grid-auto-*` list in turn, from its first
@@ -978,7 +978,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveAxis and TestLineIndex.
     #[test]
     fn axes() {
         let (num, span, auto) = (LineKind::Num, LineKind::Span, LineKind::Auto);
@@ -994,7 +993,6 @@ mod tests {
         assert_eq!(line_index(-4, 3), 0);
     }
 
-    // Go TestPlaceItems*.
     #[test]
     fn auto_placement() {
         let auto = GridPlacement::default();
@@ -1012,7 +1010,6 @@ mod tests {
         assert_eq!((cols, rows), (3, 2));
     }
 
-    // Go TestResolveTrackSizes*.
     #[test]
     fn track_sizes() {
         let px = |v: f64| TrackSpec {

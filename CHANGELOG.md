@@ -151,6 +151,17 @@ A Rust workspace replaces the Go module. The record of the port is in
     `Stylesheet::rules_for_media` is removed (no user).
   - `omnidoc_inline`: `ELLIPSIS`, `QUARTER_TURN`, `cluster_start`, `upright_in_vertical` and
     the `lead_edge_pt`, `trail_edge_pt` and `edge_pt` methods of `InlineBoxStyle`.
+  - `omnidoc_layout_css`: the exports `PositionKind`, `INLINE_SVG_ATTR`, `BoxTree`,
+    `ControlContent`, `BackgroundImageContent`, `BorderEdge`, `FragId`, `Frags`,
+    `GlyphFragment`, `ImageContent`, `LineFragment`, `PositionedInfo`, `ShadowSpec` and
+    `VectorContent` (the fields of `BoxNode` and `Fragment` keep their types),
+    `Engine::layout_tree` and `BoxKind::is_inline_level`.
+  - `omnidoc_svg`: the module `index` (`DocIndex`); `geom::{parse_path_data, shape_path,
+    parse_number_list, parse_angle, ViewBox, PX_PER_IN}`; `doc::{SVG_NS, MAX_ELEMENT_DEPTH,
+    ElId}`, `Element::is_svg`, `Document::ROOT`; `cascade::{PRESENTATION_ATTRS, CssNode}`;
+    `style::DEFAULT_FONT_SIZE_PT`, the `Style` methods `fill_rgba`, `stroke_rgba`,
+    `wants_viewport_clip`, `rebase_decorations` and `reset_baselines`; `scene::StopRamp`. The
+    `Style` methods `fill_server`, `stroke_server` and `with_opacity` are removed (no user).
 - `omnidoc_layout::BgSizeKind::Explicit` holds the size: `Explicit { w, h }`, each
   `Option<f64>` (`None` is `auto`). The `size_w` and `size_h` fields of
   `omnidoc_layout::BackgroundImageItem` and `omnidoc_layout_css::BackgroundImageContent`, where

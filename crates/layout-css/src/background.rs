@@ -1,4 +1,4 @@
-//! Background images and gradients of a box. Port of Go `background.go`.
+//! Background images and gradients of a box.
 
 use omnidoc_css::{
     layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, RepeatKind, Text,
@@ -200,8 +200,8 @@ impl Engine<'_> {
             BackgroundSizeKind::Cover => BgSizeKind::Cover,
             BackgroundSizeKind::Contain => BgSizeKind::Contain,
             BackgroundSizeKind::Explicit => {
-                // `auto`, and a length of 0 or less (as Go), are `auto`
-                // for one axis; a NaN length stays.
+                // `auto`, and a length of 0 or less, are `auto` for one
+                // axis; a NaN length stays.
                 let axis =
                     |l, basis| Some(len_or_zero(l, fs, basis)).filter(|&v| v > 0.0 || v.is_nan());
                 BgSizeKind::Explicit {
