@@ -1,5 +1,5 @@
 //! Loads the resources that a document refers to (stylesheets, images,
-//! fonts) from a reference. Port of Go `pkg/resource`.
+//! fonts) from a reference.
 //!
 //! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs, the URL
 //! parser ([`url`]) and (with the feature `http`) [`HttpLoader`].
@@ -130,11 +130,10 @@ impl ResourceLoader for DirLoader {
             reference: reference.to_string(),
             source,
         };
-        // Go defect not copied (rule `dir-relative-base`): Go tests a
-        // relative base as text. The base `.` then takes no reference (a
-        // cleaned relative path has no `./` prefix), and the base `..` takes
-        // `../../x`, which is outside it. The test is on the absolute path,
-        // as Go gives for the absolute form of the base.
+        // The containment test is on the absolute path of the base (rule
+        // `dir-relative-base`). A test on a relative base as text fails: the
+        // base `.` takes no reference (a cleaned relative path has no `./`
+        // prefix), and the base `..` takes `../../x`, which is outside it.
         let base = std::path::absolute(&self.base).map_err(io)?;
         let base = separators(&base.to_string_lossy());
         let reference_path = separators(reference);
@@ -218,7 +217,7 @@ fn split_volume(path: &str) -> (&str, &str) {
     ("", path)
 }
 
-/// Go `filepath.Clean` for a path with `/` separators: no `.` element, no
+/// The shortest form of a path with `/` separators: no `.` element, no
 /// inner `..` element, no repeated or trailing separator. The path is not
 /// read.
 fn clean(path: &str) -> String {
@@ -266,7 +265,6 @@ mod tests {
         }
     }
 
-    // Go TestMapLoader*.
     #[test]
     fn map_loader() {
         let mut m = MapLoader::default();
@@ -281,7 +279,6 @@ mod tests {
         assert!(m.load("b.css").unwrap_err().is_not_found());
     }
 
-    // Go TestDirLoader*.
     #[test]
     fn dir_loader() {
         let dir =

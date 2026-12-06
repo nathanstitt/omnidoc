@@ -1,15 +1,14 @@
 //! The proxy of a request, from the environment variables `HTTP_PROXY`,
-//! `HTTPS_PROXY` and `NO_PROXY`. Port of Go `golang.org/x/net/http/httpproxy`,
-//! which Go `http.ProxyFromEnvironment` uses.
+//! `HTTPS_PROXY` and `NO_PROXY` (each also in lower case).
 //!
-//! A host name that is not ASCII is compared as it is; Go converts it to
-//! its IDNA form first.
+//! A host name that is not ASCII is compared as it is, not in its IDNA
+//! form.
 
 use std::net::IpAddr;
 
 use crate::url::{self, Url};
 
-/// The proxy settings (Go `httpproxy.Config`).
+/// The proxy settings, as text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProxyConfig {
     pub http_proxy: String,
@@ -21,7 +20,8 @@ pub struct ProxyConfig {
 }
 
 impl ProxyConfig {
-    /// Go `httpproxy.FromEnvironment`.
+    /// Reads the settings from the environment. For each setting, the upper
+    /// case variable is read first; an empty variable is not set.
     pub fn from_environment() -> ProxyConfig {
         let any = |names: [&str; 2]| {
             names
@@ -38,7 +38,8 @@ impl ProxyConfig {
         }
     }
 
-    /// Go `Config.ProxyFunc`: the settings read one time.
+    /// Parses the settings one time, and gives the function that selects
+    /// the proxy of a request.
     pub fn proxy_func(&self) -> ProxyFunc {
         let mut f = ProxyFunc {
             cgi: self.cgi,
@@ -99,7 +100,7 @@ impl ProxyConfig {
     }
 }
 
-/// Go `parseProxy`: a proxy with no scheme is an HTTP proxy. A value that
+/// Parses a proxy setting: a proxy with no scheme is an HTTP proxy. A value that
 /// is not a URL is no proxy.
 fn parse_proxy(proxy: &str) -> Option<Url> {
     if proxy.is_empty() {
@@ -123,7 +124,7 @@ fn parse_proxy(proxy: &str) -> Option<Url> {
 #[error("refusing to use HTTP_PROXY in a CGI environment")]
 pub struct CgiProxy;
 
-/// Go `net.ParseIP`: an address with no zone.
+/// An IPv4 or IPv6 address with no zone.
 fn parse_ip(s: &str) -> Option<IpAddr> {
     match url::parse_addr(s.as_bytes()) {
         Ok((ip, None)) => Some(ip),
@@ -131,7 +132,7 @@ fn parse_ip(s: &str) -> Option<IpAddr> {
     }
 }
 
-/// Go `net.ParseCIDR`: the network and its prefix length.
+/// A CIDR block (`addr/bits`): the network and its prefix length.
 fn parse_cidr(s: &str) -> Option<(IpAddr, u32)> {
     let (addr, bits) = s.split_once('/')?;
     let ip = parse_ip(addr)?;
@@ -143,7 +144,8 @@ fn parse_cidr(s: &str) -> Option<(IpAddr, u32)> {
     (bits <= max).then_some((ip, bits))
 }
 
-/// Go `net.SplitHostPort`, without the error text.
+/// Splits `host:port` or `[host]:port` into the host and the port. `None`
+/// if there is no port or the brackets are wrong.
 fn split_host_port(hostport: &str) -> Option<(&str, &str)> {
     let i = hostport.rfind(':')?;
     let (host, j, k) = if hostport.starts_with('[') {
@@ -165,8 +167,8 @@ fn split_host_port(hostport: &str) -> Option<(&str, &str)> {
     Some((host, &hostport[i + 1..]))
 }
 
-/// The 128 bits of an address; an IPv4 address as Go `net.IP` holds it
-/// (mapped into IPv6), so an IPv4 address and its mapped form are equal.
+/// The 128 bits of an address; an IPv4 address is mapped into IPv6, so an
+/// IPv4 address and its mapped form are equal.
 fn bits128(ip: IpAddr) -> u128 {
     match ip {
         IpAddr::V4(v4) => u128::from(v4.to_ipv6_mapped()),
@@ -184,8 +186,8 @@ impl IpMatcher {
     fn matches(&self, port: &str, ip: IpAddr) -> bool {
         match self {
             IpMatcher::Cidr(net, bits) => {
-                // Go `IPNet.Contains`: an IPv4 network holds only IPv4
-                // addresses (and their mapped form).
+                // An IPv4 network holds only IPv4 addresses (and their
+                // mapped form).
                 let ip = ip.to_canonical();
                 if net.is_ipv4() != ip.is_ipv4() {
                     return false;
@@ -221,7 +223,7 @@ impl DomainMatcher {
     }
 }
 
-/// Go `httpproxy` `config`: gives the proxy of a request.
+/// The parsed proxy settings: gives the proxy of a request.
 #[derive(Debug, Clone)]
 pub struct ProxyFunc {
     cgi: bool,
@@ -233,7 +235,8 @@ pub struct ProxyFunc {
 }
 
 impl ProxyFunc {
-    /// Go `proxyForURL`: the proxy of a request, or none.
+    /// The proxy of a request, or none. An `http` request with an
+    /// `HTTP_PROXY` in a CGI program is an error.
     pub fn proxy_for(&self, request: &Url) -> Result<Option<Url>, CgiProxy> {
         let proxy = match request.scheme.as_str() {
             "https" => self.https_proxy.as_ref(),
@@ -251,7 +254,8 @@ impl ProxyFunc {
         Ok(self.use_proxy(request).then(|| proxy.clone()))
     }
 
-    /// Go `useProxy` of `canonicalAddr`.
+    /// Whether a request goes through the proxy: not for `localhost`, a
+    /// loopback address, or a host or address that `NO_PROXY` names.
     fn use_proxy(&self, request: &Url) -> bool {
         let (host, port) = host_port(request);
         if host == "localhost" {
@@ -276,7 +280,8 @@ impl ProxyFunc {
     }
 }
 
-/// Go `URL.Hostname` and `URL.Port`, with the default port of the scheme.
+/// The host name (no brackets) and the port of a URL, with the default
+/// port of the scheme.
 fn host_port(u: &Url) -> (String, String) {
     let host = String::from_utf8_lossy(&u.host).into_owned();
     let (name, port) = match host.strip_prefix('[') {

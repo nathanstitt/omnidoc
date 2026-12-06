@@ -1,15 +1,11 @@
-//! Resources over HTTP(S). Port of Go `http.go` (`HTTPLoader`), with the
-//! parts of the Go HTTP client that decide the result: the redirects (at
-//! most 10, the `Location` resolved by Go `net/url`), the proxy from the
+//! Resources over HTTP(S) ([`HttpLoader`]): the redirects (at most 10, the
+//! `Location` resolved against the URL of the request), the proxy from the
 //! environment, and the transparent gzip decoding.
 //!
-//! Differences from Go (`docs/port/PORTING.md`, "HTTP loader"):
-//!
 //! - On a redirect, the `Authorization` header goes only to the origin
-//!   (scheme, host and port) of the first request. Go also sends it to the
-//!   same host name on another port and to its subdomains.
-//! - A transport error does not repeat the URL: Go writes `Get "<url>": `
-//!   before it, with the query that the error text otherwise hides.
+//!   (scheme, host and port) of the first request.
+//! - A transport error does not repeat the URL, because the query of the
+//!   URL can hold a secret.
 //! - The trusted roots of TLS are the Mozilla roots (`webpki-roots`), not
 //!   the roots of the operating system.
 
@@ -30,7 +26,7 @@ pub const DEFAULT_MAX_BYTES: u64 = 32 << 20;
 /// The time limit of one fetch, with its redirects and its body.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The most redirects of one fetch (Go: "stopped after 10 redirects").
+/// The most redirects of one fetch.
 const MAX_REDIRECTS: usize = 10;
 
 /// Loads references over HTTP(S), relative to the URL of the document, and
@@ -95,7 +91,7 @@ impl ResourceLoader for HttpLoader {
     }
 }
 
-/// Go `redact`: the URL with no user information and no fragment, and the
+/// The URL with no user information and no fragment, and the
 /// query written as `?…`: the query can hold a secret (`?token=`).
 pub fn redact(u: &Url) -> String {
     let mut r = u.clone();
@@ -110,7 +106,9 @@ pub fn redact(u: &Url) -> String {
     r.to_string()
 }
 
-/// Go `HTTPLoader.fetch`.
+/// Fetches `u` with a GET. The user information of `u` becomes a Basic
+/// `Authorization` header. A status that is not 2xx and a body larger than
+/// `max_bytes` (default [`DEFAULT_MAX_BYTES`]) are errors.
 fn fetch(client: &Client, u: &Url, max_bytes: Option<u64>) -> Result<Resource, LoadError> {
     let shown = redact(u);
     let mut outbound = u.clone();
@@ -205,7 +203,7 @@ impl std::error::Error for Transport {
     }
 }
 
-/// Go `http.Client.Do` of a GET: the response, after the redirects.
+/// Sends a GET and follows the redirects: the last response.
 fn get(client: &Client, first: &Url, auth: Option<&str>) -> Result<ureq::Response, FetchError> {
     let mut target = first.clone();
     let mut referer: Option<String> = None;
@@ -245,7 +243,8 @@ fn get(client: &Client, first: &Url, auth: Option<&str>) -> Result<ureq::Respons
         if requests >= MAX_REDIRECTS {
             return Err(FetchError::Redirects(MAX_REDIRECTS));
         }
-        // Go `refererForURL`, with no fragment (RFC 9110 10.1.3).
+        // The previous URL with no fragment is the `Referer`, but not from
+        // https to http (RFC 9110 10.1.3).
         referer = (!(target.scheme == "https" && next.scheme == "http")).then(|| {
             let mut r = target.clone();
             r.fragment.clear();
@@ -256,7 +255,7 @@ fn get(client: &Client, first: &Url, auth: Option<&str>) -> Result<ureq::Respons
     }
 }
 
-/// The URL of a request: Go sends no fragment.
+/// The URL of a request: no user information and no fragment.
 fn request_url(u: &Url) -> String {
     let mut r = u.clone();
     r.user = None;
@@ -332,7 +331,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base64_like_go() {
+    fn base64_known_values() {
         assert_eq!(base64(b"user:pw"), "dXNlcjpwdw==");
         assert_eq!(base64(b"user:"), "dXNlcjo=");
         assert_eq!(base64(b"abc"), "YWJj");
