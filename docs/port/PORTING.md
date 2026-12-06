@@ -1788,8 +1788,7 @@ Differences from Go (named rules in `tests/extract.rs`):
 - `jpeg-decode`: an image of a PDF with JPEG data is compared by luma (`PARITY-CONTRACT.md`).
 
 Go behaviour kept: one table for each page (the stream strategy looks at all the lines of the
-page); a run of list items is one list with the tag of its first marker (`- a` then `1. b` is
-one `ul`); a cell that a span covers keeps its text in the grid (the box is not written); a page
+page); a cell that a span covers keeps its text in the grid (the box is not written); a page
 with `/Rotate` is read in the rotated frame, so text that the content does not turn reads down
 the page; the glyph sinks of the content interpreter never set bold or italic, so a paragraph is
 never bold or italic (Go `blockEmphasis` reads flags that are always false; Rust does not carry
@@ -2713,6 +2712,12 @@ Go defects that the port copied, then fixed. The tests are in
   character data (XML 1.0 §4.3.3 and Appendix F); the parse now drops it, and a part that the
   editor writes again is UTF-8 with no mark. Test: `byte_order_mark_is_not_text` in
   `crates/xml/src/dom.rs`. No snapshot changes (all snapshots written again are equal in bytes).
+- `extract-list-kind`: the PDF structure extraction put each run of list items in one list with
+  the tag of its first marker, so `- a` then `1. b` was one `ul` and the numbered item lost its
+  numbering in the writers. `group_list_items` (`crates/omnidoc/src/extract/lower.rs`) now starts
+  a new list where the kind changes (a bullet, or a marker that ends in `.` or `)`). Tests:
+  `page_shape`, `list_runs_are_split_by_other_blocks_and_by_list_kind` in `lower.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2786,8 +2791,7 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PDF extraction: a run of list items with different markers is one list with the tag of the
-  first; text in bold or italic is not found (the glyph sinks have no weight or slant).
+- PDF extraction: text in bold or italic is not found (the glyph sinks have no weight or slant).
 - PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
   the text "\n" is a line break; `firstRelOfType` order.
 

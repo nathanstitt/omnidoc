@@ -87,16 +87,20 @@ fn lower_page(pc: PageContent) -> Vec<BoxNode> {
     group_list_items(out)
 }
 
-/// Go `groupListItems`: each run of list items in an `ol` or a `ul` block,
-/// by the marker of its first item.
+/// Go `groupListItems`: each run of list items of one kind in an `ol` or a
+/// `ul` block. An item of the other kind starts a new list.
 fn group_list_items(boxes: Vec<BoxNode>) -> Vec<BoxNode> {
     let mut out = Vec::new();
     let mut run: Option<BoxNode> = None;
     for b in boxes {
         if b.display == DisplayKind::ListItem {
+            let tag = list_tag(&b);
+            if run.as_ref().is_some_and(|list| list.sem_tag != tag) {
+                out.extend(run.take());
+            }
             let list = run.get_or_insert_with(|| {
                 let mut c = block_box(FormattingContext::Block);
-                c.sem_tag = list_tag(&b);
+                c.sem_tag = tag;
                 c
             });
             list.children.push(b);
@@ -314,6 +318,7 @@ mod tests {
                 "  ListItem  marker=\"- \"",
                 "    Inline  \"- \"",
                 "    Inline  \"item\"",
+                "Block ol",
                 "  ListItem  marker=\"1. \"",
                 "    Inline  \"1. \"",
                 "    Inline  \"first\"",
@@ -399,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn list_runs_are_split_by_other_blocks() {
+    fn list_runs_are_split_by_other_blocks_and_by_list_kind() {
         let item = |m: &str| {
             let mut b = block_box(FormattingContext::Inline);
             b.display = DisplayKind::ListItem;
@@ -415,10 +420,14 @@ mod tests {
             item("- "),
             para.clone(),
             item("a) "),
+            item("2. "),
             item("- "),
+            item("• "),
         ]);
         let tags: Vec<(&str, usize)> = out.iter().map(|b| (b.sem_tag, b.children.len())).collect();
-        assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2)]);
+        // A bullet after an ordered item starts a new list (Go kept one
+        // list with the tag of its first item).
+        assert_eq!(tags, [("ul", 2), ("", 0), ("ol", 2), ("ul", 2)]);
         assert_eq!(list_tag(&item(" ")), "ul");
         assert_eq!(list_tag(&para), "ul");
     }

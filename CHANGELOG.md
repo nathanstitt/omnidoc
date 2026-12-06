@@ -233,6 +233,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - XLSX editor: `xml-bom-not-text` (a leading byte order mark of a part was kept as a text node
   and written back; it is now the encoding signature only, and a part written again has no
   mark).
+- PDF structure extraction: `extract-list-kind` (a bulleted item followed by a numbered item was
+  one list with the tag of the first; a change of list kind now starts a new list).
 
 ## [1.1.2] — 2026-10-29
 
