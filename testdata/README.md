@@ -27,7 +27,8 @@ For each input, `snapshots/<input>/` holds:
 - `error.txt`: the error, when the input does not open.
 
 A text must be equal. A PNG can differ by floating-point noise between targets: a channel
-difference of more than 4 is allowed on at most 0.2 % of the pixels.
+difference of more than 4 is allowed on at most 0.2 % of the pixels, and no channel may differ by
+more than 64.
 
 A change that must not change output leaves all snapshots equal. A fix changes only the
 snapshots of the inputs that it fixes. To write the snapshots again:

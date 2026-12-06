@@ -11,7 +11,10 @@
 //!
 //! Texts must be equal. A raster may differ by the noise of the floating
 //! point between targets: a channel difference above `CHANNEL_TOLERANCE`
-//! is allowed on at most `PIXEL_FRACTION` of the pixels.
+//! is allowed on at most `PIXEL_FRACTION` of the pixels, and no channel may
+//! differ by more than `MAX_CHANNEL_DIFF`. Noise between targets is small;
+//! a real change (an edge that moves, a border that shows) is large, and on
+//! a tall page it can stay below `PIXEL_FRACTION`.
 //!
 //! A change that is not meant to change output leaves all snapshots equal.
 //! A fix changes the snapshots of its own inputs. To write the snapshots
@@ -26,6 +29,7 @@ const PAGES: usize = 3;
 const MAX_WIDTH_PX: u32 = 256;
 const CHANNEL_TOLERANCE: u8 = 4;
 const PIXEL_FRACTION: f64 = 0.002;
+const MAX_CHANNEL_DIFF: u8 = 64;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -162,17 +166,27 @@ fn compare(name: &str, want: &[u8], got: &[u8]) -> Option<String> {
     if (w.0, w.1) != (g.0, g.1) {
         return Some(format!("size {}x{} != {}x{}", g.0, g.1, w.0, w.1));
     }
-    let differ =
-        w.2.chunks_exact(4)
-            .zip(g.2.chunks_exact(4))
-            .filter(|(a, b)| {
-                a.iter()
-                    .zip(b.iter())
-                    .any(|(x, y)| x.abs_diff(*y) > CHANNEL_TOLERANCE)
-            })
-            .count();
+    let mut differ = 0usize;
+    let mut largest = 0u8;
+    for (a, b) in w.2.chunks_exact(4).zip(g.2.chunks_exact(4)) {
+        let d = a
+            .iter()
+            .zip(b)
+            .map(|(x, y)| x.abs_diff(*y))
+            .max()
+            .unwrap_or(0);
+        largest = largest.max(d);
+        if d > CHANNEL_TOLERANCE {
+            differ += 1;
+        }
+    }
     let pixels = (w.0 as usize * w.1 as usize).max(1);
     let fraction = differ as f64 / pixels as f64;
+    if largest > MAX_CHANNEL_DIFF {
+        return Some(format!(
+            "{differ} of {pixels} pixels differ, by up to {largest} (limit {MAX_CHANNEL_DIFF})"
+        ));
+    }
     (fraction > PIXEL_FRACTION).then(|| format!("{differ} of {pixels} pixels differ"))
 }
 
