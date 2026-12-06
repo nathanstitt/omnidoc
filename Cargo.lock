@@ -908,6 +908,7 @@ dependencies = [
  "omnidoc-render",
  "png",
  "skrifa 0.50.0",
+ "thiserror",
  "tracing",
 ]
 
@@ -951,6 +952,7 @@ dependencies = [
  "html5ever",
  "omnidoc-css",
  "omnidoc-gostd",
+ "thiserror",
 ]
 
 [[package]]

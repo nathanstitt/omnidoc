@@ -1,17 +1,17 @@
 content: unsupported operator "BDC"
-raster: font "F8": font: unsupported font subtype: "Type3"
+raster: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: unsupported operator "BDC"
-raster: font "F8": font: unsupported font subtype: "Type3"
+raster: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: unsupported operator "BDC"
-raster: font "F9": font: unsupported font subtype: "Type3"
+raster: font "F9": unsupported font subtype "Type3"
 content: font "F9" not found
 content: unsupported operator "EMC"
 content: unsupported operator "BDC"
-raster: font "F8": font: unsupported font subtype: "Type3"
+raster: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: /ExtGState "G3" not found
@@ -38,23 +38,23 @@ content: /ExtGState "G3" not found
 content: /ExtGState "G3" not found
 content: /ExtGState "G3" not found
 content: unsupported operator "BDC"
-extract: font "F8": font: unsupported font subtype: "Type3"
+extract: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: /ExtGState "G3" not found
 content: unsupported operator "BDC"
-extract: font "F8": font: unsupported font subtype: "Type3"
+extract: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: /ExtGState "G3" not found
 content: unsupported operator "BDC"
-extract: font "F9": font: unsupported font subtype: "Type3"
+extract: font "F9": unsupported font subtype "Type3"
 content: font "F9" not found
 content: unsupported operator "EMC"
 content: /ExtGState "G3" not found
 content: /ExtGState "G3" not found
 content: unsupported operator "BDC"
-extract: font "F8": font: unsupported font subtype: "Type3"
+extract: font "F8": unsupported font subtype "Type3"
 content: font "F8" not found
 content: unsupported operator "EMC"
 content: /ExtGState "G3" not found

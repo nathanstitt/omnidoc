@@ -28,16 +28,9 @@ pub enum ProgramKind {
 }
 
 /// The font program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unsupported or malformed font program")]
 pub struct UnsupportedFontProgram;
-
-impl fmt::Display for UnsupportedFontProgram {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("font: unsupported or malformed font program")
-    }
-}
-
-impl std::error::Error for UnsupportedFontProgram {}
 
 /// A parsed font program. It is read-only and safe to share between threads.
 #[derive(Clone)]

@@ -3,7 +3,6 @@
 //! `notdef.go` and the loader of `sfnt.go`.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use omnidoc_render::Path;
@@ -29,33 +28,17 @@ pub struct Style {
 }
 
 /// A font file cannot become a [`Face`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoadError {
-    /// A malformed WOFF or WOFF2 container. (As in Go, also data of less
-    /// than 4 bytes.)
-    InvalidWoff(InvalidWoff),
+    /// A malformed WOFF or WOFF2 container. (Also data of less than 4
+    /// bytes.)
+    #[error("invalid WOFF container")]
+    InvalidWoff(#[from] InvalidWoff),
     /// Not a font format that is known, or a font program that does not
     /// parse.
+    #[error("unsupported font program")]
     UnsupportedFontProgram,
-}
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LoadError::InvalidWoff(e) => e.fmt(f),
-            LoadError::UnsupportedFontProgram => {
-                f.write_str("font: unsupported embedded font program")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
-
-impl From<InvalidWoff> for LoadError {
-    fn from(e: InvalidWoff) -> Self {
-        LoadError::InvalidWoff(e)
-    }
 }
 
 /// A font face. It is read-only and safe to share between threads. Parsing
@@ -123,7 +106,7 @@ impl Face {
     /// the signature.
     pub fn load_sfnt(data: &[u8]) -> Result<Face, LoadError> {
         let Some(sig) = signature(data) else {
-            return Err(InvalidWoff("too short".into()).into());
+            return Err(InvalidWoff::Malformed("data shorter than a signature").into());
         };
         let decoded;
         let sfnt: &[u8] = match sig {
@@ -462,10 +445,10 @@ mod tests {
     #[test]
     fn unsupported() {
         assert!(Face::load_standard("Wingdings", Style::default()).is_none());
-        assert_eq!(
-            Face::load_sfnt(b"not a font").unwrap_err(),
-            LoadError::UnsupportedFontProgram
-        );
+        assert!(matches!(
+            Face::load_sfnt(b"not a font"),
+            Err(LoadError::UnsupportedFontProgram)
+        ));
         assert!(matches!(
             Face::load_sfnt(b"ab"),
             Err(LoadError::InvalidWoff(_))

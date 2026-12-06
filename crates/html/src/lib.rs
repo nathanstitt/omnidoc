@@ -9,7 +9,6 @@ mod serialize;
 mod sink;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::OnceLock;
 
 use html5ever::tendril::StrTendril;
@@ -29,30 +28,20 @@ const MAX_NESTING_DEPTH: usize = 510;
 const MAX_OPEN_ELEMENTS: usize = 512;
 
 /// A document cannot be parsed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The tags nest deeper than the limit.
+    #[error(
+        "tags nest {depth} levels deep, more than the limit of {}",
+        MAX_NESTING_DEPTH
+    )]
     TooDeeplyNested { depth: usize },
     /// The tree is deeper than 512 elements. (Tags that the nesting count
-    /// does not see can open elements: `<span/>` is an open `span`.) The Go
-    /// parser stops at the same depth.
+    /// does not see can open elements: `<span/>` is an open `span`.)
+    #[error("more than {} open elements", MAX_OPEN_ELEMENTS)]
     TooManyOpenElements,
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ParseError::TooDeeplyNested { depth } => {
-                write!(f, "html: tag nesting too deep: {depth} levels exceeds the {MAX_NESTING_DEPTH} limit")
-            }
-            ParseError::TooManyOpenElements => {
-                f.write_str("html: open stack of elements exceeds 512 nodes")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
 
 struct ElementData {
     tag: String,

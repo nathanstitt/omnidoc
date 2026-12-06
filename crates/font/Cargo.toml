@@ -14,6 +14,7 @@ skrifa = { version = "0.50", features = ["type1"] }
 miniz_oxide = "0.8"
 brotli-decompressor = "5"
 png = "0.18"
+thiserror = "2.0.21"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [lints]

@@ -2,7 +2,6 @@
 //! `simple.go` and `type0.go`.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Arc;
 
 use omnidoc_content::{FontStyle, Glyph, GlyphSource};
@@ -16,40 +15,24 @@ use crate::standard;
 use crate::tounicode::parse_to_unicode;
 use crate::{Program, ProgramKind};
 
-/// A PDF font cannot be made. Callers branch on the variant (Go: the
-/// `Err...` sentinels with `errors.Is`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A PDF font cannot be made. Callers branch on the variant.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum FontError {
     /// The `/Subtype` is not supported (Type 3, or a Type 0 font with no
     /// descendant).
+    #[error("unsupported font subtype {0:?}")]
     UnsupportedFontType(String),
     /// The embedded font program cannot be read.
+    #[error("unsupported embedded font program")]
     UnsupportedFontProgram,
     /// The Type 0 `/Encoding` is not `Identity-H` or `Identity-V`.
+    #[error("unsupported Type 0 CMap (only Identity-H and Identity-V)")]
     UnsupportedCMap,
     /// The font has no embedded program, and no substitute is available.
+    #[error("no embedded font program (FontFile2 or FontFile3)")]
     NoEmbeddedProgram,
 }
-
-impl fmt::Display for FontError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            FontError::UnsupportedFontType(t) => write!(f, "font: unsupported font subtype: {t:?}"),
-            FontError::UnsupportedFontProgram => {
-                f.write_str("font: unsupported embedded font program")
-            }
-            FontError::UnsupportedCMap => {
-                f.write_str("font: unsupported Type0 CMap (only Identity-H/V)")
-            }
-            FontError::NoEmbeddedProgram => {
-                f.write_str("font: no embedded font program (FontFile2/FontFile3)")
-            }
-        }
-    }
-}
-
-impl std::error::Error for FontError {}
 
 impl From<crate::UnsupportedFontProgram> for FontError {
     fn from(_: crate::UnsupportedFontProgram) -> Self {

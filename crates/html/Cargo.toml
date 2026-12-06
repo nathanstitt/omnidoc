@@ -10,6 +10,7 @@ description = "HTML parser and DOM for the CSS cascade and box generation."
 omnidoc-css = { path = "../css" }
 omnidoc-gostd = { path = "../gostd" }
 html5ever = "0.40"
+thiserror = "2.0.21"
 
 [lints]
 workspace = true
