@@ -1309,9 +1309,9 @@ the caller.
   `Option<ImageRef>`, and the level is `i64` (Go `int`).
 - Quirks kept: a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the first `off`
   attribute that parses is used.
-- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
-  port takes the first in the part. The recordings have no package with two such
-  relationships.
+- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either.
+  Two relationships of a type that a part has once are now an error (rule
+  `pptx-single-rels`).
 - Go defect not reproduced: a bulleted paragraph with a negative `lvl` (or a `lvl` at a limit of
   `int`, where `lvl + 1` wraps) makes `writeBulletRun` index `stack[-1]`, and Go panics. The
   port closes only the open lists, and the item has no list (`negative_level_does_not_panic`).
@@ -2743,6 +2743,13 @@ Go defects that the port copied, then fixed. The tests are in
   too. A break is the `a:br` element only (ECMA-376 Part 1 21.1.2.2.1): `Run::line_break` marks
   it, and a line feed in a run is text. Test: `only_a_break_element_is_a_line_break` in
   `crates/omnidoc/src/pptx.rs`. No snapshot changes (the corpus has no PPTX).
+- `pptx-single-rels`: Go `firstRelOfType` took a relationship of a type from a map, so with two
+  main parts, two layouts of a slide or two masters of a layout Go took either, and the port
+  took the first in the part. A package has one main part, a slide one layout and a layout one
+  master (ECMA-376 Part 1 13.3); two are now an error (`Rels::single_of_type`, the owner
+  decision of 2026-12-05 to reject malformed input). Test:
+  `two_relationships_of_a_single_type_are_an_error` in `crates/omnidoc/src/pptx.rs`. No snapshot
+  changes (the corpus has no PPTX).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2816,7 +2823,6 @@ Wrong output (fix):
     an unset of one grid line also clears the area name.
   - `object-position` takes no lengths.
 
-- PPTX: `firstRelOfType` order.
 
 Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
 error or follows the specification:

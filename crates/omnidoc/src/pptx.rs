@@ -195,10 +195,19 @@ impl Rels {
         self.0.iter().find(|r| r.id == id)
     }
 
-    /// The first relationship of a type. Go takes it from a map, so with
-    /// two of the type Go takes either; this takes the first in the part.
-    fn first_of_type(&self, typ: &str) -> Option<&Rel> {
-        self.0.iter().find(|r| r.typ == typ)
+    /// The relationship of a type that a part has at most once (the main
+    /// part, the layout of a slide, the master of a layout). Two are an
+    /// error; Go took either (the order of a map).
+    fn single_of_type(&self, part: &str, typ: &str) -> Result<Option<&Rel>, PptxError> {
+        let mut of_type = self.0.iter().filter(|r| r.typ == typ);
+        let first = of_type.next();
+        match of_type.count() {
+            0 => Ok(first),
+            n => Err(not_pptx(format!(
+                "{part}: {} relationships of type {typ}",
+                n + 1
+            ))),
+        }
     }
 }
 
@@ -264,14 +273,18 @@ impl Package<'_> {
         Some(rels)
     }
 
-    fn first_rel_of_type(&self, part: &str, typ: &str) -> Option<Rel> {
-        self.rels_of(part)?.first_of_type(typ).cloned()
+    /// Go `firstRelOfType`, for a type that a part has at most once.
+    fn single_rel_of_type(&self, part: &str, typ: &str) -> Result<Option<Rel>, PptxError> {
+        let Some(rels) = self.rels_of(part) else {
+            return Ok(None);
+        };
+        Ok(rels.single_of_type(part, typ)?.cloned())
     }
 
     /// Go `parsePresentation`.
     fn presentation(&self) -> Result<Presentation, PptxError> {
         let main = self
-            .first_rel_of_type("/", REL_OFFICE_DOCUMENT)
+            .single_rel_of_type("/", REL_OFFICE_DOCUMENT)?
             .filter(|r| self.read(&r.target).is_some())
             .map_or_else(|| "ppt/presentation.xml".to_string(), |r| r.target);
         let data = self
@@ -317,7 +330,7 @@ impl Package<'_> {
             if slide_hidden(&slide_data) {
                 continue;
             }
-            let frames = self.placeholder_frames(&rel.target);
+            let frames = self.placeholder_frames(&rel.target)?;
             let slide_rels = self.rels_of(&rel.target).unwrap_or_default();
             pres.slides
                 .push(self.slide(&slide_data, &frames, &slide_rels)?);
@@ -327,16 +340,16 @@ impl Package<'_> {
 
     /// The frames of the placeholders of the layout of a slide, over those
     /// of its master.
-    fn placeholder_frames(&self, slide_part: &str) -> HashMap<PhKey, Frame> {
+    fn placeholder_frames(&self, slide_part: &str) -> Result<HashMap<PhKey, Frame>, PptxError> {
         let mut frames = HashMap::new();
-        let Some(layout) = self.first_rel_of_type(slide_part, REL_SLIDE_LAYOUT) else {
-            return frames;
+        let Some(layout) = self.single_rel_of_type(slide_part, REL_SLIDE_LAYOUT)? else {
+            return Ok(frames);
         };
-        if let Some(master) = self.first_rel_of_type(&layout.target, REL_SLIDE_MASTER) {
+        if let Some(master) = self.single_rel_of_type(&layout.target, REL_SLIDE_MASTER)? {
             collect_placeholders(self.read(&master.target), &mut frames);
         }
         collect_placeholders(self.read(&layout.target), &mut frames);
-        frames
+        Ok(frames)
     }
 
     /// Go `parseSlidePart`: the shapes of a slide, with the inherited
@@ -1063,6 +1076,37 @@ mod tests {
             html("<a:p><a:r><a:t>a</a:t></a:r><a:r><a:t>&#10;</a:t></a:r><a:r><a:t>b</a:t></a:r></a:p>"),
             "a\nb"
         );
+    }
+
+    // A package has one main part, a slide one layout and a layout one
+    // master (ECMA-376 Part 1 13.3). Go took either of two relationships
+    // of such a type (the order of a map); two are an error.
+    #[test]
+    fn two_relationships_of_a_single_type_are_an_error() {
+        let layout =
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout";
+        let shape = text_shape("<a:p><a:r><a:t>Hi</a:t></a:r></a:p>");
+        let two_layouts = rels(&[
+            ("rId1", layout, "../slideLayouts/slideLayout1.xml"),
+            ("rId2", layout, "../slideLayouts/slideLayout2.xml"),
+        ]);
+        let err = Presentation::open_bytes(&package(
+            &shape,
+            &[("ppt/slides/_rels/slide1.xml.rels", two_layouts)],
+        ))
+        .unwrap_err();
+        assert!(err.0.contains("2 relationships of type"), "{}", err.0);
+        let two_mains = rels(&[
+            ("rId1", REL_OFFICE_DOCUMENT, "ppt/presentation.xml"),
+            ("rId2", REL_OFFICE_DOCUMENT, "ppt/presentation.xml"),
+        ]);
+        assert!(Presentation::open_bytes(&package(&shape, &[("_rels/.rels", two_mains)])).is_err());
+        let one_layout = rels(&[("rId1", layout, "../slideLayouts/slideLayout1.xml")]);
+        assert!(Presentation::open_bytes(&package(
+            &shape,
+            &[("ppt/slides/_rels/slide1.xml.rels", one_layout)],
+        ))
+        .is_ok());
     }
 
     // ECMA-376 Part 1 20.1.7.6: the frame is the `a:off` and `a:ext` of the

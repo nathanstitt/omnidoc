@@ -244,6 +244,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   it is now a run).
 - PPTX: `pptx-line-break` (a run whose text was a line feed was a line break; only `a:br` is a
   break now).
+- PPTX: `pptx-single-rels` (with two main parts, two layouts of a slide or two masters of a
+  layout, one was taken at random; such a package is now an error).
 
 ## [1.1.2] — 2026-10-29
 
