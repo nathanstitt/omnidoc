@@ -99,6 +99,9 @@ pub fn render_page(
         })
     };
     let mut dev = device()?;
+    // The guard stays: the device paints with `vello_cpu`, which has no
+    // fallible paint or render API and asserts its own state inside them
+    // (for example `RenderContext::render_to_pixmap`).
     let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_page(doc, page, &mut dev, scale, opts);
         dev.finish()

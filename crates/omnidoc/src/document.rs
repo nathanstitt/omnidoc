@@ -725,6 +725,9 @@ impl Document {
         let mut dev = omnidoc_svgwrite::SvgDevice::new(fw as u32, fh as u32);
         // One bad page must not stop a batch, and an SVG that stops part way
         // looks like a correct sparse page: report the fault as an error.
+        // The guard stays: `SvgDevice` rasterizes masks and offscreen groups
+        // with `vello_cpu`, which has no fallible paint API and asserts inside
+        // it.
         let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.paint_vector(index, &mut dev, scale, opts)
         }));
@@ -1019,7 +1022,9 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         running: Some(&running),
     };
     // Go recovers a panic of the layout as one empty page. (Go laid out a
-    // DOCX with no logger, so its layout warnings were lost.)
+    // DOCX with no logger, so its layout warnings were lost.) The guard
+    // stays: the line layout calls `unicode_bidi`, whose reordering asserts
+    // its line range, and `harfrust`, whose lookups unwrap inside `shape`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
     }));
@@ -1063,7 +1068,8 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         pages: tree.pages.clone(),
         running: Some(&tree.running),
     };
-    // Go recovers a panic of the layout as one empty page and logs it.
+    // Go recovers a panic of the layout as one empty page and logs it. The
+    // guard stays for the reason given in `docx_document`.
     let laid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut engine = Engine::new(faces.clone(), loader.as_deref());
         engine.set_author_sheets(tree.author_sheets.clone());
