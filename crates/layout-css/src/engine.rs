@@ -1,6 +1,5 @@
-//! The layout engine: block layout, floats and positioning. Port of Go
-//! `block.go` and the engine parts of `positioning.go`, `filter.go` and
-//! `boxshadow.go`.
+//! The layout engine: block layout, floats and positioning, with the
+//! filters and box shadows of a box.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -12,13 +11,13 @@ use omnidoc_render::Rgba8;
 use omnidoc_resource::ResourceLoader;
 
 use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, PositionKind};
-use crate::build::Logf;
 use crate::floats::FloatContext;
 use crate::fragment::{
     shift_lines, BorderEdge, FragId, Fragment, Frags, LineFragment, PositionedInfo, ShadowSpec,
 };
 use crate::geom::*;
 use crate::images::ImageCache;
+use crate::inline_layout::LineArea;
 
 /// The min-content and max-content widths of a box, when they are known.
 #[derive(Default, Clone, Copy)]
@@ -35,17 +34,28 @@ pub struct Engine<'a> {
     /// The author stylesheets of the document: they reach the content of
     /// an inline `<svg>`.
     pub(crate) author_sheets: Vec<omnidoc_css::Stylesheet>,
-    pub(crate) logf: Option<Logf>,
     pub(crate) measures: HashMap<*const BoxNode, MinMaxContent>,
     warned: HashSet<&'static str>,
     /// A definite height that a flex or grid container gives to an item
-    /// for one layout. (Go changes the style of the box and puts it back.)
+    /// for one layout. The style of the box does not change.
     height_overrides: HashMap<*const BoxNode, f64>,
     /// The style that page margin boxes start from: the font and colour of
     /// the root box. `None` before a paged layout.
     pub(crate) margin_base: Option<omnidoc_css::ComputedStyle>,
     /// The font size of the root box, for `rem`.
     pub(crate) root_font_size_pt: f64,
+    /// The content height of the containing block of the boxes in the flow
+    /// that is laid out, if it is definite: the basis of a percentage
+    /// height (CSS 2.1 §10.5).
+    pub(crate) cb_height: Option<f64>,
+    /// The height of the initial containing block: the page area in a
+    /// paged layout; `None` in one page of the height of the content.
+    pub(crate) icb_height: Option<f64>,
+    /// The head and the tail of each fragment that a page break split.
+    pub(crate) split_parts: HashMap<FragId, (FragId, FragId)>,
+    /// The count of the boxes that the layout started, in tree order: the
+    /// tree order of a positioned fragment (`Fragment::tree_order`).
+    tree_seq: u64,
     pub frags: Frags<'a>,
 }
 
@@ -59,7 +69,7 @@ pub(crate) struct PosCbOwner<'a> {
 }
 
 impl<'a> PosCbOwner<'a> {
-    pub const PAGE: PosCbOwner<'static> = PosCbOwner {
+    pub(crate) const PAGE: PosCbOwner<'static> = PosCbOwner {
         frag: None,
         node: None,
         is_page: true,
@@ -73,7 +83,7 @@ impl<'a> PosCbOwner<'a> {
         }
     }
 
-    fn is_node(&self, b: &BoxNode) -> bool {
+    pub(crate) fn is_node(&self, b: &BoxNode) -> bool {
         self.node.is_some_and(|n| std::ptr::eq(n, b))
     }
 }
@@ -82,7 +92,88 @@ impl<'a> PosCbOwner<'a> {
 pub(crate) struct DeferredAbs<'a> {
     pub node: &'a BoxNode,
     pub cb: PosCbOwner<'a>,
+    /// The grid area that is the containing block, if the owner of `cb`
+    /// is a grid container (CSS Grid 2 §9.1).
+    pub area: GridAreaCb,
+    /// The place of the box in tree order (`Fragment::tree_order`): its
+    /// layout comes after the flow that it is in.
+    pub tree_order: u64,
+    /// The self-alignment of a child of a grid container that is its
+    /// containing block: in an axis whose two insets are `auto`, it aligns
+    /// the box in its grid area.
+    pub grid_align: Option<GridSelfAlign<'a>>,
 }
+
+/// The `justify-self` and `align-self` of an absolutely positioned child
+/// of a grid container (`auto` is the `*-items` of the container), and the
+/// directions that `start` and `self-start` follow.
+#[derive(Clone, Copy)]
+pub(crate) struct GridSelfAlign<'a> {
+    pub justify: &'a str,
+    pub align: &'a str,
+    pub rtl: bool,
+    pub self_rtl: bool,
+    /// The grid container, and its fragment after its layout.
+    pub grid: &'a BoxNode,
+    pub grid_frag: Option<FragId>,
+}
+
+impl GridSelfAlign<'_> {
+    /// The offsets of the margin box in its area, for the free space in
+    /// each axis (CSS Box Alignment 3 §6.1). There is no `safe`
+    /// alignment: a box larger than its area overflows at both sides for
+    /// `center`.
+    pub(crate) fn offsets(&self, free_x: f64, free_y: f64) -> (f64, f64) {
+        (
+            self_align_offset(self.justify, free_x, self.rtl, self.self_rtl),
+            self_align_offset(self.align, free_y, false, false),
+        )
+    }
+}
+
+/// The offset of a box with the self-alignment `value` in an axis with
+/// `free` space; `rtl` is the direction of the container and `self_rtl` of
+/// the box (for `self-start`). `left` and `right` are for the inline axis.
+pub(crate) fn self_align_offset(value: &str, free: f64, rtl: bool, self_rtl: bool) -> f64 {
+    let at_end = match value {
+        "center" => return free / 2.0,
+        "end" | "flex-end" => !rtl,
+        "self-start" => self_rtl,
+        "self-end" => !self_rtl,
+        "left" => false,
+        "right" => true,
+        // The fallback of `last baseline` is `safe end`: a box that is
+        // larger than the space is at the start.
+        "last baseline" => (!rtl && free > 0.0) || (rtl && free < 0.0),
+        // `start`, `normal`, `stretch` (the size is not stretched) and
+        // `baseline`.
+        _ => rtl,
+    };
+    if at_end {
+        free
+    } else {
+        0.0
+    }
+}
+
+impl<'a> DeferredAbs<'a> {
+    pub(crate) fn new(node: &'a BoxNode, cb: PosCbOwner<'a>, tree_order: u64) -> DeferredAbs<'a> {
+        DeferredAbs {
+            node,
+            cb,
+            area: GridAreaCb::default(),
+            tree_order,
+            grid_align: None,
+        }
+    }
+}
+
+/// The edges (left, top, right, bottom) of the grid area of an absolutely
+/// positioned child of a grid container, from the content box of the
+/// container. `None` is the padding edge of the container: the edge of an
+/// `auto` line (CSS Grid 2 §9.1).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct GridAreaCb(pub [Option<f64>; 4]);
 
 /// A relatively positioned fragment on its way to the nearest stacking
 /// context, with the clips of the ancestors that it passed.
@@ -95,6 +186,36 @@ pub(crate) struct PendingPos {
 #[derive(Default)]
 pub(crate) struct PositionedContext<'a> {
     pub deferred: Vec<DeferredAbs<'a>>,
+}
+
+/// The contexts that a block passes down to the boxes in its flow: the
+/// float context, the list that collects the absolutely positioned boxes,
+/// and the owner of their containing block.
+pub(crate) struct FlowCtx<'f, 'a> {
+    pub fc: &'f mut FloatContext,
+    pub pos_ctx: &'f mut PositionedContext<'a>,
+    pub pos_cb: PosCbOwner<'a>,
+}
+
+impl<'f, 'a> FlowCtx<'f, 'a> {
+    /// Contexts in which the page is the containing block of the absolutely
+    /// positioned boxes.
+    pub(crate) fn page(fc: &'f mut FloatContext, pos_ctx: &'f mut PositionedContext<'a>) -> Self {
+        FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb: PosCbOwner::PAGE,
+        }
+    }
+
+    /// A shorter borrow of the same contexts, for one call.
+    pub(crate) fn reborrow(&mut self) -> FlowCtx<'_, 'a> {
+        FlowCtx {
+            fc: &mut *self.fc,
+            pos_ctx: &mut *self.pos_ctx,
+            pos_cb: self.pos_cb,
+        }
+    }
 }
 
 pub(crate) struct BlockResult {
@@ -127,22 +248,21 @@ pub(crate) struct Interior {
 }
 
 impl<'a> Engine<'a> {
-    pub fn new(
-        faces: Arc<FaceCache>,
-        loader: Option<&'a dyn ResourceLoader>,
-        logf: Option<Logf>,
-    ) -> Engine<'a> {
+    pub fn new(faces: Arc<FaceCache>, loader: Option<&'a dyn ResourceLoader>) -> Engine<'a> {
         Engine {
             faces,
             images: ImageCache::new(loader),
             svgs: crate::svg::SvgCache::new(loader),
             author_sheets: Vec::new(),
-            logf,
             measures: HashMap::new(),
             warned: HashSet::new(),
             height_overrides: HashMap::new(),
             margin_base: None,
             root_font_size_pt: 0.0,
+            cb_height: None,
+            icb_height: None,
+            split_parts: HashMap::new(),
+            tree_seq: 0,
             frags: Frags::default(),
         }
     }
@@ -152,10 +272,33 @@ impl<'a> Engine<'a> {
         self.author_sheets = sheets;
     }
 
-    pub(crate) fn log(&self, message: impl AsRef<str>) {
-        if let Some(logf) = &self.logf {
-            logf(message.as_ref());
+    /// The rectangle that an absolutely positioned child of a grid
+    /// container is aligned in when its insets are `auto`: its containing
+    /// block if the grid is that block (its grid area), else the content
+    /// box of the grid (CSS Grid 2 §10.2). `None` if the grid has no
+    /// fragment.
+    fn static_rect(&self, ga: GridSelfAlign, owner: PosCbOwner, cb: Rect) -> Option<Rect> {
+        if owner.is_node(ga.grid) {
+            return Some(cb);
         }
+        let f = &self.frags.0[ga.grid_frag?];
+        let ed = used_edges(ga.grid, f.w);
+        Some(Rect {
+            x: f.x + ed.bl + ed.pl,
+            y: f.y + ed.bt + ed.pt,
+            w: (f.w - ed.insets_x()).max(0.0),
+            h: (f.h - ed.insets_y()).max(0.0),
+        })
+    }
+
+    /// The next number in tree order (`Fragment::tree_order`).
+    pub(crate) fn next_tree_order(&mut self) -> u64 {
+        self.tree_seq += 1;
+        self.tree_seq
+    }
+
+    pub(crate) fn log(&self, message: impl AsRef<str>) {
+        tracing::warn!("{}", message.as_ref());
     }
 
     /// Logs a message one time for a key.
@@ -175,6 +318,25 @@ impl<'a> Engine<'a> {
             },
             None => b.style.height,
         }
+    }
+
+    /// Sets the height of the initial containing block for the next layout
+    /// of a tree: the page area of a paged layout.
+    pub(crate) fn set_icb_height(&mut self, h: f64) {
+        self.icb_height = (h > 0.0).then_some(h);
+    }
+
+    /// Runs a layout with `h` as the height of the containing block of the
+    /// boxes that it lays out.
+    pub(crate) fn with_cb_height<T>(
+        &mut self,
+        h: Option<f64>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = std::mem::replace(&mut self.cb_height, h);
+        let out = f(self);
+        self.cb_height = saved;
+        out
     }
 
     /// Runs a layout with the height of a box set to `h` points.
@@ -200,6 +362,7 @@ impl<'a> Engine<'a> {
     /// Lays out a box tree as one page of the width of the viewport and
     /// the height of the content.
     pub fn layout(&mut self, root: &'a BoxNode, viewport_w: f64) -> Pages {
+        self.icb_height = None;
         let frag = self.layout_tree(root, viewport_w);
         let f = &self.frags.0[frag];
         let page = self.frags.page(frag, viewport_w, f.y + f.h);
@@ -210,20 +373,13 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out a box tree; gives the fragment of the root.
-    pub fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
+    pub(crate) fn layout_tree(&mut self, root: &'a BoxNode, viewport_w: f64) -> FragId {
         self.root_font_size_pt = root.style.font_size_pt;
+        self.cb_height = self.icb_height;
         let mut fc = FloatContext::new(0.0, viewport_w);
         let mut pos_ctx = PositionedContext::default();
-        let res = self.layout_block(
-            root,
-            viewport_w,
-            0.0,
-            0.0,
-            0.0,
-            &mut fc,
-            &mut pos_ctx,
-            PosCbOwner::PAGE,
-        );
+        let flow = FlowCtx::page(&mut fc, &mut pos_ctx);
+        let res = self.layout_block(root, viewport_w, 0.0, 0.0, 0.0, flow);
         let f = &mut self.frags.0[res.frag];
         // The root makes the first stacking context.
         f.is_bfc = true;
@@ -240,7 +396,6 @@ impl<'a> Engine<'a> {
     /// Lays out a block-level box. `origin_x` is the left of its containing
     /// block, `margin_top_edge_y` the Y of its top margin edge, and
     /// `band_origin_y` that Y in the coordinates of the float context.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_block(
         &mut self,
         b: &'a BoxNode,
@@ -248,12 +403,19 @@ impl<'a> Engine<'a> {
         origin_x: f64,
         margin_top_edge_y: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        flow: FlowCtx<'_, 'a>,
     ) -> BlockResult {
+        let FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb,
+        } = flow;
+        // The number is taken before the descendants take theirs.
+        let tree_order = self.next_tree_order();
         if b.kind == BoxKind::Replaced {
-            return self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
+            let res = self.layout_block_replaced(b, cb_width, origin_x, margin_top_edge_y);
+            self.frags.0[res.frag].tree_order = tree_order;
+            return res;
         }
         let s = &*b.style;
         let mut ed = used_edges(b, cb_width);
@@ -265,15 +427,39 @@ impl<'a> Engine<'a> {
         let stacking = establishes_stacking_context(b);
         let child_pos_cb = if stacking { PosCbOwner::of(b) } else { pos_cb };
         let deferred_before = pos_ctx.deferred.len();
-        let mut inner = self.layout_interior(
-            b,
-            content_w,
-            content_x,
-            child_band_origin,
+        let child_flow = FlowCtx {
             fc,
-            pos_ctx,
-            child_pos_cb,
-        );
+            pos_ctx: &mut *pos_ctx,
+            pos_cb: child_pos_cb,
+        };
+        // The content height that `height` gives, if it is definite: the
+        // containing block height of the children. An anonymous box is not
+        // a basis of its own; its children use the basis of its parent.
+        let height = self.height_of(b);
+        let fixed_h = if is_anonymous(b) {
+            None
+        } else {
+            resolve_fixed_height(b, height, self.cb_height, &ed)
+        };
+        let child_cb_h = if is_anonymous(b) {
+            self.cb_height
+        } else {
+            fixed_h
+        };
+        let own_cb_h = self.cb_height;
+        // The limits of an `auto` height.
+        let auto_h =
+            (fixed_h.is_none() && !is_anonymous(b)).then(|| HeightLimits::of(b, own_cb_h, &ed));
+        let mut inner = self.with_cb_height(child_cb_h, |e| {
+            e.layout_interior(
+                b,
+                content_w,
+                content_x,
+                child_band_origin,
+                auto_h,
+                child_flow,
+            )
+        });
         // A table and an inline grid shrink to their content.
         let shrinks =
             b.formatting == FormattingContext::Table || b.display == DisplayKind::InlineGrid;
@@ -295,11 +481,10 @@ impl<'a> Engine<'a> {
             leading_gap = 0.0;
         }
         let mut content_h = inner.content_height + leading_gap;
-        let height = self.height_of(b);
-        let height_auto = is_anonymous(b) || is_auto(height);
+        let height_auto = fixed_h.is_none();
         let mut margin_bottom = ed.mb;
-        if !height_auto {
-            content_h = resolve_fixed_height(b, height, cb_width, &ed);
+        if let Some(h) = fixed_h {
+            content_h = h;
         } else if !new_bfc && ed.bb == 0.0 && ed.pb == 0.0 {
             margin_bottom = collapse_margins(ed.mb, inner.trailing_margin);
         } else {
@@ -310,7 +495,7 @@ impl<'a> Engine<'a> {
             content_h = inner.floats_bottom;
         }
         if height_auto && !is_anonymous(b) {
-            content_h = clamp_auto_height(b, content_h, cb_width, &ed);
+            content_h = clamp_auto_height(b, content_h, own_cb_h, &ed);
         }
 
         let border_h = content_h + ed.insets_y();
@@ -331,6 +516,7 @@ impl<'a> Engine<'a> {
             lines: inner.lines,
             debug_tag: debug_tag(b),
             node: Some(b),
+            tree_order,
             ..Default::default()
         };
         (frag.filter, frag.filter_shadows) = self.filter_chain(b);
@@ -345,10 +531,7 @@ impl<'a> Engine<'a> {
             },
             &ed,
         );
-        frag.bg_images = layers
-            .into_iter()
-            .map(|l| std::rc::Rc::new(std::cell::RefCell::new(l)))
-            .collect();
+        frag.bg_images = layers;
         frag.collapsed = inner.collapsed_borders;
         for border in &mut frag.collapsed {
             border.y_pt += content_top_y + leading_gap;
@@ -374,6 +557,12 @@ impl<'a> Engine<'a> {
                 ));
             }
         }
+        // CSS 2.1 §11.1.2: `clip` applies to absolutely positioned boxes only.
+        if matches!(b.position, PositionKind::Absolute | PositionKind::Fixed) {
+            frag.css_clip = s
+                .clip
+                .map(|sides| sides.map(|l| resolve_len(l, s.font_size_pt, 0.0)));
+        }
         if new_bfc {
             frag.is_bfc = true;
             self.frags.shift_all(&inner.bfc_floats, content_top_y);
@@ -398,6 +587,14 @@ impl<'a> Engine<'a> {
             }
         }
         let id = self.frags.push(frag);
+        for ga in pos_ctx.deferred[deferred_before..]
+            .iter_mut()
+            .filter_map(|d| d.grid_align.as_mut())
+        {
+            if std::ptr::eq(ga.grid, b) && ga.grid_frag.is_none() {
+                ga.grid_frag = Some(id);
+            }
+        }
         if stacking {
             for d in &mut pos_ctx.deferred[deferred_before..] {
                 if d.cb.is_node(b) && d.cb.frag.is_none() {
@@ -414,17 +611,22 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out the content of a box in its formatting context.
-    #[allow(clippy::too_many_arguments)]
+    /// `auto_h` is the limits of the content height when the height is
+    /// `auto`.
     fn layout_interior(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        auto_h: Option<HeightLimits>,
+        flow: FlowCtx<'_, 'a>,
     ) -> Interior {
+        let FlowCtx {
+            fc,
+            pos_ctx,
+            pos_cb,
+        } = flow;
         let new_bfc = establishes_new_bfc(b);
         let mut own_fc = FloatContext::new(content_x, content_x + content_w);
         let (child_fc, child_band) = if new_bfc {
@@ -439,8 +641,14 @@ impl<'a> Engine<'a> {
         }
         let mut inner = match b.formatting {
             FormattingContext::Inline => {
-                let (lines, content_height, children) =
-                    self.layout_inline(b, content_w, 0.0, content_x, child_band, child_fc);
+                let area = LineArea {
+                    content_w,
+                    content_top_y: 0.0,
+                    content_x,
+                    band_origin_y: child_band,
+                    fc: child_fc,
+                };
+                let (lines, content_height, children) = self.layout_inline(b, area);
                 Interior {
                     lines,
                     children,
@@ -448,17 +656,32 @@ impl<'a> Engine<'a> {
                     ..Default::default()
                 }
             }
-            FormattingContext::Block => self.layout_block_children(
-                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
-            ),
+            FormattingContext::Block => {
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_block_children(b, content_w, content_x, child_band, flow)
+            }
             FormattingContext::Table => {
                 self.layout_table(b, content_w, content_x, child_band, child_fc)
             }
-            FormattingContext::Flex => self.layout_flex(
-                b, content_w, content_x, child_band, child_fc, pos_ctx, pos_cb,
-            ),
+            FormattingContext::Flex => {
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_flex(b, content_w, content_x, auto_h, flow)
+            }
             FormattingContext::Grid => {
-                self.layout_grid(b, content_w, content_x, child_band, child_fc)
+                let flow = FlowCtx {
+                    fc: child_fc,
+                    pos_ctx,
+                    pos_cb,
+                };
+                self.layout_grid(b, content_w, content_x, auto_h, flow)
             }
         };
         if new_bfc {
@@ -470,16 +693,13 @@ impl<'a> Engine<'a> {
 
     /// Lays out the block-level children of a box, top to bottom, with
     /// margin collapse between siblings.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn layout_block_children(
         &mut self,
         b: &'a BoxNode,
         content_w: f64,
         content_x: f64,
         band_origin_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        mut flow: FlowCtx<'_, 'a>,
     ) -> Interior {
         let mut out = Interior::default();
         // The bottom margin and the border-box bottom of the last sibling.
@@ -495,17 +715,13 @@ impl<'a> Engine<'a> {
             }
             match child.position {
                 PositionKind::Absolute => {
-                    pos_ctx.deferred.push(DeferredAbs {
-                        node: child,
-                        cb: pos_cb,
-                    });
+                    let d = DeferredAbs::new(child, flow.pos_cb, self.next_tree_order());
+                    flow.pos_ctx.deferred.push(d);
                     continue;
                 }
                 PositionKind::Fixed => {
-                    pos_ctx.deferred.push(DeferredAbs {
-                        node: child,
-                        cb: PosCbOwner::PAGE,
-                    });
+                    let d = DeferredAbs::new(child, PosCbOwner::PAGE, self.next_tree_order());
+                    flow.pos_ctx.deferred.push(d);
                     continue;
                 }
                 _ => {}
@@ -520,12 +736,11 @@ impl<'a> Engine<'a> {
                     content_w,
                     content_x,
                     band_origin_y + float_top,
-                    fc,
-                    pos_ctx,
-                    pos_cb,
+                    flow.reborrow(),
                 );
                 continue;
             }
+            let fc = &mut *flow.fc;
             let mut start_y = cursor_y;
             let clear = child.style.clear.as_str();
             if !clear.is_empty() && clear != "none" {
@@ -535,7 +750,7 @@ impl<'a> Engine<'a> {
             // is narrower beside the float, or it goes below.
             let (mut child_origin_x, mut child_width) = (content_x, content_w);
             if establishes_new_bfc(child) {
-                let h = bfc_child_band_height(child, content_w);
+                let h = bfc_child_band_height(child, content_w, self.cb_height);
                 loop {
                     let left = fc.left_edge(band_origin_y + start_y, h);
                     let right = fc.right_edge(band_origin_y + start_y, h);
@@ -565,10 +780,9 @@ impl<'a> Engine<'a> {
                 child_origin_x,
                 0.0,
                 band_origin_y + start_y,
-                fc,
-                pos_ctx,
-                pos_cb,
+                flow.reborrow(),
             );
+            let fc = &mut *flow.fc;
             let border_top = if first {
                 first = false;
                 out.leading_margin = res.margin_top;
@@ -595,7 +809,7 @@ impl<'a> Engine<'a> {
             }
             out.children.push(res.frag);
             if child.position == PositionKind::Relative {
-                let (dx, dy) = relative_offset(child, content_w, 0.0);
+                let (dx, dy) = relative_offset(child, content_w, self.cb_height);
                 let f = &mut self.frags.0[res.frag];
                 f.is_positioned = true;
                 f.is_stacking_context = true;
@@ -617,20 +831,16 @@ impl<'a> Engine<'a> {
     }
 
     /// Lays out a float and places it in the float context.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn place_float(
         &mut self,
         child: &'a BoxNode,
         cb_width: f64,
         content_x: f64,
         place_y: f64,
-        fc: &mut FloatContext,
-        pos_ctx: &mut PositionedContext<'a>,
-        pos_cb: PosCbOwner<'a>,
+        mut flow: FlowCtx<'_, 'a>,
     ) {
-        let res = self.layout_block(
-            child, cb_width, content_x, 0.0, place_y, fc, pos_ctx, pos_cb,
-        );
+        let res = self.layout_block(child, cb_width, content_x, 0.0, place_y, flow.reborrow());
+        let fc = flow.fc;
         let ed = used_edges(child, cb_width);
         let f = &self.frags.0[res.frag];
         let (margin_w, margin_h) = (
@@ -663,7 +873,7 @@ impl<'a> Engine<'a> {
         }
         if child.position == PositionKind::Relative {
             f.is_positioned = true;
-            (f.rel_offset_x, f.rel_offset_y) = relative_offset(child, cb_width, 0.0);
+            (f.rel_offset_x, f.rel_offset_y) = relative_offset(child, cb_width, self.cb_height);
         }
         fc.floats.last_mut().expect("the float was placed").frag = Some(res.frag);
     }
@@ -685,18 +895,28 @@ impl<'a> Engine<'a> {
         };
         let mut i = 0;
         while i < pos_ctx.deferred.len() {
-            let (node, owner) = (pos_ctx.deferred[i].node, pos_ctx.deferred[i].cb);
+            let d = &pos_ctx.deferred[i];
+            let (node, owner, area, tree_order) = (d.node, d.cb, d.area, d.tree_order);
+            let grid_align = d.grid_align;
             i += 1;
             let cb_frag = owner.frag.filter(|_| !owner.is_page);
+            // The padding box of the positioned ancestor (CSS 2.1 §10.1),
+            // or the grid area in it.
             let cb = match (cb_frag, owner.node) {
                 (Some(id), Some(owner_node)) => {
                     let f = &self.frags.0[id];
                     let ed = used_edges(owner_node, f.w);
+                    let (x0, y0) = (f.x + ed.bl, f.y + ed.bt);
+                    let (x1, y1) = (f.x + f.w - ed.br, f.y + f.h - ed.bb);
+                    let (cx, cy) = (x0 + ed.pl, y0 + ed.pt);
+                    let [l, t, r, b] = area.0;
+                    let (x0, y0) = (l.map_or(x0, |v| cx + v), t.map_or(y0, |v| cy + v));
+                    let (x1, y1) = (r.map_or(x1, |v| cx + v), b.map_or(y1, |v| cy + v));
                     Rect {
-                        x: f.x + ed.bl + ed.pl,
-                        y: f.y + ed.bt + ed.pt,
-                        w: f.w - ed.insets_x(),
-                        h: f.h - ed.insets_y(),
+                        x: x0,
+                        y: y0,
+                        w: (x1 - x0).max(0.0),
+                        h: (y1 - y0).max(0.0),
                     }
                 }
                 _ => page_rect,
@@ -720,16 +940,35 @@ impl<'a> Engine<'a> {
             };
             let mut child_fc = FloatContext::new(cb.x, cb.x + layout_cb_width);
             let before = pos_ctx.deferred.len();
-            let res = self.layout_block(
-                node,
-                layout_cb_width,
-                cb.x,
-                cb.y,
-                0.0,
-                &mut child_fc,
-                pos_ctx,
-                PosCbOwner::of(node),
-            );
+            let flow = FlowCtx {
+                fc: &mut child_fc,
+                pos_ctx: &mut *pos_ctx,
+                pos_cb: PosCbOwner::of(node),
+            };
+            let s = &*node.style;
+            let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
+            let height_auto = is_height_auto(node, Some(cb.h));
+            let stretched = height_auto && !top_auto && !bottom_auto;
+            // With `top` and `bottom` and an auto height, the height comes
+            // from the offsets (CSS 2.1 §10.6.4); it is definite, so it is
+            // the containing block height of the children (CSS Sizing 3
+            // §4). The override is a `height`, so it follows `box-sizing`.
+            let stretched_h = stretched.then(|| {
+                let insets = if s.box_sizing == "border-box" {
+                    0.0
+                } else {
+                    ed.insets_y()
+                };
+                (border.h - insets).max(0.0)
+            });
+            // The containing block of an absolutely positioned box is a
+            // padding box, whose height is known (CSS 2.1 §10.5).
+            let res = self.with_cb_height(Some(cb.h), |e| match stretched_h {
+                Some(h) => e.with_definite_height(node, h, |e| {
+                    e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow)
+                }),
+                None => e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow),
+            });
             for d in &mut pos_ctx.deferred[before..] {
                 if d.cb.is_node(node) && d.cb.frag.is_none() {
                     d.cb.frag = Some(res.frag);
@@ -737,20 +976,37 @@ impl<'a> Engine<'a> {
             }
             let (fx, fy) = (self.frags.0[res.frag].x, self.frags.0[res.frag].y);
             self.frags.translate(res.frag, border.x - fx, border.y - fy);
-            let s = &*node.style;
-            let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
-            if is_height_auto(node) && !top_auto && !bottom_auto {
+            if stretched {
                 self.frags.set_height(res.frag, border.h);
             }
-            if is_height_auto(node) && top_auto && !bottom_auto {
+            // CSS Grid 2 §10.1, CSS Box Alignment 3 §6.1: in an axis whose
+            // two insets are `auto`, a child of a grid container is aligned
+            // in its grid area by its self-alignment.
+            if let Some((ga, rect)) =
+                grid_align.and_then(|ga| Some((ga, self.static_rect(ga, owner, cb)?)))
+            {
+                let f = &self.frags.0[res.frag];
+                let (fx, fy, fw, fh) = (f.x, f.y, f.w, f.h);
+                let (dx, dy) = ga.offsets(rect.w - fw - ed.ml - ed.mr, rect.h - fh - ed.mt - ed.mb);
+                let x_auto = is_auto(s.left) && is_auto(s.right);
+                let new_x = if x_auto { rect.x + ed.ml + dx } else { fx };
+                let new_y = if top_auto && bottom_auto {
+                    rect.y + ed.mt + dy
+                } else {
+                    fy
+                };
+                self.frags.translate(res.frag, new_x - fx, new_y - fy);
+            }
+            if height_auto && top_auto && !bottom_auto {
                 self.log("css layout: abs-pos bottom-only auto-height box positioned against a provisional height (approximate)");
             }
-            if is_auto(s.left) && is_auto(s.right) {
+            if is_auto(s.left) && is_auto(s.right) && grid_align.is_none() {
                 self.log("css layout: abs-pos box with no horizontal offset placed at its containing block's left (static-position approximation)");
             }
             let f = &mut self.frags.0[res.frag];
             f.is_positioned = true;
             f.is_stacking_context = true;
+            f.tree_order = tree_order;
             (f.rel_offset_x, f.rel_offset_y) = (0.0, 0.0);
             let owner_frag = &mut self.frags.0[cb_frag.unwrap_or(root)];
             owner_frag.positioned_info.push(PositionedInfo {
@@ -869,7 +1125,7 @@ fn drop_shadow_color(f: &Function, text_color: Rgba8) -> Rgba8 {
         return Rgba8::new(0, 0, 0, 255);
     };
     let raw = color.trim();
-    if raw.is_empty() || omnidoc_gostd::equal_fold(raw, "currentcolor") {
+    if raw.is_empty() || raw.eq_ignore_ascii_case("currentcolor") {
         return current_color(text_color);
     }
     omnidoc_css::parse_color_value(raw).unwrap_or(current_color(text_color))
@@ -911,25 +1167,20 @@ fn filter_length(token: &str, font_size_pt: f64, root_font_size_pt: f64) -> Opti
     } else {
         font_size_pt
     };
-    let lower = omnidoc_gostd::to_lower(token);
-    let number = |s: &str| omnidoc_gostd::parse_float(s.trim()).filter(|v| v.is_finite());
-    let units = [
-        ("rem", rem),
-        ("em", font_size_pt),
-        ("ex", font_size_pt / 2.0),
-        ("px", 1.0),
-        ("pt", 1.0),
-        ("pc", 12.0),
-        ("in", 72.0),
-        ("cm", 72.0 / 2.54),
-        ("mm", 72.0 / 25.4),
-    ];
-    for (suffix, scale) in units {
-        if let Some(n) = lower.strip_suffix(suffix) {
-            return number(n).map(|n| n * scale);
-        }
-    }
-    number(&lower).filter(|n| *n == 0.0)
+    let lower = token.to_ascii_lowercase();
+    let number = |s: &str| omnidoc_css::parse_number(s.trim());
+    let split = lower
+        .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+        .len();
+    let (n, unit) = lower.split_at(split);
+    let scale = match unit {
+        "" => return number(n).filter(|n| *n == 0.0),
+        "rem" => rem,
+        "em" => font_size_pt,
+        "ex" => font_size_pt / 2.0,
+        unit => omnidoc_css::absolute_unit_px(unit)?,
+    };
+    number(n).map(|n| n * scale)
 }
 
 /// Reports whether a box has a filter that applies (a function that is
@@ -944,12 +1195,12 @@ pub(crate) fn has_filter(b: &BoxNode) -> bool {
         .is_some_and(|fs| fs.iter().any(|f| !matches!(f, Function::Url(_))))
 }
 
-/// Takes the background colour of the root box, or of the body if the
-/// root has none, for the canvas (CSS 2.1 §14.2). The box no longer has
-/// the colour.
+/// Takes the background colour of the root box, or of the first `body`
+/// child of the root if the root has none, for the canvas (CSS 2.1 §14.2,
+/// CSS Backgrounds 3 §2.11.2). The box no longer has the colour.
 pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
     let source = if root.style.background_color.a == 0 {
-        match root.children.iter_mut().find(|c| c.kind == BoxKind::Block) {
+        match root.children.iter_mut().find(|c| c.is_body) {
             Some(body) => body,
             None => root,
         }
@@ -962,4 +1213,31 @@ pub fn propagate_canvas_background(root: &mut BoxNode) -> Rgba8 {
     }
     Arc::make_mut(&mut source.style).background_color = Rgba8::default();
     bg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filter_length;
+
+    // A filter length is a CSS number and a unit (CSS Syntax 3 §4.3.12).
+    // Other float forms are not valid.
+    #[test]
+    fn filter_lengths_use_the_css_number_grammar() {
+        assert_eq!(filter_length("1e1PX", 16.0, 0.0), Some(10.0));
+        assert_eq!(filter_length("2rem", 16.0, 10.0), Some(20.0));
+        for bad in ["1_0px", "0x1p3px", "infpx", "nanpx", "1.px"] {
+            assert_eq!(filter_length(bad, 16.0, 0.0), None, "{bad}");
+        }
+    }
+
+    // The layout unit is the CSS px (CSS Values 4 §6.2: 1in = 96px = 72pt).
+    #[test]
+    fn filter_lengths_have_the_css_absolute_units() {
+        assert_eq!(filter_length("1in", 16.0, 0.0), Some(96.0));
+        assert_eq!(filter_length("3pt", 16.0, 0.0), Some(4.0));
+        assert_eq!(filter_length("1pc", 16.0, 0.0), Some(16.0));
+        assert_eq!(filter_length("2em", 16.0, 0.0), Some(32.0));
+        assert_eq!(filter_length("0", 16.0, 0.0), Some(0.0));
+        assert_eq!(filter_length("3", 16.0, 0.0), None);
+    }
 }

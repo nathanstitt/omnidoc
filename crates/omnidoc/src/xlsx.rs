@@ -1,31 +1,30 @@
-//! The XLSX and XLS frontends (Go `xlsx_frontend.go`, `xls_frontend.go`):
-//! the sheets of a workbook as HTML tables.
+//! The XLSX and XLS frontends: the sheets of a workbook as HTML tables.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 use omnidoc_xlsx::{Cell, Sheet, Visibility, Workbook};
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 use crate::frontends::escape_into;
 
-/// The HTML of a workbook: Go `OpenXLSXBytes` before the HTML pipeline.
-pub fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
-    let wb = Workbook::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+/// The HTML of a workbook, before the HTML pipeline. `names` selects the
+/// sheets (see `select_sheets`).
+pub(crate) fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+    let wb = Workbook::open_bytes(data).map_err(Repr::Xlsx)?;
     let sheets = select_sheets(&wb, names)?;
     Ok(workbook_to_html(&sheets))
 }
 
-/// The HTML of a legacy workbook: Go `OpenXLSBytes` before the HTML
-/// pipeline. The .xls reader gives the model of the .xlsx reader, so the
-/// rest is the XLSX frontend.
-pub fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
-    let wb = omnidoc_xls::open_bytes(data).map_err(|e| Error::other(format!("omnidoc: {e}")))?;
+/// The HTML of a legacy workbook, before the HTML pipeline. The .xls reader
+/// gives the model of the .xlsx reader, so the rest is the XLSX frontend.
+pub(crate) fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+    let wb = omnidoc_xls::open_bytes(data).map_err(Repr::Xls)?;
     let sheets = select_sheets(&wb, names)?;
     Ok(workbook_to_html(&sheets))
 }
 
-/// Go `selectSheets`: the visible sheets, or the named sheets in the order
+/// The visible sheets, or the named sheets in the order
 /// of the names (a hidden sheet too). A name that no sheet has is an error.
 fn select_sheets<'a>(wb: &'a Workbook, names: &[String]) -> Result<Vec<&'a Sheet>, Error> {
     if names.is_empty() {
@@ -35,25 +34,20 @@ fn select_sheets<'a>(wb: &'a Workbook, names: &[String]) -> Result<Vec<&'a Sheet
             .filter(|s| s.visibility == Visibility::Visible)
             .collect());
     }
-    // A later sheet with the same name wins, as in the Go map.
+    // A later sheet with the same name wins.
     let by_name: HashMap<&str, &Sheet> = wb.sheets.iter().map(|s| (s.name.as_str(), s)).collect();
     names
         .iter()
         .map(|name| {
-            by_name.get(name.as_str()).copied().ok_or_else(|| {
-                Error::new(
-                    ErrorKind::SheetNotFound,
-                    format!(
-                        "omnidoc: xlsx: sheet {}: xlsx: sheet not found",
-                        omnidoc_gostd::quote(name)
-                    ),
-                )
-            })
+            by_name
+                .get(name.as_str())
+                .copied()
+                .ok_or_else(|| Repr::SheetNotFound(name.clone()).into())
         })
         .collect()
 }
 
-/// Go `workbookToHTML`. A sheet has a heading only when there is more than
+/// An HTML document with a table for each sheet. A sheet has a heading only when there is more than
 /// one sheet.
 fn workbook_to_html(sheets: &[&Sheet]) -> Vec<u8> {
     let mut b = Vec::new();
@@ -76,7 +70,7 @@ th, td { border: 1px solid #d0d7de; padding: 6px 13px; }\n\
     b
 }
 
-/// Go `sheetToHTML`: a merge is a colspan and a rowspan on its first cell;
+/// Writes the table of a sheet. A merge is a colspan and a rowspan on its first cell;
 /// the cells that it covers are not written.
 fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
     if s.cells.is_empty() {
@@ -85,7 +79,7 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
     let mut origin: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
     let mut covered: HashSet<(usize, usize)> = HashSet::new();
     for m in &s.merges {
-        // Go writes the later of two merges with the same origin.
+        // Of two merges with the same origin, the later one wins.
         origin.insert((m.row, m.col), (m.row_span, m.col_span));
         for r in m.row..m.row + m.row_span {
             for c in m.col..m.col + m.col_span {
@@ -113,6 +107,9 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
             }
             let style = cell_style_attr(cell);
             if !style.is_empty() {
+                // A caller can build a cell by hand, so the style values
+                // are not known to be safe in an attribute.
+                let style = omnidoc_xml::escape::Escape::MARKUP_ATTR.escape(&style);
                 let _ = write!(open, " style=\"{style}\"");
             }
             open.push('>');
@@ -125,8 +122,8 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
     b.extend_from_slice(b"</table>\n");
 }
 
-/// Go `cellStyleAttr`: bold, italic, a solid fill with an RGB colour, and a
-/// left, center or right alignment. The values are not escaped, as in Go.
+/// The `style` attribute of a cell: bold, italic, a solid fill with an RGB
+/// colour, and a left, center or right alignment. The caller escapes it.
 fn cell_style_attr(c: &Cell) -> String {
     let st = &c.style;
     let mut parts: Vec<String> = Vec::new();
@@ -146,4 +143,33 @@ fn cell_style_attr(c: &Cell) -> String {
         parts.push(format!("text-align: {}", st.alignment.horizontal));
     }
     parts.join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use omnidoc_xlsx::Style;
+
+    use super::*;
+
+    #[test]
+    fn style_attribute_is_escaped() {
+        let mut style = Style::default();
+        style.fill.pattern = "solid".into();
+        style.fill.fg.rgb = "000000\"><script>x</script>".into();
+        let sheet = Sheet {
+            cells: vec![vec![Cell {
+                text: "a".into(),
+                style: Arc::new(style),
+                ..Cell::default()
+            }]],
+            ..Sheet::default()
+        };
+        let mut html = Vec::new();
+        sheet_to_html(&mut html, &sheet);
+        let html = String::from_utf8(html).unwrap();
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(html.contains("&quot;&gt;&lt;script&gt;"), "{html}");
+    }
 }

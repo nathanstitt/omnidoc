@@ -1,4 +1,4 @@
-//! The computed style of an SVG element. Port of Go `style.go`.
+//! The computed style of an SVG element.
 //!
 //! A value that does not parse is ignored with a log message, and the
 //! inherited value stays.
@@ -6,17 +6,15 @@
 use std::sync::Arc;
 
 use omnidoc_css::parse_color_value;
-use omnidoc_gostd::to_lower;
 use omnidoc_render::{FillPaint, FillRule, LineCap, LineJoin, Rgba8, StrokePaint};
+use omnidoc_xml::case::to_lower;
 
 use crate::cascade::{CascadeCtx, Resolved};
 use crate::doc::ElId;
-use crate::geom::{parse_length, parse_number, parse_number_list};
+use crate::geom::{parse_length, parse_number, split_list};
 
 /// The font size of the root, in points (CSS `medium`).
-pub const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
-/// A font weight from this value is bold.
-const BOLD_WEIGHT_THRESHOLD: i32 = 600;
+pub(crate) const DEFAULT_FONT_SIZE_PT: f64 = 16.0;
 /// The limit of `letter-spacing`, `word-spacing` and `baseline-shift`.
 pub(crate) const MAX_SPACING_PT: f64 = 1e6;
 /// `baseline-shift: sub` and `super`, as a fraction of the font size.
@@ -95,7 +93,7 @@ keywords! {
 }
 
 keywords! {
-    /// `Horizontal` has the empty text, as the Go field.
+    /// `Horizontal`, the default, has the empty text.
     pub enum WritingMode {
         #[default]
         Horizontal = "",
@@ -105,7 +103,7 @@ keywords! {
 }
 
 keywords! {
-    /// `Mixed` has the empty text, as the Go field.
+    /// `Mixed`, the default, has the empty text.
     pub enum TextOrientation {
         #[default]
         Mixed = "",
@@ -165,14 +163,22 @@ pub struct Style {
     pub stroke: Rgba8,
     pub stroke_server: String,
     pub stroke_opacity: f64,
-    /// In user units.
+    /// In user units, with a percentage of the viewport that
+    /// [`Style::in_viewport`] gives.
     pub stroke_width: f64,
     pub cap: LineCap,
     pub join: LineJoin,
     pub miter_limit: f64,
-    /// In user units. Empty: a solid line.
+    /// In user units, as `stroke_width`. Empty: a solid line.
     pub dashes: Arc<[f64]>,
     pub dash_offset: f64,
+    /// The computed values of `stroke-width`, `stroke-dasharray` and
+    /// `stroke-dashoffset`: a percentage stays a percentage, and a child
+    /// inherits it as one (SVG 2, "Stroke properties": the computed value
+    /// is an absolute length or a percentage).
+    pub(crate) stroke_width_value: StrokeLength,
+    pub(crate) dash_values: Arc<[StrokeLength]>,
+    pub(crate) dash_offset_value: StrokeLength,
 
     /// The `color` property (`currentColor`).
     pub color: Rgba8,
@@ -201,7 +207,9 @@ pub struct Style {
     pub font_size_pt: f64,
     pub font_bold: bool,
     pub font_italic: bool,
-    pub font_weight: i32,
+    /// The computed weight (CSS Fonts 4 §2.2), for `bolder` and `lighter`
+    /// of the children; `font_bold` is the face it selects.
+    pub font_weight: f64,
     pub text_anchor: TextAnchor,
     pub direction: Direction,
     /// Not inherited.
@@ -250,6 +258,9 @@ impl Default for Style {
             miter_limit: 4.0,
             dashes: Arc::from([]),
             dash_offset: 0.0,
+            stroke_width_value: StrokeLength::User(1.0),
+            dash_values: Arc::from([]),
+            dash_offset_value: StrokeLength::User(0.0),
             color: black,
             opacity: 1.0,
             display: true,
@@ -267,7 +278,7 @@ impl Default for Style {
             font_size_pt: DEFAULT_FONT_SIZE_PT,
             font_bold: false,
             font_italic: false,
-            font_weight: 400,
+            font_weight: 400.0,
             text_anchor: TextAnchor::Start,
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
@@ -289,20 +300,18 @@ impl Default for Style {
     }
 }
 
-type Logf<'a> = &'a dyn Fn(&str);
-
 /// The value of a property, if there is one and it is not `inherit`.
 fn prop<'a>(attr: &'a Resolved, name: &str) -> Option<&'a str> {
     attr.get(name).filter(|v| *v != "inherit")
 }
 
-/// Go `strings.ToLower(strings.TrimSpace(v))`.
+/// `v` in lower case, without the white space at its two ends.
 fn fold(v: &str) -> String {
     to_lower(v.trim())
 }
 
-fn unparseable(logf: Logf<'_>, name: &str, val: &str) {
-    logf(&format!("svg: ignoring {name}={val:?}: unparseable"));
+fn unparseable(name: &str, val: &str) {
+    tracing::warn!("svg: ignoring {name}={val:?}: unparseable");
 }
 
 fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
@@ -345,46 +354,44 @@ impl Style {
         let parent = self;
         let mut s = parent.inherit();
         let attr = &ctx.resolve(id);
-        let logf = ctx.logf;
         let tag = ctx.doc.el(id).local.as_str();
 
-        apply_font_shorthand(&mut s, parent.font_size_pt, parent.font_weight, attr, logf);
-        apply_font_size(&mut s, parent.font_size_pt, attr, logf);
-        apply_font_family(&mut s, attr, logf);
-        apply_font_weight(&mut s, parent.font_weight, attr, logf);
-        apply_font_style(&mut s, attr, logf);
-        apply_font_stretch(&mut s, attr, logf);
-        apply_font_variant(&mut s, attr, logf);
-        apply_kerning(&mut s, attr, logf);
-        apply_writing_mode(&mut s, tag, attr, logf);
-        apply_text_orientation(&mut s, attr, logf);
-        if let Some(v) = keyword(attr, "text-anchor", logf) {
+        apply_font_shorthand(&mut s, parent.font_size_pt, parent.font_weight, attr);
+        apply_font_size(&mut s, parent.font_size_pt, attr);
+        apply_font_family(&mut s, attr);
+        apply_font_weight(&mut s, parent.font_weight, attr);
+        apply_font_style(&mut s, attr);
+        apply_font_stretch(&mut s, attr);
+        apply_font_variant(&mut s, attr);
+        apply_kerning(&mut s, attr);
+        apply_writing_mode(&mut s, tag, attr);
+        apply_text_orientation(&mut s, attr);
+        if let Some(v) = keyword(attr, "text-anchor") {
             s.text_anchor = v;
         }
-        if let Some(v) = keyword(attr, "direction", logf) {
+        if let Some(v) = keyword(attr, "direction") {
             s.direction = v;
         }
-        if let Some(v) = keyword(attr, "unicode-bidi", logf) {
+        if let Some(v) = keyword(attr, "unicode-bidi") {
             s.unicode_bidi = v;
         }
         // After the font size: `em` uses the size of this element.
         let size = s.font_size_pt;
-        apply_spacing("letter-spacing", &mut s.letter_spacing_pt, size, attr, logf);
-        apply_spacing("word-spacing", &mut s.word_spacing_pt, size, attr, logf);
-        apply_dominant_baseline(&mut s, attr, logf);
+        apply_spacing("letter-spacing", &mut s.letter_spacing_pt, size, attr);
+        apply_spacing("word-spacing", &mut s.word_spacing_pt, size, attr);
+        apply_dominant_baseline(&mut s, attr);
         let parent_alignment = s.parent_alignment_baseline;
         apply_baseline_keyword(
             "alignment-baseline",
             &mut s.alignment_baseline,
             parent_alignment,
             attr,
-            logf,
         );
-        apply_baseline_shift(&mut s, parent.baseline_shift_pt, attr, logf);
+        apply_baseline_shift(&mut s, parent.baseline_shift_pt, attr);
 
         // `color` is before the paints: `currentColor` uses the colour of
         // this element.
-        apply_color(&mut s, attr, logf);
+        apply_color(&mut s, attr);
         let cur = s.color;
         apply_paint(
             "fill",
@@ -393,10 +400,9 @@ impl Style {
             &mut s.fill_server,
             cur,
             attr,
-            logf,
         );
-        apply_opacity("fill-opacity", &mut s.fill_opacity, attr, logf);
-        apply_rule("fill-rule", &mut s.fill_rule, attr, logf);
+        apply_opacity("fill-opacity", &mut s.fill_opacity, attr);
+        apply_rule("fill-rule", &mut s.fill_rule, attr);
         apply_paint(
             "stroke",
             &mut s.has_stroke,
@@ -404,58 +410,50 @@ impl Style {
             &mut s.stroke_server,
             cur,
             attr,
-            logf,
         );
-        apply_opacity("stroke-opacity", &mut s.stroke_opacity, attr, logf);
-        apply_stroke_width(&mut s, attr, logf);
-        apply_line_cap(&mut s, attr, logf);
-        apply_line_join(&mut s, attr, logf);
-        apply_miter_limit(&mut s, attr, logf);
-        apply_dash_array(&mut s, attr, logf);
-        apply_dash_offset(&mut s, attr, logf);
-        apply_opacity("opacity", &mut s.opacity, attr, logf);
+        apply_opacity("stroke-opacity", &mut s.stroke_opacity, attr);
+        apply_stroke_width(&mut s, attr);
+        apply_line_cap(&mut s, attr);
+        apply_line_join(&mut s, attr);
+        apply_miter_limit(&mut s, attr);
+        apply_dash_array(&mut s, attr);
+        apply_dash_offset(&mut s, attr);
+        // A percentage is 0 until the scene gives the viewport.
+        s.resolve_stroke_lengths(0.0);
+        apply_opacity("opacity", &mut s.opacity, attr);
         if let Some(val) = prop(attr, "display") {
             s.display = val != "none";
         }
-        apply_visibility(&mut s, attr, logf);
-        apply_rule("clip-rule", &mut s.clip_rule, attr, logf);
+        apply_visibility(&mut s, attr);
+        apply_rule("clip-rule", &mut s.clip_rule, attr);
         apply_reference("clip-path", &mut s.clip_path_ref, attr);
         apply_reference("mask", &mut s.mask_ref, attr);
         apply_reference("filter", &mut s.filter_ref, attr);
         if let Some(val) = prop(attr, "mask-type") {
             match MaskType::parse(val) {
                 Some(v) => s.mask_type = v,
-                None => unparseable(logf, "mask-type", val),
+                None => unparseable("mask-type", val),
             }
         }
-        if let Some(v) = overflow_value(attr, logf) {
+        if let Some(v) = overflow_value(attr) {
             s.overflow = v;
         }
         apply_reference("marker-start", &mut s.marker_start_ref, attr);
         apply_reference("marker-mid", &mut s.marker_mid_ref, attr);
         apply_reference("marker-end", &mut s.marker_end_ref, attr);
         // The last step: a line keeps the complete style of this element.
-        apply_text_decoration(&mut s, attr, logf);
+        apply_text_decoration(&mut s, attr);
         s
     }
 
     /// The fill colour with `fill-opacity`.
-    pub fn fill_rgba(&self) -> Rgba8 {
+    pub(crate) fn fill_rgba(&self) -> Rgba8 {
         compose_alpha(self.fill, self.fill_opacity)
     }
 
     /// The stroke colour with `stroke-opacity`.
-    pub fn stroke_rgba(&self) -> Rgba8 {
+    pub(crate) fn stroke_rgba(&self) -> Rgba8 {
         compose_alpha(self.stroke, self.stroke_opacity)
-    }
-
-    /// The paint server of the fill, if the fill is a `url()`.
-    pub fn fill_server(&self) -> Option<&str> {
-        (!self.fill_server.is_empty()).then_some(self.fill_server.as_str())
-    }
-
-    pub fn stroke_server(&self) -> Option<&str> {
-        (!self.stroke_server.is_empty()).then_some(self.stroke_server.as_str())
     }
 
     /// The solid fill; `None` if the element has no fill or is not visible.
@@ -482,15 +480,9 @@ impl Style {
         })
     }
 
-    /// This style with another opacity.
-    pub fn with_opacity(mut self, v: f64) -> Style {
-        self.opacity = clamp(v, 0.0, 1.0);
-        self
-    }
-
     /// True if a new viewport clips its content: `overflow` is not
     /// `visible` and not `scroll`.
-    pub fn wants_viewport_clip(&self) -> bool {
+    pub(crate) fn wants_viewport_clip(&self) -> bool {
         !matches!(self.overflow, Overflow::Visible | Overflow::Scroll)
     }
 
@@ -517,7 +509,7 @@ impl Style {
 
     /// This style with each decoration line declared by this style: for a
     /// subtree that is drawn with another style than its ancestors (`use`).
-    pub fn rebase_decorations(mut self) -> Style {
+    pub(crate) fn rebase_decorations(mut self) -> Style {
         if self.decorations.is_empty() {
             return self;
         }
@@ -536,7 +528,7 @@ impl Style {
 
     /// This style at the start of a text chunk that does not continue the
     /// baseline of its ancestors.
-    pub fn reset_baselines(mut self) -> Style {
+    pub(crate) fn reset_baselines(mut self) -> Style {
         self.baseline_shift_pt = 0.0;
         if !self.set_dominant_baseline {
             self.dominant_baseline = Baseline::Auto;
@@ -545,13 +537,13 @@ impl Style {
     }
 }
 
-fn apply_color(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_color(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "color") else {
         return;
     };
     match parse_color_value(val) {
         Some(c) => s.color = c,
-        None => unparseable(logf, "color", val),
+        None => unparseable("color", val),
     }
 }
 
@@ -562,7 +554,6 @@ fn apply_paint(
     server: &mut String,
     cur: Rgba8,
     attr: &Resolved,
-    logf: Logf<'_>,
 ) {
     let Some(val) = attr.get(name) else {
         return;
@@ -585,7 +576,7 @@ fn apply_paint(
     }
     if val.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("url(")) {
         let Some((id, fallback)) = parse_paint_server_ref(val) else {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: ignoring {name}={val:?}: unparseable url() reference"
             ));
             return;
@@ -596,7 +587,7 @@ fn apply_paint(
             return;
         }
         let Some(parsed) = parse_color_value(fallback) else {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: ignoring {name}={val:?}: unparseable fallback color"
             ));
             return;
@@ -614,15 +605,15 @@ fn apply_paint(
             *has = true;
             *c = parsed;
         }
-        None => unparseable(logf, name, val),
+        None => unparseable(name, val),
     }
 }
 
 /// Divides `url(#id) fallback` at the first `)`: the text in the brackets
-/// with no quotes, and the text after. The text in the brackets starts at
-/// byte 4, also if the value has white space before `url(` (as in Go; the
-/// id is then not usable).
+/// with no quotes, and the text after. CSS white space before `url(` is
+/// not part of the value.
 pub(crate) fn parse_paint_server_ref(val: &str) -> Option<(&str, &str)> {
+    let val = val.trim_start_matches([' ', '\t', '\n', '\r', '\x0c']);
     let end = val.find(')')?;
     let id = val.get(4..end).unwrap_or_default();
     let id = id.trim().trim_matches(['"', '\'']);
@@ -631,13 +622,13 @@ pub(crate) fn parse_paint_server_ref(val: &str) -> Option<(&str, &str)> {
 
 /// Reads an opacity: a number or a percentage, limited to 0..1. The result
 /// is true if `dst` was set.
-pub(crate) fn apply_opacity(name: &str, dst: &mut f64, attr: &Resolved, logf: Logf<'_>) -> bool {
+pub(crate) fn apply_opacity(name: &str, dst: &mut f64, attr: &Resolved) -> bool {
     let Some(val) = prop(attr, name) else {
         return false;
     };
     let number = val.strip_suffix('%').unwrap_or(val).trim();
     let Some(mut v) = parse_number(number) else {
-        unparseable(logf, name, val);
+        unparseable(name, val);
         return false;
     };
     if val.trim().ends_with('%') {
@@ -649,20 +640,20 @@ pub(crate) fn apply_opacity(name: &str, dst: &mut f64, attr: &Resolved, logf: Lo
 
 /// The `overflow` of an element; `None` if it is absent, is `inherit`, or
 /// does not parse.
-pub(crate) fn overflow_value(attr: &Resolved, logf: Logf<'_>) -> Option<Overflow> {
+pub(crate) fn overflow_value(attr: &Resolved) -> Option<Overflow> {
     let val = fold(prop(attr, "overflow")?);
     let parsed = Overflow::parse(&val);
     if parsed.is_none() {
-        unparseable(logf, "overflow", &val);
+        unparseable("overflow", &val);
     }
     parsed
 }
 
-fn apply_rule(name: &str, dst: &mut FillRule, attr: &Resolved, logf: Logf<'_>) {
+fn apply_rule(name: &str, dst: &mut FillRule, attr: &Resolved) {
     match prop(attr, name) {
         Some("nonzero") => *dst = FillRule::NonZero,
         Some("evenodd") => *dst = FillRule::EvenOdd,
-        Some(val) => unparseable(logf, name, val),
+        Some(val) => unparseable(name, val),
         None => {}
     }
 }
@@ -680,85 +671,150 @@ fn apply_reference(name: &str, dst: &mut String, attr: &Resolved) {
     }
 }
 
-fn apply_stroke_width(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
-    let Some(val) = prop(attr, "stroke-width") else {
-        return;
-    };
-    match parse_length(val, 0.0) {
-        Some(v) if v >= 0.0 => s.stroke_width = v,
-        _ => unparseable(logf, "stroke-width", val),
+/// The value of a stroke length property: a length in user units, or a
+/// percentage of the normalized diagonal of the viewport where the element
+/// is drawn (SVG 2, "Units").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum StrokeLength {
+    User(f64),
+    Percent(f64),
+}
+
+impl StrokeLength {
+    /// A length or a percentage; `em` and `ex` are of the font size of the
+    /// element.
+    fn parse(val: &str, font_size: f64) -> Option<StrokeLength> {
+        let val = val.trim();
+        if let Some(p) = val.strip_suffix('%') {
+            return parse_number(p).map(StrokeLength::Percent);
+        }
+        let (v, unit) = split_length_unit(val);
+        match (unit, v) {
+            ("em", Some(v)) => Some(StrokeLength::User(v * font_size)),
+            ("ex", Some(v)) => Some(StrokeLength::User(v * font_size * 0.5)),
+            _ => parse_length(val, 0.0).map(StrokeLength::User),
+        }
+    }
+
+    fn is_negative(self) -> bool {
+        match self {
+            StrokeLength::User(v) | StrokeLength::Percent(v) => v < 0.0,
+        }
+    }
+
+    fn resolve(self, diag: f64) -> f64 {
+        match self {
+            StrokeLength::User(v) => v,
+            StrokeLength::Percent(p) => p / 100.0 * diag,
+        }
     }
 }
 
-fn apply_line_cap(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+impl Style {
+    /// The style with its stroke lengths in user units, for an element in a
+    /// viewport whose normalized diagonal is `diag`
+    /// (√(w² + h²) / √2).
+    pub(crate) fn in_viewport(mut self, diag: f64) -> Style {
+        self.resolve_stroke_lengths(diag);
+        self
+    }
+
+    fn resolve_stroke_lengths(&mut self, diag: f64) {
+        self.stroke_width = self.stroke_width_value.resolve(diag);
+        self.dash_offset = self.dash_offset_value.resolve(diag);
+        let dashes: Vec<f64> = self.dash_values.iter().map(|v| v.resolve(diag)).collect();
+        // A sum of zero: a solid line.
+        self.dashes = if dashes.iter().sum::<f64>() == 0.0 {
+            Arc::from([])
+        } else {
+            dashes.into()
+        };
+    }
+}
+
+fn apply_stroke_width(s: &mut Style, attr: &Resolved) {
+    let Some(val) = prop(attr, "stroke-width") else {
+        return;
+    };
+    match StrokeLength::parse(val, s.font_size_pt) {
+        Some(v) if !v.is_negative() => s.stroke_width_value = v,
+        _ => unparseable("stroke-width", val),
+    }
+}
+
+fn apply_line_cap(s: &mut Style, attr: &Resolved) {
     match prop(attr, "stroke-linecap") {
         Some("butt") => s.cap = LineCap::Butt,
         Some("round") => s.cap = LineCap::Round,
         Some("square") => s.cap = LineCap::Square,
-        Some(val) => unparseable(logf, "stroke-linecap", val),
+        Some(val) => unparseable("stroke-linecap", val),
         None => {}
     }
 }
 
-fn apply_line_join(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_line_join(s: &mut Style, attr: &Resolved) {
     match prop(attr, "stroke-linejoin") {
         Some("miter") => s.join = LineJoin::Miter,
         Some("round") => s.join = LineJoin::Round,
         Some("bevel") => s.join = LineJoin::Bevel,
         Some(val @ ("arcs" | "miter-clip")) => {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: stroke-linejoin={val:?}: unsupported join geometry, using miter"
             ));
             s.join = LineJoin::Miter;
         }
-        Some(val) => unparseable(logf, "stroke-linejoin", val),
+        Some(val) => unparseable("stroke-linejoin", val),
         None => {}
     }
 }
 
-fn apply_miter_limit(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_miter_limit(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "stroke-miterlimit") else {
         return;
     };
     match parse_number(val) {
         Some(v) if v >= 1.0 => s.miter_limit = v,
-        _ => unparseable(logf, "stroke-miterlimit", val),
+        _ => unparseable("stroke-miterlimit", val),
     }
 }
 
-fn apply_dash_array(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_dash_array(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "stroke-dasharray") else {
         return;
     };
     let val = val.trim();
     if val == "none" {
-        s.dashes = Arc::from([]);
+        s.dash_values = Arc::from([]);
         return;
     }
-    let Some(list) = parse_number_list(val) else {
-        unparseable(logf, "stroke-dasharray", val);
+    let size = s.font_size_pt;
+    let list: Option<Vec<StrokeLength>> = split_list(val)
+        .map(|v| StrokeLength::parse(v, size))
+        .collect();
+    let Some(list) = list.filter(|l| !l.is_empty()) else {
+        unparseable("stroke-dasharray", val);
         return;
     };
-    // A negative value, or a sum of zero: a solid line.
-    let solid = list.iter().any(|v| *v < 0.0) || list.iter().sum::<f64>() == 0.0;
-    s.dashes = if solid { Arc::from([]) } else { list.into() };
+    // A negative value: a solid line.
+    let solid = list.iter().any(|v| v.is_negative());
+    s.dash_values = if solid { Arc::from([]) } else { list.into() };
 }
 
-fn apply_dash_offset(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_dash_offset(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "stroke-dashoffset") else {
         return;
     };
-    match parse_length(val, 0.0) {
-        Some(v) => s.dash_offset = v,
-        None => unparseable(logf, "stroke-dashoffset", val),
+    match StrokeLength::parse(val, s.font_size_pt) {
+        Some(v) => s.dash_offset_value = v,
+        None => unparseable("stroke-dashoffset", val),
     }
 }
 
-fn apply_visibility(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_visibility(s: &mut Style, attr: &Resolved) {
     match prop(attr, "visibility") {
         Some("visible") => s.visible = true,
         Some("hidden" | "collapse") => s.visible = false,
-        Some(val) => unparseable(logf, "visibility", val),
+        Some(val) => unparseable("visibility", val),
         None => {}
     }
 }
@@ -785,7 +841,7 @@ fn relative_font_size(keyword: &str) -> Option<f64> {
     }
 }
 
-fn apply_font_size(s: &mut Style, parent_pt: f64, attr: &Resolved, logf: Logf<'_>) {
+fn apply_font_size(s: &mut Style, parent_pt: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "font-size") else {
         return;
     };
@@ -802,15 +858,15 @@ fn apply_font_size(s: &mut Style, parent_pt: f64, attr: &Resolved, logf: Logf<'_
     let pt = match (unit, v) {
         ("", _) => match parse_length(val, 0.0) {
             Some(abs) => abs,
-            None => return unparseable(logf, "font-size", val),
+            None => return unparseable("font-size", val),
         },
-        (_, None) => return unparseable(logf, "font-size", val),
+        (_, None) => return unparseable("font-size", val),
         ("em", Some(v)) => v * parent_pt,
         ("ex", Some(v)) => v * parent_pt * 0.5,
         (_, Some(v)) => v / 100.0 * parent_pt,
     };
     if pt < 0.0 {
-        logf(&format!("svg: ignoring font-size={val:?}: negative size"));
+        crate::warn(&format!("svg: ignoring font-size={val:?}: negative size"));
         return;
     }
     s.font_size_pt = pt;
@@ -827,13 +883,13 @@ fn split_length_unit(s: &str) -> (Option<f64>, &'static str) {
     (parse_number(s), "")
 }
 
-fn apply_font_family(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_font_family(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "font-family") else {
         return;
     };
     let cleaned = clean_family_list(val);
     if cleaned.is_empty() {
-        logf(&format!(
+        crate::warn(&format!(
             "svg: ignoring font-family={val:?}: no usable family name"
         ));
         return;
@@ -857,30 +913,21 @@ fn clean_family_list(val: &str) -> String {
     out.join(", ")
 }
 
-fn step_weight(w: i32, dir: i32) -> i32 {
-    (w + dir * 100).clamp(100, 900)
-}
-
-fn apply_font_weight(s: &mut Style, parent_weight: i32, attr: &Resolved, logf: Logf<'_>) {
+/// `font-weight` by the parser of the CSS crate (CSS Fonts 4 §2.2).
+fn apply_font_weight(s: &mut Style, parent_weight: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "font-weight") else {
         return;
     };
-    let val = &fold(val);
-    let w = match val.as_str() {
-        "normal" => 400,
-        "bold" => 700,
-        "bolder" => step_weight(parent_weight, 1),
-        "lighter" => step_weight(parent_weight, -1),
-        _ => match parse_number(val) {
-            Some(n) if (1.0..=1000.0).contains(&n) => n as i32,
-            _ => return unparseable(logf, "font-weight", val),
-        },
-    };
-    s.font_weight = w;
-    s.font_bold = w >= BOLD_WEIGHT_THRESHOLD;
+    match omnidoc_css::font_weight(val.trim(), parent_weight) {
+        Some(w) => {
+            s.font_weight = w;
+            s.font_bold = omnidoc_css::is_bold_weight(w);
+        }
+        None => unparseable("font-weight", val),
+    }
 }
 
-fn apply_font_style(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_font_style(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "font-style") else {
         return;
     };
@@ -888,16 +935,16 @@ fn apply_font_style(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         "normal" => s.font_italic = false,
         // The bundled faces have one slanted form.
         "italic" | "oblique" => s.font_italic = true,
-        _ => unparseable(logf, "font-style", val),
+        _ => unparseable("font-style", val),
     }
 }
 
 /// A property whose value is one keyword of `K`, with no regard to case.
-fn keyword<K: KeywordSet>(attr: &Resolved, name: &str, logf: Logf<'_>) -> Option<K> {
+fn keyword<K: KeywordSet>(attr: &Resolved, name: &str) -> Option<K> {
     let val = prop(attr, name)?;
     let parsed = K::from_keyword(&fold(val));
     if parsed.is_none() {
-        unparseable(logf, name, val);
+        unparseable(name, val);
     }
     parsed
 }
@@ -924,7 +971,7 @@ impl KeywordSet for UnicodeBidi {
     }
 }
 
-fn apply_spacing(name: &str, dst: &mut f64, size_pt: f64, attr: &Resolved, logf: Logf<'_>) {
+fn apply_spacing(name: &str, dst: &mut f64, size_pt: f64, attr: &Resolved) {
     let Some(val) = prop(attr, name) else {
         return;
     };
@@ -935,7 +982,7 @@ fn apply_spacing(name: &str, dst: &mut f64, size_pt: f64, attr: &Resolved, logf:
     }
     match parse_font_rel_length(val, size_pt) {
         Some(v) => *dst = clamp(v, -MAX_SPACING_PT, MAX_SPACING_PT),
-        None => unparseable(logf, name, val),
+        None => unparseable(name, val),
     }
 }
 
@@ -953,7 +1000,7 @@ pub(crate) fn parse_font_rel_length(s: &str, size_pt: f64) -> Option<f64> {
     parse_length(s, size_pt)
 }
 
-fn apply_dominant_baseline(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_dominant_baseline(s: &mut Style, attr: &Resolved) {
     if attr
         .get("dominant-baseline")
         .is_some_and(|v| fold(v) != "inherit")
@@ -961,22 +1008,10 @@ fn apply_dominant_baseline(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         s.set_dominant_baseline = true;
     }
     let parent = s.parent_dominant_baseline;
-    apply_baseline_keyword(
-        "dominant-baseline",
-        &mut s.dominant_baseline,
-        parent,
-        attr,
-        logf,
-    );
+    apply_baseline_keyword("dominant-baseline", &mut s.dominant_baseline, parent, attr);
 }
 
-fn apply_baseline_keyword(
-    name: &str,
-    dst: &mut Baseline,
-    parent: Baseline,
-    attr: &Resolved,
-    logf: Logf<'_>,
-) {
+fn apply_baseline_keyword(name: &str, dst: &mut Baseline, parent: Baseline, attr: &Resolved) {
     let Some(val) = attr.get(name) else {
         return;
     };
@@ -991,16 +1026,16 @@ fn apply_baseline_keyword(
     }
     match val.as_str() {
         "ideographic" | "mathematical" | "no-change" | "reset-size" | "use-script" => {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: {name}={val:?} needs OS/2 or BASE table metrics that are not read; using the alphabetic baseline"
             ));
             *dst = Baseline::Auto;
         }
-        _ => unparseable(logf, name, val),
+        _ => unparseable(name, val),
     }
 }
 
-fn apply_baseline_shift(s: &mut Style, parent_shift: f64, attr: &Resolved, logf: Logf<'_>) {
+fn apply_baseline_shift(s: &mut Style, parent_shift: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "baseline-shift") else {
         return;
     };
@@ -1011,13 +1046,13 @@ fn apply_baseline_shift(s: &mut Style, parent_shift: f64, attr: &Resolved, logf:
         "super" => SUPER_FRACTION * s.font_size_pt,
         _ => match parse_font_rel_length(val, s.font_size_pt) {
             Some(v) => v,
-            None => return unparseable(logf, "baseline-shift", val),
+            None => return unparseable("baseline-shift", val),
         },
     };
     s.baseline_shift_pt = clamp(parent_shift + delta, -MAX_SPACING_PT, MAX_SPACING_PT);
 }
 
-fn apply_text_decoration(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_text_decoration(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "text-decoration") else {
         return;
     };
@@ -1035,14 +1070,14 @@ fn apply_text_decoration(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         match DecorationLine::parse(word) {
             Some(line) => s.add_decoration(line, &snapshot),
             None if word == "blink" || word == "none" => {}
-            None => logf(&format!(
+            None => crate::warn(&format!(
                 "svg: ignoring text-decoration keyword {word:?}: unsupported"
             )),
         }
     }
 }
 
-fn apply_font_stretch(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_font_stretch(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "font-stretch") else {
         return;
     };
@@ -1051,12 +1086,12 @@ fn apply_font_stretch(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         return;
     }
     s.font_stretch_ignored = true;
-    logf(&format!(
+    crate::warn(&format!(
         "svg: font-stretch={val:?} ignored: no condensed/expanded face is bundled and no synthetic stretching exists"
     ));
 }
 
-fn apply_writing_mode(s: &mut Style, tag: &str, attr: &Resolved, logf: Logf<'_>) {
+fn apply_writing_mode(s: &mut Style, tag: &str, attr: &Resolved) {
     let Some(val) = prop(attr, "writing-mode") else {
         return;
     };
@@ -1070,7 +1105,7 @@ fn apply_writing_mode(s: &mut Style, tag: &str, attr: &Resolved, logf: Logf<'_>)
         "vertical-rl" | "tb" | "tb-rl" => WritingMode::VerticalRl,
         "vertical-lr" => WritingMode::VerticalLr,
         _ => {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: writing-mode={val:?} not recognized; laying out horizontally"
             ));
             return;
@@ -1078,7 +1113,7 @@ fn apply_writing_mode(s: &mut Style, tag: &str, attr: &Resolved, logf: Logf<'_>)
     };
 }
 
-fn apply_text_orientation(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_text_orientation(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "text-orientation") else {
         return;
     };
@@ -1088,7 +1123,7 @@ fn apply_text_orientation(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         "upright" => TextOrientation::Upright,
         "sideways" | "sideways-right" => TextOrientation::Sideways,
         _ => {
-            logf(&format!(
+            crate::warn(&format!(
                 "svg: text-orientation={val:?} not recognized; using mixed"
             ));
             return;
@@ -1096,7 +1131,7 @@ fn apply_text_orientation(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
     };
 }
 
-fn apply_font_variant(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_font_variant(s: &mut Style, attr: &Resolved) {
     let Some(val) = prop(attr, "font-variant") else {
         return;
     };
@@ -1105,12 +1140,12 @@ fn apply_font_variant(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
         return;
     }
     s.font_variant_ignored = true;
-    logf(&format!(
+    crate::warn(&format!(
         "svg: font-variant={val:?} ignored: no small-caps face is bundled and OpenType features are not plumbed through the shaper"
     ));
 }
 
-fn apply_kerning(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
+fn apply_kerning(s: &mut Style, attr: &Resolved) {
     for name in ["kerning", "font-kerning"] {
         let Some(val) = prop(attr, name) else {
             continue;
@@ -1120,7 +1155,7 @@ fn apply_kerning(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
             continue;
         }
         s.kerning_ignored = true;
-        logf(&format!(
+        crate::warn(&format!(
             "svg: {name}={val:?} ignored: no GPOS kerning-pair pass runs for simple scripts, so there is nothing to disable or override"
         ));
     }
@@ -1128,13 +1163,7 @@ fn apply_kerning(s: &mut Style, attr: &Resolved, logf: Logf<'_>) {
 
 /// The `font` shorthand: `[style] [variant] [weight] [stretch] size[/line-height] family`.
 /// A shorthand that does not parse changes nothing.
-fn apply_font_shorthand(
-    s: &mut Style,
-    parent_pt: f64,
-    parent_weight: i32,
-    attr: &Resolved,
-    logf: Logf<'_>,
-) {
+fn apply_font_shorthand(s: &mut Style, parent_pt: f64, parent_weight: f64, attr: &Resolved) {
     let Some(val) = prop(attr, "font") else {
         return;
     };
@@ -1143,13 +1172,18 @@ fn apply_font_shorthand(
         to_lower(val).as_str(),
         "caption" | "icon" | "menu" | "message-box" | "small-caption" | "status-bar"
     ) {
-        logf(&format!(
+        crate::warn(&format!(
             "svg: ignoring font={val:?}: system font keywords name platform UI fonts this engine cannot resolve"
         ));
         return;
     }
     let fields: Vec<&str> = val.split_whitespace().collect();
-    let (mut italic, mut bold, mut weight) = (false, false, 400);
+    let (mut italic, mut weight) = (false, 400.0);
+    // A number is the weight if a size follows it; else it is the size.
+    let is_size = |token: &str| {
+        let token = token.split('/').next().unwrap_or_default();
+        resolve_font_size_token(token, parent_pt).is_some()
+    };
     let (mut variant_ignored, mut stretch_ignored) = (false, false);
     let mut i = 0;
     while i < fields.len() {
@@ -1158,17 +1192,30 @@ fn apply_font_shorthand(
             "italic" | "oblique" => italic = true,
             "small-caps" => {
                 variant_ignored = true;
-                logf("svg: font shorthand's small-caps ignored: no small-caps face is bundled");
+                tracing::warn!(
+                    "svg: font shorthand's small-caps ignored: no small-caps face is bundled"
+                );
             }
-            "bold" => (weight, bold) = (700, true),
-            word @ ("bolder" | "lighter") => {
-                weight = step_weight(parent_weight, if word == "lighter" { -1 } else { 1 });
-                bold = weight >= BOLD_WEIGHT_THRESHOLD;
+            word @ ("bold" | "bolder" | "lighter") => {
+                weight = omnidoc_css::font_weight(word, parent_weight).unwrap_or(weight);
+            }
+            word if parse_number(word).is_some()
+                && fields.get(i + 1).is_some_and(|next| is_size(next)) =>
+            {
+                match omnidoc_css::font_weight(word, parent_weight) {
+                    Some(w) => weight = w,
+                    None => {
+                        crate::warn(&format!(
+                            "svg: ignoring font={val:?}: unparseable font-weight {word:?}"
+                        ));
+                        return;
+                    }
+                }
             }
             "ultra-condensed" | "extra-condensed" | "condensed" | "semi-condensed"
             | "semi-expanded" | "expanded" | "extra-expanded" | "ultra-expanded" => {
                 stretch_ignored = true;
-                logf(&format!(
+                crate::warn(&format!(
                     "svg: font shorthand's stretch keyword {:?} ignored: no condensed/expanded face is bundled",
                     fields[i]
                 ));
@@ -1178,21 +1225,21 @@ fn apply_font_shorthand(
         i += 1;
     }
     if i >= fields.len() {
-        logf(&format!(
+        crate::warn(&format!(
             "svg: ignoring font={val:?}: no font-size in the shorthand"
         ));
         return;
     }
     let size_token = fields[i].split('/').next().unwrap_or_default();
     let Some(size_pt) = resolve_font_size_token(size_token, parent_pt) else {
-        logf(&format!(
+        crate::warn(&format!(
             "svg: ignoring font={val:?}: unparseable font-size {size_token:?}"
         ));
         return;
     };
     let family = clean_family_list(&fields[i + 1..].join(" "));
     if family.is_empty() {
-        logf(&format!(
+        crate::warn(&format!(
             "svg: ignoring font={val:?}: no font-family in the shorthand"
         ));
         return;
@@ -1201,7 +1248,7 @@ fn apply_font_shorthand(
     s.font_family = family;
     s.font_italic = italic;
     s.font_weight = weight;
-    s.font_bold = bold;
+    s.font_bold = omnidoc_css::is_bold_weight(weight);
     s.font_variant_ignored = variant_ignored;
     s.font_stretch_ignored = stretch_ignored;
 }
@@ -1215,4 +1262,69 @@ fn resolve_font_size_token(token: &str, parent_pt: f64) -> Option<f64> {
         return Some(parent_pt * f);
     }
     parse_font_rel_length(token, parent_pt).filter(|v| *v >= 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::doc::Document;
+
+    /// The weight and the boldness of a group with `attr="value"` in a
+    /// group with `font-weight="parent"`.
+    fn weight(parent: &str, attr: &str, value: &str) -> (f64, bool) {
+        let src = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg"><g font-weight="{parent}"><g {attr}="{value}"/></g></svg>"#
+        );
+        let doc = Document::parse(src.as_bytes()).unwrap();
+        let ctx = CascadeCtx {
+            doc: &doc,
+            idx: None,
+            host: None,
+        };
+        let s = [Document::ROOT, 1, 2]
+            .into_iter()
+            .fold(Style::default(), |s, id| s.apply(id, &ctx));
+        (s.font_weight, s.font_bold)
+    }
+
+    // Rule `svg-font-weight`: `font-weight` follows CSS Fonts 4 §2.2:
+    // normal | bold | bolder | lighter | <number [1,1000]>, keywords in
+    // ASCII case, `bolder` and `lighter` by the table of relative weights,
+    // and a weight above 500 selects the bold face (§5.2). An invalid value
+    // keeps the inherited weight.
+    #[test]
+    fn font_weight_follows_css_fonts_4() {
+        for (parent, value, want) in [
+            ("400", "BOLD", (700.0, true)),
+            ("400", "550", (550.0, true)),
+            ("400", "500", (500.0, false)),
+            ("400", "450.5", (450.5, false)),
+            ("300", "bolder", (400.0, false)),
+            ("400", "bolder", (700.0, true)),
+            ("600", "bolder", (900.0, true)),
+            ("950", "bolder", (950.0, true)),
+            ("50", "lighter", (50.0, false)),
+            ("500", "lighter", (100.0, false)),
+            ("600", "lighter", (400.0, false)),
+            ("800", "lighter", (700.0, true)),
+            ("700", "bogus", (700.0, true)),
+            ("700", "0", (700.0, true)),
+            ("700", "1001", (700.0, true)),
+        ] {
+            assert_eq!(
+                weight(parent, "font-weight", value),
+                want,
+                "{parent} {value}"
+            );
+        }
+        // The `font` shorthand takes the same weights.
+        for (parent, value, want) in [
+            ("400", "600 12px serif", (600.0, true)),
+            ("400", "550 12px serif", (550.0, true)),
+            ("700", "bolder 12px serif", (900.0, true)),
+            ("700", "12 serif", (400.0, false)),
+        ] {
+            assert_eq!(weight(parent, "font", value), want, "{parent} {value}");
+        }
+    }
 }

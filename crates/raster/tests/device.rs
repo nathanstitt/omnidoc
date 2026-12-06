@@ -1,5 +1,5 @@
-//! Port of the Go device tests: `pkg/internal/raster/{device,group,clipmask,
-//! blend,offscreen,stroke,drawglyph}_test.go`. Test names keep the Go names.
+//! Tests of `RasterDevice`: fills, groups, clips and masks, blend modes,
+//! offscreen renders, strokes and glyphs.
 
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ fn new_test_device(w: u32, h: u32) -> RasterDevice {
     RasterDevice::new(w, h, WHITE).expect("device")
 }
 
-/// The pixel as the Go `RGBAAt` gives it (premultiplied).
+/// The premultiplied pixel at `(x, y)`.
 fn at(img: &Pixmap, x: u32, y: u32) -> Rgba8 {
     let i = (y * img.width + x) as usize * 4;
     Rgba8::new(
@@ -50,7 +50,7 @@ fn fill(color: Rgba8) -> FillPaint {
     }
 }
 
-// --- device_test.go ---
+// --- Device ---
 
 #[test]
 fn device_fill_bounded() {
@@ -165,15 +165,15 @@ fn fill_off_canvas_no_op() {
     assert!(img.data.chunks_exact(4).all(|p| p[..3] == [255, 255, 255]));
 }
 
-// --- group_test.go ---
+// --- Groups ---
 
 #[test]
 fn group_opacity_no_seam_at_overlap() {
     let mut dev = new_test_device(100, 100);
-    dev.begin_group();
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
     dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(RED));
     dev.fill(&rect_path(30.0, 30.0, 70.0, 70.0), &fill(BLUE));
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
     let img = dev.finish();
     let (overlap, non_overlap) = (at(&img, 40, 40), at(&img, 60, 60));
     assert_eq!(
@@ -190,11 +190,11 @@ fn group_opacity_no_seam_at_overlap() {
 #[test]
 fn nested_groups_composite() {
     let mut dev = new_test_device(100, 100);
-    dev.begin_group();
-    dev.begin_group();
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
     dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(BLACK));
-    dev.end_group(0.5, BlendMode::Normal, None, None);
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
+    dev.end_group();
     let img = dev.finish();
     let c = at(&img, 20, 20);
     assert!(
@@ -216,9 +216,9 @@ fn group_mask_restricts_composite() {
     for row in mask.data.chunks_exact_mut(100) {
         row[..50].fill(255);
     }
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, Some(&Arc::new(mask)), None);
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, Some(&Arc::new(mask)), None);
+    dev.end_group();
     let img = dev.finish();
     let c = at(&img, 25, 50);
     assert!(c.r >= 200 && c.g <= 50, "inside mask = {c:?}");
@@ -231,26 +231,24 @@ fn group_mask_restricts_composite() {
 #[test]
 fn unbalanced_end_group_no_panic() {
     let mut dev = new_test_device(100, 100);
-    dev.end_group(0.5, BlendMode::Normal, None, None);
+    dev.end_group();
     dev.fill(&rect_path(10.0, 10.0, 30.0, 30.0), &fill(RED));
     assert!(at(&dev.finish(), 20, 20).r >= 200);
 }
 
-// The Go test also asserts `len(dev.clip) == 0`. That is internal state of the
-// Go clip stack; the pixel assertions here cover the contract.
 #[test]
 fn group_save_restore_cannot_corrupt_outer_clip() {
     let mut dev = new_test_device(100, 100);
     dev.save();
     dev.push_clip(&rect_path(10.0, 10.0, 30.0, 30.0), FillRule::NonZero);
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, None, None);
     dev.save();
     dev.push_clip(&rect_path(0.0, 0.0, 100.0, 100.0), FillRule::NonZero);
     dev.restore();
     dev.restore(); // extra: must be clamped
     dev.restore(); // extra
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, None, None);
+    dev.end_group();
     dev.restore();
     let img = dev.finish();
     assert!(at(&img, 20, 20).r >= 200, "inside outer clip must be red");
@@ -260,7 +258,93 @@ fn group_save_restore_cannot_corrupt_outer_clip() {
     );
 }
 
-// --- clipmask_test.go ---
+/// A group under clips is clipped one time: its edges are those of the same
+/// content painted with no group. (A clip applied to each path of the
+/// content and again to the group would make the edges lighter.)
+#[test]
+fn group_under_clips_is_clipped_once() {
+    let paint = |group: bool| {
+        let mut dev = new_test_device(100, 100);
+        dev.save();
+        dev.push_clip(&circle_path(50.0, 50.0, 40.3), FillRule::NonZero);
+        dev.save();
+        dev.push_clip(&circle_path(62.7, 47.1, 30.6), FillRule::EvenOdd);
+        if group {
+            dev.begin_group(1.0, BlendMode::Normal, None, None);
+        }
+        // Two paths that do not overlap, so that each clip edge is
+        // painted one time with no group too.
+        dev.fill(&rect_path(0.0, 0.0, 55.0, 100.0), &fill(RED));
+        dev.fill(&rect_path(55.0, 0.0, 100.0, 100.0), &fill(RED));
+        if group {
+            dev.end_group();
+        }
+        dev.restore();
+        dev.restore();
+        dev.finish()
+    };
+    let (direct, grouped) = (paint(false), paint(true));
+    let largest = direct
+        .data
+        .iter()
+        .zip(&grouped.data)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(largest <= Some(2), "largest channel difference {largest:?}");
+}
+
+/// The clips of the scope around a group apply again after it, and a
+/// restore after the group removes them.
+#[test]
+fn clips_apply_again_after_a_group() {
+    let mut dev = new_test_device(100, 100);
+    dev.save();
+    dev.push_clip(&rect_path(10.0, 10.0, 30.0, 30.0), FillRule::NonZero);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.save();
+    dev.push_clip(&rect_path(0.0, 0.0, 50.0, 50.0), FillRule::NonZero);
+    dev.end_group();
+    dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
+    dev.restore();
+    dev.fill(&rect_path(50.0, 50.0, 100.0, 100.0), &fill(BLUE));
+    let img = dev.finish();
+    assert_eq!(at(&img, 20, 20), RED);
+    assert!(is_white(at(&img, 40, 40)), "the outer clip applies");
+    assert_eq!(at(&img, 70, 70), BLUE, "the restore removes the clip");
+}
+
+#[test]
+fn open_group_is_composited_at_finish() {
+    let mut dev = new_test_device(100, 100);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(BLACK));
+    let c = at(&dev.finish(), 20, 20);
+    assert!((126..=129).contains(&c.r), "{c:?}");
+}
+
+/// With a mask, the opacity applies too.
+#[test]
+fn group_mask_and_opacity() {
+    let mut dev = new_test_device(100, 100);
+    let mut mask = AlphaMask::new(IRect {
+        min_x: 0,
+        min_y: 0,
+        max_x: 100,
+        max_y: 100,
+    });
+    for row in mask.data.chunks_exact_mut(100) {
+        row[..50].fill(255);
+    }
+    dev.begin_group(0.5, BlendMode::Normal, None, Some(&Arc::new(mask)));
+    dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(BLACK));
+    dev.end_group();
+    let img = dev.finish();
+    let c = at(&img, 25, 50);
+    assert!((126..=129).contains(&c.r), "{c:?}");
+    assert!(is_white(at(&img, 75, 50)));
+}
+
+// --- Clip masks ---
 
 fn circle_path(cx: f64, cy: f64, r: f64) -> Path {
     let k = r * 0.5522847498;
@@ -278,9 +362,9 @@ fn circle_path(cx: f64, cy: f64, r: f64) -> Path {
 fn red_through_clip_mask(paths: &[MaskPath<'_>]) -> Pixmap {
     let mut dev = new_test_device(100, 100);
     let mask = dev.build_clip_mask(paths);
-    dev.begin_group();
+    dev.begin_group(1.0, BlendMode::Normal, Some(&mask), None);
     dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
-    dev.end_group(1.0, BlendMode::Normal, Some(&mask), None);
+    dev.end_group();
     dev.finish()
 }
 
@@ -382,7 +466,7 @@ fn build_clip_mask_circle_antialiased_edge() {
     assert_eq!(mask.alpha_at(50, 50), 255);
 }
 
-// --- blend_test.go (TestSeparableBlendMath is in omnidoc-render) ---
+// --- Blend modes (the separable blend math is tested in omnidoc-render) ---
 
 fn fill_blend(backdrop: Rgba8, src: Rgba8, mode: &str) -> Rgba8 {
     let mut dev = new_test_device(50, 50);
@@ -443,7 +527,7 @@ fn blend_luminosity_is_gray() {
     );
 }
 
-// --- offscreen_test.go ---
+// --- Offscreen renders ---
 
 #[test]
 fn render_offscreen_returns_painted_pixels() {
@@ -467,7 +551,7 @@ fn render_offscreen_does_not_disturb_the_receiver() {
         // Leave state open: it must not leak into the receiver.
         scratch.save();
         scratch.push_clip(&full, FillRule::NonZero);
-        scratch.begin_group();
+        scratch.begin_group(1.0, BlendMode::Normal, None, None);
     });
     dev.fill(&full, &fill(Rgba8::new(0, 255, 0, 255)));
     let c = at(&dev.finish(), 5, 5);
@@ -477,8 +561,6 @@ fn render_offscreen_does_not_disturb_the_receiver() {
     );
 }
 
-// Go also tests a nil paint func and a negative size; the Rust types cannot
-// express them.
 #[test]
 fn render_offscreen_degenerate_input() {
     let mut dev = RasterDevice::new(10, 10, Rgba8::default()).unwrap();
@@ -503,7 +585,7 @@ fn render_offscreen_result_is_caller_owned() {
     );
 }
 
-// --- drawglyph_test.go ---
+// --- Glyphs ---
 
 struct OneGlyph(Path);
 
@@ -516,8 +598,7 @@ impl GlyphFace for OneGlyph {
     }
 }
 
-// Go uses the "A" of the bundled Helvetica. The font crate is not ported, so
-// this uses a synthetic outline in em space.
+// A synthetic outline in em space, so that the test needs no font.
 #[test]
 fn draw_glyph_matches_fill_glyph() {
     let mut outline = Path::new();
@@ -547,7 +628,7 @@ fn draw_glyph_matches_fill_glyph() {
     assert_eq!(want.data, got.data);
 }
 
-// --- stroke_test.go ---
+// --- Strokes ---
 
 fn line_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {
     let mut p = Path::new();
@@ -742,7 +823,7 @@ fn stroke_empty_path_no_panic() {
     p.move_to(10.0, 10.0);
     dev.stroke(&p, &paint);
     dev.stroke(&line_path(10.0, 10.0, 10.0, 10.0), &paint);
-    // Segments with no current point (the Go stroker accepts them).
+    // Segments with no current point (the device accepts them).
     let mut q = Path::new();
     q.line_to(5.0, 5.0);
     q.cube_to(1.0, 1.0, 2.0, 2.0, 3.0, 3.0);
@@ -768,8 +849,8 @@ fn stroke_dashed() {
     );
 }
 
-// The Go stroker treats a zero width as the thinnest line and a miter limit
-// below 1 as the PDF default (10).
+// A zero width is the thinnest line, and a miter limit below 1 is the PDF
+// default (10).
 #[test]
 fn stroke_zero_width_and_default_miter() {
     let img = stroked(

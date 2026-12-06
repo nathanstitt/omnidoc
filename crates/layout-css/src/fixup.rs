@@ -1,5 +1,5 @@
 //! Anonymous table boxes (CSS 2.1 §17.2.1) and flex and grid items (CSS
-//! Flexbox §4, CSS Grid §6). Port of Go `tablefix.go` and `itemfix.go`.
+//! Flexbox §4, CSS Grid §6).
 
 use crate::boxtree::{BoxKind, BoxNode, DisplayKind, FormattingContext};
 

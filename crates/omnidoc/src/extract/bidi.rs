@@ -1,4 +1,4 @@
-//! Visual order to reading order (Go `bidi.go`). A PDF places glyphs by
+//! Visual order to reading order. A PDF places glyphs by
 //! position, so a right-to-left word comes out reversed, and so does the
 //! order of a run of right-to-left words. Each such run is reversed, and
 //! each of its words.
@@ -27,8 +27,8 @@ fn is_rtl(r: char) -> bool {
         | 0x1E800..=0x1EFFF)
 }
 
-/// A strong left-to-right character: a letter (Go `unicode.IsLetter`) that
-/// is not right-to-left.
+/// A strong left-to-right character: a letter (Unicode category L) that is
+/// not right-to-left.
 fn is_strong_ltr(r: char) -> bool {
     r.is_letter() && !is_rtl(r)
 }
@@ -46,7 +46,7 @@ fn word_is_rtl(w: &Word) -> bool {
     saw
 }
 
-/// Go `reorderWordsToLogical`: each run of right-to-left words reversed, and
+/// Each run of right-to-left words reversed, and
 /// the text of each of those words. A line with no right-to-left word is
 /// not changed.
 pub(crate) fn reorder_words_to_logical(mut words: Vec<Word>) -> Vec<Word> {
@@ -86,6 +86,7 @@ mod tests {
                 x1: i as f64 * 10.0 + 8.0,
                 y: 0.0,
                 size: 10.0,
+                ..Word::default()
             })
             .collect()
     }

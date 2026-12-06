@@ -1,4 +1,4 @@
-//! The editor (Go `edit.go`): a workbook opened for changes. Save writes
+//! The editor: a workbook opened for changes. Save writes
 //! each part that no edit touched with its stored bytes, and the changed
 //! parts through the XML tree, so the parts and the XML that the editor
 //! does not know stay as they were.
@@ -19,7 +19,7 @@ pub use styles::{AlignmentPatch, BorderPatch, EdgePatch, FillPatch, FontPatch, S
 use crate::dom::{Element, Part};
 use crate::package::{MAX_PART_SIZE, NS_RELATIONSHIPS};
 use crate::parse::{on_off, StyleTable};
-use crate::Error;
+use crate::{Error, NotXlsx};
 
 const CALC_CHAIN: &str = "xl/calcChain.xml";
 const WORKBOOK: &str = "xl/workbook.xml";
@@ -30,7 +30,7 @@ const CONTENT_TYPES: &str = "[Content_Types].xml";
 /// empty border, and xf 0.
 pub(crate) const MINIMAL_STYLES: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>\n";
 
-/// A workbook opened for changes (Go `File`). Rows and columns are
+/// A workbook opened for changes. Rows and columns are
 /// one-based in the editor.
 pub struct File {
     zip: OwnedArchive,
@@ -50,10 +50,18 @@ pub struct File {
     style_cache: Option<(u64, StyleTable)>,
 }
 
+impl Default for File {
+    /// A blank workbook, as [`File::new`] makes it.
+    fn default() -> File {
+        File::new()
+    }
+}
+
 impl File {
-    /// Go `Edit`: the workbook in `data`, for changes.
+    /// Opens the workbook in `data` for changes. A package with no
+    /// `xl/workbook.xml` is an error.
     pub fn edit(data: Vec<u8>) -> Result<File, Error> {
-        let zip = OwnedArchive::new(data).map_err(|e| Error::NotXlsx(e.to_string()))?;
+        let zip = OwnedArchive::new(data).map_err(NotXlsx::Zip)?;
         let f = File {
             zip,
             parsed: HashMap::new(),
@@ -66,13 +74,12 @@ impl File {
             style_cache: None,
         };
         if f.raw_part(WORKBOOK).is_none() {
-            return Err(Error::NotXlsx("missing xl/workbook.xml".into()));
+            return Err(NotXlsx::NoWorkbook.into());
         }
         Ok(f)
     }
 
-    /// Go `New`: a blank workbook with one visible sheet, "Sheet1".
-    #[allow(clippy::new_without_default)]
+    /// A blank workbook with one visible sheet, "Sheet1".
     pub fn new() -> File {
         File::edit(blank_workbook()).expect("the blank workbook opens")
     }
@@ -92,7 +99,7 @@ impl File {
         self.zip.files.iter().any(|f| f.name == name.as_bytes())
     }
 
-    /// Go `partExists`: an input part not deleted, or a new part.
+    /// True for an input part that is not deleted, or a new part.
     pub(crate) fn part_exists(&self, name: &str) -> bool {
         !self.deleted.contains(name) && (self.added.contains_key(name) || self.original_part(name))
     }
@@ -109,8 +116,8 @@ impl File {
         }
         let data = self
             .raw_part(name)
-            .ok_or_else(|| Error::Other(format!("xlsx: missing part {name}")))?;
-        let p = Part::parse(&data).map_err(|e| part_error(name, &e))?;
+            .ok_or_else(|| Error::MissingPart(name.to_string()))?;
+        let p = Part::parse(&data).map_err(|e| part_error(name, e))?;
         self.parsed.insert(name.to_string(), p);
         Ok(())
     }
@@ -119,7 +126,7 @@ impl File {
     pub(crate) fn root(&mut self, name: &str) -> Result<&Element, Error> {
         self.part(name)?
             .root()
-            .ok_or_else(|| Error::Other(format!("xlsx: part {name} has no root element")))
+            .ok_or_else(|| Error::NoRoot(name.to_string()))
     }
 
     /// The root of a part, for a change: the part becomes dirty.
@@ -129,12 +136,13 @@ impl File {
         self.parsed
             .get_mut(name)
             .and_then(Part::root_mut)
-            .ok_or_else(|| Error::Other(format!("xlsx: part {name} has no root element")))
+            .ok_or_else(|| Error::NoRoot(name.to_string()))
     }
 
-    /// Go `setPart`: the whole content of a part.
+    /// Sets the whole content of a part. Data that does not parse is an
+    /// error.
     pub(crate) fn set_part(&mut self, name: &str, data: &[u8]) -> Result<(), Error> {
-        let p = Part::parse(data).map_err(|e| part_error(name, &e))?;
+        let p = Part::parse(data).map_err(|e| part_error(name, e))?;
         self.parsed.insert(name.to_string(), p);
         self.dirty.insert(name.to_string());
         self.deleted.remove(name);
@@ -144,13 +152,15 @@ impl File {
         Ok(())
     }
 
-    /// Go `Save`: the package. The parts that no edit touched keep their
+    /// The bytes of the package. The parts that no edit touched keep their
     /// stored bytes; the new parts follow in name order.
     pub fn save(&self) -> Result<Vec<u8>, Error> {
         let mut w = Writer::new();
         let mut written: HashSet<&[u8]> = HashSet::new();
-        let zip_err = |what: &str, name: &str, e: omnidoc_zip::Error| {
-            Error::Other(format!("xlsx: {what} {name}: {e}"))
+        let zip_err = |op: &'static str, name: &str, source: omnidoc_zip::Error| Error::Zip {
+            op,
+            name: name.to_string(),
+            source,
         };
         for zf in &self.zip.files {
             let name = String::from_utf8_lossy(&zf.name);
@@ -182,11 +192,10 @@ impl File {
             w.add_deflated(name.as_bytes(), &data, time, date)
                 .map_err(|e| zip_err("write", name, e))?;
         }
-        w.finish()
-            .map_err(|e| Error::Other(format!("xlsx: close package: {e}")))
+        w.finish().map_err(|e| zip_err("close", "package", e))
     }
 
-    /// Go `invalidateCalc`: the first change of a value or formula drops
+    /// The first change of a value or formula drops
     /// `xl/calcChain.xml` and the references to it.
     pub(crate) fn invalidate_calc(&mut self) {
         if self.calc_invalidated {
@@ -211,16 +220,14 @@ impl File {
         }
     }
 
-    /// Go `workbookSheets`: the `sheet` elements of the workbook.
+    /// The `sheet` elements of the workbook.
     fn sheet_elements(&mut self) -> Result<Vec<Element>, Error> {
         let root = self.root(WORKBOOK)?;
-        let sheets = root
-            .child("sheets")
-            .ok_or_else(|| Error::NotXlsx("workbook has no sheets element".into()))?;
+        let sheets = root.child("sheets").ok_or(NotXlsx::NoSheets)?;
         Ok(sheets.elements().cloned().collect())
     }
 
-    /// Go `SheetNames`: the names in workbook order.
+    /// The sheet names in workbook order.
     pub fn sheet_names(&mut self) -> Vec<String> {
         self.sheet_elements()
             .map(|s| {
@@ -231,7 +238,7 @@ impl File {
             .unwrap_or_default()
     }
 
-    /// Go `Date1904`.
+    /// True when the workbook uses the 1904 date system.
     pub fn date1904(&mut self) -> bool {
         self.root(WORKBOOK)
             .ok()
@@ -239,12 +246,12 @@ impl File {
             .is_some_and(|pr| on_off(pr.attr_or("date1904", "")))
     }
 
-    /// Go `sheetElement`: the workbook element of a sheet.
+    /// The first workbook `sheet` element with the name.
     fn sheet_element(&mut self, name: &str) -> Result<Element, Error> {
         self.sheet_elements()?
             .into_iter()
             .find(|s| s.attr_or("name", "") == name)
-            .ok_or_else(|| Error::sheet_not_found(name))
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
     /// The workbook `sheet` element with the name, for a change (the
@@ -261,7 +268,7 @@ impl File {
             .expect("checked by sheet_element"))
     }
 
-    /// Go `sheetPartName`: the worksheet part of a sheet element.
+    /// The worksheet part of a sheet element.
     fn sheet_part_name(&mut self, sheet: &Element) -> Result<String, Error> {
         // r:id, by the local name.
         let rid = sheet
@@ -271,10 +278,7 @@ impl File {
             .map(|a| a.value.clone())
             .unwrap_or_default();
         if rid.is_empty() {
-            return Err(Error::NotXlsx(format!(
-                "sheet {} has no relationship id",
-                omnidoc_gostd::quote(sheet.attr_or("name", ""))
-            )));
+            return Err(NotXlsx::SheetRelId(sheet.attr_or("name", "").to_string()).into());
         }
         let rels = self.root(WORKBOOK_RELS)?;
         for ch in rels.children_named("Relationship") {
@@ -286,32 +290,28 @@ impl File {
                 });
             }
         }
-        Err(Error::NotXlsx(format!(
-            "sheet relationship {rid} unresolved"
-        )))
+        Err(NotXlsx::SheetRel(rid).into())
     }
 
-    /// Go `Sheet`: the editor of a sheet.
+    /// The editor of a sheet.
     pub fn sheet(&mut self, name: &str) -> Result<SheetEdit<'_>, Error> {
         let el = self.sheet_element(name)?;
         let part = self.sheet_part_name(&el)?;
         Ok(SheetEdit::new(self, part, name.to_string()))
     }
 
-    /// Go `visibleCount`.
+    /// The number of visible sheets.
     fn visible_count(&mut self) -> usize {
         self.sheet_elements()
             .map(|s| s.iter().filter(|e| is_visible(e)).count())
             .unwrap_or(0)
     }
 
-    /// Go `AddSheet`: a new empty sheet at the end.
+    /// Adds a new empty sheet at the end. A name that a sheet has is
+    /// refused.
     pub fn add_sheet(&mut self, name: &str) -> Result<SheetEdit<'_>, Error> {
         if self.sheet_element(name).is_ok() {
-            return Err(Error::Other(format!(
-                "xlsx: sheet {} already exists",
-                omnidoc_gostd::quote(name)
-            )));
+            return Err(Error::SheetExists(name.to_string()));
         }
         let sheets = self.sheet_elements()?;
         let mut part_num = 1;
@@ -319,10 +319,14 @@ impl File {
             part_num += 1;
         }
         let part_name = format!("xl/worksheets/sheet{part_num}.xml");
-        let max_id = sheets
-            .iter()
-            .filter_map(|s| go_atoi(s.attr_or("sheetId", "0")))
-            .fold(0, i64::max);
+        // `sheetId` is an `xsd:unsignedInt`, 1 or more.
+        let sheet_id = next_free_id(
+            sheets
+                .iter()
+                .filter_map(|s| s.attr_or("sheetId", "0").parse().ok()),
+            1,
+            i64::from(u32::MAX),
+        );
         let rels = self.root_mut(WORKBOOK_RELS)?;
         let rid = next_rel_id(rels);
         self.added.insert(
@@ -345,7 +349,7 @@ impl File {
             .expect("checked by sheet_elements")
             .create_element("sheet");
         el.create_attr("name", name);
-        el.create_attr("sheetId", &(max_id.wrapping_add(1)).to_string());
+        el.create_attr("sheetId", &sheet_id.to_string());
         el.create_attr(&attr, &rid);
 
         if let Ok(ct) = self.root_mut(CONTENT_TYPES) {
@@ -359,8 +363,8 @@ impl File {
         self.sheet(name)
     }
 
-    /// Go `DeleteSheet`: the sheet, its relationship, its content type and
-    /// its part. The last visible sheet cannot be deleted.
+    /// Deletes the sheet, its relationship, its content type and its part.
+    /// The last visible sheet cannot be deleted.
     pub fn delete_sheet(&mut self, name: &str) -> Result<(), Error> {
         let el = self.sheet_element(name)?;
         if is_visible(&el) && self.visible_count() <= 1 {
@@ -377,15 +381,15 @@ impl File {
         if let Some(i) = sheets
             .element_indices()
             .into_iter()
-            .find(|&i| *sheets.element_at(i) == el)
+            .find(|&i| sheets.element_at(i) == Some(&el))
         {
             sheets.remove_at(i);
         }
         // The names of the sheet go; the indexes of the later sheets move.
         self.remap_local_sheet_ids(|old| match old {
-            o if o == idx => -1,
-            o if o > idx => o - 1,
-            o => o,
+            o if o == idx => None,
+            o if o > idx => Some(o - 1),
+            o => Some(o),
         });
         // The active tab passes to the next visible sheet (the previous one
         // when none follows), which also becomes the selected tab.
@@ -437,25 +441,29 @@ impl File {
         Ok(())
     }
 
-    /// Go `MoveSheet`: the sheet to a zero-based position.
+    /// Moves the sheet to a zero-based position.
     pub fn move_sheet(&mut self, name: &str, index: i64) -> Result<(), Error> {
         self.sheet_element(name)?;
         let before = self.sheet_elements()?;
         if index < 0 || index >= before.len() as i64 {
-            return Err(Error::BadRef(format!(
-                "sheet index {index} of {}",
-                before.len()
-            )));
+            return Err(Error::SheetIndex {
+                index,
+                count: before.len(),
+            });
         }
         let sheets = self
             .root_mut(WORKBOOK)?
             .child_mut("sheets")
             .expect("checked by sheet_element");
         let positions = sheets.element_indices();
-        // The first element with the name (Go `sheetElement`).
+        // The first element with the name, as `sheet_element` finds it.
         let from = positions
             .iter()
-            .position(|&i| sheets.element_at(i).attr_or("name", "") == name)
+            .position(|&i| {
+                sheets
+                    .element_at(i)
+                    .is_some_and(|e| e.attr_or("name", "") == name)
+            })
             .expect("the sheet is in the list");
         let crate::dom::Node::Element(moved) = sheets.remove_at(positions[from]) else {
             unreachable!()
@@ -470,7 +478,7 @@ impl File {
             }
         }
         // The old position (among all the child elements) of each element
-        // in the new order; Go maps by element identity.
+        // in the new order.
         let mut order: Vec<i64> = (0..positions.len() as i64).collect();
         let m = order.remove(from);
         order.insert((index as usize).min(order.len()), m);
@@ -486,21 +494,23 @@ impl File {
             moved_map.insert(old, i as i64);
         }
         let remap = |old: i64| moved_map.get(&old).copied().unwrap_or(old);
-        self.remap_local_sheet_ids(remap);
+        self.remap_local_sheet_ids(|old| Some(remap(old)));
         self.remap_book_views(remap);
         Ok(())
     }
 
-    /// Go `activeTab`: the `activeTab` of the first workbook view.
+    /// The `activeTab` of the first workbook view; 0 when there is none.
     fn active_tab(&mut self) -> i64 {
         self.root(WORKBOOK)
             .ok()
             .and_then(|r| r.child("bookViews"))
             .and_then(|v| v.child("workbookView"))
-            .map_or(0, |v| omnidoc_gostd::atoi_go(v.attr_or("activeTab", "0")).0)
+            .map_or(0, |v| {
+                crate::parse::int_or_limit(v.attr_or("activeTab", "0"))
+            })
     }
 
-    /// Go `selectTab`: `tabSelected="1"` on the first view of the sheet.
+    /// Sets `tabSelected="1"` on the first view of the sheet.
     fn select_tab(&mut self, name: &str) {
         let Ok(mut sh) = self.sheet(name) else {
             return;
@@ -508,8 +518,8 @@ impl File {
         sh.select_tab();
     }
 
-    /// Go `remapBookViews`: `activeTab` and `firstSheet` of each workbook
-    /// view through `remap`; an absent attribute is 0.
+    /// Sends `activeTab` and `firstSheet` of each workbook view through
+    /// `remap`; an absent attribute is 0.
     fn remap_book_views(&mut self, remap: impl Fn(i64) -> i64) {
         let Ok(root) = self.root(WORKBOOK) else {
             return;
@@ -524,9 +534,9 @@ impl File {
                 let old = if raw.is_empty() {
                     0
                 } else {
-                    match omnidoc_gostd::atoi_go(raw) {
-                        (n, true) => n,
-                        _ => continue,
+                    match raw.parse() {
+                        Ok(n) => n,
+                        Err(_) => continue,
                     }
                 };
                 let n = remap(old).max(0);
@@ -544,26 +554,26 @@ impl File {
         let views = root.child_mut("bookViews").expect("read above");
         let idx = views.indices_named("workbookView");
         for (vi, attr, n) in changes {
-            views
-                .element_at_mut(idx[vi])
-                .create_attr(attr, &n.to_string());
+            found_mut(views, idx[vi]).create_attr(attr, &n.to_string());
         }
     }
 
-    /// Go `remapLocalSheetIDs`: `localSheetId` of each defined name through
-    /// `remap`; a negative result drops the name.
-    fn remap_local_sheet_ids(&mut self, remap: impl Fn(i64) -> i64) {
+    /// Sends the `localSheetId` of each defined name through `remap`;
+    /// `None` (or a negative id) drops the name.
+    fn remap_local_sheet_ids(&mut self, remap: impl Fn(i64) -> Option<i64>) {
         let Ok(root) = self.root(WORKBOOK) else {
             return;
         };
         let Some(dn) = root.child("definedNames") else {
             return;
         };
-        let mut changes: Vec<(usize, i64)> = Vec::new();
+        let mut changes: Vec<(usize, Option<i64>)> = Vec::new();
         for (i, el) in dn.children_named("definedName").enumerate() {
-            let (old, ok) = omnidoc_gostd::atoi_go(el.attr_or("localSheetId", ""));
-            let n = remap(old);
-            if ok && (n < 0 || n != old) {
+            let Ok(old) = el.attr_or("localSheetId", "").parse::<i64>() else {
+                continue;
+            };
+            let n = remap(old).filter(|&n| n >= 0);
+            if n != Some(old) {
                 changes.push((i, n));
             }
         }
@@ -571,7 +581,8 @@ impl File {
         if changes.is_empty() && !empty {
             return;
         }
-        // Go removes an empty definedNames without marking the part dirty.
+        // An empty definedNames goes, and the dirty state of the part does
+        // not change.
         let dirty = !changes.is_empty() || self.dirty.contains(WORKBOOK);
         let root = match self.root_mut(WORKBOOK) {
             Ok(r) => r,
@@ -581,11 +592,9 @@ impl File {
         let idx = dn.indices_named("definedName");
         let mut drop = Vec::new();
         for (i, n) in changes {
-            if n < 0 {
-                drop.push(idx[i]);
-            } else {
-                dn.element_at_mut(idx[i])
-                    .create_attr("localSheetId", &n.to_string());
+            match n {
+                None => drop.push(idx[i]),
+                Some(n) => found_mut(dn, idx[i]).create_attr("localSheetId", &n.to_string()),
             }
         }
         for i in drop.into_iter().rev() {
@@ -599,16 +608,16 @@ impl File {
         }
     }
 
-    /// Go `sheetIndex`: the zero-based position of a sheet.
+    /// The zero-based position of a sheet.
     pub(crate) fn sheet_index(&mut self, name: &str) -> Result<i64, Error> {
         self.sheet_elements()?
             .iter()
             .position(|e| e.attr_or("name", "") == name)
             .map(|i| i as i64)
-            .ok_or_else(|| Error::sheet_not_found(name))
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
-    /// Go `sharedString`.
+    /// The shared string at `idx`; "" for an index out of the table.
     pub(crate) fn shared_string(&mut self, idx: i64) -> String {
         if self.shared.is_none() {
             let data = self.raw_part("xl/sharedStrings.xml");
@@ -628,12 +637,20 @@ fn is_visible(el: &Element) -> bool {
     matches!(el.attr_or("state", ""), "" | "visible")
 }
 
-/// Go `strconv.Atoi` that gives `None` on an error.
-pub(crate) fn go_atoi(s: &str) -> Option<i64> {
-    match omnidoc_gostd::atoi_go(s) {
-        (n, true) => Some(n),
-        _ => None,
-    }
+/// The child element at a token index that a search of the children of
+/// `parent` gave (`index_of`, `indices_named`, `element_indices`). Such an
+/// index holds an element until the children change.
+pub(crate) fn found(parent: &Element, index: usize) -> &Element {
+    parent
+        .element_at(index)
+        .expect("a found token index holds an element")
+}
+
+/// [`found`], for a change.
+pub(crate) fn found_mut(parent: &mut Element, index: usize) -> &mut Element {
+    parent
+        .element_at_mut(index)
+        .expect("a found token index holds an element")
 }
 
 /// Removes the child elements that `drop` selects.
@@ -643,16 +660,39 @@ pub(crate) fn remove_children(parent: &mut Element, drop: impl Fn(&Element) -> b
         .retain(|n| !matches!(n, crate::dom::Node::Element(e) if drop(e)));
 }
 
-/// Go `nextRelID`: the first "rIdN" after each id of a rels tree.
+/// A new "rIdN" for a rels tree (see [`next_free_id`]).
 pub(crate) fn next_rel_id(rels: &Element) -> String {
-    let max = rels
-        .children_named("Relationship")
-        .filter_map(|ch| ch.attr_or("Id", "").strip_prefix("rId").and_then(go_atoi))
-        .fold(0, i64::max);
-    format!("rId{}", max.wrapping_add(1))
+    let used = rels.children_named("Relationship").filter_map(|ch| {
+        ch.attr_or("Id", "")
+            .strip_prefix("rId")
+            .and_then(|n| n.parse().ok())
+    });
+    format!("rId{}", next_free_id(used, 1, i64::MAX))
 }
 
-/// Go `relIDAttr`: the name of a relationship-id attribute under `root`
+/// A new id in `first..=limit`: the one after the largest of `used`, or,
+/// when that is past `limit`, the smallest id that is not used. The ids
+/// out of the range take no place.
+pub(crate) fn next_free_id(used: impl IntoIterator<Item = i64>, first: i64, limit: i64) -> i64 {
+    let used: std::collections::BTreeSet<i64> = used
+        .into_iter()
+        .filter(|n| (first..=limit).contains(n))
+        .collect();
+    match used.last() {
+        None => first,
+        Some(&max) if max < limit => max + 1,
+        // A gap is at most `first + used.len()`, which is in the range.
+        Some(_) => {
+            let mut n = first;
+            while used.contains(&n) {
+                n += 1;
+            }
+            n
+        }
+    }
+}
+
+/// The name of a relationship-id attribute under `root`
 /// ("r:id"), with the prefix that `root` binds to the relationships
 /// namespace; else a new binding of "r" (or the first free "rN").
 pub(crate) fn rel_id_attr(root: &mut Element) -> String {
@@ -675,7 +715,7 @@ pub(crate) fn rel_id_attr(root: &mut Element) -> String {
     format!("{prefix}:id")
 }
 
-/// Go `blankWorkbook`: the package that `New` edits.
+/// The package that [`File::new`] opens.
 fn blank_workbook() -> Vec<u8> {
     let parts: [(&str, &str); 6] = [
         ("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\n<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\n<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\n</Types>\n"),
@@ -694,18 +734,62 @@ fn blank_workbook() -> Vec<u8> {
     w.finish().expect("a small archive")
 }
 
-/// Go `fmt.Errorf("xlsx: part %s: %w", name, err)` of an `xmlpart.Parse`
-/// error: the DOCTYPE refusal has the `xmlpart: ` prefix already, and a
-/// tokenizer error gets it.
-fn part_error(name: &str, e: &crate::dom::XmlError) -> Error {
-    Error::Other(format!("xlsx: part {name}: {}", part_error_text(e)))
+fn part_error(name: &str, source: crate::dom::XmlError) -> Error {
+    Error::Part {
+        name: name.to_string(),
+        source,
+    }
 }
 
-/// The text of a Go `xmlpart.Parse` error.
-pub(crate) fn part_error_text(e: &crate::dom::XmlError) -> String {
-    if e.0.starts_with("xmlpart: ") {
-        e.0.clone()
-    } else {
-        format!("xmlpart: {}", e.0)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rels(ids: &[&str]) -> Part {
+        let body: String = ids
+            .iter()
+            .map(|id| format!("<Relationship Id=\"{id}\" Type=\"t\" Target=\"x\"/>"))
+            .collect();
+        Part::parse(format!("<Relationships>{body}</Relationships>").as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn next_rel_id_after_the_largest() {
+        assert_eq!(next_rel_id(rels(&[]).root().unwrap()), "rId1");
+        assert_eq!(
+            next_rel_id(rels(&["rId3", "rId1", "other"]).root().unwrap()),
+            "rId4"
+        );
+    }
+
+    // The id after `i64::MAX` is the first free one, not a negative id.
+    #[test]
+    fn next_rel_id_does_not_wrap() {
+        let p = rels(&["rId1", "rId9223372036854775807", "rId3"]);
+        assert_eq!(next_rel_id(p.root().unwrap()), "rId2");
+    }
+
+    fn sheet_ids(f: &mut File) -> Vec<String> {
+        f.sheet_elements()
+            .unwrap()
+            .iter()
+            .map(|s| s.attr_or("sheetId", "").to_string())
+            .collect()
+    }
+
+    // `sheetId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19). A new
+    // id stays in that range.
+    #[test]
+    fn sheet_id_stays_an_unsigned_int() {
+        let mut f = File::new();
+        f.add_sheet("Two").unwrap();
+        assert_eq!(sheet_ids(&mut f), ["1", "2"]);
+        let wb = "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"4294967295\" r:id=\"rId1\"/><sheet name=\"B\" sheetId=\"9223372036854775807\" r:id=\"rId1\"/></sheets></workbook>";
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f.add_sheet("C").unwrap();
+        assert_eq!(
+            sheet_ids(&mut f),
+            ["4294967295", "9223372036854775807", "1"]
+        );
     }
 }

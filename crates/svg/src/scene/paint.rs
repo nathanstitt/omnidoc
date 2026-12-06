@@ -1,5 +1,4 @@
-//! Paint servers: gradients and patterns. Port of Go `paintserver.go`,
-//! `stops.go`, `gradient.go` and `pattern.go`.
+//! Paint servers: gradients and patterns.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -8,7 +7,7 @@ use omnidoc_css::parse_color_value;
 use omnidoc_raster::Shading;
 use omnidoc_render::{Matrix, Path, Rgba8, ShadingStop, SpreadMode};
 
-use super::builder::{fragment_id, gradient_coord, SceneBuilder, Viewport};
+use super::builder::{fragment_id, gradient_coord, SceneBuilder, Viewport, BBOX_VIEWPORT};
 use super::{GradientPaint, PatternPaint};
 use crate::cascade::CascadeCtx;
 use crate::doc::{Document, ElId};
@@ -49,7 +48,7 @@ pub(super) struct ResolvedServer<'a> {
 }
 
 impl<'a> ResolvedServer<'a> {
-    pub fn is_pattern(&self) -> bool {
+    pub(super) fn is_pattern(&self) -> bool {
         self.kind == ServerKind::Pattern
     }
 
@@ -62,21 +61,19 @@ impl<'a> ResolvedServer<'a> {
 pub(super) struct Servers<'a> {
     doc: &'a Document,
     idx: &'a DocIndex,
-    logf: &'a dyn Fn(&str),
     memo: HashMap<String, Option<Arc<ResolvedServer<'a>>>>,
 }
 
 impl<'a> Servers<'a> {
-    pub fn new(doc: &'a Document, idx: &'a DocIndex, logf: &'a dyn Fn(&str)) -> Servers<'a> {
+    pub(super) fn new(doc: &'a Document, idx: &'a DocIndex) -> Servers<'a> {
         Servers {
             doc,
             idx,
-            logf,
             memo: HashMap::new(),
         }
     }
 
-    pub fn resolve(&mut self, id: &str) -> Option<Arc<ResolvedServer<'a>>> {
+    pub(super) fn resolve(&mut self, id: &str) -> Option<Arc<ResolvedServer<'a>>> {
         if let Some(known) = self.memo.get(id) {
             return known.clone();
         }
@@ -97,13 +94,12 @@ impl<'a> Servers<'a> {
             stops: None,
             kids: Vec::new(),
         };
-        // The stops have the presentation attributes only: no sheet and no
-        // `style` attribute (as in Go).
-        let hints = CascadeCtx {
+        // The stops have the cascade of the document, as other content
+        // that is referenced: the sheets of the document, no host.
+        let ctx = CascadeCtx {
             doc,
-            idx: None,
+            idx: Some(self.idx),
             host: None,
-            logf: self.logf,
         };
         follow_href_chain(doc, self.idx, start, |link| {
             let el = doc.el(link);
@@ -117,7 +113,7 @@ impl<'a> Servers<'a> {
                 }
             }
             if ps.stops.is_none() {
-                ps.stops = parse_stops(link, &hints).map(Arc::new);
+                ps.stops = parse_stops(link, &ctx).map(Arc::new);
             }
             if ps.kids.is_empty() && kind == ServerKind::Pattern {
                 ps.kids = el
@@ -165,7 +161,7 @@ struct Stop {
 
 /// The colour stops of a gradient.
 #[derive(Debug, Clone, PartialEq)]
-pub struct StopRamp {
+pub(super) struct StopRamp {
     stops: Vec<Stop>,
 }
 
@@ -183,7 +179,7 @@ fn lerp(a: f64, b: f64, f: f64) -> f64 {
 
 impl StopRamp {
     /// The colour at `t`, as four components in 0..1.
-    pub fn eval(&self, t: f64) -> Vec<f64> {
+    pub(super) fn eval(&self, t: f64) -> Vec<f64> {
         let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else {
             return vec![0.0; 4];
         };
@@ -265,20 +261,50 @@ fn parse_stop_offset(val: Option<&str>) -> f64 {
 
 const BLACK: Rgba8 = Rgba8::new(0, 0, 0, 255);
 
+/// The cascaded value of a property that is not inherited; `inherit` takes
+/// the value of the parent. `None` for the initial value.
+fn not_inherited(id: ElId, ctx: &CascadeCtx<'_>, name: &str) -> Option<String> {
+    let mut cur = Some(id);
+    while let Some(el) = cur {
+        let resolved = ctx.resolve(el);
+        let v = resolved.get(name)?.trim();
+        if !v.eq_ignore_ascii_case("inherit") {
+            return Some(v.to_string());
+        }
+        cur = ctx.doc.el(el).parent;
+    }
+    None
+}
+
+/// The computed `color` of an element: `color` is inherited, so it is the
+/// nearest colour of the element and its ancestors that parses, else black.
+fn inherited_color(id: ElId, ctx: &CascadeCtx<'_>) -> Rgba8 {
+    let mut cur = Some(id);
+    while let Some(el) = cur {
+        let resolved = ctx.resolve(el);
+        if let Some(c) = resolved.get("color").and_then(parse_color_value) {
+            return c;
+        }
+        cur = ctx.doc.el(el).parent;
+    }
+    BLACK
+}
+
+/// The colour of a `stop`. `stop-color` and `stop-opacity` are properties
+/// that are not inherited (SVG 2 §14.3); `currentColor` is the `color` of
+/// the stop, which is inherited.
 fn resolve_stop_color(el: ElId, ctx: &CascadeCtx<'_>) -> Rgba8 {
-    let attr = ctx.resolve(el);
-    let cur = attr
-        .get("color")
-        .and_then(|v| parse_color_value(v.trim()))
-        .unwrap_or(BLACK);
-    let mut c = match attr.get("stop-color").map(str::trim) {
-        Some("currentColor") => cur,
-        None | Some("inherit" | "") => BLACK,
-        Some(v) => parse_color_value(v).unwrap_or(BLACK),
+    let mut c = match not_inherited(el, ctx, "stop-color") {
+        Some(v) if v.eq_ignore_ascii_case("currentColor") => inherited_color(el, ctx),
+        Some(v) => parse_color_value(&v).unwrap_or(BLACK),
+        None => BLACK,
     };
-    let opacity = attr.get("stop-opacity").and_then(fraction).unwrap_or(1.0);
-    // The alpha of the colour is replaced, not multiplied (as in Go).
-    c.a = (opacity * 255.0) as u8;
+    let opacity = not_inherited(el, ctx, "stop-opacity")
+        .and_then(|v| fraction(&v))
+        .unwrap_or(1.0);
+    // `stop-opacity` multiplies the alpha of the colour, as `fill-opacity`
+    // does (`compose_alpha`).
+    c.a = (f64::from(c.a) * opacity).round() as u8;
     c
 }
 
@@ -290,7 +316,6 @@ pub(super) fn resolve_gradient(
     ps: &ResolvedServer<'_>,
     path: &Path,
     vp: Viewport,
-    logf: &dyn Fn(&str),
 ) -> Option<GradientPaint> {
     let stops = ps.stops.clone()?;
     let user_space = ps.attr("gradientUnits") == Some("userSpaceOnUse");
@@ -307,7 +332,7 @@ pub(super) fn resolve_gradient(
     if let Some(s) = ps.attr("gradientTransform") {
         match parse_transform(s) {
             Some(m) => grad_m = m,
-            None => logf(&format!(
+            None => crate::warn(&format!(
                 "svg: ignoring gradientTransform={s:?} on paint server {id:?}: unparseable"
             )),
         }
@@ -365,7 +390,8 @@ impl<'a> SceneBuilder<'a> {
         ps: &ResolvedServer<'a>,
         path: &Path,
     ) -> Option<PatternPaint> {
-        if ps.kids.is_empty() {
+        // SVG 2 §8.6: a viewBox width or height of 0 disables rendering.
+        if ps.kids.is_empty() || ps.attr("viewBox").is_some_and(ViewBox::disables_rendering) {
             return None;
         }
         if self.building_pattern.contains(id) {
@@ -406,32 +432,42 @@ impl<'a> SceneBuilder<'a> {
         if let Some(s) = ps.attr("patternTransform") {
             match parse_transform(s) {
                 Some(m) => pat_m = m,
-                None => (self.logf)(&format!(
+                None => crate::warn(&format!(
                     "svg: ignoring patternTransform={s:?} on pattern {id:?}: unparseable"
                 )),
             }
         }
 
-        // A viewBox replaces `patternContentUnits`.
+        // A viewBox replaces `patternContentUnits`, and is the viewport of
+        // the content: a percentage there is of the viewBox (SVG 2,
+        // "Units"). `x`, `y`, `width` and `height` above are in the user
+        // space of the element that uses the pattern, so a percentage there
+        // is of the viewport of that element.
         let mut content_m = Matrix::IDENTITY;
-        if let Some(vb_attr) = ps.attr("viewBox") {
-            match ViewBox::parse(vb_attr) {
-                Some(vb) => {
-                    let par = ps.attr("preserveAspectRatio").unwrap_or_default();
-                    content_m = vb.matrix(w, h, par);
-                }
-                None => (self.logf)(&format!(
-                    "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or non-positive extent"
-                )),
+        let saved_vp = self.vp;
+        let view_box = ps.attr("viewBox").and_then(|vb_attr| {
+            let vb = ViewBox::parse(vb_attr);
+            if vb.is_none() {
+                crate::warn(&format!(
+                    "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or negative extent"
+                ));
             }
+            vb
+        });
+        if let Some(vb) = view_box {
+            let par = ps.attr("preserveAspectRatio").unwrap_or_default();
+            content_m = vb.matrix(w, h, par);
+            self.vp = Viewport { w: vb.w, h: vb.h };
         } else if content_units_bbox {
             content_m = Matrix::scale(bbox_w, bbox_h);
+            self.vp = BBOX_VIEWPORT;
         }
 
         self.building_pattern.insert(id.to_string());
         let ctx = self.plain_ctx();
         let tile = self.build_kids_group(&ps.kids, &Style::default(), &ctx);
         self.building_pattern.remove(id);
+        self.vp = saved_vp;
         if tile.kids.is_empty() {
             return None;
         }
@@ -444,5 +480,64 @@ impl<'a> SceneBuilder<'a> {
             cell_h: h,
             content_m,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stop colours of the gradient `g`.
+    fn stop_colors(body: &str) -> Vec<Rgba8> {
+        let src = format!(r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#);
+        let doc = Document::parse(src.as_bytes()).unwrap();
+        let idx = DocIndex::build(&doc, &mut |_, _| {});
+        let mut servers = Servers::new(&doc, &idx);
+        let ps = servers.resolve("g").unwrap();
+        let stops = ps.stops.as_ref().unwrap();
+        stops.stops.iter().map(|s| s.color).collect()
+    }
+
+    const RED: Rgba8 = Rgba8::new(255, 0, 0, 255);
+    const LIME: Rgba8 = Rgba8::new(0, 255, 0, 255);
+    const BLUE: Rgba8 = Rgba8::new(0, 0, 255, 255);
+
+    // Rule `svg-stop-style`: `stop-color` and `stop-opacity` are properties
+    // (SVG 2 §14.3), so the `style` attribute and the stylesheets apply to a
+    // `stop`, and `currentColor` uses the inherited `color`.
+    #[test]
+    fn stop_properties_use_the_cascade() {
+        let got = stop_colors(
+            r#"<linearGradient id="g"><stop style="stop-color: red"/><stop stop-color="red" style="stop-color: lime"/></linearGradient>"#,
+        );
+        assert_eq!(got, [RED, LIME]);
+
+        let got = stop_colors(
+            r#"<style>stop { stop-color: blue } .h { stop-opacity: 0 }</style><linearGradient id="g"><stop/><stop class="h" stop-color="lime"/></linearGradient>"#,
+        );
+        // A rule wins over a presentation attribute.
+        assert_eq!(got, [BLUE, Rgba8::new(0, 0, 255, 0)]);
+
+        let got = stop_colors(
+            r#"<g color="red"><linearGradient id="g" stop-color="lime" stop-opacity="0"><stop stop-color="currentColor"/><stop stop-color="inherit"/><stop stop-color="blue" stop-opacity="inherit"/></linearGradient></g>"#,
+        );
+        assert_eq!(got, [RED, LIME, Rgba8::new(0, 0, 255, 0)]);
+    }
+
+    // Rule `svg-stop-opacity-multiply`: `stop-opacity` multiplies the alpha
+    // of `stop-color` (SVG 2 §14.3, CSS Color 4 §4.2).
+    #[test]
+    fn stop_opacity_multiplies_the_alpha() {
+        let got = stop_colors(
+            r##"<linearGradient id="g"><stop stop-color="#ff000080" stop-opacity="0.5"/><stop stop-color="rgba(0,0,255,0.5)"/><stop stop-color="transparent" stop-opacity="1"/></linearGradient>"##,
+        );
+        assert_eq!(
+            got,
+            [
+                Rgba8::new(255, 0, 0, 64),
+                Rgba8::new(0, 0, 255, 128),
+                Rgba8::new(0, 0, 0, 0)
+            ]
+        );
     }
 }

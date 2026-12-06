@@ -1,0 +1,1 @@
+svg: element not rendered: filter reference does not resolve to a <filter>

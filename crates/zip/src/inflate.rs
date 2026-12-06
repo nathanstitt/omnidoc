@@ -1,5 +1,5 @@
 //! Raw deflate into one non-wrapping buffer, so a match distance before the
-//! start of the output is an error, as in Go `compress/flate`.
+//! start of the output is an error.
 
 use miniz_oxide::inflate::core::inflate_flags::{
     TINFL_FLAG_HAS_MORE_INPUT, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,

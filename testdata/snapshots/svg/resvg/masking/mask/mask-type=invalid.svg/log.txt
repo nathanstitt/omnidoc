@@ -1,0 +1,2 @@
+svg: ignoring mask-type="invalid": unparseable
+svg: ignoring mask-type="invalid": unparseable

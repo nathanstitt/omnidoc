@@ -1,17 +1,14 @@
-//! `border-radius`. Port of Go `borderradius.go`.
+//! The `border-radius` grammar: the radii of the four corners.
 
-use crate::port::go_struct;
 use crate::token::{TokenKind, Tokenizer};
 use crate::util::{expand_box, split_components};
-use crate::value::{first_length, Length, LengthUnit};
+use crate::value::{length_value, Length, LengthUnit};
 
-go_struct! {
-    /// The radii of one corner.
-    #[derive(Debug, Clone, Copy, PartialEq, Default)]
-    pub struct CornerRadius {
-        pub h: Length = "H",
-        pub v: Length = "V",
-    }
+/// The radii of one corner.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CornerRadius {
+    pub h: Length,
+    pub v: Length,
 }
 
 impl CornerRadius {
@@ -23,7 +20,7 @@ impl CornerRadius {
 
 /// A radius: a length or a percentage that is not negative.
 fn parse_radius_component(s: &str) -> Option<Length> {
-    first_length(s)
+    length_value(s)
         .filter(|l| !matches!(l.unit, LengthUnit::Auto | LengthUnit::Content) && l.value >= 0.0)
 }
 
@@ -106,7 +103,6 @@ pub(crate) fn parse_corner_radius(value: &str) -> Option<CornerRadius> {
 mod tests {
     use super::*;
 
-    // Go TestBorderRadius*.
     #[test]
     fn radius() {
         let px = |r: [CornerRadius; 4]| r.map(|c| (c.h.value, c.v.value));

@@ -1,5 +1,4 @@
-//! The scan orders of a block (H.265 §6.5.3 to §6.5.5). Port of Go
-//! `scan.go`.
+//! The scan orders of a block (H.265 §6.5.3 to §6.5.5).
 
 use std::sync::OnceLock;
 

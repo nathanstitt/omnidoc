@@ -1,0 +1,1 @@
+svg: gradient strokes not yet supported; using the fallback color (or no stroke)

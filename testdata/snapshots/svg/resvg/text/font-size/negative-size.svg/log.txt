@@ -1,0 +1,1 @@
+svg: ignoring font-size="-50": negative size

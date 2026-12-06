@@ -6,17 +6,17 @@
 //! They are here, not in a backend, because the raster compositor and the SVG
 //! `<feBlend>` primitive use the same set and must not drift.
 
+use crate::{nan_max, nan_min};
+
 /// A separable blend: one destination and one source channel to one result.
-pub type SeparableBlend = fn(cd: f64, cs: f64) -> f64;
+pub(crate) type SeparableBlend = fn(cd: f64, cs: f64) -> f64;
 
 /// A non-separable blend on RGB triples.
-pub type NonSeparableBlend = fn(dst: [f64; 3], src: [f64; 3]) -> [f64; 3];
+pub(crate) type NonSeparableBlend = fn(dst: [f64; 3], src: [f64; 3]) -> [f64; 3];
 
 /// A PDF `/BM` blend mode. `Normal` is source-over.
 ///
-/// Go passes the mode as a string and each backend treats an unknown name as
-/// source-over. Here the name is parsed one time at the boundary
-/// ([`BlendMode::from_pdf_name`]).
+/// The name is parsed one time at the boundary ([`BlendMode::from_pdf_name`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum BlendMode {
     #[default]
@@ -40,8 +40,8 @@ pub enum BlendMode {
 
 impl BlendMode {
     /// Parses a PDF `/BM` name. `""` and `"Normal"` give `Normal`. An unknown
-    /// name gives `None`; use `unwrap_or_default()` for the Go behaviour
-    /// (source-over).
+    /// name gives `None`; use `unwrap_or_default()` to treat it as
+    /// source-over.
     pub fn from_pdf_name(name: &str) -> Option<BlendMode> {
         Some(match name {
             "" | "Normal" => BlendMode::Normal,
@@ -93,8 +93,8 @@ impl BlendMode {
             BlendMode::Screen => |cd, cs| cd + cs - cd * cs,
             // Overlay(b, s) = HardLight(s, b)
             BlendMode::Overlay => |cd, cs| hard_light(cs, cd),
-            BlendMode::Darken => go_min,
-            BlendMode::Lighten => go_max,
+            BlendMode::Darken => nan_min,
+            BlendMode::Lighten => nan_max,
             BlendMode::ColorDodge => color_dodge,
             BlendMode::ColorBurn => color_burn,
             BlendMode::HardLight => hard_light,
@@ -117,31 +117,13 @@ impl BlendMode {
     }
 }
 
-// Go's math.Min/Max return NaN if an argument is NaN; f64::min/max return the
-// other argument. These keep the Go result.
-fn go_min(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.min(b)
-    }
-}
-
-fn go_max(a: f64, b: f64) -> f64 {
-    if a.is_nan() || b.is_nan() {
-        f64::NAN
-    } else {
-        a.max(b)
-    }
-}
-
 fn color_dodge(cd: f64, cs: f64) -> f64 {
     if cd == 0.0 {
         0.0
     } else if cs == 1.0 {
         1.0
     } else {
-        go_min(1.0, cd / (1.0 - cs))
+        nan_min(1.0, cd / (1.0 - cs))
     }
 }
 
@@ -151,7 +133,7 @@ fn color_burn(cd: f64, cs: f64) -> f64 {
     } else if cs == 0.0 {
         0.0
     } else {
-        1.0 - go_min(1.0, (1.0 - cd) / cs)
+        1.0 - nan_min(1.0, (1.0 - cd) / cs)
     }
 }
 
@@ -183,8 +165,8 @@ fn lum(c: [f64; 3]) -> f64 {
 
 fn clip_color(mut c: [f64; 3]) -> [f64; 3] {
     let l = lum(c);
-    let n = go_min(c[0], go_min(c[1], c[2]));
-    let x = go_max(c[0], go_max(c[1], c[2]));
+    let n = nan_min(c[0], nan_min(c[1], c[2]));
+    let x = nan_max(c[0], nan_max(c[1], c[2]));
     if n < 0.0 {
         for v in &mut c {
             *v = l + (*v - l) * l / (l - n);
@@ -204,7 +186,7 @@ fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
 }
 
 fn sat(c: [f64; 3]) -> f64 {
-    go_max(c[0], go_max(c[1], c[2])) - go_min(c[0], go_min(c[1], c[2]))
+    nan_max(c[0], nan_max(c[1], c[2])) - nan_min(c[0], nan_min(c[1], c[2]))
 }
 
 /// Sets the saturation of `c` to `s` and keeps the channel order (PDF SetSat).

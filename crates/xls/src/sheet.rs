@@ -6,7 +6,7 @@ use omnidoc_xlsx::{numfmt, Cell, Merge, Sheet, Value};
 
 use crate::record::{self as rec, le16, le32, le64, Cursor, Record, RecordReader};
 use crate::workbook::{BoundSheet, WbParser};
-use crate::{Error, MAX_GRID_CELLS};
+use crate::{Corrupt, Error, MAX_GRID_CELLS};
 
 /// The BIFF8 and BIFF5 sheet limits.
 const MAX_ROWS: usize = 65536;
@@ -85,18 +85,15 @@ impl WbParser<'_> {
     pub(crate) fn parse_sheet(&self, bs: &BoundSheet, sheet: &mut Sheet) -> Result<(), Error> {
         let offset = bs.offset as usize;
         if offset >= self.stream.len() {
-            return Err(Error::Corrupt(format!(
-                "sheet offset {} outside the {}-byte stream",
-                bs.offset,
-                self.stream.len()
-            )));
+            return Err(Corrupt::SheetOffset {
+                offset: bs.offset,
+                len: self.stream.len(),
+            }
+            .into());
         }
         let mut rr = RecordReader::new(self.stream, offset);
         if !rr.next_record()?.is_some_and(|r| r.id == rec::BOF) {
-            return Err(Error::Corrupt(format!(
-                "sheet offset {} does not point at a BOF record",
-                bs.offset
-            )));
+            return Err(Corrupt::SheetNoBof(bs.offset).into());
         }
         let mut p = SheetParser {
             w: self,
@@ -149,8 +146,9 @@ impl SheetParser<'_, '_> {
     }
 
     fn record(&mut self, r: &Record<'_>) {
-        if !matches!(r.id, rec::STRING | rec::SHR_FMLA | rec::ARRAY | rec::TABLE) {
-            // Each other record ends the wait for a STRING.
+        if rec::CELLS.contains(&r.id) {
+            // A STRING has no cell address: it belongs to the string
+            // formula before it, up to the next cell.
             self.pend_str = None;
         }
         let d: &[u8] = &r.data;
@@ -405,11 +403,10 @@ impl SheetParser<'_, '_> {
         };
         let max_col = self.cells.iter().map(|c| c.col).max().unwrap_or(0);
         if (max_row + 1) * (max_col + 1) > MAX_GRID_CELLS {
-            return Err(Error::TooLarge(format!(
-                "used range is {}×{} cells (cap {MAX_GRID_CELLS})",
-                max_row + 1,
-                max_col + 1
-            )));
+            return Err(Error::GridTooLarge {
+                rows: max_row + 1,
+                cols: max_col + 1,
+            });
         }
         let mut grid: Vec<Vec<Cell>> = (0..=max_row)
             .map(|i| {
@@ -460,15 +457,96 @@ impl WbParser<'_> {
             Raw::Number { num, date } => {
                 let text = numfmt::format(num, self.styles.display_code(xf), self.date1904);
                 let value = if date {
-                    Value::Date {
-                        serial: num,
-                        time: numfmt::serial_to_time(num, self.date1904),
-                    }
+                    numfmt::date_value(num, self.date1904)
                 } else {
                     Value::Number(num)
                 };
                 (value, text)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(id: u16, data: &[u8]) -> Vec<u8> {
+        let mut out = id.to_le_bytes().to_vec();
+        out.extend_from_slice(&u16::try_from(data.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    /// A BIFF8 stream with one sheet whose substream holds `cells`.
+    fn workbook(cells: &[Vec<u8>]) -> Vec<u8> {
+        let bof = record(rec::BOF, &[0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0]);
+        let bound = |offset: u32| {
+            let mut d = offset.to_le_bytes().to_vec();
+            d.extend_from_slice(&[0, 0, 1, 0, b'S']);
+            record(rec::BOUND_SHEET, &d)
+        };
+        let eof = record(rec::EOF, &[]);
+        let globals = bof.len() + bound(0).len() + eof.len();
+        let mut out = [bof.clone(), bound(globals as u32), eof.clone(), bof].concat();
+        for c in cells {
+            out.extend_from_slice(c);
+        }
+        out.extend_from_slice(&eof);
+        out
+    }
+
+    /// A FORMULA at A1 whose cached result is a string.
+    fn string_formula() -> Vec<u8> {
+        let mut d = vec![0; 6];
+        d.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
+        d.extend_from_slice(&[0; 8]);
+        record(rec::FORMULA, &d)
+    }
+
+    fn string_record(s: &str) -> Vec<u8> {
+        let mut d = u16::try_from(s.len()).unwrap().to_le_bytes().to_vec();
+        d.push(0);
+        d.extend_from_slice(s.as_bytes());
+        record(rec::STRING, &d)
+    }
+
+    fn a1(cells: &[Vec<u8>]) -> String {
+        let wb = crate::workbook::parse_workbook(&workbook(cells)).unwrap();
+        wb.sheets[0].cells[0][0].text.clone()
+    }
+
+    #[test]
+    fn formula_string_follows() {
+        assert_eq!(a1(&[string_formula(), string_record("hi")]), "hi");
+    }
+
+    // [MS-XLS] String record: it holds the string result of the formula
+    // before it, and has no cell address. A record that is not a cell (here
+    // a DBCELL and an unknown record) does not end the wait for it.
+    #[test]
+    fn formula_string_after_other_records() {
+        let other = [
+            string_formula(),
+            record(0x00D7, &[0; 4]),
+            record(0x1234, &[1, 2]),
+            string_record("hi"),
+        ];
+        assert_eq!(a1(&other), "hi");
+    }
+
+    // A STRING after another cell does not belong to the formula.
+    #[test]
+    fn formula_string_after_a_cell() {
+        let blank = record(rec::BLANK, &[1, 0, 0, 0, 0, 0]);
+        let wb = crate::workbook::parse_workbook(&workbook(&[
+            string_formula(),
+            blank,
+            string_record("hi"),
+        ]))
+        .unwrap();
+        let cells = &wb.sheets[0].cells;
+        assert_eq!(cells[0][0].text, "");
+        assert_eq!(cells[1][0].text, "");
     }
 }

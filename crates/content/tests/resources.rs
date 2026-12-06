@@ -1,6 +1,6 @@
 //! Tests of the interpreter paths for images, shadings, patterns, tint
-//! transforms, soft masks, the operator limit and the sinks. Ported from Go
-//! `interp_test.go` and `sink_test.go`, with a fake `Resources`.
+//! transforms, soft masks, the operator limit and the sinks, with a fake
+//! `Resources`.
 
 #[path = "support/recorder.rs"]
 mod recorder;
@@ -8,11 +8,11 @@ mod recorder;
 use std::sync::Arc;
 
 use omnidoc_content::{
-    ExtGStateParams, Form, GlyphSource, Interpreter, Options, Resources, SoftMask, TintTransform,
-    VectorKind, VectorOp,
+    ExtGStateParams, Form, Glyph, GlyphSource, Interpreter, Options, Resources, SoftMask,
+    TintTransform, VectorKind, VectorOp,
 };
 use omnidoc_pdf::Dict;
-use omnidoc_render::{AlphaKind, BlendMode, Matrix, Pixmap, Rgba8, Shader};
+use omnidoc_render::{AlphaKind, BlendMode, Matrix, Path, Pixmap, Rgba8, Shader};
 use recorder::{Op, Recorder};
 
 struct Const(Rgba8);
@@ -28,9 +28,31 @@ impl Shader for Const {
 /// `Half` (fill alpha 0.5) and `Mask` (a soft mask that fills a rectangle).
 struct Fake;
 
+/// A font whose each byte is a glyph of one unit square.
+struct Square;
+
+impl GlyphSource for Square {
+    fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
+        let mut outline = Path::new();
+        outline.move_to(0.0, 0.0);
+        outline.line_to(1.0, 0.0);
+        outline.line_to(1.0, 1.0);
+        outline.close();
+        s.iter()
+            .map(|&c| Glyph {
+                code: u32::from(c),
+                width: 1.0,
+                rune: u32::from(c),
+                is_space: false,
+                outline: Some(outline.clone()),
+            })
+            .collect()
+    }
+}
+
 impl Resources for Fake {
-    fn font(&self, _: &str) -> Option<Arc<dyn GlyphSource>> {
-        None
+    fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
+        (name == "Sq").then(|| Arc::new(Square) as Arc<dyn GlyphSource>)
     }
     fn image(&self, name: &str, _: Rgba8) -> Option<Arc<Pixmap>> {
         (name == "Im").then(|| Arc::new(Pixmap::new(2, 2, AlphaKind::Straight)))
@@ -101,8 +123,8 @@ fn kinds(ops: &[Op]) -> String {
             Op::Image { .. } => "image",
             Op::Shading(..) => "shading",
             Op::PushClip(..) => "clip",
-            Op::BeginGroup => "begin",
-            Op::EndGroup { .. } => "end",
+            Op::BeginGroup { .. } => "begin",
+            Op::EndGroup => "end",
             Op::Save => "save",
             Op::Restore => "restore",
             Op::LumMask { .. } => "lum",
@@ -112,7 +134,7 @@ fn kinds(ops: &[Op]) -> String {
         .join(" ")
 }
 
-// Go TestSeparationTintTransform and TestSeparationTintTransformStroke.
+// A Separation colour goes through its tint transform, for fill and stroke.
 #[test]
 fn separation_tint_transform() {
     let ops = run("/Sep cs 1 scn 0 0 9 9 re f /Sep CS 1 SCN 0 0 m 9 9 l S");
@@ -124,7 +146,7 @@ fn separation_tint_transform() {
     assert_eq!(stroke.color, Rgba8::new(255, 0, 255, 255));
 }
 
-// Go TestDrawImageXObject and TestExtGStateImageAlpha.
+// An image XObject is drawn with the CTM and the alpha of the graphics state.
 #[test]
 fn image_xobject_with_alpha() {
     let ops = run("/Half gs 10 0 0 10 5 5 cm /Im Do");
@@ -140,15 +162,15 @@ fn image_xobject_with_alpha() {
     assert_eq!(kinds(&run("BI /W 1 ID no EI")), "");
 }
 
-// Go TestShOperatorPaintsShading and TestShOperatorMissingShadingSkips.
+// `sh` paints a shading; a missing shading is skipped.
 #[test]
 fn sh_operator() {
     assert_eq!(kinds(&run("/Sh sh")), "shading");
     assert_eq!(kinds(&run("/Nope sh")), "");
 }
 
-// Go TestShadingPatternFill, TestPatternFillClearedByDeviceColor and
-// TestUnsupportedPatternFallsBack.
+// A shading pattern fills through a clip. A device colour clears the
+// pattern, and a missing pattern falls back to a plain fill.
 #[test]
 fn pattern_fills() {
     assert_eq!(
@@ -167,40 +189,70 @@ fn pattern_fills() {
 #[test]
 fn soft_mask_group() {
     let ops = run("/Mask gs 0 0 9 9 re f /NoMask gs 0 0 9 9 re f");
-    assert_eq!(kinds(&ops), "save begin fill lum end restore fill");
+    assert_eq!(kinds(&ops), "lum save begin fill end restore fill");
     let Op::LumMask {
         size,
         alpha_only,
         body,
         id,
-    } = &ops[3]
+    } = &ops[0]
     else {
         panic!()
     };
     assert_eq!((*size, *alpha_only, *id), ((100, 100), false, 0));
     assert_eq!(kinds(body), "clip fill");
-    let Op::EndGroup {
+    let Op::BeginGroup {
         alpha, soft, clip, ..
-    } = &ops[4]
+    } = &ops[2]
     else {
         panic!()
     };
     assert_eq!((*alpha, *soft, *clip), (1.0, 0, -1));
 }
 
-// Go TestMaxOpsCap.
+// Rule `content-text-softmask`: glyphs are painted under the soft mask as
+// each other paint is (ISO 32000-1 11.6.5); a shown string is one group.
+// Invisible text (mode 3) paints nothing and makes no group.
+#[test]
+fn text_under_soft_mask() {
+    let ops = run("/Mask gs BT /Sq 1 Tf (ab) Tj ET");
+    assert_eq!(kinds(&ops), "lum save begin other other end restore");
+    assert!(matches!(ops[3], Op::FillGlyph(..)));
+    let ops = run("/Mask gs BT /Sq 1 Tf 1 Tr (a) Tj ET");
+    assert_eq!(kinds(&ops), "lum save begin stroke end restore");
+    assert_eq!(kinds(&run("/Mask gs BT /Sq 1 Tf 3 Tr (a) Tj ET")), "");
+    assert_eq!(kinds(&run("BT /Sq 1 Tf (a) Tj ET")), "other");
+}
+
+// Rule `content-pattern-sink`: a pattern fill goes to the graphics sink as
+// each other fill does.
+#[test]
+fn pattern_fill_goes_to_the_graphics_sink() {
+    let mut seen: Vec<VectorOp> = Vec::new();
+    let mut sink = |op: VectorOp| seen.push(op);
+    let opts = Options {
+        graphics_sink: Some(&mut sink),
+        ..Default::default()
+    };
+    run_with("/Pattern cs /P1 scn 0 0 9 9 re f", opts);
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].kind, VectorKind::Fill);
+    assert_eq!(seen[0].path.segments.len(), 5);
+}
+
+// The interpreter stops after `max_ops` operators.
 #[test]
 fn max_ops_cap() {
     let content = "0 0 1 1 re f ".repeat(10);
     let opts = Options {
-        max_ops: 6,
+        max_ops: Some(6),
         ..Default::default()
     };
     // Each rectangle is two operators (re, f).
     assert_eq!(run_with(&content, opts).len(), 3);
 }
 
-// Go TestGraphicsSinkReceivesFill and TestGraphicsSinkReceivesStroke.
+// The graphics sink receives each fill and stroke.
 #[test]
 fn graphics_sink() {
     let mut seen: Vec<VectorOp> = Vec::new();

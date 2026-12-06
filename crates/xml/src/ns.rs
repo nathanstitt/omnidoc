@@ -1,8 +1,8 @@
-//! The tokens of Go `xml.Decoder.Token` with the namespace prefixes
-//! resolved, and Go `Decoder.Skip`, for the readers that match an element
-//! by its namespace URI (WordprocessingML).
+//! The checked token stream with the namespace prefixes resolved, and a
+//! skip of an element, for the readers that match an element by its
+//! namespace URI (WordprocessingML).
 //!
-//! Go `translate`: the prefix of an element or an attribute is replaced
+//! The prefix of an element or an attribute is replaced
 //! by the URI it is bound to; an element with no prefix takes the default
 //! namespace; an attribute with no prefix has no namespace; `xml` is the
 //! XML namespace; `xmlns` attributes and unbound prefixes are kept as they
@@ -81,7 +81,7 @@ impl<'a> NsDecoder<'a> {
         }
     }
 
-    /// The next token; `Ok(None)` at a clean end of the input (Go `io.EOF`).
+    /// The next token; `Ok(None)` at a clean end of the input.
     pub fn token(&mut self) -> Result<Option<NsToken>, XmlError> {
         let Some(token) = self.dec.token()? else {
             return Ok(None);
@@ -132,14 +132,15 @@ impl<'a> NsDecoder<'a> {
         }))
     }
 
-    /// The next token; the end of the input is the error `EOF` (the readers
-    /// that call this are in an element, where Go gives an error).
+    /// The next token; the end of the input is the error
+    /// [`XmlError::UnexpectedEof`] (the readers that call this are in an
+    /// element).
     pub fn next_token(&mut self) -> Result<NsToken, XmlError> {
-        self.token()?.ok_or_else(|| XmlError("EOF".into()))
+        self.token()?.ok_or(XmlError::UnexpectedEof)
     }
 
-    /// Go `Decoder.Skip`: the tokens up to the end of the element whose
-    /// start was read last.
+    /// Reads the tokens up to the end of the element whose start was read
+    /// last.
     pub fn skip(&mut self) -> Result<(), XmlError> {
         let mut depth = 0usize;
         loop {

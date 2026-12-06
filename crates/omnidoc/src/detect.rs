@@ -1,4 +1,4 @@
-//! Content-first format detection. Port of Go `detect.go`.
+//! Content-first format detection.
 
 use omnidoc_cfb::File as Cfb;
 use omnidoc_zip::Archive;
@@ -6,7 +6,7 @@ use omnidoc_zip::Archive;
 use crate::format::Format;
 use crate::gzip;
 
-/// Go `DetectFormat`: the format from the magic bytes, then from the
+/// The format from the magic bytes, then from the
 /// extension of `hint`, then from a sniff of SVG and HTML text.
 pub fn detect_format(data: &[u8], hint: &str) -> Format {
     let f = detect_magic(data);
@@ -92,10 +92,13 @@ fn is_heif_brand(b: &[u8]) -> bool {
 }
 
 fn classify_isobmff(data: &[u8]) -> Format {
-    if data.len() < 12 || &data[4..8] != b"ftyp" {
+    let Some(&[s0, s1, s2, s3, ..]) = data.first_chunk::<12>() else {
+        return Format::Unknown;
+    };
+    if &data[4..8] != b"ftyp" {
         return Format::Unknown;
     }
-    let size = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
+    let size = u32::from_be_bytes([s0, s1, s2, s3]) as usize;
     if size < 16 || size > data.len() {
         return Format::Unknown;
     }
@@ -130,7 +133,7 @@ fn classify_opc(data: &[u8]) -> Format {
                 let mt = match archive.read_partial(f, 64) {
                     Ok(b) | Err((b, _)) => b,
                 };
-                if trim_go_space(&mt) == b"application/epub+zip" {
+                if trim_space_bytes(&mt) == b"application/epub+zip" {
                     return Format::Epub;
                 }
             }
@@ -149,9 +152,9 @@ fn classify_opc(data: &[u8]) -> Format {
     }
 }
 
-/// Go `strings.TrimSpace` on bytes: ASCII space, and the Unicode spaces of
-/// valid UTF-8.
-fn trim_go_space(b: &[u8]) -> &[u8] {
+/// `b` with leading and trailing white space removed: the Unicode white
+/// space of valid UTF-8, else ASCII white space.
+fn trim_space_bytes(b: &[u8]) -> &[u8] {
     match std::str::from_utf8(b) {
         Ok(s) => s
             .trim_matches(|c: char| c.is_whitespace() || c == '\u{85}')

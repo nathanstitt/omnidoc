@@ -1,5 +1,5 @@
 //! Font embedding: the glyphs that each face draws, and the font objects
-//! that hold them. Port of Go `font.go` and `subset.go`.
+//! that hold them.
 //!
 //! A TrueType face is a Type0 font (Identity-H, the code is the glyph id)
 //! with a subset `/FontFile2`. An OpenType face with CFF outlines is a Type0
@@ -13,7 +13,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use omnidoc_font::{build_sfnt, parse_sfnt_tables, Face, ProgramKind, SfntTables};
+use omnidoc_font::{
+    build_sfnt, is_standard_latin, parse_sfnt_tables, Face, FaceInfo, ProgramKind, SfntTables,
+};
 
 use crate::object::{dict, Dict, Obj, Ref, Writer};
 
@@ -28,7 +30,7 @@ enum Model {
     Type1 { prog: Vec<u8>, lengths: [usize; 3] },
 }
 
-/// Go `faceUse`: the glyphs drawn from one face and the code of each.
+/// The glyphs drawn from one face and the code of each.
 struct FaceUse {
     face: Arc<Face>,
     model: Model,
@@ -50,10 +52,10 @@ pub(crate) struct GlyphCode<'a> {
     pub(crate) one_byte: bool,
 }
 
-/// Go `fontEmbedder`. The codes are given in one pass over the pages
-/// before they are painted ([`FontEmbedder::use_glyph`]); painting only
-/// reads them ([`FontEmbedder::code`]), so the pages can paint at the same
-/// time.
+/// The faces that the pages draw, and the code of each glyph. The codes
+/// are given in one pass over the pages before they are painted
+/// ([`FontEmbedder::use_glyph`]); painting only reads them
+/// ([`FontEmbedder::code`]), so the pages can paint at the same time.
 #[derive(Default)]
 pub(crate) struct FontEmbedder {
     uses: Vec<FaceUse>,
@@ -67,8 +69,8 @@ fn face_key(face: &Face) -> usize {
 }
 
 impl FontEmbedder {
-    /// Go `use`: records that `gid` of `face` is drawn for `runes`, and
-    /// gives it a code. A glyph that cannot be text (a face that cannot be
+    /// Records that `gid` of `face` is drawn for `runes`, and gives it a
+    /// code. A glyph that cannot be text (a face that cannot be
     /// embedded, or a Type 1 face with 256 codes) gets none; the device
     /// paints its outline.
     pub(crate) fn use_glyph(&mut self, face: &Arc<Face>, gid: u16, runes: &[char]) {
@@ -77,7 +79,8 @@ impl FontEmbedder {
             Some(&idx) => idx,
             None => {
                 // A face that cannot be embedded keeps its number, so that
-                // the names are as in Go.
+                // the names of the other fonts do not change from earlier
+                // versions.
                 let name = format!("F{}", self.by_face.len());
                 let idx = model(face).map(|model| {
                     self.uses.push(FaceUse {
@@ -131,11 +134,14 @@ impl FontEmbedder {
     /// `/Font` resource dictionary.
     pub(crate) fn emit_all(&self, w: &mut Writer) -> Dict {
         let mut fonts = Dict::new();
-        for fu in self.uses.iter().filter(|fu| !fu.order.is_empty()) {
+        for (i, fu) in self.uses.iter().enumerate() {
+            if fu.order.is_empty() {
+                continue;
+            }
             let r = match &fu.model {
-                Model::TrueType(sfnt) => emit_type0(w, fu, sfnt, false),
-                Model::OpenType(sfnt) => emit_type0(w, fu, sfnt, true),
-                Model::Type1 { prog, lengths } => emit_type1(w, fu, prog, *lengths),
+                Model::TrueType(sfnt) => emit_type0(w, fu, i, sfnt, false),
+                Model::OpenType(sfnt) => emit_type0(w, fu, i, sfnt, true),
+                Model::Type1 { prog, lengths } => emit_type1(w, fu, i, prog, *lengths),
             };
             fonts.insert(fu.name.clone(), Obj::Ref(r));
         }
@@ -143,10 +149,9 @@ impl FontEmbedder {
     }
 }
 
-/// How `face` is embedded; `None` if it cannot be. Go embeds a font it
-/// cannot write (a Type 1 program it cannot decode, a bare CFF table or a
-/// font collection as `/FontFile2`), and the text then has no usable font;
-/// here such a face paints outlines (rule pdf-font-model).
+/// How `face` is embedded; `None` if it cannot be (a Type 1 program that
+/// cannot be decoded, data that is not an SFNT, or an SFNT with no glyf or
+/// CFF outlines). Such a face paints outlines (rule pdf-font-model).
 fn model(face: &Face) -> Option<Model> {
     let (data, kind) = face.program_bytes();
     match kind {
@@ -197,14 +202,15 @@ fn single_sfnt(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     Some(Cow::Owned(build_sfnt(flavor, &tables)))
 }
 
-/// The font descriptor. The metrics are fixed values that are always
-/// valid; a reader takes the real ones from the program.
-fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
+/// The font descriptor: the name, the flags and the italic angle of the
+/// face (ISO 32000-1 9.8). The other metrics are fixed values that are
+/// always valid; a reader takes the real ones from the program.
+fn descriptor(w: &mut Writer, fu: &FaceUse, base_font: &str, file_key: &str, file: Ref) -> Ref {
+    let info = fu.face.info();
     let mut d = dict([
         ("Type", Obj::name("FontDescriptor")),
-        ("FontName", Obj::name(BASE_FONT)),
-        // Symbolic.
-        ("Flags", Obj::Int(4)),
+        ("FontName", Obj::name(base_font)),
+        ("Flags", Obj::Int(flags(&info, fu))),
         (
             "FontBBox",
             Obj::Array(vec![
@@ -214,7 +220,7 @@ fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
                 Obj::Int(2000),
             ]),
         ),
-        ("ItalicAngle", Obj::Int(0)),
+        ("ItalicAngle", Obj::Real(info.italic_angle)),
         ("Ascent", Obj::Int(800)),
         ("Descent", Obj::Int(-200)),
         ("CapHeight", Obj::Int(700)),
@@ -224,33 +230,91 @@ fn descriptor(w: &mut Writer, file_key: &str, file: Ref) -> Ref {
     w.put1(Obj::Dict(d))
 }
 
-const BASE_FONT: &str = "DTACUL+Embedded";
+/// The descriptor flags (ISO 32000-1 Table 123): FixedPitch, Serif,
+/// Italic and ForceBold from the face. Symbolic or Nonsymbolic, exactly one:
+/// the font is symbolic if it draws a character outside the standard Latin
+/// character set (9.8.2).
+fn flags(info: &FaceInfo, fu: &FaceUse) -> i64 {
+    const FIXED_PITCH: i64 = 1;
+    const SERIF: i64 = 1 << 1;
+    const SYMBOLIC: i64 = 1 << 2;
+    const NONSYMBOLIC: i64 = 1 << 5;
+    const ITALIC: i64 = 1 << 6;
+    const FORCE_BOLD: i64 = 1 << 18;
+    let latin = fu.runes.values().flatten().all(|&r| is_standard_latin(r));
+    [
+        (info.fixed_pitch, FIXED_PITCH),
+        (info.serif, SERIF),
+        (!latin, SYMBOLIC),
+        (latin, NONSYMBOLIC),
+        (info.italic, ITALIC),
+        (info.bold, FORCE_BOLD),
+    ]
+    .into_iter()
+    .filter(|&(on, _)| on)
+    .map(|(_, bit)| bit)
+    .sum()
+}
 
-/// An advance in 1000 units of the em, rounded as Go does.
+/// The base font name: the PostScript name of the face, or its family
+/// name, or `Font<n>`, with only the characters that a PostScript name may
+/// have. A subset gets a tag of six capital letters and `+` (ISO 32000-1
+/// 9.6.4), different for each font of the file: the index `n` in base 26.
+fn base_font(fu: &FaceUse, n: usize, subset: bool) -> String {
+    let clean = |s: String| -> Option<String> {
+        let s: String = s
+            .chars()
+            .filter(|c| c.is_ascii_graphic() && !"()<>[]{}/%#".contains(*c))
+            .take(120)
+            .collect();
+        (!s.is_empty()).then_some(s)
+    };
+    let info = fu.face.info();
+    let name = info
+        .postscript_name
+        .and_then(clean)
+        .or_else(|| fu.face.family_name().and_then(clean))
+        .unwrap_or_else(|| format!("Font{n}"));
+    if !subset {
+        return name;
+    }
+    let mut tag = [b'A'; 6];
+    let mut rest = n;
+    for slot in tag.iter_mut().rev() {
+        *slot = b'A' + (rest % 26) as u8;
+        rest /= 26;
+    }
+    format!("{}+{name}", String::from_utf8_lossy(&tag))
+}
+
+/// An advance in 1000 units of the em: plus 0.5, then truncated toward 0.
 fn width(face: &Face, gid: u16) -> Obj {
     Obj::Int((face.glyph_advance(u32::from(gid)) * 1000.0 + 0.5) as i64)
 }
 
-/// Go `emitType0`: a Type0 font with Identity-H codes (the glyph ids).
-fn emit_type0(w: &mut Writer, fu: &FaceUse, sfnt: &[u8], cff: bool) -> Ref {
+/// Writes a Type0 font with Identity-H codes (the glyph ids). `n` is the
+/// index of the font, for its subset tag.
+fn emit_type0(w: &mut Writer, fu: &FaceUse, n: usize, sfnt: &[u8], cff: bool) -> Ref {
     let mut gids = fu.order.clone();
     gids.sort_unstable();
-    let (file_key, descendant) = if cff {
+    let (file_key, descendant, subset) = if cff {
         let file = w.add_stream(dict([("Subtype", Obj::name("OpenType"))]), sfnt);
-        ("FontFile3", (file, "CIDFontType0"))
+        ("FontFile3", (file, "CIDFontType0"), false)
     } else {
         // A program that cannot be subset is embedded whole.
         let prog = subset_true_type(sfnt, &gids);
+        let subset = prog.is_some();
         let prog = prog.as_deref().unwrap_or(sfnt);
         let file = w.add_stream(dict([("Length1", Obj::Int(prog.len() as i64))]), prog);
-        ("FontFile2", (file, "CIDFontType2"))
+        ("FontFile2", (file, "CIDFontType2"), subset)
     };
     let (file, subtype) = descendant;
-    let desc = descriptor(w, file_key, file);
+    let name = base_font(fu, n, subset);
+    let desc = descriptor(w, fu, &name, file_key, file);
     let mut cid = dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name(subtype)),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&name)),
         (
             "CIDSystemInfo",
             Obj::Dict(dict([
@@ -274,19 +338,26 @@ fn emit_type0(w: &mut Writer, fu: &FaceUse, sfnt: &[u8], cff: bool) -> Ref {
     }
     let cid = w.put1(Obj::Dict(cid));
     let to_uni = w.add_stream(Dict::new(), to_unicode_cmap(fu, true).as_bytes());
+    // ISO 32000-1 Table 121: the name of a CIDFontType0 descendant, a
+    // hyphen and the CMap name; the name of a CIDFontType2 descendant.
+    let type0_name = if cff {
+        format!("{name}-Identity-H")
+    } else {
+        name
+    };
     w.put1(Obj::Dict(dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name("Type0")),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&type0_name)),
         ("Encoding", Obj::name("Identity-H")),
         ("DescendantFonts", Obj::Array(vec![Obj::Ref(cid)])),
         ("ToUnicode", Obj::Ref(to_uni)),
     ])))
 }
 
-/// Go `emitType1`: a simple Type 1 font, the codes in a `/Differences`
-/// encoding.
-fn emit_type1(w: &mut Writer, fu: &FaceUse, prog: &[u8], lengths: [usize; 3]) -> Ref {
+/// Writes a simple Type 1 font, the codes in a `/Differences`
+/// encoding. The whole program is embedded, so the name has no subset tag.
+fn emit_type1(w: &mut Writer, fu: &FaceUse, n: usize, prog: &[u8], lengths: [usize; 3]) -> Ref {
     let file = w.add_stream(
         dict([
             ("Length1", Obj::Int(lengths[0] as i64)),
@@ -318,12 +389,13 @@ fn emit_type1(w: &mut Writer, fu: &FaceUse, prog: &[u8], lengths: [usize; 3]) ->
         prev = i32::from(c);
         widths.push(adv);
     }
-    let desc = descriptor(w, "FontFile", file);
+    let name = base_font(fu, n, false);
+    let desc = descriptor(w, fu, &name, "FontFile", file);
     let to_uni = w.add_stream(Dict::new(), to_unicode_cmap(fu, false).as_bytes());
     w.put1(Obj::Dict(dict([
         ("Type", Obj::name("Font")),
         ("Subtype", Obj::name("Type1")),
-        ("BaseFont", Obj::name(BASE_FONT)),
+        ("BaseFont", Obj::name(&name)),
         ("FirstChar", Obj::Int(i64::from(first))),
         ("LastChar", Obj::Int(i64::from(last))),
         ("Widths", Obj::Array(widths)),
@@ -339,7 +411,7 @@ fn emit_type1(w: &mut Writer, fu: &FaceUse, prog: &[u8], lengths: [usize; 3]) ->
     ])))
 }
 
-/// Go `toUnicodeCMapHex`: each code to the UTF-16BE of its characters.
+/// The ToUnicode CMap: each code to the UTF-16BE of its characters.
 /// `wide` selects two-byte codes.
 fn to_unicode_cmap(fu: &FaceUse, wide: bool) -> String {
     let mut b = String::from(
@@ -365,7 +437,8 @@ fn to_unicode_cmap(fu: &FaceUse, wide: bool) -> String {
     b
 }
 
-/// Go `utf16BEHex`: U+FFFD for no characters, so that no entry is empty.
+/// The UTF-16BE of the characters in hex. U+FFFD for no characters, so that
+/// no entry is empty.
 fn utf16_be_hex(runes: &[char]) -> String {
     if runes.is_empty() {
         return "FFFD".into();
@@ -380,10 +453,10 @@ fn utf16_be_hex(runes: &[char]) -> String {
     s
 }
 
-/// Go `pfbToType1`: the Type 1 program that `/FontFile` holds, and its
+/// The Type 1 program that `/FontFile` holds, and its
 /// clear-text, binary and trailer lengths. A PFB container is unwrapped;
 /// a raw program is split at `eexec` and at the trailing zeros.
-fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     if data.len() >= 2 && data[0] == 0x80 {
         decode_pfb_segments(data)
     } else {
@@ -391,8 +464,32 @@ fn pfb_to_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
     }
 }
 
-/// Go `decodePFBSegments`.
-fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+/// A Type 1 program that cannot be split into its three parts. The offsets
+/// are byte offsets in the data.
+#[derive(Debug, thiserror::Error)]
+enum PfbError {
+    #[error("bad PFB segment marker at {0}")]
+    Marker(usize),
+    #[error("cut PFB segment header at {0}")]
+    Header(usize),
+    #[error("PFB segment of {len} bytes at {start} runs past the end of the {total}-byte data")]
+    Overrun {
+        start: usize,
+        len: usize,
+        total: usize,
+    },
+    #[error("unknown PFB segment type {0}")]
+    SegmentType(u8),
+    #[error("PFB has no header or eexec segment")]
+    MissingSegment,
+    #[error("Type 1 program has no eexec marker")]
+    NoEexec,
+}
+
+/// Unwraps the segments of a PFB container. Gives the program and the
+/// clear-text, binary and trailer lengths; with no trailer segment, a
+/// standard trailer is added.
+fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     let mut out = Vec::with_capacity(data.len());
     let (mut l1, mut l2, mut l3) = (0, 0, 0);
     // 0: the clear-text header, 1: the binary part, 2: the trailer.
@@ -400,22 +497,23 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
     let mut i = 0;
     while i + 2 <= data.len() {
         if data[i] != 0x80 {
-            return Err(format!("pdfwrite: bad PFB segment marker at {i}"));
+            return Err(PfbError::Marker(i));
         }
         let seg_type = data[i + 1];
         if seg_type == 3 {
             break;
         }
         let Some(head) = data.get(i + 2..i + 6) else {
-            return Err(format!("pdfwrite: truncated PFB segment header at {i}"));
+            return Err(PfbError::Header(i));
         };
         let n = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let start = i + 6;
         let Some(seg) = start.checked_add(n).and_then(|end| data.get(start..end)) else {
-            return Err(format!(
-                "pdfwrite: PFB segment overruns data ({start}+{n} > {})",
-                data.len()
-            ));
+            return Err(PfbError::Overrun {
+                start,
+                len: n,
+                total: data.len(),
+            });
         };
         match seg_type {
             1 => {
@@ -432,13 +530,13 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
                 phase = 1;
                 l2 += n;
             }
-            t => return Err(format!("pdfwrite: unknown PFB segment type {t}")),
+            t => return Err(PfbError::SegmentType(t)),
         }
         out.extend_from_slice(seg);
         i = start + n;
     }
     if l1 == 0 || l2 == 0 {
-        return Err("pdfwrite: PFB missing header or eexec segment".into());
+        return Err(PfbError::MissingSegment);
     }
     if l3 == 0 {
         let t = type1_trailer();
@@ -448,10 +546,11 @@ fn decode_pfb_segments(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
     Ok((out, [l1, l2, l3]))
 }
 
-/// Go `splitRawType1`.
-fn split_raw_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), String> {
+/// Splits a raw Type 1 program after `eexec` and at the trailing zeros.
+/// With no trailing zeros, a standard trailer is added.
+fn split_raw_type1(data: &[u8]) -> Result<(Vec<u8>, [usize; 3]), PfbError> {
     let Some(idx) = find(data, b"eexec") else {
-        return Err("pdfwrite: raw Type1 has no eexec marker".into());
+        return Err(PfbError::NoEexec);
     };
     let mut h = idx + 5;
     while h < data.len() && matches!(data[h], b'\r' | b'\n' | b' ' | b'\t') {
@@ -484,7 +583,7 @@ fn rfind(h: &[u8], n: &[u8]) -> Option<usize> {
     h.windows(n.len()).rposition(|w| w == n)
 }
 
-/// Go `type1Trailer`: 512 zeros on 8 lines and `cleartomark`.
+/// The standard Type 1 trailer: 512 zeros on 8 lines and `cleartomark`.
 fn type1_trailer() -> Vec<u8> {
     let mut b = Vec::new();
     for _ in 0..8 {
@@ -495,7 +594,7 @@ fn type1_trailer() -> Vec<u8> {
     b
 }
 
-/// Go `subsetTrueType`: the SFNT with only the glyph programs of `keep`,
+/// The SFNT with only the glyph programs of `keep`,
 /// their composite components and glyph 0. The glyph ids do not change, so
 /// the Identity CIDToGIDMap stays valid; the other glyphs are empty. `None`
 /// if the data is not a glyf SFNT that can be read.
@@ -540,7 +639,7 @@ fn subset_true_type(data: &[u8], keep: &[u16]) -> Option<Vec<u8>> {
     Some(build_sfnt(flavor, &tables))
 }
 
-/// Go `parseLoca`: the `num_glyphs + 1` offsets into glyf.
+/// Reads the `num_glyphs + 1` offsets into glyf from a loca table.
 fn parse_loca(b: &[u8], long: bool) -> Option<Vec<u32>> {
     if long {
         b.len().is_multiple_of(4).then(|| {
@@ -558,7 +657,7 @@ fn parse_loca(b: &[u8], long: bool) -> Option<Vec<u32>> {
     }
 }
 
-/// Go `encodeLoca`.
+/// Writes a loca table, in the long or the short format.
 fn encode_loca(loca: &[u32], long: bool) -> Vec<u8> {
     if long {
         loca.iter().flat_map(|v| v.to_be_bytes()).collect()
@@ -569,7 +668,7 @@ fn encode_loca(loca: &[u32], long: bool) -> Vec<u8> {
     }
 }
 
-/// Go `compositeComponents`: the glyphs that composite glyph `g` refers
+/// The glyphs that composite glyph `g` refers
 /// to; none for a simple or empty glyph.
 fn composite_components(glyf: &[u8], loca: &[u32], g: usize) -> Vec<usize> {
     const ARGS_ARE_WORDS: u16 = 0x0001;
@@ -630,8 +729,18 @@ mod tests {
         assert_eq!(l[..2], [3, 2]);
         assert_eq!(l[2], type1_trailer().len());
         assert_eq!(&prog[..5], b"abc\x09\x09");
-        assert!(pfb_to_type1(&[0x80, 1, 9, 0, 0, 0]).is_err());
-        assert!(pfb_to_type1(&[0x80, 7, 0, 0, 0, 0]).is_err());
+        assert!(matches!(
+            pfb_to_type1(&[0x80, 1, 9, 0, 0, 0]),
+            Err(PfbError::Overrun {
+                start: 6,
+                len: 9,
+                total: 6
+            })
+        ));
+        assert!(matches!(
+            pfb_to_type1(&[0x80, 7, 0, 0, 0, 0]),
+            Err(PfbError::SegmentType(7))
+        ));
     }
 
     #[test]
@@ -641,7 +750,7 @@ mod tests {
         raw.extend_from_slice(b"cleartomark");
         let (_, l) = pfb_to_type1(&raw).unwrap();
         assert_eq!(l, [12, 3, 43]);
-        assert!(pfb_to_type1(b"no marker").is_err());
+        assert!(matches!(pfb_to_type1(b"no marker"), Err(PfbError::NoEexec)));
     }
 
     #[test]

@@ -97,7 +97,8 @@ The Rust result is the contract for these. Each is a dated owner decision.
 
 - 2026-12-01: a Type 1 glyph whose charstring uses `div` is drawn. (The Go parser has no `div`
   operator; such a glyph has no outline and advance 0 in Go. In a bundled font with no
-  `/Encoding`, code 0 then shows `hyphendbl.alt`, where Go shows nothing.)
+  `/Encoding`, code 0 then shows `hyphendbl.alt`, where Go shows nothing.) Note (2026-12-05):
+  no longer true for code 0; rule `type1-cmap-standard-names` does not map U+0000.
 
 - 2026-12-03: a translucent canvas background is written premultiplied into the page image.
   (Go writes the straight colour into the premultiplied image, an invalid pixel such as

@@ -10,7 +10,7 @@ description = "The CSS layout engine: box generation and layout of an HTML docum
 omnidoc-css = { path = "../css" }
 omnidoc-html = { path = "../html" }
 omnidoc-resource = { path = "../resource" }
-omnidoc-gostd = { path = "../gostd" }
+omnidoc-xml = { path = "../xml" }
 omnidoc-layout = { path = "../layout" }
 omnidoc-layout-font = { path = "../layout-font" }
 omnidoc-inline = { path = "../inline" }
@@ -24,9 +24,14 @@ zune-jpeg = "0.5"
 gif = "0.14"
 image-webp = "0.2"
 omnidoc-heif = { path = "../heif" }
+thiserror = "2.0.21"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 omnidoc-layout-font = { path = "../layout-font" }
+omnidoc-testlog = { path = "../testlog" }
+omnidoc-layout-paint = { path = "../layout-paint" }
+omnidoc-raster = { path = "../raster" }
 
 [lints]
 workspace = true

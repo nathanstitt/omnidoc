@@ -1,4 +1,4 @@
-use crate::{malformed, StageError};
+use crate::StageError;
 
 /// ASCIIHexDecode: hex digits, whitespace ignored, `>` ends the data. An odd
 /// last digit is read as if a `0` follows it.
@@ -13,7 +13,7 @@ pub(crate) fn ascii_hex_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
             continue;
         }
         let Some(v) = hex_val(c) else {
-            return malformed(format!("asciihex: bad digit {:?}", c as char));
+            return Err(StageError::HexDigit(c as char));
         };
         match hi.take() {
             None => hi = Some(v),
@@ -27,13 +27,14 @@ pub(crate) fn ascii_hex_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
 }
 
 /// ASCII85Decode (Adobe variant). Whitespace is ignored, `z` is four zero
-/// bytes, `~` ends the data.
+/// bytes, `~` ends the data. A group above `s8W-!` (2^32 - 1) is an error
+/// (ISO 32000-1 7.4.3). The padded last group of valid data cannot overflow.
 pub(crate) fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
-    // A group above "s8W-!" overflows 32 bits; Go wraps, so this wraps.
-    let value = |group: &[u8; 5]| {
-        group.iter().fold(0u32, |val, &g| {
-            val.wrapping_mul(85).wrapping_add(u32::from(g))
-        })
+    let value = |group: &[u8; 5]| -> Result<u32, StageError> {
+        let v = group.iter().try_fold(0u32, |val, &g| {
+            val.checked_mul(85)?.checked_add(u32::from(g))
+        });
+        v.ok_or(StageError::Ascii85Overflow)
     };
     let mut out = Vec::with_capacity(data.len() * 4 / 5);
     let mut group = [0u8; 5];
@@ -50,22 +51,22 @@ pub(crate) fn ascii85_decode(data: &[u8]) -> Result<Vec<u8>, StageError> {
             continue;
         }
         if !(b'!'..=b'u').contains(&c) {
-            return malformed(format!("ascii85: byte out of range {:?}", c as char));
+            return Err(StageError::Ascii85Byte(c as char));
         }
         group[n] = c - b'!';
         n += 1;
         if n == 5 {
-            out.extend_from_slice(&value(&group).to_be_bytes());
+            out.extend_from_slice(&value(&group)?.to_be_bytes());
             n = 0;
         }
     }
     if n == 1 {
-        return malformed("ascii85: invalid final group of length 1");
+        return Err(StageError::Ascii85FinalGroup);
     }
     if n > 0 {
         // Pad the last group with the maximum digit and emit n-1 bytes.
         group[n..].fill(84);
-        out.extend_from_slice(&value(&group).to_be_bytes()[..n - 1]);
+        out.extend_from_slice(&value(&group)?.to_be_bytes()[..n - 1]);
     }
     Ok(out)
 }

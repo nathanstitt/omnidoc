@@ -1,4 +1,4 @@
-//! CRC-32 (IEEE), as Go `hash/crc32.ChecksumIEEE`.
+//! CRC-32 (IEEE 802.3, the polynomial of ZIP).
 
 const fn table() -> [u32; 256] {
     let mut t = [0u32; 256];

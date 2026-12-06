@@ -1,0 +1,19 @@
+layout: no glyph for U+2011 in family "Inconsolata, monospace" or any fallback; drawing .notdef
+layout: no glyph for U+2011 in family "Inconsolata, monospace" or any fallback; drawing .notdef
+layout: no glyph for U+1F308 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F324 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F325 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F326 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F327 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F328 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F329 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F32A in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+1F32B in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+0915 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+0916 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+0917 in family "TeX Gyre Termes, Georgia, serif" or any fallback; drawing .notdef
+layout: no glyph for U+2011 in family "Inconsolata, monospace" or any fallback; drawing .notdef
+font: no face for "Totally Absent Face XYZ"; substituting bundled serif
+font: no face for "Totally Absent Face XYZ"; substituting bundled serif
+font: no face for "Totally Absent Face XYZ"; substituting bundled serif
+markdown table: no header row; promoting first row to GFM header

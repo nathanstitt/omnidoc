@@ -1,10 +1,8 @@
-//! A document opened from a file finds the fonts that are installed (Go
-//! does not: rule `os-fonts-with-dir` in `docs/port/PORTING.md`), and with
+//! A document opened from a file finds the fonts that are installed (rule
+//! `os-fonts-with-dir` in `docs/port/PORTING.md`), and with
 //! bundled fonts it does not. A font in the directory of the document is
 //! found in each mode. The test uses the first of some common families that
 //! is installed and that has no bundled substitute; with none, it is skipped.
-
-use std::sync::{Arc, Mutex};
 
 use omnidoc::{Document, OpenOptions};
 use omnidoc_font::{standard, Provider};
@@ -20,15 +18,7 @@ const FAMILIES: [&str; 6] = [
 ];
 
 fn log_of(path: &str, opts: OpenOptions) -> String {
-    let lines = Arc::new(Mutex::new(String::new()));
-    let sink = lines.clone();
-    let opts = opts.logf(Arc::new(move |m: &str| {
-        sink.lock().unwrap().push_str(m);
-        sink.lock().unwrap().push('\n');
-    }));
-    Document::open(path, opts).expect("open");
-    let text = lines.lock().unwrap().clone();
-    text
+    omnidoc_testlog::capture(|| Document::open(path, opts).expect("open")).1
 }
 
 #[test]

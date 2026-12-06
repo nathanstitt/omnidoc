@@ -1,36 +1,29 @@
-//! `@font-face` rules. Port of Go `fontface.go`.
-
-use omnidoc_gostd::to_lower;
+//! `@font-face` rules.
 
 use crate::parse::{Declaration, UnsupportedSelector};
-use crate::port::go_struct;
 use crate::util::{split_top_level, take_func, unquote};
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct FontFace {
-        /// The `font-family` descriptor, with no quotes.
-        pub family: String = "Family",
-        /// The `src` list, in fallback order.
-        pub sources: Vec<FontSource> = "Sources",
-        /// The `font-weight` descriptor (`normal`, `bold`, `700`); empty if
-        /// there is none.
-        pub weight: String = "Weight",
-        /// The `font-style` descriptor; empty if there is none.
-        pub style: String = "Style",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FontFace {
+    /// The `font-family` descriptor, with no quotes.
+    pub family: String,
+    /// The `src` list, in fallback order.
+    pub sources: Vec<FontSource>,
+    /// The `font-weight` descriptor (`normal`, `bold`, `700`); empty if
+    /// there is none.
+    pub weight: String,
+    /// The `font-style` descriptor; empty if there is none.
+    pub style: String,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct FontSource {
-        /// The `url()` reference; empty for a `local()` source.
-        pub url: String = "URL",
-        /// The `local()` family name; empty for a `url()` source.
-        pub local: String = "Local",
-        /// The `format()` hint, lowercase; empty if there is none.
-        pub format: String = "Format",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FontSource {
+    /// The `url()` reference; empty for a `local()` source.
+    pub url: String,
+    /// The `local()` family name; empty for a `url()` source.
+    pub local: String,
+    /// The `format()` hint, lowercase; empty if there is none.
+    pub format: String,
 }
 
 /// A face from the declarations of an `@font-face` block, and a record for
@@ -49,11 +42,11 @@ pub(crate) fn parse_font_face(
         });
     };
     for d in decls {
-        match to_lower(&d.property).as_str() {
+        match d.property.to_ascii_lowercase().as_str() {
             "font-family" => face.family = unquote(d.value.trim()).to_string(),
             "src" => face.sources = parse_src_list(&d.value),
-            "font-weight" => face.weight = to_lower(d.value.trim()),
-            "font-style" => face.style = to_lower(d.value.trim()),
+            "font-weight" => face.weight = d.value.trim().to_ascii_lowercase(),
+            "font-style" => face.style = d.value.trim().to_ascii_lowercase(),
             "unicode-range" => unsupported("@font-face unicode-range", &d.value),
             "font-display" => unsupported("@font-face font-display", &d.value),
             _ => {}
@@ -63,7 +56,7 @@ pub(crate) fn parse_font_face(
 }
 
 fn parse_src_list(value: &str) -> Vec<FontSource> {
-    split_top_level(value, b',')
+    split_top_level(value)
         .into_iter()
         .filter_map(|entry| parse_src_entry(entry.trim()))
         .collect()
@@ -76,7 +69,7 @@ fn parse_src_entry(entry: &str) -> Option<FontSource> {
             return None;
         }
         let format = take_func(rest.trim(), "format")
-            .map(|(f, _)| to_lower(unquote(f.trim())))
+            .map(|(f, _)| unquote(f.trim()).to_ascii_lowercase())
             .unwrap_or_default();
         return Some(FontSource {
             url: url.to_string(),
@@ -97,7 +90,6 @@ mod tests {
     use super::*;
     use crate::parse_declarations;
 
-    // Go TestParseFontFace*.
     #[test]
     fn font_face() {
         let decls = parse_declarations(

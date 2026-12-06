@@ -1,4 +1,4 @@
-//! A decoded picture. Port of Go `frame.go`.
+//! A decoded picture.
 
 use crate::sps::Sps;
 
@@ -12,7 +12,7 @@ pub struct Frame {
     pub cb: Vec<u16>,
     pub cr: Vec<u16>,
     /// The offset of the first visible sample in each plane (the
-    /// conformance window). Go slices the planes instead.
+    /// conformance window). The planes keep the samples outside the window.
     pub y_offset: usize,
     pub c_offset: usize,
     pub y_stride: usize,
@@ -51,17 +51,5 @@ impl Frame {
         self.c_offset = top * self.c_stride + left;
         self.width = s.cropped_width() as usize;
         self.height = s.cropped_height() as usize;
-    }
-
-    /// The luma sample at (x, y) of the visible picture.
-    pub fn y_at(&self, x: usize, y: usize) -> u16 {
-        self.y[self.y_offset + y * self.y_stride + x]
-    }
-
-    /// The chroma samples at (x, y) of the chroma planes of the visible
-    /// picture.
-    pub fn c_at(&self, x: usize, y: usize) -> (u16, u16) {
-        let i = self.c_offset + y * self.c_stride + x;
-        (self.cb[i], self.cr[i])
     }
 }

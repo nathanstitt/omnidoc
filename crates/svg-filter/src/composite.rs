@@ -1,5 +1,4 @@
-//! Flood, offset, crop, composite, merge and blend. Port of Go
-//! `primitives.go`, `composite.go` and `blend.go`.
+//! Flood, offset, crop, composite, merge and blend.
 
 use omnidoc_render::{BlendMode, IRect};
 

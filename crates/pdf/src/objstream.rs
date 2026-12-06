@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::document::{Document, XrefEntry};
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, FilterSite, Malformed};
 use crate::lexer::TokenKind;
 use crate::object::{Object, Stream};
 use crate::parser::ObjParser;
@@ -16,10 +16,10 @@ impl Document {
         let objects = self.load_obj_stream(stream_obj_num)?;
         match usize::try_from(index).ok().and_then(|i| objects.get(i)) {
             Some(obj) => Ok(obj.clone()),
-            None => malformed(format!(
-                "object stream index {index} out of range ({} objects)",
-                objects.len()
-            )),
+            None => malformed(Malformed::ObjectStreamIndex {
+                index,
+                count: objects.len(),
+            }),
         }
     }
 
@@ -33,7 +33,7 @@ impl Document {
             // (load -> /N -> resolve -> load_object -> load), so the nesting
             // limit of the parser does not see it.
             if !caches.obj_streams_loading.insert(num) {
-                return malformed(format!("object stream {num} refers to itself"));
+                return malformed(Malformed::ObjectStreamCycle(num));
             }
         }
         let result = self.decode_obj_stream(num);
@@ -46,11 +46,11 @@ impl Document {
 
     fn decode_obj_stream(&self, num: i64) -> Result<Vec<Object>, Error> {
         let Some(&XrefEntry::Offset(offset)) = self.xref.get(&num) else {
-            return malformed(format!("object stream {num} not found"));
+            return malformed(Malformed::ObjectStreamMissing(num));
         };
         let (obj, gen) = self.parse_object_at_gen(offset, num);
         let Object::Stream(s) = obj else {
-            return malformed(format!("object {num} is not a stream"));
+            return malformed(Malformed::NotStream(num));
         };
         // The container is an encrypted stream as each other stream is.
         // Decrypt its raw bytes before the filters.
@@ -68,13 +68,13 @@ impl Document {
 
         let (data, image_filter) = self.decoded_stream(s).map_err(|e| match e {
             Error::Filter { source, .. } => Error::Filter {
-                context: format!("decoding object stream {num}"),
+                site: FilterSite::ObjectStream(num),
                 source,
             },
             other => other,
         })?;
         if image_filter.is_some() {
-            return malformed(format!("object stream {num} uses image filter"));
+            return malformed(Malformed::ObjectStreamImage(num));
         }
         let n = self.get_int(s.dict.get("N")).unwrap_or(0);
         let first = self.get_int(s.dict.get("First")).unwrap_or(0);
@@ -92,10 +92,10 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
     // data before an allocation. A header entry is 4 bytes at least
     // ("0 0 ").
     if n > (data.len() / 4) as i64 {
-        return malformed(format!(
-            "object stream declares {n} objects, more than its {} bytes can hold",
-            data.len()
-        ));
+        return malformed(Malformed::ObjectStreamCount {
+            count: n,
+            len: data.len(),
+        });
     }
     let n = n as usize;
     let mut header = ObjParser::new(data);
@@ -103,7 +103,7 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
     for _ in 0..n {
         let mut integer = || header.take().ok().filter(|t| t.kind == TokenKind::Integer);
         let (Some(_number), Some(offset)) = (integer(), integer()) else {
-            return malformed("malformed object stream header");
+            return malformed(Malformed::ObjectStreamHeader);
         };
         offsets.push(offset.int());
     }
@@ -111,12 +111,14 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
     let len = data.len() as i64;
     let objects = (0..n)
         .map(|i| {
-            let start = first.wrapping_add(offsets[i]);
+            // An offset whose sum with `first` overflows is out of the data.
+            let Some(start) = first.checked_add(offsets[i]) else {
+                return Object::Null;
+            };
             // An object ends where the next one starts, so that the "N G R"
             // lookahead cannot read the bytes of the next object.
             let mut end = len;
-            if let Some(&next) = offsets.get(i + 1) {
-                let next_start = first.wrapping_add(next);
+            if let Some(next_start) = offsets.get(i + 1).and_then(|&n| first.checked_add(n)) {
                 if next_start >= start && next_start <= len {
                     end = next_start;
                 }
@@ -130,4 +132,24 @@ fn parse_obj_stm_data(data: &[u8], n: i64, first: i64) -> Result<Vec<Object>, Er
         })
         .collect();
     Ok(objects)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn objects_by_offset() {
+        let data = b"1 0 2 2 7 8";
+        let objects = parse_obj_stm_data(data, 2, 8).unwrap();
+        assert_eq!(objects, [Object::Integer(7), Object::Integer(8)]);
+    }
+
+    // Rule `no-go-int-wrap-pdf`: `/First` plus an offset does not wrap.
+    #[test]
+    fn offset_overflow_is_out_of_the_data() {
+        let data = b"1 0 2 2 7 8";
+        let objects = parse_obj_stm_data(data, 2, i64::MAX).unwrap();
+        assert_eq!(objects, [Object::Null, Object::Null]);
+    }
 }

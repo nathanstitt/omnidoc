@@ -1,38 +1,32 @@
-//! `string-set` (CSS Generated Content for Paged Media). Port of Go
-//! `stringset.go`.
+//! The `string-set` grammar (CSS Generated Content for Paged Media).
 
-use omnidoc_gostd::to_lower;
+use crate::util::{split_top_level, unquote};
 
-use crate::port::go_struct;
-use crate::util::unquote;
-
-go_struct! {
-    /// One named string: literal text before and after the text of the
-    /// element.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct StringSetEntry {
-        /// The name, lowercase.
-        pub name: String = "Name",
-        /// The literal text before `content()`.
-        pub prefix: String = "Prefix",
-        /// The literal text after `content()`.
-        pub suffix: String = "Suffix",
-        /// The value has `content()`: the text of the element.
-        pub use_content: bool = "UseContent",
-    }
+/// One named string: literal text before and after the text of the
+/// element.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StringSetEntry {
+    /// The name, a custom ident: case-sensitive.
+    pub name: String,
+    /// The literal text before `content()`.
+    pub prefix: String,
+    /// The literal text after `content()`.
+    pub suffix: String,
+    /// The value has `content()`: the text of the element.
+    pub use_content: bool,
 }
 
 /// The entries of a `string-set` value: `name <content-list>` with commas
 /// between them. An entry with no content is dropped.
 pub(crate) fn parse_string_set(value: &str) -> Vec<StringSetEntry> {
     let mut out = Vec::new();
-    for assign in value.split(',') {
+    for assign in split_top_level(value) {
         let fields = split_tokens(assign.trim());
         let Some((name, list)) = fields.split_first() else {
             continue;
         };
         let mut e = StringSetEntry {
-            name: to_lower(name),
+            name: name.clone(),
             ..Default::default()
         };
         for tok in list {
@@ -41,9 +35,9 @@ pub(crate) fn parse_string_set(value: &str) -> Vec<StringSetEntry> {
             } else if tok.len() >= 2 && tok.starts_with(['"', '\'']) {
                 let text = unquote(tok);
                 if e.use_content {
-                    e.suffix.push_str(text);
+                    e.suffix.push_str(&text);
                 } else {
-                    e.prefix.push_str(text);
+                    e.prefix.push_str(&text);
                 }
             }
         }
@@ -59,7 +53,7 @@ pub(crate) fn parse_string_set(value: &str) -> Vec<StringSetEntry> {
 fn split_tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur: Vec<u8> = Vec::new();
-    let (mut quote, mut depth) = (0u8, 0i64);
+    let (mut quote, mut depth, mut escaped) = (0u8, 0i64, false);
     let mut flush = |cur: &mut Vec<u8>| {
         if !cur.is_empty() {
             // The cuts are at ASCII bytes, so the bytes are valid text.
@@ -70,7 +64,12 @@ fn split_tokens(s: &str) -> Vec<String> {
     for c in s.bytes() {
         if quote != 0 {
             cur.push(c);
-            if c == quote {
+            // A backslash escapes the next character, also a quote.
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == quote {
                 quote = 0;
                 flush(&mut cur);
             }
@@ -101,7 +100,6 @@ fn split_tokens(s: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    // Go TestParseStringSet*.
     #[test]
     fn string_set() {
         let got = parse_string_set(
@@ -121,7 +119,7 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("title", "Ch. ", " end", true),
+                ("Title", "Ch. ", " end", true),
                 ("other", "x", "", false),
                 ("'q'", "", "", true)
             ]

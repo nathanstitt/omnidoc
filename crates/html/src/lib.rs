@@ -1,5 +1,4 @@
-//! An HTML parser and DOM for the CSS cascade and box generation. Port of
-//! Go `pkg/internal/html`.
+//! An HTML parser and DOM for the CSS cascade and box generation.
 //!
 //! The parser is `html5ever` (the HTML tree construction algorithm). The
 //! document is one arena of nodes; an element is a handle
@@ -9,50 +8,39 @@ mod serialize;
 mod sink;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::OnceLock;
 
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{BufferQueue, Tokenizer, TokenizerOpts};
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{local_name, ns, TokenizerResult};
-use omnidoc_css::{SiblingIndex, Stylesheet};
+use omnidoc_css::{Media, SiblingIndex, Stylesheet};
 
 use sink::{Id, NestingCounter, RawKind, RawNode, Sink, NO_PARENT};
 
-/// The limit of tag nesting. The Go parser stops at 512 open elements; the
-/// limit keeps the same answer for the same input, and it bounds the depth
-/// of each recursive walk of the tree.
+/// The limit of tag nesting. Above it the tree builder gets no more tokens.
+/// The limit keeps the same answer for the same input, and it bounds the
+/// depth of each recursive walk of the tree.
 const MAX_NESTING_DEPTH: usize = 510;
 
 /// The limit of the depth of the element tree.
 const MAX_OPEN_ELEMENTS: usize = 512;
 
 /// A document cannot be parsed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ParseError {
     /// The tags nest deeper than the limit.
+    #[error(
+        "tags nest {depth} levels deep, more than the limit of {}",
+        MAX_NESTING_DEPTH
+    )]
     TooDeeplyNested { depth: usize },
     /// The tree is deeper than 512 elements. (Tags that the nesting count
-    /// does not see can open elements: `<span/>` is an open `span`.) The Go
-    /// parser stops at the same depth.
+    /// does not see can open elements: `<span/>` is an open `span`.)
+    #[error("more than {} open elements", MAX_OPEN_ELEMENTS)]
     TooManyOpenElements,
 }
-
-impl fmt::Display for ParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ParseError::TooDeeplyNested { depth } => {
-                write!(f, "html: tag nesting too deep: {depth} levels exceeds the {MAX_NESTING_DEPTH} limit")
-            }
-            ParseError::TooManyOpenElements => {
-                f.write_str("html: open stack of elements exceeds 512 nodes")
-            }
-        }
-    }
-}
-
-impl std::error::Error for ParseError {}
 
 struct ElementData {
     tag: String,
@@ -64,6 +52,8 @@ struct ElementData {
     /// The markup of an inline `<svg>`; empty for each other element.
     foreign_src: String,
     sibling: SiblingIndex,
+    /// The previous element sibling; `NO_PARENT` if there is none.
+    prev_element: Id,
 }
 
 enum NodeKind {
@@ -79,15 +69,31 @@ struct NodeEntry {
 /// A parsed HTML document. It is read-only.
 pub struct Document {
     nodes: Vec<NodeEntry>,
-    /// The parsed `<style>` elements, in document order (the order is a
-    /// cascade tie-breaker).
-    pub style_sheets: Vec<Stylesheet>,
-    /// The `href` of each `<link rel=stylesheet>`, not resolved.
-    pub link_refs: Vec<String>,
+    /// The `<style>` elements and the `<link rel=stylesheet>` elements, in
+    /// document order (the order is a cascade tie-breaker: CSS Cascade 4
+    /// §6.1).
+    pub sheets: Vec<DocSheet>,
     /// Each author stylesheet of the document, in document order: the
     /// `<style>` sheets and the loaded links. Box generation fills it, so
     /// that the page CSS can reach inline `<svg>` content.
     pub author_sheets: Vec<Stylesheet>,
+}
+
+/// A stylesheet of a document: the sheet of a `<style>` or the `href` of a
+/// `<link rel=stylesheet>`, and the media type of its `media` attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocSheet {
+    pub source: SheetSource,
+    pub media: Media,
+}
+
+/// Where the rules of a [`DocSheet`] are.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SheetSource {
+    /// The parsed text of a `<style>`.
+    Style(Stylesheet),
+    /// The `href` of a `<link>`, not resolved.
+    Link(String),
 }
 
 /// One element of a [`Document`].
@@ -127,8 +133,7 @@ impl Document {
 
         let mut doc = Document {
             nodes: Vec::with_capacity(raw.len()),
-            style_sheets: Vec::new(),
-            link_refs: Vec::new(),
+            sheets: Vec::new(),
             author_sheets: Vec::new(),
         };
         match find_html(&raw, 0) {
@@ -174,7 +179,7 @@ impl Document {
             // A later attribute with the same key replaces the earlier one
             // (a key is the local name, so `href` and `xlink:href` on a
             // foreign element are one key).
-            let key = omnidoc_gostd::to_lower(&attr.name.local);
+            let key = omnidoc_xml::case::to_lower(&attr.name.local);
             match el.attrs.iter_mut().find(|(k, _)| *k == key) {
                 Some(existing) => existing.1 = attr.value.to_string(),
                 None => el.attrs.push((key, attr.value.to_string())),
@@ -204,18 +209,25 @@ impl Document {
             RawKind::Text(t) => Some(t.as_str()),
             _ => None,
         };
+        // The `media` attribute of a `<style>` and a `<link>` is a media
+        // query list; with none, the sheet is for all media.
+        let media = |el: &ElementData| el.attr("media").map_or(Media::All, Media::from_query);
         match el.tag.as_str() {
             "style" => {
                 let source: String = raw_children.iter().filter_map(text_of).collect();
                 if !source.trim().is_empty() {
-                    self.style_sheets.push(Stylesheet::parse(&source));
+                    self.sheets.push(DocSheet {
+                        source: SheetSource::Style(Stylesheet::parse(&source)),
+                        media: media(&el),
+                    });
                 }
             }
-            "link"
-                if omnidoc_gostd::equal_fold(el.attr("rel").unwrap_or_default(), "stylesheet") =>
-            {
+            "link" if is_stylesheet_link(el.attr("rel").unwrap_or_default()) => {
                 if let Some(href) = el.attr("href").filter(|h| !h.is_empty()) {
-                    self.link_refs.push(href.to_string());
+                    self.sheets.push(DocSheet {
+                        source: SheetSource::Link(href.to_string()),
+                        media: media(&el),
+                    });
                 }
             }
             _ => {}
@@ -261,6 +273,7 @@ impl Document {
                 positions.push((child, total, *type_total));
             }
         }
+        let mut prev = NO_PARENT;
         for (child, pos, type_pos) in positions {
             if let NodeKind::Element(e) = &mut self.nodes[child as usize].kind {
                 let type_total = type_totals[&e.tag];
@@ -270,9 +283,22 @@ impl Document {
                     type_pos,
                     type_last: type_total - type_pos + 1,
                 };
+                e.prev_element = prev;
             }
+            prev = child;
         }
     }
+}
+
+/// True if a `rel` names a stylesheet that applies: its tokens (ASCII
+/// case-insensitive) have `stylesheet` and not `alternate`, which is off
+/// until a user selects it (HTML, "Link type `stylesheet`").
+fn is_stylesheet_link(rel: &str) -> bool {
+    let has = |k: &str| {
+        rel.split_ascii_whitespace()
+            .any(|t| t.eq_ignore_ascii_case(k))
+    };
+    has("stylesheet") && !has("alternate")
 }
 
 /// Reports whether an element is more than `budget` elements below the
@@ -311,6 +337,7 @@ impl ElementData {
                 type_pos: 1,
                 type_last: 1,
             },
+            prev_element: NO_PARENT,
         }
     }
 
@@ -364,6 +391,15 @@ impl<'a> ElementRef<'a> {
         })
     }
 
+    /// The previous element sibling; `None` for the first element child.
+    pub fn prev_sibling(&self) -> Option<ElementRef<'a>> {
+        let prev = self.data().prev_element;
+        (prev != NO_PARENT).then_some(ElementRef {
+            doc: self.doc,
+            id: prev,
+        })
+    }
+
     /// The element and text children, in order.
     pub fn children(&self) -> impl Iterator<Item = Child<'a>> + 'a {
         let doc = self.doc;
@@ -410,6 +446,9 @@ impl<'a> omnidoc_css::Node<'a> for ElementRef<'a> {
     fn parent(&self) -> Option<Self> {
         ElementRef::parent(self)
     }
+    fn prev_sibling(&self) -> Option<Self> {
+        ElementRef::prev_sibling(self)
+    }
     fn attr(&self, key: &str) -> Option<&'a str> {
         ElementRef::attr(self, key)
     }
@@ -449,7 +488,6 @@ mod tests {
         Document::parse(src.as_bytes()).unwrap()
     }
 
-    // Go TestParse*.
     #[test]
     fn tree() {
         let doc = parse(
@@ -475,7 +513,6 @@ mod tests {
         assert_eq!(parse("").root().tag(), "html");
     }
 
-    // Go TestSiblingIndex.
     #[test]
     fn sibling_indexes() {
         let doc = parse("<body><p>a</p>text<div></div><p>b</p><p>c</p>");
@@ -499,23 +536,37 @@ mod tests {
             (root.pos, root.last, root.type_pos, root.type_last),
             (1, 1, 1, 1)
         );
+        // The previous element sibling skips the text.
+        let prev: Vec<_> = body
+            .children()
+            .filter_map(|c| match c {
+                Child::Element(e) => Some(e.prev_sibling().map(|p| p.tag())),
+                Child::Text(_) => None,
+            })
+            .collect();
+        assert_eq!(prev, [None, Some("p"), Some("div"), Some("p")]);
+        assert!(doc.root().prev_sibling().is_none());
     }
 
-    // Go TestParseStyleAndLink*.
     #[test]
     fn sheets_and_links() {
         let doc = parse(
             "<style>p { color: red }</style><style> </style><link rel=StyleSheet href=a.css><link rel=icon href=b>\
-             <link rel=stylesheet><body><style>q{}</style><svg><style>r{}</style></svg>",
+             <link rel=stylesheet><link rel=\u{17F}tylesheet href=c.css>\
+             <body><style>q{}</style><svg><style>r{}</style></svg>",
         );
-        assert_eq!(
-            (doc.style_sheets.len(), doc.link_refs.as_slice()),
-            (2, &["a.css".to_string()][..])
-        );
+        let kinds: Vec<&str> = doc
+            .sheets
+            .iter()
+            .map(|s| match &s.source {
+                SheetSource::Style(_) => "style",
+                SheetSource::Link(href) => href,
+            })
+            .collect();
+        assert_eq!(kinds, ["style", "a.css", "style"]);
         assert!(ua_stylesheet().rules.len() > 10);
     }
 
-    // Go TestForeignSource*.
     #[test]
     fn inline_svg() {
         let doc = parse(
@@ -546,7 +597,6 @@ mod tests {
         assert!(p.foreign_source().is_none());
     }
 
-    // Go TestNesting*.
     #[test]
     fn nesting_limit() {
         let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));

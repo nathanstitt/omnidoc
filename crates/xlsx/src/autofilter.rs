@@ -1,5 +1,4 @@
-//! The auto filter of a sheet (the reader). Port of the reading part of Go
-//! `autofilter.go`.
+//! The auto filter of a sheet (the reader).
 
 use std::sync::Arc;
 
@@ -106,10 +105,10 @@ pub(crate) fn strip_anchors(r: &str) -> String {
     r.replace('$', "")
 }
 
-/// Go `strconv.ParseFloat` with the error ignored (0 for a syntax error,
-/// ±Inf for an overflow).
+/// A float attribute: 0 for text that is not a number, ±Inf for an
+/// overflow.
 fn attr_float(el: &Element, key: &str) -> f64 {
-    omnidoc_gostd::parse_float_lossy(el.attr_or(key, "")).unwrap_or(0.0)
+    omnidoc_xml::number::parse_float_or_inf(el.attr_or(key, "")).unwrap_or(0.0)
 }
 
 /// An optional float: `None` when absent or not valid.
@@ -118,10 +117,11 @@ fn attr_float_opt(el: &Element, key: &str) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
-    omnidoc_gostd::parse_float(v)
+    omnidoc_xml::number::parse_float(v)
 }
 
-/// Go `attrInt`: `strconv.Atoi` with the error ignored.
+/// An integer attribute, 0 when it is absent (see
+/// [`int_or_limit`](crate::parse::int_or_limit) for other text).
 fn attr_int(el: &Element, key: &str) -> i64 {
     atoi_attr(el, key, "")
 }
@@ -204,10 +204,7 @@ pub(crate) fn parse_filter_column(el: &Element, dxfs: &[Arc<Style>]) -> FilterCo
     if let Some(ic) = el.child("iconFilter") {
         let icon_id = match ic.attr_or("iconId", "") {
             "" => None,
-            v => match omnidoc_gostd::atoi_go(v) {
-                (n, true) => Some(n),
-                _ => None,
-            },
+            v => v.parse().ok(),
         };
         fc.icon = Some(IconFilter {
             icon_set: ic.attr_or("iconSet", "").into(),

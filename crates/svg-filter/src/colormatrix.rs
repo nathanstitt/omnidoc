@@ -1,5 +1,4 @@
-//! Colour matrices (`feColorMatrix`). Port of Go `colormatrix.go`.
-
+//! Colour matrices (`feColorMatrix`).
 use omnidoc_render::IRect;
 
 use crate::buffer::Buffer;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use omnidoc_filter::{CcittParams, Params, Stage};
 
 use crate::document::{Document, XrefEntry};
-use crate::error::Error;
+use crate::error::{Error, FilterSite};
 use crate::object::{int_value, Dict, Name, Object, Stream};
 use crate::parser::ObjParser;
 
@@ -143,7 +143,7 @@ impl Document {
         let (stages, image_filter) = self.filter_stages(&s.dict);
         let out = omnidoc_filter::decode_with_limit(&s.raw, &stages, self.max_decoded_size)
             .map_err(|source| Error::Filter {
-                context: "decoding stream".into(),
+                site: FilterSite::Stream,
                 source,
             })?;
         Ok((out, image_filter))
@@ -177,12 +177,10 @@ impl Document {
 
     fn decode_parms(&self, dict: &Dict, n: usize) -> Vec<Params> {
         let mut out = vec![Params::default(); n];
-        // `/DP` is read only if `/DecodeParms` is absent (a null value is not
-        // absent).
-        let raw = self
-            .resolve_opt(dict.get("DecodeParms"))
-            .or_else(|| self.resolve_opt(dict.get("DP")));
-        match raw {
+        // `/DP` is an abbreviation of inline images only (ISO 32000-1 Table
+        // 92); the inline image path writes the keys out in full. A null
+        // value is the same as an absent key (7.3.9).
+        match self.resolve_opt(dict.get("DecodeParms")) {
             Some(Object::Dict(d)) => {
                 if let Some(first) = out.first_mut() {
                     *first = self.params_from_dict(&d);
@@ -203,11 +201,11 @@ impl Document {
     fn params_from_dict(&self, pd: &Dict) -> Params {
         let int = |key: &str| self.get_int(pd.get(key));
         Params {
-            predictor: int("Predictor").unwrap_or(0),
-            colors: int("Colors").unwrap_or(0),
-            bits_per_component: int("BitsPerComponent").unwrap_or(0),
-            columns: int("Columns").unwrap_or(0),
             // An explicit 0 is not the same as "not specified".
+            predictor: int("Predictor"),
+            colors: int("Colors"),
+            bits_per_component: int("BitsPerComponent"),
+            columns: int("Columns"),
             early_change: int("EarlyChange"),
             ccitt: self.ccitt_params(pd),
         }
@@ -240,5 +238,65 @@ impl Document {
             encoded_byte_align: align.unwrap_or(false),
             end_of_block: end_of_block.unwrap_or(true),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ContentItem, ContentScanner};
+
+    /// zlib of the PNG predictor rows `[0, 10]` and `[2, 5]` (one column).
+    const ROWS_ZLIB: &[u8] = &[
+        0x78, 0x01, 0x01, 0x04, 0x00, 0xfb, 0xff, 0x00, 0x0a, 0x02, 0x05, 0x00, 0x2b, 0x00, 0x12,
+    ];
+
+    fn decode(dict: &str) -> Vec<u8> {
+        let Ok(Some(ContentItem::Operand(Object::Dict(dict)))) =
+            ContentScanner::new(dict.as_bytes()).next_item()
+        else {
+            panic!("not a dictionary: {dict}");
+        };
+        let stream = Stream {
+            dict,
+            raw: ROWS_ZLIB.to_vec(),
+        };
+        let doc = Document::empty();
+        doc.decoded_stream(&stream).unwrap().0.into_owned()
+    }
+
+    // Rule `pdf-null-decodeparms`.
+    #[test]
+    fn dp_is_not_a_stream_key() {
+        let png = "<< /Predictor 12 >>";
+        assert_eq!(
+            decode(&format!("<< /Filter /FlateDecode /DecodeParms {png} >>")),
+            [10, 15]
+        );
+        // `/DP` is the abbreviation of an inline image (ISO 32000-1 Table
+        // 92); the inline image path writes it out in full first.
+        for dict in [
+            format!("<< /Filter /FlateDecode /DP {png} >>"),
+            format!("<< /Filter /FlateDecode /DecodeParms null /DP {png} >>"),
+            "<< /Filter /FlateDecode /DecodeParms null >>".to_string(),
+        ] {
+            assert_eq!(decode(&dict), [0, 10, 2, 5], "{dict}");
+        }
+    }
+
+    // Rule `filter-abbreviations-inline-only`: `/Fl` is the abbreviation of
+    // an inline image (ISO 32000-1 Table 93), not a stream filter.
+    #[test]
+    fn abbreviated_filter_is_not_a_stream_filter() {
+        let Ok(Some(ContentItem::Operand(Object::Dict(dict)))) =
+            ContentScanner::new(b"<< /Filter /Fl >>").next_item()
+        else {
+            panic!("not a dictionary");
+        };
+        let stream = Stream {
+            dict,
+            raw: ROWS_ZLIB.to_vec(),
+        };
+        assert!(Document::empty().decoded_stream(&stream).is_err());
     }
 }

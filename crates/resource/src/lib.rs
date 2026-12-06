@@ -1,21 +1,21 @@
 //! Loads the resources that a document refers to (stylesheets, images,
-//! fonts) from a reference. Port of Go `pkg/resource`.
+//! fonts) from a reference.
 //!
-//! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs and (with
-//! the feature `http`) [`HttpLoader`].
+//! The loader trait, [`MapLoader`], [`DirLoader`], `data:` URLs, the URL
+//! parser ([`url`]) and (with the feature `http`) [`HttpLoader`].
 
 mod dataurl;
 #[cfg(feature = "http")]
 mod http;
 pub mod proxy;
+pub mod url;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::path::PathBuf;
 
 pub use dataurl::load_data_url;
 #[cfg(feature = "http")]
-pub use http::{redact, HttpLoader, DEFAULT_MAX_BYTES, REQUEST_TIMEOUT};
+pub use http::{redact, FetchError, HttpLoader, Transport, DEFAULT_MAX_BYTES, REQUEST_TIMEOUT};
 
 /// A resource: its bytes and its MIME type (empty if not known).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -24,32 +24,77 @@ pub struct Resource {
     pub content_type: String,
 }
 
-/// A resource cannot be loaded.
-#[derive(Debug)]
+/// A resource cannot be loaded. URLs in the variants are redacted (see
+/// `redact`): they hold no user information, query or fragment.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoadError {
-    /// There is no such resource, or the reference is not permitted.
+    /// There is no resource with this reference, or the reference is not
+    /// permitted.
+    #[error("resource {0:?} not found")]
     NotFound(String),
+    /// A `data:` URL that is not valid.
+    #[error("invalid data URL")]
+    DataUrl(#[source] DataUrlError),
+    /// A reference with a scheme that the loader does not support.
+    #[error("unsupported scheme {scheme:?} in {reference:?}")]
+    Scheme { reference: String, scheme: String },
+    /// A fetch with a status that is not 2xx.
+    #[error("fetch {url}: status {status}")]
+    Status { url: String, status: u16 },
+    /// A response body larger than the limit.
+    #[error("{url}: response larger than {limit} bytes")]
+    TooLarge { url: String, limit: u64 },
     /// The resource is there and cannot be read.
-    Io(String, std::io::Error),
-    /// The resource cannot be fetched (a network error, a cut response).
-    Other(String),
+    #[error("read {reference:?}")]
+    Io {
+        reference: String,
+        #[source]
+        source: std::io::Error,
+    },
+    /// A fetch that failed (a network error, a bad redirect).
+    #[cfg(feature = "http")]
+    #[error("fetch {url}")]
+    Fetch {
+        url: String,
+        #[source]
+        source: http::FetchError,
+    },
+    /// The body of a response that could not be read (a cut response).
+    #[error("read {url}")]
+    Body {
+        url: String,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LoadError::NotFound(what) => write!(f, "{what}: resource not found"),
-            LoadError::Io(what, e) => write!(f, "read {what:?}: {e}"),
-            LoadError::Other(text) => f.write_str(text),
-        }
-    }
+/// Why a `data:` URL is not valid.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DataUrlError {
+    #[error("{0:?} is not a data URL")]
+    NotDataUrl(String),
+    #[error("missing comma")]
+    NoComma,
+    #[error("invalid base64 data")]
+    Base64,
+    #[error("invalid percent escape")]
+    Escape,
 }
-
-impl std::error::Error for LoadError {}
 
 impl LoadError {
+    /// The resource is not there: the same for a local file and a remote
+    /// resource (a status that is not 2xx, a body that is too large).
     pub fn is_not_found(&self) -> bool {
-        matches!(self, LoadError::NotFound(_))
+        matches!(
+            self,
+            LoadError::NotFound(_)
+                | LoadError::DataUrl(_)
+                | LoadError::Scheme { .. }
+                | LoadError::Status { .. }
+                | LoadError::TooLarge { .. }
+        )
     }
 }
 
@@ -68,7 +113,7 @@ impl ResourceLoader for MapLoader {
         self.0
             .get(reference)
             .cloned()
-            .ok_or_else(|| LoadError::NotFound(format!("{reference:?}")))
+            .ok_or_else(|| LoadError::NotFound(reference.to_string()))
     }
 }
 
@@ -80,14 +125,16 @@ pub struct DirLoader {
 
 impl ResourceLoader for DirLoader {
     fn load(&self, reference: &str) -> Result<Resource, LoadError> {
-        let not_found = || LoadError::NotFound(format!("{reference:?}"));
-        // Go defect not copied (rule `dir-relative-base`): Go tests a
-        // relative base as text. The base `.` then takes no reference (a
-        // cleaned relative path has no `./` prefix), and the base `..` takes
-        // `../../x`, which is outside it. The test is on the absolute path,
-        // as Go gives for the absolute form of the base.
-        let base =
-            std::path::absolute(&self.base).map_err(|e| LoadError::Io(reference.to_string(), e))?;
+        let not_found = || LoadError::NotFound(reference.to_string());
+        let io = |source| LoadError::Io {
+            reference: reference.to_string(),
+            source,
+        };
+        // The containment test is on the absolute path of the base (rule
+        // `dir-relative-base`). A test on a relative base as text fails: the
+        // base `.` takes no reference (a cleaned relative path has no `./`
+        // prefix), and the base `..` takes `../../x`, which is outside it.
+        let base = std::path::absolute(&self.base).map_err(io)?;
         let base = separators(&base.to_string_lossy());
         let reference_path = separators(reference);
         let (volume, base) = split_volume(&base);
@@ -118,7 +165,7 @@ impl ResourceLoader for DirLoader {
                 content_type: content_type_by_ext(reference).to_string(),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(not_found()),
-            Err(e) => Err(LoadError::Io(reference.to_string(), e)),
+            Err(e) => Err(io(e)),
         }
     }
 }
@@ -127,11 +174,13 @@ fn content_type_by_ext(reference: &str) -> &'static str {
     let name = reference.rsplit('/').next().unwrap_or(reference);
     match name
         .rfind('.')
-        .map(|i| omnidoc_gostd::to_lower(&name[i..]))
+        .map(|i| name[i..].to_ascii_lowercase())
         .as_deref()
     {
         Some(".css") => "text/css",
         Some(".html" | ".htm") => "text/html",
+        // The SVG cache reads a resource as SVG only with this type.
+        Some(".svg") => "image/svg+xml",
         _ => "",
     }
 }
@@ -168,7 +217,7 @@ fn split_volume(path: &str) -> (&str, &str) {
     ("", path)
 }
 
-/// Go `filepath.Clean` for a path with `/` separators: no `.` element, no
+/// The shortest form of a path with `/` separators: no `.` element, no
 /// inner `..` element, no repeated or trailing separator. The path is not
 /// read.
 fn clean(path: &str) -> String {
@@ -216,7 +265,6 @@ mod tests {
         }
     }
 
-    // Go TestMapLoader*.
     #[test]
     fn map_loader() {
         let mut m = MapLoader::default();
@@ -231,7 +279,6 @@ mod tests {
         assert!(m.load("b.css").unwrap_err().is_not_found());
     }
 
-    // Go TestDirLoader*.
     #[test]
     fn dir_loader() {
         let dir =
@@ -239,6 +286,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("root/sub")).unwrap();
         std::fs::write(dir.join("root/a.CSS"), "a").unwrap();
         std::fs::write(dir.join("root/sub/b.html"), "b").unwrap();
+        std::fs::write(dir.join("root/c.Svg"), "c").unwrap();
         std::fs::write(dir.join("secret.txt"), "s").unwrap();
         let loader = DirLoader {
             base: dir.join("root"),
@@ -249,6 +297,7 @@ mod tests {
             (&b"a"[..], "text/css")
         );
         assert_eq!(loader.load("sub/b.html").unwrap().content_type, "text/html");
+        assert_eq!(loader.load("c.Svg").unwrap().content_type, "image/svg+xml");
         assert_eq!(loader.load("sub/../a.CSS").unwrap().data, b"a");
         // A reference above the base is read from the base.
         assert_eq!(loader.load("../a.CSS").unwrap().data, b"a");

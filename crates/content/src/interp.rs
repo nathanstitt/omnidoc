@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use omnidoc_pdf::{number, ContentItem, ContentScanner, Object};
+use omnidoc_render::ErrorChain;
 use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };
@@ -15,28 +16,28 @@ const MAX_FORM_DEPTH: usize = 16;
 /// The operand stack keeps the last 64 operands.
 const MAX_OPERANDS: usize = 64;
 
+/// The tangent of the slant above which text is italic: about 6 degrees.
+/// The italic fonts lean 9 to 15 degrees, and a synthetic oblique about 12.
+const SYNTHETIC_SLANT: f64 = 0.1;
+
 /// Options of an [`Interpreter`].
 #[derive(Default)]
 pub struct Options<'a> {
-    /// Gets a message for each construct that is skipped or not supported.
-    pub logf: Option<&'a (dyn Fn(&str) + Sync)>,
-    /// The limit on the operators of one content stream; 0 is no limit.
-    pub max_ops: usize,
+    /// The limit on the operators of one content stream; `None` is no
+    /// limit.
+    pub max_ops: Option<usize>,
     /// Gets each shown glyph (text extraction).
     pub text_sink: Option<&'a mut dyn FnMut(TextGlyph)>,
     /// Gets each painted path.
     pub graphics_sink: Option<&'a mut dyn FnMut(VectorOp)>,
 }
 
-/// Runs content streams against a device.
-///
-/// (The Go constructor also takes the document. The interpreter does not
-/// read it, so it is not a parameter here.)
+/// Runs content streams against a device. Each construct that is skipped
+/// or not supported is a `tracing` warning.
 pub struct Interpreter<'d, 'o> {
     dev: &'d mut dyn Device,
     res: Option<Arc<dyn Resources>>,
-    logf: Option<&'o (dyn Fn(&str) + Sync)>,
-    max_ops: usize,
+    max_ops: Option<usize>,
     text_sink: Option<&'o mut dyn FnMut(TextGlyph)>,
     graphics_sink: Option<&'o mut dyn FnMut(VectorOp)>,
     /// The matrix from the default user space of the page to device space.
@@ -49,14 +50,6 @@ pub struct Interpreter<'d, 'o> {
     pending_clip: Option<FillRule>,
     /// The current point in user space, for `v`.
     cur_user: (f64, f64),
-}
-
-macro_rules! log {
-    ($it:expr, $($arg:tt)*) => {
-        if let Some(logf) = $it.logf {
-            logf(&format!($($arg)*));
-        }
-    };
 }
 
 fn num(operands: &[Object], i: usize) -> f64 {
@@ -146,7 +139,7 @@ fn resolve_color_n(
 }
 
 fn transform_outline(p: &Path, m: Matrix) -> Path {
-    // The `continuation` flag is not kept (Go makes new segments here).
+    // The `continuation` flag is not kept: each segment is made again.
     let ap = |p: omnidoc_render::Point| m.apply(p.x, p.y);
     let mut out = Path::new();
     for seg in &p.segments {
@@ -180,7 +173,6 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         Interpreter {
             dev,
             res,
-            logf: opts.logf,
             max_ops: opts.max_ops,
             text_sink: opts.text_sink,
             graphics_sink: opts.graphics_sink,
@@ -194,27 +186,23 @@ impl<'d, 'o> Interpreter<'d, 'o> {
     }
 
     /// Interprets a content stream. A malformed stream is not an error: the
-    /// interpreter logs, and stops or skips. (Go returns an `error` that is
-    /// always nil.)
+    /// interpreter logs, and stops or skips.
     pub fn run(&mut self, content: &[u8]) {
         self.run_depth(content, 0);
     }
 
     fn run_depth(&mut self, content: &[u8], depth: usize) {
         if depth > MAX_FORM_DEPTH {
-            log!(
-                self,
-                "content: form XObject nesting too deep ({depth}), skipping"
-            );
+            tracing::warn!("content: form XObject nesting too deep ({depth}), skipping");
             return;
         }
         let mut scanner = ContentScanner::new(content);
         let mut operands: Vec<Object> = Vec::new();
         let mut ops = 0usize;
         loop {
-            let op = match scanner.next() {
+            let op = match scanner.next_item() {
                 Err(e) => {
-                    log!(self, "content: tokenizer stopped: content token: {e}");
+                    tracing::warn!("content: tokenizer stopped: {}", ErrorChain(&e));
                     return;
                 }
                 Ok(None) => return,
@@ -228,12 +216,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
                 Ok(Some(ContentItem::Operator(op))) => op,
             };
             ops += 1;
-            if self.max_ops > 0 && ops > self.max_ops {
-                log!(
-                    self,
-                    "content: operator cap ({}) reached, stopping",
-                    self.max_ops
-                );
+            if let Some(max) = self.max_ops.filter(|&max| ops > max) {
+                tracing::warn!("content: operator cap ({max}) reached, stopping");
                 return;
             }
             if op == "BI" {
@@ -412,7 +396,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
 
             "sh" => self.paint_shading(operands),
             "Do" => self.do_xobject(operands, depth),
-            _ => log!(self, "content: unsupported operator {op:?}"),
+            _ => tracing::warn!("content: unsupported operator {op:?}"),
         }
     }
 
@@ -436,7 +420,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return;
         };
         let Some(params) = res.ext_gstate(&name) else {
-            log!(self, "content: /ExtGState {name:?} not found");
+            tracing::warn!("content: /ExtGState {name:?} not found");
             return;
         };
         if let Some(a) = params.fill_alpha {
@@ -455,10 +439,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.gs.soft_mask = None;
         }
         if params.has_unsupported {
-            log!(
-                self,
-                "content: /ExtGState (gs) not fully applied: soft mask unresolvable"
-            );
+            tracing::warn!("content: /ExtGState (gs) not fully applied: soft mask unresolvable");
         }
     }
 
@@ -488,24 +469,25 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         if self.path.is_empty() {
             return;
         }
-        // A pattern fill: clip to the path and paint the shading.
         if let Some((shader, ctm)) = self.gs.fill_shading.clone() {
+            // A pattern fill: clip to the path and paint the shading.
             self.with_soft_mask(|it| {
                 it.dev.save();
                 it.dev.push_clip(&it.path, rule);
                 it.dev.fill_shading(&*shader, ctm, it.gs.blend.mode);
                 it.dev.restore();
             });
-            return;
+        } else {
+            self.with_soft_mask(|it| {
+                let paint = FillPaint {
+                    color: with_alpha(it.gs.fill, it.gs.fill_alpha),
+                    rule,
+                    blend: it.gs.blend.mode,
+                };
+                it.dev.fill(&it.path, &paint);
+            });
         }
-        self.with_soft_mask(|it| {
-            let paint = FillPaint {
-                color: with_alpha(it.gs.fill, it.gs.fill_alpha),
-                rule,
-                blend: it.gs.blend.mode,
-            };
-            it.dev.fill(&it.path, &paint);
-        });
+        // A pattern fill is a fill of the path also.
         if let Some(sink) = self.graphics_sink.as_mut() {
             sink(VectorOp {
                 kind: VectorKind::Fill,
@@ -596,7 +578,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         };
         match res.pattern(&name) {
             Some((shader, m)) => self.gs.fill_shading = Some((shader, m.then(self.base))),
-            None => log!(self, "content: pattern {name:?} unsupported or not found"),
+            None => tracing::warn!("content: pattern {name:?} unsupported or not found"),
         }
     }
 
@@ -606,7 +588,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return;
         };
         let Some(shader) = res.shading(&name) else {
-            log!(self, "content: shading {name:?} unsupported or not found");
+            tracing::warn!("content: shading {name:?} unsupported or not found");
             return;
         };
         self.with_soft_mask(|it| it.dev.fill_shading(&*shader, it.gs.ctm, it.gs.blend.mode));
@@ -621,15 +603,15 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             paint(self);
             return;
         };
+        let group_mask = self.render_soft_mask(&mask, self.gs.soft_mask_ctm);
         self.dev.save();
-        self.dev.begin_group();
+        self.dev
+            .begin_group(1.0, self.gs.blend.mode, None, group_mask.as_ref());
         // The mask is off while the content paints: a nested paint call must
         // not mask a second time.
         paint(self);
-        let group_mask = self.render_soft_mask(&mask, self.gs.soft_mask_ctm);
         self.gs.soft_mask = Some(mask);
-        self.dev
-            .end_group(1.0, self.gs.blend.mode, None, group_mask.as_ref());
+        self.dev.end_group();
         self.dev.restore();
     }
 
@@ -642,11 +624,10 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             return None;
         }
         let form_ctm = mask.matrix.then(ctm);
-        let (base, logf, max_ops) = (self.base, self.logf, self.max_ops);
+        let (base, max_ops) = (self.base, self.max_ops);
         self.dev
             .build_luminance_mask((w, h), mask.alpha_only, &mut |scratch| {
                 let opts = Options {
-                    logf,
                     max_ops,
                     text_sink: None,
                     graphics_sink: None,
@@ -674,7 +655,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         };
         match res.font(&name) {
             Some(font) => self.gs.text.font = Some(font),
-            None => log!(self, "content: font {name:?} not found"),
+            None => tracing::warn!("content: font {name:?} not found"),
         }
     }
 
@@ -725,14 +706,27 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.advance_text(s.len() as f64 * 0.5 * ts.font_size * ts.h_scale);
             return;
         };
-        for g in font.decode_string(s) {
-            self.draw_glyph(&g);
-            let ts = &self.gs.text;
-            let mut advance = g.width * ts.font_size + ts.char_spacing;
-            if g.is_space {
-                advance += ts.word_spacing;
+        let glyphs = font.decode_string(s);
+        let show = |it: &mut Self| {
+            for g in &glyphs {
+                it.draw_glyph(g);
+                let ts = &it.gs.text;
+                let mut advance = g.width * ts.font_size + ts.char_spacing;
+                if g.is_space {
+                    advance += ts.word_spacing;
+                }
+                it.advance_text(advance * ts.h_scale);
             }
-            self.advance_text(advance * ts.h_scale);
+        };
+        // Glyphs are painted under the soft mask as each other paint is (ISO
+        // 32000-1 11.6.5). The string is one group, so the mask is rendered
+        // one time for each string, not for each glyph.
+        let paints = matches!(self.gs.text.render_mode, 0..=2 | 4..=6)
+            && glyphs.iter().any(|g| g.outline.is_some());
+        if paints {
+            self.with_soft_mask(show);
+        } else {
+            show(self);
         }
     }
 
@@ -781,12 +775,19 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let (ox, oy) = trm.apply(0.0, 0.0);
         let (sx, sy) = trm.apply(0.0, 1.0);
         let (ax, ay) = trm.apply(g.width, 0.0);
-        let font_id = self
-            .gs
-            .text
-            .font
-            .as_ref()
-            .map_or(0, |f| Arc::as_ptr(f) as *const () as usize);
+        let font = self.gs.text.font.as_ref();
+        let font_id = font.map_or(0, |f| Arc::as_ptr(f) as *const () as usize);
+        let style = font.map(|f| f.style()).unwrap_or_default();
+        // A producer makes bold of a regular font with fill and stroke
+        // (render mode 2, or 6 with the clip), and italic with a text
+        // matrix that slants the glyphs: the vertical of the glyph leans to
+        // the right of the perpendicular of its baseline.
+        let synthetic_bold = matches!(self.gs.text.render_mode, 2 | 6);
+        let (bx, by) = trm.apply(1.0, 0.0);
+        let (base, up) = ((bx - ox, by - oy), (sx - ox, sy - oy));
+        let along = base.0 * up.0 + base.1 * up.1;
+        let across = (base.0 * up.1 - base.1 * up.0).abs();
+        let slanted = across > 0.0 && along / across > SYNTHETIC_SLANT;
         let glyph = TextGlyph {
             rune: g.rune,
             x: ox,
@@ -795,6 +796,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             advance: (ax - ox).hypot(ay - oy),
             is_space: g.is_space,
             font_id,
+            bold: style.bold || synthetic_bold,
+            italic: style.italic || slanted,
         };
         if let Some(sink) = self.text_sink.as_mut() {
             sink(glyph);
@@ -816,7 +819,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         } else if let Some(form) = res.form(&name) {
             self.run_form(&form, depth);
         } else {
-            log!(self, "content: XObject {name:?} not found");
+            tracing::warn!("content: XObject {name:?} not found");
         }
     }
 
@@ -828,24 +831,24 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.run_form_content(form, depth);
             return;
         }
-        self.dev.save();
-        self.dev.begin_group();
+        let mask = self.gs.soft_mask.take();
+        let group_mask = mask
+            .as_ref()
+            .and_then(|m| self.render_soft_mask(m, self.gs.soft_mask_ctm));
         let saved = (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend);
+        let alpha = if group_alpha { saved.0 } else { 1.0 };
+        self.dev.save();
+        self.dev
+            .begin_group(alpha, saved.2.mode, None, group_mask.as_ref());
         if group_alpha {
             // The group gets the alpha and the blend mode one time, when it
             // composites.
             (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend) = (1.0, 1.0, Blend::NORMAL);
         }
-        let mask = self.gs.soft_mask.take();
         self.run_form_content(form, depth);
         (self.gs.fill_alpha, self.gs.stroke_alpha, self.gs.blend) = saved;
-        let group_mask = mask
-            .as_ref()
-            .and_then(|m| self.render_soft_mask(m, self.gs.soft_mask_ctm));
         self.gs.soft_mask = mask;
-        let alpha = if group_alpha { saved.0 } else { 1.0 };
-        self.dev
-            .end_group(alpha, saved.2.mode, None, group_mask.as_ref());
+        self.dev.end_group();
         self.dev.restore();
     }
 
@@ -889,7 +892,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
         let (dict, data) = match scanner.read_inline_image() {
             Ok(image) => image,
             Err(e) => {
-                log!(self, "content: inline image: {e}");
+                tracing::warn!("content: inline image: {}", ErrorChain(&e));
                 return;
             }
         };
@@ -901,7 +904,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
                         .draw_image(&img, it.gs.ctm, it.gs.fill_alpha, it.gs.blend.mode)
                 });
             }
-            None => log!(self, "content: inline image not decoded"),
+            None => tracing::warn!("content: inline image not decoded"),
         }
     }
 }

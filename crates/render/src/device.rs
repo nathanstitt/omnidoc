@@ -20,15 +20,15 @@ use crate::{BlendMode, FillPaint, FillRule, Matrix, Path, Rgba8, StrokePaint};
 /// - A backend that cannot composite offscreen groups treats
 ///   `begin_group`/`end_group` as pass-through. It must not drop the content.
 ///
-/// # Differences from the Go interface
+/// # Types at the boundary
 ///
 /// - Blend modes are a [`BlendMode`], parsed one time at the boundary.
-/// - `ShadingDescriber` (an optional Go interface found by type assertion) is
-///   the provided method [`Shader::describe`].
-/// - A nil `GroupMask` is `None`. A mask is an `Arc` so that a backend can
+/// - A shader describes its shading through the provided method
+///   [`Shader::describe`].
+/// - No group mask is `None`. A mask is an `Arc` so that a backend can
 ///   recognize a mask that it built by identity (`Arc::ptr_eq`), as `pdfwrite`
 ///   does for its soft-mask fast path.
-/// - `image.Image` is a [`Pixmap`] (RGBA8). Other pixel layouts (gray, CMYK,
+/// - An image is a [`Pixmap`] (RGBA8). Other pixel layouts (gray, CMYK,
 ///   encoded passthrough) are not modelled yet.
 pub trait Device {
     /// The device dimensions in pixels.
@@ -65,24 +65,28 @@ pub trait Device {
     /// Starts an isolated offscreen group. Paint calls until the matching
     /// [`Device::end_group`] composite against transparent black, not against
     /// the content that is already painted.
-    fn begin_group(&mut self);
-
-    /// Closes the most recent open group and composites its result onto the
-    /// surface that was active before it.
     ///
+    /// The arguments say how the group composites when it closes. They are
+    /// given when the group starts, so that a backend can open a native
+    /// layer; the caller builds the masks before it paints the content.
     /// `alpha` in `[0,1]` scales the group coverage. `clip_mask` (a flattened
     /// clip-path union from [`Device::build_clip_mask`]) and `soft_mask` (a
     /// rendered mask from [`Device::build_luminance_mask`]) are two separate,
     /// optional per-pixel restrictions. If the two are present, their product
     /// applies. They are not combined by the caller, because a vector backend
     /// writes them as two different constructs.
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     );
+
+    /// Closes the most recent open group and composites its result onto the
+    /// surface that was active before it, as its [`Device::begin_group`]
+    /// said.
+    fn end_group(&mut self);
 
     /// Pushes the clip state.
     fn save(&mut self);
@@ -155,8 +159,8 @@ impl IRect {
     }
 }
 
-/// A per-pixel alpha multiplier over a region of the device (Go
-/// `*image.Alpha`). 255 is full coverage. A pixel outside `rect` has zero
+/// A per-pixel alpha multiplier over a region of the device. 255 is full
+/// coverage. A pixel outside `rect` has zero
 /// coverage.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AlphaMask {
@@ -188,7 +192,7 @@ impl AlphaMask {
     }
 }
 
-/// The mask that [`Device::end_group`] applies. See [`AlphaMask`].
+/// The mask that [`Device::begin_group`] gives to a group. See [`AlphaMask`].
 pub type GroupMask = Arc<AlphaMask>;
 
 /// How the alpha of a [`Pixmap`] is stored.
@@ -309,8 +313,7 @@ mod tests {
     use super::*;
 
     // The trait must stay dyn-compatible: frontends hold `&mut dyn Device`.
-    #[allow(dead_code)]
-    fn assert_dyn(_: &mut dyn Device) {}
+    const _: Option<&mut dyn Device> = None;
 
     #[test]
     fn alpha_mask_outside_is_zero() {

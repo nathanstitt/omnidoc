@@ -7,7 +7,7 @@ publish = false
 description = "The CSS filter function list grammar."
 
 [dependencies]
-omnidoc-gostd = { path = "../gostd" }
+omnidoc-xml = { path = "../xml" }
 
 [lints]
 workspace = true

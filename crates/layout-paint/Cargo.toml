@@ -13,6 +13,7 @@ omnidoc-font = { path = "../font" }
 omnidoc-raster = { path = "../raster" }
 omnidoc-filtereffects = { path = "../filtereffects" }
 omnidoc-svg-filter = { path = "../svg-filter" }
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

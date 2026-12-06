@@ -1,54 +1,55 @@
 //! A PDF page on a device: the page matrix, the page resources, and the
-//! bitmap entry point. Port of Go `page.go` and `pkg/internal/pageres`.
+//! bitmap entry point.
 
-use std::fmt;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Resources, SoftMask, TintTransform,
 };
 use omnidoc_font::Provider;
-use omnidoc_function::Function;
-use omnidoc_gostd::format_g;
 use omnidoc_pdf::{number, Dict, Document, Object, Page};
+use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
+use crate::function::Function;
 use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};
 use crate::shading::{form_matrix, new_shader, shading_dict};
 use crate::RasterDevice;
 
-/// A debug logger that page resources can keep.
-pub type Logf = Option<Arc<dyn Fn(&str) + Send + Sync>>;
-
 /// Options of [`render_page`] and [`run_page`].
 #[derive(Clone, Default)]
 pub struct Options {
-    /// The resolution; 72 if it is 0 or less.
-    pub dpi: f64,
+    /// The resolution; 72 if `None` (or a value that is not above 0).
+    pub dpi: Option<f64>,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
-    pub logf: Logf,
     /// Gives font files for fonts that are not embedded; `None` uses the
     /// bundled substitutes only.
     pub font_provider: Option<Arc<dyn Provider>>,
 }
 
-/// A page cannot be rendered.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RasterError(String);
-
-impl fmt::Display for RasterError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "raster: {}", self.0)
-    }
+/// A page cannot be rendered. Sizes are in points for the MediaBox and in
+/// pixels for the others.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RasterError {
+    /// The MediaBox has no positive, finite size.
+    #[error("invalid MediaBox {width}x{height}")]
+    MediaBox { width: f64, height: f64 },
+    /// The page size at the resolution is not positive and finite.
+    #[error("page size {width}x{height} at the resolution is not positive")]
+    ScaledSize { width: f64, height: f64 },
+    /// The page has more pixels than the limit at the resolution.
+    #[error("page of {width}x{height} pixels is larger than the limit of {} pixels; use a lower resolution", MAX_PIXELS)]
+    TooLarge { width: f64, height: f64 },
+    /// The device cannot make a bitmap of this size.
+    #[error("no device for a page of {width}x{height} pixels")]
+    Device { width: u32, height: u32 },
 }
 
-impl std::error::Error for RasterError {}
-
-fn log(logf: &Logf, message: impl FnOnce() -> String) {
-    if let Some(f) = logf {
-        f(&message());
-    }
+pub(crate) fn log(message: impl FnOnce() -> String) {
+    tracing::warn!("{}", message());
 }
 
 /// Renders a page to a bitmap (premultiplied RGBA).
@@ -56,37 +57,40 @@ fn log(logf: &Logf, message: impl FnOnce() -> String) {
 /// A page with content that is missing or cannot be decoded is blank; that
 /// is not an error. A panic in the render of a page is caught and logged, and
 /// the result is then the background only: one bad page must not stop a
-/// batch. (Go gives the page as painted up to the fault; this backend paints
-/// nothing before the end.)
+/// batch. The device paints nothing before the end, so no part of the
+/// page shows.
 pub fn render_page(
     doc: &Arc<Document>,
     page: &Page,
     opts: &Options,
 ) -> Result<Pixmap, RasterError> {
-    // Go: `if dpi <= 0 { dpi = 72 }`, so a NaN DPI stays NaN and fails the
-    // size check below.
-    let scale = if opts.dpi <= 0.0 { 72.0 } else { opts.dpi } / 72.0;
+    // A DPI of 0 or less is 72. A NaN DPI stays NaN and fails the size
+    // check below.
+    let dpi = match opts.dpi {
+        Some(d) if d > 0.0 || d.is_nan() => d,
+        _ => 72.0,
+    };
+    let scale = dpi / 72.0;
     let (wpt, hpt) = (page.media_box.width(), page.media_box.height());
     let positive = |v: f64| v > 0.0 && v.is_finite();
     if !positive(wpt) || !positive(hpt) {
-        return Err(RasterError(format!(
-            "invalid MediaBox {}x{}",
-            format_g(wpt),
-            format_g(hpt)
-        )));
+        return Err(RasterError::MediaBox {
+            width: wpt,
+            height: hpt,
+        });
     }
     let (fw, fh) = ((wpt * scale).ceil(), (hpt * scale).ceil());
     if !positive(fw) || !positive(fh) {
-        return Err(RasterError(format!(
-            "degenerate scaled size {}x{}",
-            format_g(fw),
-            format_g(fh)
-        )));
+        return Err(RasterError::ScaledSize {
+            width: fw,
+            height: fh,
+        });
     }
     if fw * fh > MAX_PIXELS as f64 {
-        return Err(RasterError(format!(
-            "page too large ({fw:.0}x{fh:.0} px exceeds {MAX_PIXELS}-pixel cap; lower DPI)"
-        )));
+        return Err(RasterError::TooLarge {
+            width: fw,
+            height: fh,
+        });
     }
     let (mut w, mut h) = (fw as u32, fh as u32);
     if page.rotate == 90 || page.rotate == 270 {
@@ -94,10 +98,15 @@ pub fn render_page(
     }
     let background = opts.background.unwrap_or(Rgba8::new(255, 255, 255, 255));
     let device = || {
-        RasterDevice::new(w, h, background)
-            .ok_or_else(|| RasterError(format!("degenerate page size {w}x{h}")))
+        RasterDevice::new(w, h, background).ok_or(RasterError::Device {
+            width: w,
+            height: h,
+        })
     };
     let mut dev = device()?;
+    // The guard stays: the device paints with `vello_cpu`, which has no
+    // fallible paint or render API and asserts its own state inside them
+    // (for example `RenderContext::render_to_pixmap`).
     let painted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         run_page(doc, page, &mut dev, scale, opts);
         dev.finish()
@@ -105,9 +114,7 @@ pub fn render_page(
     match painted {
         Ok(pixmap) => Ok(pixmap),
         Err(_) => {
-            log(&opts.logf, || {
-                "raster: recovered from panic rendering page".into()
-            });
+            log(|| "raster: recovered from panic rendering page".into());
             Ok(device()?.finish())
         }
     }
@@ -127,23 +134,18 @@ pub fn run_page(
     let content = match page.content_bytes(doc) {
         Ok(content) => content,
         Err(e) => {
-            log(&opts.logf, || {
-                format!("raster: page content unavailable: {e}")
-            });
+            log(|| format!("raster: page content unavailable: {}", ErrorChain(&e)));
             return;
         }
     };
-    let res = PageResources {
-        doc: doc.clone(),
-        dict: page.resources.clone(),
-        logf: opts.logf.clone(),
-        provider: opts.font_provider.clone(),
-        prefix: "raster",
-    };
-    let logf = opts.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
+    let res = PageResources::new(
+        doc.clone(),
+        page.resources.clone(),
+        opts.font_provider.clone(),
+        "raster",
+    );
     let interp_opts = omnidoc_content::Options {
-        logf,
-        max_ops: 5_000_000,
+        max_ops: Some(5_000_000),
         ..Default::default()
     };
     Interpreter::new(dev, Some(Arc::new(res)), base, interp_opts).run(&content);
@@ -165,46 +167,64 @@ fn page_matrix(page: &Page, scale: f64) -> Matrix {
     }
 }
 
+/// A font that was made, and the warnings that making it gave.
+struct CachedFont {
+    font: Result<Arc<dyn GlyphSource>, String>,
+    warnings: Vec<String>,
+}
+
+/// The fonts of a page and its forms, by the object (number, generation)
+/// of the font dictionary. A content stream selects a font at each `Tf`,
+/// often many times for each font; the font is made one time.
+type FontCache = Mutex<HashMap<(i64, i64), Arc<CachedFont>>>;
+
 /// The resources of a page or form, for the interpreter.
 pub struct PageResources {
     doc: Arc<Document>,
     dict: Arc<Dict>,
-    logf: Logf,
     provider: Option<Arc<dyn Provider>>,
-    /// The start of the font and form log lines (Go `pageres` `logPrefix`).
+    /// The start of the font and form messages.
     prefix: &'static str,
+    /// Shared with the resources of the forms of the page.
+    fonts: Arc<FontCache>,
 }
 
 impl PageResources {
+    /// `prefix` starts the messages about fonts and forms ("raster" for a
+    /// render).
     pub fn new(
         doc: Arc<Document>,
         dict: Arc<Dict>,
-        logf: Logf,
         provider: Option<Arc<dyn Provider>>,
+        prefix: &'static str,
     ) -> Self {
         PageResources {
             doc,
             dict,
-            logf,
             provider,
-            prefix: "raster",
+            prefix,
+            fonts: Arc::default(),
         }
-    }
-
-    /// The start of the font and form log lines; "raster" by default.
-    pub fn with_log_prefix(mut self, prefix: &'static str) -> Self {
-        self.prefix = prefix;
-        self
     }
 
     fn child(&self, dict: Arc<Dict>) -> Arc<dyn Resources> {
         Arc::new(PageResources {
             doc: self.doc.clone(),
             dict,
-            logf: self.logf.clone(),
             provider: self.provider.clone(),
             prefix: self.prefix,
+            fonts: self.fonts.clone(),
         })
+    }
+
+    /// Makes the font of a font dictionary.
+    fn make_font(&self, font_dict: &Dict) -> CachedFont {
+        let (font, warnings) =
+            omnidoc_font::new_with_warnings(&self.doc, font_dict, self.provider.as_deref());
+        CachedFont {
+            font: font.map_err(|e| ErrorChain(&e).to_string()),
+            warnings,
+        }
     }
 
     /// The entry `name` of the resource category.
@@ -229,7 +249,7 @@ impl PageResources {
         let data = match doc.decoded_stream(&s) {
             Ok((data, _)) => data.into_owned(),
             Err(e) => {
-                log(&self.logf, || format!("{}: {desc}: {e}", self.prefix));
+                log(|| format!("{}: {desc}: {}", self.prefix, ErrorChain(&e)));
                 return None;
             }
         };
@@ -318,15 +338,42 @@ fn color_space_components(doc: &Document, o: &Object) -> usize {
 }
 
 impl Resources for PageResources {
+    /// A font in an object is made one time for the page (a direct font
+    /// dictionary each time). Each call logs the warnings of the font, as
+    /// when it was made, so that the log does not depend on the cache.
     fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
-        let font_dict = self.doc.get_dict(self.entry("Font", name).as_ref())?;
-        let logf = self.logf.as_deref().map(|f| f as &(dyn Fn(&str) + Sync));
-        match omnidoc_font::new(&self.doc, &font_dict, self.provider.as_deref(), logf) {
-            Ok(font) => Some(font),
+        let entry = self.entry("Font", name);
+        let font_dict = self.doc.get_dict(entry.as_ref())?;
+        let made = match entry {
+            Some(Object::Reference(r)) => {
+                let key = (r.number, r.generation);
+                let cached = self
+                    .fonts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&key)
+                    .cloned();
+                match cached {
+                    Some(made) => made,
+                    None => {
+                        let made = Arc::new(self.make_font(&font_dict));
+                        self.fonts
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(key, made.clone());
+                        made
+                    }
+                }
+            }
+            _ => Arc::new(self.make_font(&font_dict)),
+        };
+        for message in &made.warnings {
+            tracing::warn!(target: "omnidoc_font::pdf_font", "{message}");
+        }
+        match &made.font {
+            Ok(font) => Some(font.clone()),
             Err(e) => {
-                log(&self.logf, || {
-                    format!("{}: font {name:?}: {e}", self.prefix)
-                });
+                log(|| format!("{}: font {name:?}: {e}", self.prefix));
                 None
             }
         }
@@ -341,20 +388,20 @@ impl Resources for PageResources {
         {
             return None;
         }
-        match decode_image_xobject(&self.doc, &s, fill, &self.logf) {
+        match decode_image_xobject(&self.doc, &s, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(&self.logf, || format!("raster: image {name:?}: {e}"));
+                log(|| format!("raster: image {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
     }
 
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
-        match decode_inline_image(&self.doc, dict, data, fill, &self.logf) {
+        match decode_inline_image(&self.doc, dict, data, fill) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
-                log(&self.logf, || format!("raster: inline image: {e}"));
+                log(|| format!("raster: inline image: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -373,7 +420,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, self.entry("Shading", name).as_ref()) {
             Ok(shader) => Some(shader),
             Err(e) => {
-                log(&self.logf, || format!("raster: shading {name:?}: {e}"));
+                log(|| format!("raster: shading {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -384,7 +431,7 @@ impl Resources for PageResources {
         let dict = shading_dict(&self.doc, self.entry("Pattern", name).as_ref())?;
         let pattern_type = self.doc.get_int(dict.get("PatternType")).unwrap_or(0);
         if pattern_type != 2 {
-            log(&self.logf, || {
+            log(|| {
                 format!("raster: pattern {name:?}: unsupported /PatternType {pattern_type} (only shading patterns)")
             });
             return None;
@@ -392,7 +439,7 @@ impl Resources for PageResources {
         match new_shader(&self.doc, dict.get("Shading")) {
             Ok(shader) => Some((shader, form_matrix(&self.doc, dict.get("Matrix")))),
             Err(e) => {
-                log(&self.logf, || format!("raster: pattern {name:?}: {e}"));
+                log(|| format!("raster: pattern {name:?}: {}", ErrorChain(&e)));
                 None
             }
         }
@@ -447,11 +494,40 @@ impl Resources for PageResources {
                 alternate_comps,
             })),
             Err(e) => {
-                log(&self.logf, || {
-                    format!("raster: {family} color space {name:?} tint /Function: {e}")
+                log(|| {
+                    format!(
+                        "raster: {family} color space {name:?} tint /Function: {}",
+                        ErrorChain(&e)
+                    )
                 });
                 None
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_font_object_is_made_once_and_logs_at_each_use() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/pdf-gen/text.pdf"
+        );
+        let doc = Arc::new(Document::open(path).unwrap());
+        let page = doc.page(0).unwrap();
+        let res = PageResources::new(doc.clone(), page.resources.clone(), None, "raster");
+        let form = res.child(page.resources.clone());
+        let ((a, b, c), logs) =
+            omnidoc_testlog::messages(|| (res.font("F1"), res.font("F1"), form.font("F1")));
+        let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+        assert!(Arc::ptr_eq(&a, &b) && Arc::ptr_eq(&a, &c));
+        let substituted = logs
+            .iter()
+            .filter(|m| m.contains("substituting bundled"))
+            .count();
+        assert_eq!(substituted, 3, "{logs:?}");
     }
 }

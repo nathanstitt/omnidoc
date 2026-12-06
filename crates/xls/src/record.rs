@@ -1,7 +1,7 @@
 //! BIFF records: the record reader, which joins CONTINUE records, and the
 //! cursor that reads fields and strings from one record.
 
-use crate::Error;
+use crate::{Corrupt, Error};
 
 pub(crate) const FORMULA: u16 = 0x0006;
 pub(crate) const EOF: u16 = 0x000A;
@@ -40,10 +40,12 @@ pub(crate) const BOF: u16 = 0x0809;
 pub(crate) const BOF2: u16 = 0x0009;
 pub(crate) const BOF3: u16 = 0x0209;
 pub(crate) const BOF4: u16 = 0x0409;
-/// The records that may stand between a FORMULA and its STRING.
-pub(crate) const SHR_FMLA: u16 = 0x04BC;
-pub(crate) const ARRAY: u16 = 0x0221;
-pub(crate) const TABLE: u16 = 0x0236;
+
+/// The records of one cell. A STRING belongs to the FORMULA before it up to
+/// the next of these.
+pub(crate) const CELLS: [u16; 10] = [
+    FORMULA, NUMBER, RK, MUL_RK, BLANK, MUL_BLANK, LABEL_SST, LABEL, RSTRING, BOOL_ERR,
+];
 
 pub(crate) fn le16(b: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([b[at], b[at + 1]])
@@ -54,7 +56,7 @@ pub(crate) fn le32(b: &[u8], at: usize) -> u32 {
 }
 
 pub(crate) fn le64(b: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(b[at..at + 8].try_into().expect("8 bytes"))
+    u64::from(le32(b, at)) | u64::from(le32(b, at + 4)) << 32
 }
 
 /// One record with the CONTINUE records that follow it joined into `data`.
@@ -88,10 +90,11 @@ impl<'a> RecordReader<'a> {
         let n = le16(b, self.pos + 2) as usize;
         let start = self.pos + 4;
         if start + n > b.len() {
-            return Err(Error::Corrupt(format!(
-                "record {id:#06x} at offset {} runs past the end of the stream",
-                self.pos
-            )));
+            return Err(Corrupt::Record {
+                id,
+                offset: self.pos,
+            }
+            .into());
         }
         let mut rec = Record {
             id,
@@ -103,10 +106,7 @@ impl<'a> RecordReader<'a> {
             let m = le16(b, self.pos + 2) as usize;
             let cs = self.pos + 4;
             if cs + m > b.len() {
-                return Err(Error::Corrupt(format!(
-                    "CONTINUE at offset {} runs past the end of the stream",
-                    self.pos
-                )));
+                return Err(Corrupt::Continue(self.pos).into());
             }
             let data = rec.data.to_mut();
             rec.breaks.push(data.len());

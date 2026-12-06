@@ -8,6 +8,7 @@ description = "HEIF (HEIC) still images: the container, HEVC decoding, colour co
 
 [dependencies]
 omnidoc-hevc = { path = "../hevc" }
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

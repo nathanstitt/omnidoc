@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, Malformed};
 use crate::lexer::{is_whitespace, Lexer, Token, TokenKind};
 use crate::object::{int_value, Dict, Name, Object, Reference, Stream};
 
@@ -20,7 +20,7 @@ pub(crate) struct ObjParser<'a> {
 }
 
 impl<'a> ObjParser<'a> {
-    pub fn new(src: &'a [u8]) -> Self {
+    pub(crate) fn new(src: &'a [u8]) -> Self {
         ObjParser {
             lex: Lexer::new(src),
             buffered: VecDeque::new(),
@@ -36,7 +36,7 @@ impl<'a> ObjParser<'a> {
         Ok(&self.buffered[0])
     }
 
-    pub fn take(&mut self) -> Result<Token<'a>, Error> {
+    pub(crate) fn take(&mut self) -> Result<Token<'a>, Error> {
         match self.buffered.pop_front() {
             Some(t) => Ok(t),
             None => self.lex.next_token(),
@@ -45,14 +45,14 @@ impl<'a> ObjParser<'a> {
 
     /// Parses one object value. An integer that `G R` does not follow is an
     /// `Integer`.
-    pub fn parse_object(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_object(&mut self) -> Result<Object, Error> {
         let t = self.take()?;
         self.parse_from_token(t)
     }
 
     fn parse_from_token(&mut self, t: Token<'a>) -> Result<Object, Error> {
         match t.kind {
-            TokenKind::Eof => malformed("unexpected EOF while parsing object"),
+            TokenKind::Eof => malformed(Malformed::UnexpectedEof),
             TokenKind::Integer => self.parse_integer_or_ref(t),
             TokenKind::Real => Ok(Object::Real(t.num)),
             TokenKind::String => Ok(Object::String(t.val.into_owned())),
@@ -63,16 +63,19 @@ impl<'a> ObjParser<'a> {
                 b"true" => Ok(Object::Boolean(true)),
                 b"false" => Ok(Object::Boolean(false)),
                 b"null" => Ok(Object::Null),
-                other => malformed(format!(
-                    "unexpected keyword {:?} at offset {}",
-                    String::from_utf8_lossy(other),
-                    t.pos
-                )),
+                other => malformed(Malformed::UnexpectedKeyword {
+                    keyword: String::from_utf8_lossy(other).into_owned(),
+                    offset: t.pos,
+                }),
             },
-            TokenKind::ArrayClose | TokenKind::DictClose => malformed(format!(
-                "unexpected token ({:?}) at offset {}",
-                t.kind, t.pos
-            )),
+            TokenKind::ArrayClose => malformed(Malformed::UnexpectedClose {
+                token: "]",
+                offset: t.pos,
+            }),
+            TokenKind::DictClose => malformed(Malformed::UnexpectedClose {
+                token: ">>",
+                offset: t.pos,
+            }),
         }
     }
 
@@ -94,9 +97,12 @@ impl<'a> ObjParser<'a> {
         Ok(Object::Integer(first.int()))
     }
 
-    pub fn parse_array(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_array(&mut self) -> Result<Object, Error> {
         if self.depth >= MAX_OBJECT_DEPTH {
-            return malformed(format!("array nesting deeper than {MAX_OBJECT_DEPTH}"));
+            return malformed(Malformed::Nesting {
+                what: "array",
+                limit: MAX_OBJECT_DEPTH,
+            });
         }
         self.depth += 1;
         let result = self.parse_array_body();
@@ -110,15 +116,18 @@ impl<'a> ObjParser<'a> {
             let t = self.take()?;
             match t.kind {
                 TokenKind::ArrayClose => return Ok(Object::Array(Arc::new(arr))),
-                TokenKind::Eof => return malformed("unterminated array"),
+                TokenKind::Eof => return malformed(Malformed::UnterminatedArray),
                 _ => arr.push(self.parse_from_token(t)?),
             }
         }
     }
 
-    pub fn parse_dict_or_stream(&mut self) -> Result<Object, Error> {
+    pub(crate) fn parse_dict_or_stream(&mut self) -> Result<Object, Error> {
         if self.depth >= MAX_OBJECT_DEPTH {
-            return malformed(format!("dictionary nesting deeper than {MAX_OBJECT_DEPTH}"));
+            return malformed(Malformed::Nesting {
+                what: "dictionary",
+                limit: MAX_OBJECT_DEPTH,
+            });
         }
         self.depth += 1;
         let result = self.parse_dict_body();
@@ -139,17 +148,12 @@ impl<'a> ObjParser<'a> {
             let t = self.take()?;
             match t.kind {
                 TokenKind::DictClose => return Ok(dict),
-                TokenKind::Eof => return malformed("unterminated dictionary"),
+                TokenKind::Eof => return malformed(Malformed::UnterminatedDict),
                 TokenKind::Name => {
                     let val = self.parse_object()?;
                     dict.insert(Name(t.val.into_owned()), val);
                 }
-                _ => {
-                    return malformed(format!(
-                        "expected name key in dictionary at offset {}",
-                        t.pos
-                    ))
-                }
+                _ => return malformed(Malformed::DictKey(t.pos)),
             }
         }
     }
@@ -162,7 +166,7 @@ impl<'a> ObjParser<'a> {
         let src = self.lex.src;
         let mut pos = self.lex.pos;
         if !self.buffered.is_empty() {
-            return malformed("internal: buffered tokens before stream body");
+            return malformed(Malformed::BufferedTokens);
         }
         if src.get(pos) == Some(&b'\r') {
             pos += 1;
@@ -194,7 +198,7 @@ impl<'a> ObjParser<'a> {
         }
 
         let Some(rel) = find(&src[start..], ENDSTREAM) else {
-            return malformed(format!("stream missing endstream (offset {start})"));
+            return malformed(Malformed::NoEndstream(start));
         };
         let idx = start + rel;
         // Remove one end of line before `endstream`.

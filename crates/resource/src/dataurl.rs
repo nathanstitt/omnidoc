@@ -1,31 +1,28 @@
-//! `data:` URLs (RFC 2397). Port of the data URL code of Go `http.go`,
-//! with the parts of Go `net/url` that decide what such a URL means.
+//! `data:` URLs (RFC 2397).
 
-use crate::{LoadError, Resource};
-
-fn not_found(what: &str) -> LoadError {
-    LoadError::NotFound(what.to_string())
-}
+use crate::{DataUrlError, LoadError, Resource};
 
 /// Decodes a `data:` URL: `data:[<media type>][;base64],<data>`. With no
 /// media type the type is `text/plain;charset=US-ASCII`.
 ///
-/// As in Go, the URL is parsed as a URL first: a control character makes it
-/// invalid, and the data stops at the first `?` or `#`.
+/// The URL is parsed as a URL first: a control character makes it invalid,
+/// and the data stops at the first `?` or `#`.
 pub fn load_data_url(raw_url: &str) -> Result<Resource, LoadError> {
-    match omnidoc_gostd::url::parse(raw_url) {
+    match crate::url::parse(raw_url) {
         Ok(u) if u.scheme == "data" => decode_data_url(&u.opaque),
-        _ => Err(LoadError::NotFound(format!("{raw_url:?}: not a data URI"))),
+        _ => Err(LoadError::DataUrl(DataUrlError::NotDataUrl(
+            raw_url.to_string(),
+        ))),
     }
 }
 
-/// Go `decodeDataURL`: the data of the opaque part of a `data:` URL (the
+/// Decodes the opaque part of a `data:` URL (the
 /// text after the scheme, up to the query and the fragment; empty when the
 /// part after the scheme starts with `/`).
 pub(crate) fn decode_data_url(opaque: &str) -> Result<Resource, LoadError> {
     let (meta, payload) = opaque
         .split_once(',')
-        .ok_or_else(|| not_found("data URI: missing comma"))?;
+        .ok_or(LoadError::DataUrl(DataUrlError::NoComma))?;
     let (media_type, is_base64) = match meta.rfind(";base64") {
         Some(i) => (&meta[..i], true),
         None => (meta, false),
@@ -37,9 +34,9 @@ pub(crate) fn decode_data_url(opaque: &str) -> Result<Resource, LoadError> {
     }
     .to_string();
     let data = if is_base64 {
-        decode_base64(payload.as_bytes()).ok_or_else(|| not_found("data URI base64"))?
+        decode_base64(payload.as_bytes()).ok_or(LoadError::DataUrl(DataUrlError::Base64))?
     } else {
-        percent_decode(payload).ok_or_else(|| not_found("data URI payload"))?
+        percent_decode(payload).ok_or(LoadError::DataUrl(DataUrlError::Escape))?
     };
     Ok(Resource { data, content_type })
 }
@@ -62,8 +59,8 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Standard base64 with padding, as Go `base64.StdEncoding` decodes it:
-/// the padding is required and the text ends after it; bits that are not
+/// Decodes standard base64 with padding (RFC 4648 §4): the padding is
+/// required and the text ends after it; bits that are not
 /// used in the last character can have any value.
 fn decode_base64(src: &[u8]) -> Option<Vec<u8>> {
     let value = |c: u8| match c {
@@ -100,7 +97,6 @@ fn decode_base64(src: &[u8]) -> Option<Vec<u8>> {
 mod tests {
     use super::*;
 
-    // Go TestHTTPLoaderDataURI*.
     #[test]
     fn data_urls() {
         let r = load_data_url("data:text/plain;base64,aGVsbG8=").unwrap();

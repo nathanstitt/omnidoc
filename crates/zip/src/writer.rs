@@ -1,7 +1,6 @@
-//! A writer of ZIP archives: the part of Go `archive/zip` `Writer` that the
-//! XLSX editor uses (`CreateHeader` with deflate, `Copy`, `Close`). The
-//! bytes are not the Go bytes; the entries, their order and their content
-//! are the same.
+//! A writer of ZIP archives, with the operations that the XLSX editor uses:
+//! add a deflated or stored entry, copy an entry from an archive, and write
+//! the central directory. There is no ZIP64 and no extra field.
 
 use crate::{crc32, Error, File};
 
@@ -41,10 +40,14 @@ fn put32(b: &mut Vec<u8>, v: u32) {
     b.extend_from_slice(&v.to_le_bytes());
 }
 
-/// The MS-DOS time and date of a moment (Go `timeToMsDosTime`).
+/// The MS-DOS time and date of a moment. Each field is clamped to the
+/// range that its bits hold: a year before 1980 counts as 1980 and one
+/// after 2107 as 2107, a month as 1 to 12, a day as 1 to 31, an hour as 0
+/// to 23, a minute and a second as 0 to 59.
 pub fn dos_time(year: u16, month: u16, day: u16, hour: u16, min: u16, sec: u16) -> (u16, u16) {
-    let date = day + (month << 5) + (year.saturating_sub(1980) << 9);
-    let time = sec / 2 + (min << 5) + (hour << 11);
+    let date =
+        day.clamp(1, 31) | (month.clamp(1, 12) << 5) | ((year.clamp(1980, 2107) - 1980) << 9);
+    let time = (sec.min(59) / 2) | (min.min(59) << 5) | (hour.min(23) << 11);
     (time, date)
 }
 
@@ -53,7 +56,8 @@ impl Writer {
         Writer::default()
     }
 
-    /// Go `CreateHeader` with `Deflate`, then `Write(data)`.
+    /// Adds an entry with `data` deflated. A name that is UTF-8 and not
+    /// ASCII sets the UTF-8 flag.
     pub fn add_deflated(
         &mut self,
         name: &[u8],
@@ -82,8 +86,8 @@ impl Writer {
         )
     }
 
-    /// Go `CreateHeader` with `Store`, then `Write(data)`: the entry with
-    /// its bytes as they are (the EPUB `mimetype` entry).
+    /// Adds an entry with `data` stored as it is (the EPUB `mimetype`
+    /// entry).
     pub fn add_stored(
         &mut self,
         name: &[u8],
@@ -111,8 +115,9 @@ impl Writer {
         )
     }
 
-    /// Go `Copy`: the entry with its stored bytes (from `Archive::raw` or
-    /// `OwnedArchive::raw`), not decompressed.
+    /// Adds the entry `f` with its stored bytes (from `Archive::raw` or
+    /// `OwnedArchive::raw`), not decompressed. The data descriptor flag is
+    /// cleared, because the header holds the sizes and the CRC.
     pub fn copy(&mut self, f: &File, raw: &[u8]) -> Result<(), Error> {
         self.entry(
             &Entry {
@@ -168,7 +173,8 @@ impl Writer {
         Ok(())
     }
 
-    /// Go `Close`: the central directory and its end record.
+    /// Writes the central directory and its end record, and returns the
+    /// archive bytes.
     pub fn finish(mut self) -> Result<Vec<u8>, Error> {
         let offset = self.out.len() as u64;
         let size = self.directory.len() as u64;
@@ -192,6 +198,22 @@ impl Writer {
 mod tests {
     use super::*;
     use crate::Archive;
+
+    // A field out of its range is clamped; it does not carry into, or wrap
+    // over, the bits of the next field.
+    #[test]
+    fn dos_time_fields_stay_in_their_bits() {
+        assert_eq!(dos_time(2000, 1, 1, 0, 0, 0), (0, (20 << 9) | (1 << 5) | 1));
+        assert_eq!(
+            dos_time(2107, 12, 31, 23, 59, 59),
+            ((23 << 11) | (59 << 5) | 29, (127 << 9) | (12 << 5) | 31)
+        );
+        assert_eq!(
+            dos_time(u16::MAX, u16::MAX, u16::MAX, u16::MAX, u16::MAX, u16::MAX),
+            dos_time(2107, 12, 31, 23, 59, 59)
+        );
+        assert_eq!(dos_time(1900, 0, 0, 0, 0, 0), dos_time(1980, 1, 1, 0, 0, 0));
+    }
 
     #[test]
     fn round_trip() {

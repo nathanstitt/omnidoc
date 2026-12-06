@@ -1,7 +1,20 @@
-//! Background images and gradients of a box. Port of Go `background.go`.
+//! Background images and gradients of a box.
 
-use omnidoc_css::{BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit};
-use omnidoc_layout::{BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop};
+use omnidoc_css::{
+    layer_value, BackgroundSizeKind, Gradient, GradientKind, Length, LengthUnit, RepeatKind, Text,
+};
+use omnidoc_layout::{
+    BackgroundGradient, BackgroundImageItem, BgSizeKind, GradientStop, NaturalSize, TileRepeat,
+};
+
+fn tile_repeat(k: RepeatKind) -> TileRepeat {
+    match k {
+        RepeatKind::Repeat => TileRepeat::Repeat,
+        RepeatKind::Space => TileRepeat::Space,
+        RepeatKind::Round => TileRepeat::Round,
+        RepeatKind::NoRepeat => TileRepeat::NoRepeat,
+    }
+}
 
 use crate::boxtree::BoxNode;
 use crate::engine::Engine;
@@ -27,11 +40,30 @@ fn bg_box(keyword: &str, border: Rect, ed: &Edges) -> Rect {
     }
 }
 
-fn pos_axis(l: Length, fs: f64) -> (bool, f64, f64) {
-    if l.unit == LengthUnit::Percent {
-        (true, l.value / 100.0, 0.0)
+/// The keyword of layer `i` in the list of a background longhand.
+fn layer_text(list: &[Text], i: usize) -> &str {
+    layer_value(list, i).map_or("", |t| t.as_str())
+}
+
+/// One axis of a background position or an `object-position` as (fraction
+/// of the free space, pixels). A length from the end edge is the whole free
+/// space less the length.
+pub(crate) fn pos_axis(l: Length, from_end: bool, fs: f64) -> (f64, f64) {
+    match (l.unit, from_end) {
+        (LengthUnit::Percent, _) => (l.value / 100.0, 0.0),
+        (_, false) => (0.0, len_or_zero(l, fs, 0.0)),
+        (_, true) => (1.0, -len_or_zero(l, fs, 0.0)),
+    }
+}
+
+/// One axis of a gradient centre in a tile of size `tile`: from the start
+/// edge, or from the end edge.
+fn center_axis(l: Length, from_end: bool, fs: f64, tile: f64) -> f64 {
+    let v = len_or_zero(l, fs, tile);
+    if from_end {
+        tile - v
     } else {
-        (false, 0.0, len_or_zero(l, fs, 0.0))
+        v
     }
 }
 
@@ -47,9 +79,10 @@ fn resolve_gradient(g: &Gradient, tile_w: f64, tile_h: f64, fs: f64) -> Option<B
     };
     let line_len = if g.kind == GradientKind::Radial {
         out.kind = omnidoc_layout::GradientKind::Radial;
+        let c = g.center;
         let (cx, cy) = (
-            len_or_zero(g.center.x, fs, tile_w),
-            len_or_zero(g.center.y, fs, tile_h),
+            center_axis(c.x, c.x_from_end, fs, tile_w),
+            center_axis(c.y, c.y_from_end, fs, tile_h),
         );
         let (rx, ry) = g.radial_radii(tile_w, tile_h, cx, cy, fs);
         if rx <= 0.0 || ry <= 0.0 {
@@ -105,6 +138,7 @@ impl Engine<'_> {
             return self
                 .resolve_background_layer(
                     b,
+                    0,
                     &s.background_image,
                     s.background_gradient.as_deref(),
                     border,
@@ -113,19 +147,23 @@ impl Engine<'_> {
                 .into_iter()
                 .collect();
         }
-        let layers = s.background_layers.iter().rev().filter(|l| l.has_image());
+        // The first layer is the top one; the items go bottom first.
+        let layers = s.background_layers.iter().enumerate().rev();
         layers
-            .filter_map(|l| {
-                self.resolve_background_layer(b, &l.image, l.gradient.as_deref(), border, ed)
+            .filter(|(_, l)| l.has_image())
+            .filter_map(|(i, l)| {
+                self.resolve_background_layer(b, i, &l.image, l.gradient.as_deref(), border, ed)
             })
             .collect()
     }
 
-    /// One layer. The repeat, position, size, origin and clip are those of
-    /// the box for each layer, as in Go.
+    /// Layer `i`: its repeat, position, size, origin and clip are item `i`
+    /// of the lists of the longhands, which repeat (CSS Backgrounds 3 §2.2,
+    /// rule background-layer-values).
     fn resolve_background_layer(
         &mut self,
         b: &BoxNode,
+        i: usize,
         reference: &str,
         gradient: Option<&Gradient>,
         border: Rect,
@@ -135,60 +173,64 @@ impl Engine<'_> {
             return None;
         }
         let s = &*b.style;
-        let origin = bg_box(&s.background_origin, border, ed);
+        let text = |list| layer_text(list, i);
+        let origin = bg_box(text(&s.background_origin), border, ed);
         let mut bg = if gradient.is_some() {
-            if origin.w <= 0.0 || origin.h <= 0.0 {
-                return None;
-            }
-            BackgroundImageContent {
-                intrinsic_w: origin.w,
-                intrinsic_h: origin.h,
-                ..Default::default()
-            }
+            // A gradient has no natural size: it fills the positioning
+            // area (CSS Images 3 §3).
+            BackgroundImageContent::default()
         } else {
             self.background_source(reference)?
         };
-        let clip = bg_box(&s.background_clip, border, ed);
+        let clip = bg_box(text(&s.background_clip), border, ed);
         if origin.w <= 0.0 || origin.h <= 0.0 || clip.w <= 0.0 || clip.h <= 0.0 {
             return None;
         }
         (bg.origin, bg.clip) = (origin, clip);
         let fs = s.font_size_pt;
-        let size = s.background_size;
+        let size = layer_value(&s.background_size, i)
+            .copied()
+            .unwrap_or_default();
         bg.size_kind = match size.kind {
             BackgroundSizeKind::Cover => BgSizeKind::Cover,
             BackgroundSizeKind::Contain => BgSizeKind::Contain,
             BackgroundSizeKind::Explicit => {
-                // 0 is `auto` for one axis.
-                bg.size_w = len_or_zero(size.w, fs, origin.w);
-                bg.size_h = len_or_zero(size.h, fs, origin.h);
-                BgSizeKind::Explicit
+                // `auto`, and a length of 0 or less, are `auto` for one
+                // axis; a NaN length stays.
+                let axis =
+                    |l, basis| Some(len_or_zero(l, fs, basis)).filter(|&v| v > 0.0 || v.is_nan());
+                BgSizeKind::Explicit {
+                    w: axis(size.w, origin.w),
+                    h: axis(size.h, origin.h),
+                }
             }
             BackgroundSizeKind::Auto => BgSizeKind::Auto,
         };
-        (bg.pos_x_is_pct, bg.pos_x_frac, bg.pos_x_px) = pos_axis(s.background_position.x, fs);
-        (bg.pos_y_is_pct, bg.pos_y_frac, bg.pos_y_px) = pos_axis(s.background_position.y, fs);
-        (bg.repeat_x, bg.repeat_y) = match s.background_repeat.as_str() {
-            "repeat-x" => (true, false),
-            "repeat-y" => (false, true),
-            "no-repeat" => (false, false),
-            _ => (true, true),
-        };
-        if bg.scene.is_some() && (bg.repeat_x || bg.repeat_y) {
+        let p = layer_value(&s.background_position, i)
+            .copied()
+            .unwrap_or_default();
+        (bg.pos_x_frac, bg.pos_x_px) = pos_axis(p.x, p.x_from_end, fs);
+        (bg.pos_y_frac, bg.pos_y_px) = pos_axis(p.y, p.y_from_end, fs);
+        let repeat = layer_value(&s.background_repeat, i)
+            .copied()
+            .unwrap_or_default();
+        (bg.repeat_x, bg.repeat_y) = (tile_repeat(repeat.x), tile_repeat(repeat.y));
+        let repeats = |r| r != TileRepeat::NoRepeat;
+        if bg.scene.is_some() && (repeats(bg.repeat_x) || repeats(bg.repeat_y)) {
             self.warn_once("bg-svg-repeat", || {
                 format!("css layout: background-repeat of an SVG background is not supported; painting {reference:?} once")
             });
-            (bg.repeat_x, bg.repeat_y) = (false, false);
+            (bg.repeat_x, bg.repeat_y) = (TileRepeat::NoRepeat, TileRepeat::NoRepeat);
         }
         if let Some(g) = gradient {
+            // The tile after `round`, which the gradient fills.
             let (tw, th) = BackgroundImageItem {
-                intrinsic_w: bg.intrinsic_w,
-                intrinsic_h: bg.intrinsic_h,
+                natural: bg.natural,
                 origin_w: origin.w,
                 origin_h: origin.h,
                 size_kind: bg.size_kind,
-                size_w: bg.size_w,
-                size_h: bg.size_h,
+                repeat_x: bg.repeat_x,
+                repeat_y: bg.repeat_y,
                 ..Default::default()
             }
             .tile_size();
@@ -205,25 +247,17 @@ impl Engine<'_> {
 
     /// The image or the SVG scene of a background reference.
     fn background_source(&mut self, reference: &str) -> Option<BackgroundImageContent> {
-        let logf = self.logf.clone();
-        let parsed = self.svgs.get(reference, &|m: &str| {
-            if let Some(logf) = &logf {
-                logf(m);
-            }
-        });
+        let parsed = self.svgs.get(reference);
         if parsed.was_svg {
             // A broken SVG: the background colour stays.
             let scene = parsed
                 .scene
                 .filter(|s| s.width_pt > 0.0 && s.height_pt > 0.0)?;
-            let (iw, ih) =
-                crate::svg::svg_intrinsic(&scene).unwrap_or((scene.width_pt, scene.height_pt));
             return Some(BackgroundImageContent {
-                scene: Some(crate::svg::new_svg_scene(&scene, &self.logf)),
+                scene: Some(crate::svg::new_svg_scene(&scene)),
                 scene_w: scene.width_pt,
                 scene_h: scene.height_pt,
-                intrinsic_w: iw,
-                intrinsic_h: ih,
+                natural: crate::svg::svg_natural_size(&scene),
                 ..Default::default()
             });
         }
@@ -231,9 +265,33 @@ impl Engine<'_> {
         let (w, h) = (f64::from(img.width), f64::from(img.height));
         (w > 0.0 && h > 0.0).then(|| BackgroundImageContent {
             img: Some(img),
-            intrinsic_w: w,
-            intrinsic_h: h,
+            natural: NaturalSize::fixed(w, h),
             ..Default::default()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // CSS Backgrounds 3 §3.6: `right 10px` is 10px from the right edge, the
+    // whole free space less 10px; a gradient centre from the end edge is the
+    // tile size less the offset.
+    #[test]
+    fn offsets_from_the_end_edge() {
+        let px = |v| Length::new(v, LengthUnit::Px);
+        assert_eq!(pos_axis(px(10.0), true, 16.0), (1.0, -10.0));
+        assert_eq!(pos_axis(px(10.0), false, 16.0), (0.0, 10.0));
+        assert_eq!(
+            pos_axis(Length::new(1.0, LengthUnit::Em), true, 16.0),
+            (1.0, -16.0)
+        );
+        assert_eq!(
+            pos_axis(Length::new(25.0, LengthUnit::Percent), false, 16.0),
+            (0.25, 0.0)
+        );
+        assert_eq!(center_axis(px(10.0), true, 16.0, 100.0), 90.0);
+        assert_eq!(center_axis(px(10.0), false, 16.0, 100.0), 10.0);
     }
 }

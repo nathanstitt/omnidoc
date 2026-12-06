@@ -1,48 +1,43 @@
-//! The box tree as HTML. Port of Go `pkg/internal/htmlwrite` and
-//! `htmlwrite_backend.go`.
+//! The box tree as HTML.
 
 use std::io::Write;
 
 use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
+use omnidoc_xml::escape::Escape;
 
 use super::boxwalk::{
-    cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows, collect_runs_of,
-    has_inline_content, is_block_container, is_header_cell, is_list_container, is_ordered_marker,
-    leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
+    cell_blocks, cell_boxes_of, clamp_span, coalesce, collapse_spaces, collect_rows,
+    collect_runs_of, has_inline_content, is_header_cell, is_list_container, is_ordered_marker,
+    is_paragraph, leading_checkbox, raw_text, strip_marker_prefix, InlineState, StyledRun,
 };
 use super::images::ImageExporter;
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
 
-/// Go `HTMLWriteOptions`.
+/// The settings of the HTML writer.
 #[derive(Clone, Default)]
 pub struct HtmlWriteOptions {
     /// Only the markup of the body, with no `<!DOCTYPE>`, `<html>` or
     /// `<head>`.
     pub fragment: bool,
-    /// When not empty, each `data:` image is written to a file in this
-    /// directory, and the output refers to the file.
-    pub image_dir: String,
+    /// When set (and not empty), each `data:` image is written to a file in
+    /// this directory, and the output refers to the file.
+    pub image_dir: Option<String>,
     /// The prefix of the reference to a written image; the default is the
     /// last element of `image_dir`.
-    pub image_ref: String,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
+    pub image_ref: Option<String>,
 }
 
 impl Document {
-    /// Go `WriteHTML`.
+    /// Writes the structure of the document as HTML.
     pub fn write_html(&self, out: &mut dyn Write, opts: &HtmlWriteOptions) -> Result<(), Error> {
-        let root = self.structure_root("WriteHTML")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
-        let exporter = ImageExporter::new(&opts.image_dir, &opts.image_ref);
+        let _span = tracing::info_span!("omnidoc.write", to = "html").entered();
+        let root = self.structure_root(Format::Html)?;
+        let exporter = ImageExporter::new(opts.image_dir.as_deref(), opts.image_ref.as_deref());
         let image_src = |src: &str| {
             exporter
                 .as_ref()
-                .map_or_else(|| src.to_string(), |e| e.src(src, &log))
+                .map_or_else(|| src.to_string(), |e| e.src(src))
         };
         let html = write(
             root,
@@ -50,15 +45,19 @@ impl Document {
                 fragment: opts.fragment,
                 xhtml: false,
                 image_src: &image_src,
-                log: &log,
             },
         );
-        out.write_all(html.as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write html: {e}")))
+        out.write_all(html.as_bytes()).map_err(|source| {
+            Repr::Output {
+                format: Format::Html,
+                source,
+            }
+            .into()
+        })
     }
 }
 
-/// Go `htmlwrite.Options`.
+/// The settings of `write`, for the HTML and EPUB writers.
 pub(crate) struct Options<'a> {
     pub(crate) fragment: bool,
     /// XML markup: the void elements close themselves (`<hr/>`). The EPUB
@@ -66,10 +65,9 @@ pub(crate) struct Options<'a> {
     pub(crate) xhtml: bool,
     /// Rewrites the `src` of an image; an empty result drops the image.
     pub(crate) image_src: &'a dyn Fn(&str) -> String,
-    pub(crate) log: &'a dyn Fn(&str),
 }
 
-/// Go `htmlwrite.Write`: the document, or the body markup for a fragment.
+/// The HTML of the document, or the body markup for a fragment.
 pub(crate) fn write(root: &BoxNode, opts: &Options) -> String {
     let mut w = Writer {
         opts,
@@ -130,8 +128,8 @@ impl<'a, 'b> Writer<'a, 'b> {
     }
 
     fn block(&mut self, b: &BoxNode, depth: usize) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.heading(b, depth);
+        if let Some(lvl) = b.heading_level() {
+            self.heading(b, lvl, depth);
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b, depth);
         } else if b.sem_tag == "pre" {
@@ -146,7 +144,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         } else if b.display == DisplayKind::ListItem {
             // A list item outside a list: a list of one item.
             self.list(std::slice::from_ref(b), depth);
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             self.paragraph(b, depth);
         } else {
             for c in &b.children {
@@ -155,12 +153,11 @@ impl<'a, 'b> Writer<'a, 'b> {
         }
     }
 
-    fn heading(&mut self, b: &BoxNode, depth: usize) {
+    fn heading(&mut self, b: &BoxNode, lvl: u8, depth: usize) {
         // The heading tag gives the bold; the bold of the UA sheet is dropped.
         let text = self.inline(b, true, false);
         let text = text.trim();
         if !text.is_empty() {
-            let lvl = b.heading_lvl;
             self.line(depth, &format!("<h{lvl}>{text}</h{lvl}>"));
         }
     }
@@ -192,7 +189,7 @@ impl<'a, 'b> Writer<'a, 'b> {
 
     fn code_block(&mut self, b: &BoxNode, depth: usize) {
         let text = raw_text(b);
-        let text = escape_text(text.trim_end_matches('\n'));
+        let text = Escape::MARKUP_TEXT.escape(text.trim_end_matches('\n'));
         self.line(depth, &format!("<pre><code>{text}</code></pre>"));
     }
 
@@ -212,7 +209,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         collapse_spaces(&out)
     }
 
-    /// Go `imageMarkup`: `<img src alt>`, or nothing with no `src`.
+    /// `<img src alt>`, or nothing with no `src`.
     fn image_markup(&self, r: &ReplacedContent) -> String {
         let src = r.attrs.get("src").map_or("", String::as_str);
         if src.is_empty() {
@@ -222,33 +219,51 @@ impl<'a, 'b> Writer<'a, 'b> {
         if src.is_empty() {
             return String::new();
         }
-        let mut s = format!("<img src=\"{}\"", escape_attr(&src));
+        let mut s = format!("<img src=\"{}\"", Escape::MARKUP_ATTR.escape(&src));
         if let Some(alt) = r.attrs.get("alt") {
-            s.push_str(&format!(" alt=\"{}\"", escape_attr(alt)));
+            s.push_str(&format!(" alt=\"{}\"", Escape::MARKUP_ATTR.escape(alt)));
         }
         s.push_str(if self.opts.xhtml { "/>" } else { ">" });
         s
     }
 
-    /// Go `list`: `<ol>` when the marker of the first item is ordered.
+    /// `<ol>` when the marker of the first item is ordered. A child that is
+    /// not an item is a block in its place, between two parts of the list; a
+    /// later part of an ordered list starts at the number that its first
+    /// item has in the whole list (rule writer-list-siblings).
     fn list(&mut self, items: &[BoxNode], depth: usize) {
-        let mut items = items
-            .iter()
-            .filter(|i| i.display == DisplayKind::ListItem)
-            .peekable();
         let ordered = items
-            .peek()
+            .iter()
+            .find(|i| i.display == DisplayKind::ListItem)
             .is_some_and(|i| is_ordered_marker(i.marker.as_ref().map_or("", |m| m.text.trim())));
         let mut inner = self.sub();
-        for item in items {
-            inner.item(item, depth + 1);
+        let (mut count, mut start) = (0, 1);
+        for c in items {
+            if c.display == DisplayKind::ListItem {
+                inner.item(c, depth + 1);
+                count += 1;
+            } else {
+                self.list_part(&mut inner, ordered, start, depth);
+                start = count + 1;
+                self.block(c, depth);
+            }
         }
+        self.list_part(&mut inner, ordered, start, depth);
+    }
+
+    /// The items in `inner` as one list element; `inner` is then empty.
+    fn list_part(&mut self, inner: &mut Writer, ordered: bool, start: usize, depth: usize) {
         if inner.out.is_empty() {
             return;
         }
         let tag = if ordered { "ol" } else { "ul" };
-        self.line(depth, &format!("<{tag}>"));
+        if ordered && start > 1 {
+            self.line(depth, &format!("<{tag} start=\"{start}\">"));
+        } else {
+            self.line(depth, &format!("<{tag}>"));
+        }
         self.lines(&inner.out);
+        inner.out.clear();
         self.line(depth, &format!("</{tag}>"));
     }
 
@@ -279,7 +294,7 @@ impl<'a, 'b> Writer<'a, 'b> {
         self.line(depth, "</li>");
     }
 
-    /// Go `table`: the header rows from the top in `<thead>`, the others in
+    /// The header rows from the top in `<thead>`, the others in
     /// `<tbody>`; a span is an attribute of its cell.
     fn table(&mut self, b: &BoxNode, depth: usize) {
         let (rows, header) = collect_rows(b);
@@ -290,7 +305,7 @@ impl<'a, 'b> Writer<'a, 'b> {
             .map(|c| self.inline(c, false, false).trim().to_string())
             .unwrap_or_default();
         if rows.is_empty() {
-            (self.opts.log)("html table: no rows");
+            crate::warn("html table: no rows");
             if caption.is_empty() {
                 return;
             }
@@ -343,16 +358,12 @@ impl<'a, 'b> Writer<'a, 'b> {
         self.line(depth, &format!("<{tag}{attrs}>{content}</{tag}>"));
     }
 
-    /// Go `cellContent`: the blocks of the cell joined by `<br>`.
+    /// The blocks of the cell joined by `<br>`.
     fn cell_content(&self, cell: &BoxNode, header: bool) -> String {
-        let parts: Vec<String> = if has_inline_content(cell) {
-            vec![self.inline(cell, header, false)]
-        } else {
-            cell.children
-                .iter()
-                .map(|c| self.inline(c, header, false))
-                .collect()
-        };
+        let parts: Vec<String> = cell_blocks(cell)
+            .into_iter()
+            .map(|c| self.inline(c, header, false))
+            .collect();
         let parts: Vec<&str> = parts
             .iter()
             .map(|p| p.trim())
@@ -362,13 +373,14 @@ impl<'a, 'b> Writer<'a, 'b> {
     }
 }
 
-/// Go `renderRun`: from the outside in, link, strike, em, strong, code.
+/// The run in its elements, from the outside in: link, strike, em, strong,
+/// code.
 fn render_run(r: &StyledRun) -> String {
     if !r.literal.is_empty() {
         return r.literal.clone();
     }
     let st = &r.state;
-    let mut s = escape_text(&r.text);
+    let mut s = Escape::MARKUP_TEXT.escape(&r.text);
     if st.code {
         s = format!("<code>{s}</code>");
     }
@@ -382,19 +394,10 @@ fn render_run(r: &StyledRun) -> String {
         s = format!("<s>{s}</s>");
     }
     if !st.href.is_empty() {
-        s = format!("<a href=\"{}\">{s}</a>", escape_attr(&st.href));
+        s = format!(
+            "<a href=\"{}\">{s}</a>",
+            Escape::MARKUP_ATTR.escape(&st.href)
+        );
     }
     s
-}
-
-/// Go `escapeText`: `&`, `<` and `>`.
-fn escape_text(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Go `escapeAttr`: `escape_text` and `"`.
-fn escape_attr(s: &str) -> String {
-    escape_text(s).replace('"', "&quot;")
 }

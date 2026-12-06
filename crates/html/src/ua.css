@@ -44,15 +44,13 @@ th { font-weight: bold; }
 /* Inline emphasis (HTML Standard "Rendering" §15.3.3, CSS2.1 sample UA sheet).
    Without these, <strong>/<b> and <em>/<i> inherited the surrounding weight and slant,
    so emphasis was structurally present — and survived conversion to Markdown — but was
-   invisible in every rasterized format.
-   The spec says "bolder"/"smaller", but this engine's font-weight is the binary
-   bold/normal its four-style bundled families can express and its font-size takes a
-   length, so neither relative keyword parses: they would be dropped as invalid values
-   and the emphasis would stay invisible. "bold" is the honest spelling of what the
-   renderer can actually do. <small>/<big> are deliberately omitted rather than given a
-   hardcoded px size, which would be wrong at every font-size but the default. */
-strong, b { font-weight: bold; }
+   invisible in every rasterized format. "bolder" is of the weight of the parent:
+   in a parent of weight 300 it is 400, which selects the regular face. */
+strong, b { font-weight: bolder; }
 em, i, cite, var, dfn { font-style: italic; }
+/* HTML Standard "Rendering" §15.3.4. */
+small { font-size: smaller; }
+big { font-size: larger; }
 u, ins { text-decoration: underline; }
 /* <mark>'s yellow highlight, per the HTML Standard's rendering section. It landed with
    inline-box background painting: before that, backgrounds on non-replaced inline boxes

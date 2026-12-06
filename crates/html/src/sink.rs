@@ -182,7 +182,7 @@ impl TreeSink for Sink {
 
     fn append_doctype_to_document(&self, _: StrTendril, _: StrTendril, _: StrTendril) {}
 
-    /// The content of a `<template>` is its children, as in the Go parser.
+    /// The content of a `<template>` is its children.
     fn get_template_contents(&self, target: &Id) -> Id {
         *target
     }
@@ -255,7 +255,7 @@ const VOID_ELEMENTS: [&str; 14] = [
 ];
 
 /// The token sink between the tokenizer and the tree builder. It measures
-/// the nesting of tags as Go does: each start tag that is not void and not
+/// the nesting of tags: each start tag that is not void and not
 /// self-closing is one level, and each end tag closes one. Above `limit`
 /// the tree builder gets no more tokens.
 pub(crate) struct NestingCounter<S> {

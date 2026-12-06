@@ -1,4 +1,4 @@
-//! Go `imageExporter`: the `data:` images of a document written to files,
+//! The `data:` images of a document written to files,
 //! for the `image_dir` option of the Markdown and HTML writers. A file is
 //! named by the hash of its bytes, so the same picture has one file. When a
 //! file cannot be written, the image stays inline and the failure is
@@ -20,16 +20,14 @@ pub(crate) struct ImageExporter {
 }
 
 impl ImageExporter {
-    /// `None` when `dir` is empty.
-    pub(crate) fn new(dir: &str, reference: &str) -> Option<ImageExporter> {
-        if dir.is_empty() {
-            return None;
-        }
-        let reference = if reference.is_empty() {
-            omnidoc_gostd::path::base(dir).to_string()
-        } else {
-            reference.to_string()
-        };
+    /// `None` when there is no `dir` (or it is empty). The reference is the
+    /// last element of `dir` when there is none.
+    pub(crate) fn new(dir: Option<&str>, reference: Option<&str>) -> Option<ImageExporter> {
+        let dir = dir.filter(|d| !d.is_empty())?;
+        let reference = reference
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| omnidoc_zip::path::base(dir))
+            .to_string();
         Some(ImageExporter {
             dir: PathBuf::from(dir),
             reference: reference.trim_end_matches('/').to_string(),
@@ -40,7 +38,7 @@ impl ImageExporter {
 
     /// The reference for an image `src`; a `src` that is not a `data:` URL
     /// is kept.
-    pub(crate) fn src(&self, src: &str, log: &dyn Fn(&str)) -> String {
+    pub(crate) fn src(&self, src: &str) -> String {
         if !src.starts_with("data:") {
             return src.to_string();
         }
@@ -48,30 +46,27 @@ impl ImageExporter {
             return r.clone();
         }
         let keep = |e: &dyn std::fmt::Display| {
-            log(&format!(
-                "omnidoc: image export: {e}; keeping the inline image"
-            ));
+            tracing::warn!("omnidoc: image export: {e}; keeping the inline image");
             src.to_string()
         };
         let res = match omnidoc_resource::load_data_url(src) {
             Ok(r) => r,
-            Err(e) => return keep(&e),
+            Err(e) => return keep(&omnidoc_render::ErrorChain(&e)),
         };
         if !*self.made.borrow() {
-            if let Err(e) = omnidoc_gostd::os::mkdir_all(&self.dir.to_string_lossy()) {
-                return keep(&e);
+            if let Err(e) = std::fs::create_dir_all(&self.dir) {
+                return keep(&format_args!("create {:?}: {e}", self.dir));
             }
             *self.made.borrow_mut() = true;
         }
         let sum = Sha256::digest(&res.data);
         let hex: String = sum[..6].iter().map(|b| format!("{b:02x}")).collect();
         let name = format!("{hex}{}", extension(&res.content_type));
-        if let Err(e) =
-            omnidoc_gostd::os::write_file(&self.dir.join(&name).to_string_lossy(), &res.data)
-        {
-            return keep(&e);
+        let path = self.dir.join(&name);
+        if let Err(e) = std::fs::write(&path, &res.data) {
+            return keep(&format_args!("write {path:?}: {e}"));
         }
-        let reference = omnidoc_gostd::path::join(&[&self.reference, &name]);
+        let reference = omnidoc_zip::path::join(&[&self.reference, &name]);
         self.done
             .borrow_mut()
             .insert(src.to_string(), reference.clone());
@@ -79,7 +74,7 @@ impl ImageExporter {
     }
 }
 
-/// Go `imageExt`: the extension of an image type; `.img` when unknown.
+/// The extension of an image type; `.img` when unknown.
 fn extension(content_type: &str) -> &'static str {
     let media = content_type
         .split(';')

@@ -1,4 +1,4 @@
-//! The box tree. Port of Go `pkg/internal/layout/cssbox`.
+//! The box tree.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl BoxKind {
         )
     }
 
-    pub fn is_inline_level(self) -> bool {
+    pub(crate) fn is_inline_level(self) -> bool {
         matches!(
             self,
             BoxKind::Inline | BoxKind::AnonInline | BoxKind::Text | BoxKind::Replaced
@@ -127,7 +127,7 @@ pub enum ControlKind {
 
 /// The attribute of a replaced box that has the markup of an inline
 /// `<svg>`. It cannot be an HTML attribute name.
-pub const INLINE_SVG_ATTR: &str = "-inline-svg";
+pub(crate) const INLINE_SVG_ATTR: &str = "-inline-svg";
 
 /// The content of a replaced box.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -156,9 +156,9 @@ pub struct MarkerContent {
     pub outside: bool,
 }
 
-/// One box. An anonymous box has the zero style (each value 0 or empty),
-/// but an anonymous inline, which has the style of the inline that was
-/// split.
+/// One box. An anonymous box has the default style (each value 0 or empty,
+/// and the identity transform), but an anonymous inline, which has the
+/// style of the inline that was split.
 #[derive(Debug, Clone, Default)]
 pub struct BoxNode {
     pub kind: BoxKind,
@@ -179,13 +179,22 @@ pub struct BoxNode {
     /// The role of the element for a text or Markdown conversion (`p`,
     /// `em`, `h2`); empty for none.
     pub sem_tag: &'static str,
-    /// 1 to 6 for a heading.
-    pub heading_lvl: i64,
+    /// The level of a heading, 1 to 6; `None` for a box that is not a
+    /// heading. Read it with [`BoxNode::heading_level`].
+    pub heading_lvl: Option<u8>,
     /// The `href` of a link.
     pub href: String,
+    /// The box of an HTML `body` element, whose background the canvas can
+    /// take (CSS Backgrounds 3 §2.11.2).
+    pub is_body: bool,
 }
 
 impl BoxNode {
+    /// The level of a heading, 1 to 6; a level outside is not a heading.
+    pub fn heading_level(&self) -> Option<u8> {
+        self.heading_lvl.filter(|l| (1..=6).contains(l))
+    }
+
     /// Reports whether the box is block-level in its parent: an
     /// inline-block, inline-flex and inline-grid box is not.
     pub(crate) fn is_block_level_outer(&self) -> bool {

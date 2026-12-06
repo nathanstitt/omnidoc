@@ -1,44 +1,45 @@
-//! `@page` rules and the used page. Port of Go `page.go` and `pagesize.go`.
+//! `@page` rules and the used page.
 
 use std::collections::BTreeMap;
 
-use omnidoc_gostd::{equal_fold, parse_float, to_lower};
+use crate::number::{number_len, parse_number};
 
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
-use crate::port::{go_enum, go_struct};
+use crate::token::{TokenKind, Tokenizer};
 use crate::util::expand_box;
+use crate::value::absolute_unit_px;
 
-go_enum! {
-    /// The pseudo-class of an `@page` selector.
-    pub enum PagePseudo {
-        None,
-        First,
-        Left,
-        Right,
-        Blank,
-    }
+/// The pseudo-class of an `@page` selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PagePseudo {
+    #[default]
+    None,
+    First,
+    Left,
+    Right,
+    Blank,
 }
 
-go_enum! {
-    /// The 16 margin boxes of a page, clockwise from the top-left corner.
-    pub enum MarginBoxSlot {
-        TopLeftCorner,
-        TopLeft,
-        TopCenter,
-        TopRight,
-        TopRightCorner,
-        RightTop,
-        RightMiddle,
-        RightBottom,
-        BottomRightCorner,
-        BottomRight,
-        BottomCenter,
-        BottomLeft,
-        BottomLeftCorner,
-        LeftBottom,
-        LeftMiddle,
-        LeftTop,
-    }
+/// The 16 margin boxes of a page, clockwise from the top-left corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MarginBoxSlot {
+    #[default]
+    TopLeftCorner,
+    TopLeft,
+    TopCenter,
+    TopRight,
+    TopRightCorner,
+    RightTop,
+    RightMiddle,
+    RightBottom,
+    BottomRightCorner,
+    BottomRight,
+    BottomCenter,
+    BottomLeft,
+    BottomLeftCorner,
+    LeftBottom,
+    LeftMiddle,
+    LeftTop,
 }
 
 impl MarginBoxSlot {
@@ -66,27 +67,24 @@ impl MarginBoxSlot {
     }
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct PageRule {
-        /// The page name, lowercase; empty for `@page` with no name.
-        pub name: String = "Name",
-        pub pseudo: PagePseudo = "Pseudo",
-        /// `size`, the margins, and each other declaration of the page box.
-        pub decls: Vec<Declaration> = "Decls",
-        /// The margin box rules (`@top-left` to `@bottom-right`).
-        pub margin: Vec<MarginBoxRule> = "Margin",
-        /// The position among the `@page` rules of the sheet.
-        pub order: i64 = "Order",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PageRule {
+    /// The page name, as written (a custom ident is case-sensitive); empty
+    /// for `@page` with no name.
+    pub name: String,
+    pub pseudo: PagePseudo,
+    /// `size`, the margins, and each other declaration of the page box.
+    pub decls: Vec<Declaration>,
+    /// The margin box rules (`@top-left` to `@bottom-right`).
+    pub margin: Vec<MarginBoxRule>,
+    /// The position among the `@page` rules of the sheet.
+    pub order: i64,
 }
 
-go_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct MarginBoxRule {
-        pub slot: MarginBoxSlot = "Box",
-        pub decls: Vec<Declaration> = "Decls",
-    }
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MarginBoxRule {
+    pub slot: MarginBoxSlot,
+    pub decls: Vec<Declaration>,
 }
 
 pub(crate) fn parse_page_rule(prelude: &str, body: &str, order: i64) -> PageRule {
@@ -102,23 +100,29 @@ pub(crate) fn parse_page_rule(prelude: &str, body: &str, order: i64) -> PageRule
 }
 
 /// `name`, `:pseudo` or `name:pseudo`. A pseudo-class that is not known is
-/// [`PagePseudo::None`].
+/// [`PagePseudo::None`]. The name is read with its escapes decoded.
 fn parse_page_selector(prelude: &str) -> (String, PagePseudo) {
-    let s = prelude.trim();
-    let (name, pseudo) = match s.split_once(':') {
-        Some((name, pseudo)) => (
-            name.trim(),
-            match to_lower(pseudo.trim()).as_str() {
+    let mut tz = Tokenizer::new(prelude);
+    let mut tok = tz.next_non_whitespace();
+    let mut name = String::new();
+    if tok.kind == TokenKind::Ident {
+        name = tok.value.into_owned();
+        tok = tz.next_non_whitespace();
+    }
+    let mut pseudo = PagePseudo::None;
+    if tok.kind == TokenKind::Colon {
+        let class = tz.next_non_whitespace();
+        if class.kind == TokenKind::Ident {
+            pseudo = match class.value.to_ascii_lowercase().as_str() {
                 "first" => PagePseudo::First,
                 "left" => PagePseudo::Left,
                 "right" => PagePseudo::Right,
                 "blank" => PagePseudo::Blank,
                 _ => PagePseudo::None,
-            },
-        ),
-        None => (s, PagePseudo::None),
-    };
-    (to_lower(name), pseudo)
+            };
+        }
+    }
+    (name, pseudo)
 }
 
 /// The body of an `@page` rule: declarations, with nested margin box rules
@@ -138,7 +142,8 @@ fn parse_page_body(body: &str) -> (Vec<Declaration>, Vec<MarginBoxRule>) {
             continue;
         };
         decls.extend(parse_declarations(&prelude[..at]));
-        if let Some(slot) = MarginBoxSlot::from_name(&to_lower(prelude[at + 1..].trim())) {
+        if let Some(slot) = MarginBoxSlot::from_name(&prelude[at + 1..].trim().to_ascii_lowercase())
+        {
             boxes.push(MarginBoxRule {
                 slot,
                 decls: parse_declarations(&inner),
@@ -148,42 +153,38 @@ fn parse_page_body(body: &str) -> (Vec<Declaration>, Vec<MarginBoxRule>) {
     (decls, boxes)
 }
 
-go_struct! {
-    /// One margin box of a used page.
-    #[derive(Debug, Clone, PartialEq, Eq, Default)]
-    pub struct UsedMarginBox {
-        pub slot: MarginBoxSlot = "Slot",
-        /// The text of the `content` property
-        /// (`counter(page) " / " counter(pages)`).
-        pub content: String = "Content",
-        /// All the declarations; the layout reads font, colour and alignment.
-        pub decls: Vec<Declaration> = "Decls",
-    }
+/// One margin box of a used page.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UsedMarginBox {
+    pub slot: MarginBoxSlot,
+    /// The text of the `content` property
+    /// (`counter(page) " / " counter(pages)`).
+    pub content: String,
+    /// All the declarations; the layout reads font, colour and alignment.
+    pub decls: Vec<Declaration>,
 }
 
-go_struct! {
-    /// The page box that the `@page` rules give for one page. Lengths are in
-    /// CSS pixels.
-    #[derive(Debug, Clone, PartialEq, Default)]
-    pub struct UsedPage {
-        pub width_pt: f64 = "WidthPt",
-        pub height_pt: f64 = "HeightPt",
-        pub margin_top: f64 = "MarginTop",
-        pub margin_right: f64 = "MarginRight",
-        pub margin_bottom: f64 = "MarginBottom",
-        pub margin_left: f64 = "MarginLeft",
-        /// In slot order. (Go gives them in map order.)
-        pub margin_boxes: Vec<UsedMarginBox> = "MarginBoxes",
-        /// A `size` was resolved.
-        pub has_size: bool = "HasSize",
-        /// One `@page` rule or more matched.
-        pub has_rule: bool = "HasRule",
-        /// `marks`: `crop`, `cross` or `crop cross`, lowercase; empty for
-        /// none.
-        pub marks: String = "Marks",
-        /// `bleed`.
-        pub bleed: f64 = "Bleed",
-    }
+/// The page box that the `@page` rules give for one page. Lengths are in
+/// CSS pixels.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UsedPage {
+    pub width_pt: f64,
+    pub height_pt: f64,
+    pub margin_top: f64,
+    pub margin_right: f64,
+    pub margin_bottom: f64,
+    pub margin_left: f64,
+    /// In slot order.
+    pub margin_boxes: Vec<UsedMarginBox>,
+    /// A `size` was resolved.
+    pub has_size: bool,
+    /// One `@page` rule or more matched.
+    pub has_rule: bool,
+    /// `marks`: `crop`, `cross` or `crop cross`, lowercase; empty for
+    /// none.
+    pub marks: String,
+    /// `bleed`.
+    pub bleed: f64,
 }
 
 impl Stylesheet {
@@ -220,13 +221,14 @@ impl Stylesheet {
         let mut out: Vec<&PageRule> = self
             .pages
             .iter()
-            .filter(|pr| pr.name.is_empty() || equal_fold(&pr.name, name))
+            .filter(|pr| pr.name.is_empty() || pr.name == name)
             .filter(|pr| match pr.pseudo {
                 PagePseudo::None => true,
                 PagePseudo::First => i == 0,
-                // The page number is i + 1; an even number is a left page.
-                PagePseudo::Left => i.wrapping_add(1) % 2 == 0,
-                PagePseudo::Right => i.wrapping_add(1) % 2 == 1,
+                // The page number is i + 1; an even number (an odd index)
+                // is a left page.
+                PagePseudo::Left => i.rem_euclid(2) == 1,
+                PagePseudo::Right => i.rem_euclid(2) == 0,
                 PagePseudo::Blank => blank,
             })
             .collect();
@@ -267,20 +269,14 @@ fn apply_page_decls(up: &mut UsedPage, decls: &[Declaration]) {
             "margin-right" => length(&mut up.margin_right),
             "margin-bottom" => length(&mut up.margin_bottom),
             "margin-left" => length(&mut up.margin_left),
-            "marks" => up.marks = to_lower(d.value.trim()),
+            "marks" => up.marks = d.value.trim().to_ascii_lowercase(),
             "bleed" => length(&mut up.bleed),
             _ => {}
         }
     }
 }
 
-// CSS pixels for each unit. Go computes these, and the page sizes below, as
-// exact constants and rounds one time; the literals are those results.
-const PX_PER_IN: f64 = 96.0;
-const PX_PER_CM: f64 = 37.79527559055118;
-const PX_PER_MM: f64 = 3.779527559055118;
-const PX_PER_PT: f64 = 1.3333333333333333;
-const PX_PER_PC: f64 = 16.0;
+// The page sizes below are exact constants rounded one time.
 
 /// The portrait size of a page size keyword, in CSS pixels.
 fn page_size_keyword(name: &str) -> Option<(f64, f64)> {
@@ -302,7 +298,7 @@ fn page_size_keyword(name: &str) -> Option<(f64, f64)> {
 /// The `size` property: a keyword with an optional orientation, or one or
 /// two lengths. `auto` alone gives `None`.
 fn parse_page_size(value: &str) -> Option<(f64, f64)> {
-    let lower = to_lower(value);
+    let lower = value.to_ascii_lowercase();
     let fields: Vec<&str> = lower.split_whitespace().collect();
     if fields.is_empty() || fields == ["auto"] {
         return None;
@@ -327,27 +323,18 @@ fn parse_page_size(value: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// An absolute length in CSS pixels: `px`, `in`, `cm`, `mm`, `pt`, `pc`, or
-/// a zero with no unit.
+/// An absolute length in CSS pixels (`px`, `in`, `cm`, `mm`, `Q`, `pt`,
+/// `pc`), or a zero with no unit.
 fn parse_abs_length_px(tok: &str) -> Option<f64> {
     let tok = tok.trim();
     if tok.is_empty() {
         return None;
     }
-    let split = tok
-        .bytes()
-        .position(|c| !(c.is_ascii_digit() || matches!(c, b'.' | b'+' | b'-')))
-        .unwrap_or(tok.len());
-    let num = parse_float(&tok[..split])?;
-    match to_lower(&tok[split..]).as_str() {
-        "px" => Some(num),
+    let split = number_len(tok.as_bytes());
+    let num = parse_number(&tok[..split])?;
+    match tok[split..].to_ascii_lowercase().as_str() {
         "" => (num == 0.0).then_some(num),
-        "in" => Some(num * PX_PER_IN),
-        "cm" => Some(num * PX_PER_CM),
-        "mm" => Some(num * PX_PER_MM),
-        "pt" => Some(num * PX_PER_PT),
-        "pc" => Some(num * PX_PER_PC),
-        _ => None,
+        unit => absolute_unit_px(unit).map(|px| num * px),
     }
 }
 
@@ -355,7 +342,6 @@ fn parse_abs_length_px(tok: &str) -> Option<f64> {
 mod tests {
     use super::*;
 
-    // Go TestParsePageSize*, TestParseAbsLengthPx.
     #[test]
     fn sizes() {
         assert_eq!(
@@ -368,7 +354,10 @@ mod tests {
             Some((559.3700787401575, 793.7007874015748))
         );
         assert_eq!(parse_page_size("5in"), Some((480.0, 480.0)));
-        assert_eq!(parse_page_size("10cm 72pt"), Some((10.0 * PX_PER_CM, 96.0)));
+        assert_eq!(
+            parse_page_size("10cm 72pt"),
+            Some((10.0 * 37.79527559055118, 96.0))
+        );
         assert_eq!(parse_page_size("auto"), None);
         assert_eq!(parse_page_size("1px 2px 3px"), None);
         assert_eq!(parse_page_size("a4 bogus"), None);
@@ -379,7 +368,6 @@ mod tests {
         assert_eq!(parse_abs_length_px("px"), None);
     }
 
-    // Go TestParsePageRule*, TestResolvePage*.
     #[test]
     fn page_rules() {
         let sheet = Stylesheet::parse(
@@ -390,7 +378,7 @@ mod tests {
         assert_eq!(sheet.pages.len(), 3);
         assert_eq!(
             (sheet.pages[2].name.as_str(), sheet.pages[2].pseudo),
-            ("chapter", PagePseudo::Left)
+            ("Chapter", PagePseudo::Left)
         );
         assert_eq!(sheet.pages[0].decls.len(), 3);
 
@@ -400,7 +388,7 @@ mod tests {
             (first.margin_top, first.margin_right, first.margin_left),
             (0.0, 192.0, 192.0)
         );
-        assert_eq!(first.bleed, 3.0 * PX_PER_MM);
+        assert_eq!(first.bleed, 3.0 * 3.779527559055118);
         let boxes: Vec<_> = first
             .margin_boxes
             .iter()
@@ -414,9 +402,20 @@ mod tests {
             ]
         );
 
-        let second = sheet.resolve_page(1, "CHAPTER", false);
+        let second = sheet.resolve_page(1, "Chapter", false);
         assert_eq!((second.margin_top, second.marks.as_str()), (96.0, "crop"));
-        assert_eq!(sheet.resolve_page(2, "chapter", false).marks, "");
+        assert_eq!(sheet.resolve_page(2, "Chapter", false).marks, "");
+        // The page number i + 1 is not computed, so the last index does
+        // not wrap: page 2^63 is even, a left page.
+        assert_eq!(sheet.resolve_page(i64::MAX, "Chapter", false).marks, "crop");
+        assert_eq!(sheet.resolve_page(i64::MAX - 1, "Chapter", false).marks, "");
+        // A page name is a custom ident: case-sensitive (CSS Values 4 §4.2).
+        assert_eq!(sheet.resolve_page(1, "CHAPTER", false).marks, "");
         assert!(!Stylesheet::parse("p{}").resolve_page(0, "", false).has_rule);
+        let escaped = &Stylesheet::parse("@page \\43 hapter : LEFT { }").pages[0];
+        assert_eq!(
+            (escaped.name.as_str(), escaped.pseudo),
+            ("Chapter", PagePseudo::Left)
+        );
     }
 }

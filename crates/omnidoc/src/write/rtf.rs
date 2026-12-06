@@ -1,5 +1,4 @@
-//! The box tree as RTF. Port of Go `pkg/internal/rtfwrite` and
-//! `rtfwrite_backend.go`.
+//! The box tree as RTF.
 //!
 //! The block meaning is in the names of the styles (`heading N`, `Quote`,
 //! `CodeBlock`, `HorizontalRule`), lists are `\ls`/`\ilvl` with a `\pntext`
@@ -13,45 +12,48 @@ use omnidoc_layout_css::{BoxNode, DisplayKind, ReplacedContent};
 use omnidoc_resource::{load_data_url, ResourceLoader};
 
 use super::boxwalk::{
-    build_occupancy_grid, container_is_ordered, has_inline_content, is_block_container,
-    is_list_container, leading_checkbox, paragraph_runs, raw_text, strip_marker_runs, StyledRun,
+    build_occupancy_grid, cell_blocks, container_is_ordered, has_inline_content, inline_state_in,
+    is_block_container, is_list_container, is_paragraph, leading_checkbox, paragraph_runs,
+    paragraph_runs_in, raw_text, strip_marker_runs, InlineState, StyledRun,
 };
 use super::imageconv::{decode_config, transcode_to_png};
-use crate::{Document, Error, Logf};
+use crate::error::Repr;
+use crate::{Document, Error, Format};
+use omnidoc_render::ErrorChain;
 
-/// Go `RTFOptions`.
+/// The page settings of the RTF writer.
 #[derive(Clone, Default)]
 pub struct RtfOptions {
-    /// The page size in points; US Letter (612×792) if one of them is zero.
-    pub page_width_pt: f64,
-    pub page_height_pt: f64,
-    /// The margin on all sides in points; 72 if zero, none if negative.
-    pub margin_pt: f64,
-    /// Receives the notes of what the format cannot hold.
-    pub logf: Option<Logf>,
+    /// The page size in points; US Letter (612×792) if one of them is
+    /// `None` (or not above 0).
+    pub page_width_pt: Option<f64>,
+    pub page_height_pt: Option<f64>,
+    /// The margin on all sides in points; 72 if `None`; a negative value
+    /// is 0.
+    pub margin_pt: Option<f64>,
 }
 
 impl Document {
-    /// Go `WriteRTF`: the structure of the document (headings, paragraphs,
+    /// Writes as RTF the structure of the document (headings, paragraphs,
     /// emphasis, links, lists, quotes, code, tables, images), not its
     /// layout.
     pub fn write_rtf(&self, out: &mut dyn Write, opts: &RtfOptions) -> Result<(), Error> {
-        let root = self.structure_root("WriteRTF")?;
-        let log = |m: &str| {
-            if let Some(f) = &opts.logf {
-                f(m);
-            }
-        };
+        let _span = tracing::info_span!("omnidoc.write", to = "rtf").entered();
+        let root = self.structure_root(Format::Rtf)?;
         let mut w = Writer {
             opts,
             loader: self.source_loader(),
-            log: &log,
             body: String::new(),
             ordered_lists: 0,
         };
         w.block(root);
-        out.write_all(w.document().as_bytes())
-            .map_err(|e| Error::other(format!("omnidoc: write rtf: rtfwrite: {e}")))
+        out.write_all(w.document().as_bytes()).map_err(|source| {
+            Repr::Output {
+                format: Format::Rtf,
+                source,
+            }
+            .into()
+        })
     }
 }
 
@@ -71,34 +73,28 @@ const TWIPS_PER_PX: i64 = 15;
 struct Writer<'a> {
     opts: &'a RtfOptions,
     loader: Option<&'a dyn ResourceLoader>,
-    log: &'a dyn Fn(&str),
     body: String,
     ordered_lists: usize,
 }
 
-/// Go `twips`: points to twentieths of a point.
+/// Points to twentieths of a point, rounded half up.
 fn twips(pt: f64) -> i64 {
     (pt * 20.0 + 0.5) as i64
 }
 
 impl Writer<'_> {
     fn margin(&self) -> f64 {
-        let m = self.opts.margin_pt;
-        if m < 0.0 {
-            0.0
-        } else if m == 0.0 {
-            72.0
-        } else {
-            m
-        }
+        self.opts
+            .margin_pt
+            .map_or(72.0, |m| if m < 0.0 { 0.0 } else { m })
     }
 
     /// The file around the body.
     fn document(&self) -> String {
-        let (mut page_w, mut page_h) = (self.opts.page_width_pt, self.opts.page_height_pt);
-        if page_w <= 0.0 || page_h <= 0.0 {
-            (page_w, page_h) = (612.0, 792.0);
-        }
+        let set = |v: Option<f64>| v.filter(|&v| v > 0.0);
+        let (page_w, page_h) = set(self.opts.page_width_pt)
+            .zip(set(self.opts.page_height_pt))
+            .unwrap_or((612.0, 792.0));
         let m = twips(self.margin());
         let mut s = String::from("{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1\n");
         s.push_str("{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fmodern Courier New;}}\n");
@@ -124,8 +120,8 @@ impl Writer<'_> {
     }
 
     fn block(&mut self, b: &BoxNode) {
-        if (1..=6).contains(&b.heading_lvl) {
-            self.heading(b);
+        if let Some(lvl) = b.heading_level() {
+            self.heading(b, lvl);
         } else if b.sem_tag == "blockquote" {
             self.blockquote(b);
         } else if b.sem_tag == "pre" {
@@ -139,7 +135,7 @@ impl Writer<'_> {
         } else if b.display == DisplayKind::ListItem {
             // A list item outside a list: a list of one item.
             self.list(std::slice::from_ref(b));
-        } else if is_block_container(b) && has_inline_content(b) {
+        } else if is_paragraph(b) {
             let runs = self.inline_runs(b);
             self.emit_paragraph(&runs, "", justify_of(b));
         } else {
@@ -151,10 +147,10 @@ impl Writer<'_> {
 
     /// The `heading N` style and `\outlinelevel`, with bold and a size, so
     /// that a reader with no style sheet also shows a heading.
-    fn heading(&mut self, b: &BoxNode) {
+    fn heading(&mut self, b: &BoxNode, lvl: u8) {
         // Half points, as the HTML defaults (h1 24pt to h6 8pt).
         const SIZES: [u32; 6] = [48, 36, 28, 24, 20, 16];
-        let lvl = b.heading_lvl as usize;
+        let lvl = usize::from(lvl);
         let props = format!("\\s{lvl}\\outlinelevel{}\\b\\fs{}", lvl - 1, SIZES[lvl - 1]);
         let runs = self.inline_runs(b);
         self.emit_paragraph(&runs, &props, justify_of(b));
@@ -173,13 +169,13 @@ impl Writer<'_> {
             if is_block_container(c)
                 && has_inline_content(c)
                 && (c.sem_tag.is_empty() || c.sem_tag == "p")
-                && c.heading_lvl == 0
+                && c.heading_lvl.is_none()
             {
                 let runs = self.inline_runs(c);
                 self.emit_paragraph(&runs, &props, justify_of(c));
                 continue;
             }
-            (self.log)(
+            crate::warn(
                 "rtfwrite: non-paragraph content inside a blockquote keeps its own construct",
             );
             self.block(c);
@@ -200,7 +196,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `inlineRuns`.
+    /// The runs of the inline content of `b` (see `paragraph_runs`).
     fn inline_runs(&self, b: &BoxNode) -> Vec<StyledRun> {
         self.inline_runs_of(b, &|_| true)
     }
@@ -272,7 +268,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `imageRun`: the image as a `\pict`, or its alt text if it cannot
+    /// The image as a `\pict`, or its alt text if it cannot
     /// be embedded. RTF holds PNG and JPEG; other formats become PNG.
     fn image_run(&self, rc: &ReplacedContent) -> String {
         if rc.tag != "img" {
@@ -281,7 +277,7 @@ impl Writer<'_> {
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
         let (src, alt) = (attr("src"), attr("alt"));
         let fail = |msg: String| {
-            (self.log)(&format!("rtfwrite: {msg}; keeping alt text"));
+            crate::warn(&format!("rtfwrite: {msg}; keeping alt text"));
             escape_rtf(alt)
         };
         if src.is_empty() {
@@ -296,11 +292,11 @@ impl Writer<'_> {
         };
         let data = match loaded {
             Ok(r) => r.data,
-            Err(e) => return fail(format!("fetching image {src:?}: {e}")),
+            Err(e) => return fail(format!("fetching image {src:?}: {}", ErrorChain(&e))),
         };
         let cfg = match decode_config(&data) {
             Ok(cfg) => cfg,
-            Err(e) => return fail(format!("decoding image {src:?}: {e}")),
+            Err(e) => return fail(format!("decoding image {src:?}: {}", ErrorChain(&e))),
         };
         let (blip, data, cfg) = match cfg.format {
             "png" => ("\\pngblip", data, cfg),
@@ -345,10 +341,15 @@ impl Writer<'_> {
         self.list_items(items, 0, id);
     }
 
-    /// Go `listItems`: each item is a paragraph with `\ls`, `\ilvl` and a
-    /// `\pntext` marker; a nested list follows its item one level down.
+    /// Each item is a paragraph with `\ls`, `\ilvl` and a `\pntext`
+    /// marker; a nested list follows its item one level down. A child that
+    /// is not an item is a block in its place (rule writer-list-siblings).
     fn list_items(&mut self, items: &[BoxNode], depth: usize, id: usize) {
-        for item in items.iter().filter(|i| i.display == DisplayKind::ListItem) {
+        for item in items {
+            if item.display != DisplayKind::ListItem {
+                self.block(item);
+                continue;
+            }
             let mut runs = self.inline_runs_of(item, &|c| !is_list_container(c));
             strip_marker_runs(&mut runs, item.marker.as_ref());
             // RTF has no check box; a ballot box is the text.
@@ -392,7 +393,7 @@ impl Writer<'_> {
         }
     }
 
-    /// Go `table`: `\trowd`/`\cellx` rows; a spanned cell is written in each
+    /// The table as `\trowd`/`\cellx` rows; a spanned cell is written in each
     /// slot that it covers, and a header row has `\trhdr`. The caption is a
     /// bold paragraph above the table.
     fn table(&mut self, b: &BoxNode) {
@@ -437,16 +438,17 @@ impl Writer<'_> {
         }
     }
 
-    /// The runs of a cell; the blocks of a cell are separated by `\line`
-    /// (Go joins their text, rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
+    /// The runs of a cell; the blocks of a cell are separated by `\line`,
+    /// as `<br>` in HTML (rule `rtf-cell-blocks`, `docs/port/PORTING.md`).
+    /// The blocks in a wrapper are blocks of the cell (rule
+    /// writer-cell-blocks).
     fn cell_runs(&self, cell: &BoxNode) -> Vec<StyledRun> {
-        if has_inline_content(cell) {
-            return self.inline_runs(cell);
-        }
+        // Each block with the styling of the cell (a header row is bold).
+        let st = inline_state_in(cell, InlineState::default());
+        let image = |r: &ReplacedContent| self.image_run(r);
         let mut runs = Vec::new();
-        for c in &cell.children {
-            // The block with the styling of the cell (a header row is bold).
-            let part = self.inline_runs_of(cell, &|k| std::ptr::eq(k, c));
+        for c in cell_blocks(cell) {
+            let part = paragraph_runs_in(c, st.clone(), &image, &|_| true);
             if part.is_empty() {
                 continue;
             }
@@ -463,15 +465,16 @@ impl Writer<'_> {
 
     /// The page width less the margins, in twips, at least 20.
     fn content_width_twips(&self) -> i64 {
-        let page_w = match self.opts.page_width_pt {
-            w if w <= 0.0 => 612.0,
-            w => w,
-        };
+        let page_w = self
+            .opts
+            .page_width_pt
+            .filter(|&w| w > 0.0)
+            .unwrap_or(612.0);
         twips(page_w - 2.0 * self.margin()).max(20)
     }
 }
 
-/// Go `justifyOf`.
+/// The RTF alignment control of `text-align`; none for left.
 fn justify_of(b: &BoxNode) -> &'static str {
     match b.style.text_align.as_str() {
         "center" => "\\qc",
@@ -481,7 +484,7 @@ fn justify_of(b: &BoxNode) -> &'static str {
     }
 }
 
-/// Go `escapeRTF`: the syntax characters escaped, tab and newline as
+/// The text with the syntax characters escaped, tab and newline as
 /// control words, and other than ASCII as `\u` with a `?` fallback (UTF-16
 /// pairs above the BMP).
 fn escape_rtf(s: &str) -> String {

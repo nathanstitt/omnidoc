@@ -1,5 +1,4 @@
-//! Cell hyperlinks (the reader). Port of the reading part of Go
-//! `hyperlinks.go`.
+//! Cell hyperlinks (the reader).
 
 use std::collections::HashMap;
 
@@ -27,7 +26,7 @@ pub struct Hyperlink {
     pub tooltip: String,
 }
 
-/// Go `relIDValue`: the `id` attribute with a prefix bound to a
+/// The relationship id of an element: the `id` attribute with a prefix bound to a
 /// relationships namespace. `ancestors` ends with the element.
 pub(crate) fn rel_id_value(ancestors: &[&Element]) -> String {
     let el = ancestors.last().expect("the element");

@@ -1,4 +1,4 @@
-//! Floats of one block formatting context. Port of Go `floats.go`.
+//! Floats of one block formatting context.
 
 use crate::boxtree::FloatKind;
 use crate::fragment::FragId;
@@ -32,7 +32,7 @@ pub(crate) struct FloatContext {
 }
 
 impl FloatContext {
-    pub fn new(cb_left: f64, cb_right: f64) -> FloatContext {
+    pub(crate) fn new(cb_left: f64, cb_right: f64) -> FloatContext {
         FloatContext {
             cb_left,
             cb_right,
@@ -41,7 +41,7 @@ impl FloatContext {
     }
 
     /// The left limit of a line box at `y` with height `h`.
-    pub fn left_edge(&self, y: f64, h: f64) -> f64 {
+    pub(crate) fn left_edge(&self, y: f64, h: f64) -> f64 {
         let lefts = self
             .floats
             .iter()
@@ -49,7 +49,7 @@ impl FloatContext {
         lefts.fold(self.cb_left, |edge, f| edge.max(f.x + f.w))
     }
 
-    pub fn right_edge(&self, y: f64, h: f64) -> f64 {
+    pub(crate) fn right_edge(&self, y: f64, h: f64) -> f64 {
         let rights = self
             .floats
             .iter()
@@ -59,7 +59,7 @@ impl FloatContext {
 
     /// Places a float of margin-box size `w`×`h` at `y` or below, between
     /// the limits of its containing block.
-    pub fn place(
+    pub(crate) fn place(
         &mut self,
         side: FloatKind,
         w: f64,
@@ -96,7 +96,7 @@ impl FloatContext {
 
     /// The lowest bottom of the floats at the band that is below `y`; `y`
     /// if there is none.
-    pub fn next_drop_y(&self, y: f64, h: f64) -> f64 {
+    pub(crate) fn next_drop_y(&self, y: f64, h: f64) -> f64 {
         let bottoms = self
             .floats
             .iter()
@@ -110,7 +110,7 @@ impl FloatContext {
             .unwrap_or(y)
     }
 
-    pub fn clear_y(&self, clear: &str, y: f64) -> f64 {
+    pub(crate) fn clear_y(&self, clear: &str, y: f64) -> f64 {
         let cleared = self.floats.iter().filter(|f| match clear {
             "both" => true,
             "left" => f.side == FloatKind::Left,
@@ -120,11 +120,11 @@ impl FloatContext {
         cleared.fold(y, |out, f| out.max(f.bottom()))
     }
 
-    pub fn max_bottom(&self) -> f64 {
+    pub(crate) fn max_bottom(&self) -> f64 {
         self.floats.iter().fold(0.0, |out, f| out.max(f.bottom()))
     }
 
-    pub fn fragments(&self) -> Vec<FragId> {
+    pub(crate) fn fragments(&self) -> Vec<FragId> {
         self.floats.iter().filter_map(|f| f.frag).collect()
     }
 }
@@ -133,7 +133,6 @@ impl FloatContext {
 mod tests {
     use super::*;
 
-    // Go TestFloatContext*.
     #[test]
     fn place_and_clear() {
         let mut fc = FloatContext::new(0.0, 100.0);

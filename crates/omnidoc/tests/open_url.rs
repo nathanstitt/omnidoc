@@ -1,4 +1,4 @@
-//! `Document::open_url` (Go `OpenURL`): the error texts of Go, and a page
+//! `Document::open_url`: the error texts of a failed fetch, and a page
 //! whose image is fetched relative to its URL from a local server.
 
 use std::io::{BufRead, BufReader, Write};
@@ -53,32 +53,29 @@ fn serve() -> String {
 }
 
 #[test]
-fn errors_like_go() {
+fn url_errors() {
     let err = |u: &str| Document::open_url(u, OpenOptions::new()).err().unwrap();
-    assert_eq!(err("").to_string(), "omnidoc: open url: empty URL");
+    let e = err("");
+    assert_eq!(e.kind(), ErrorKind::Other);
+    assert_eq!(e.to_string(), "empty URL");
     let e = err("ftp://h/x");
     assert_eq!(e.kind(), ErrorKind::UnsupportedScheme);
     assert_eq!(
         e.to_string(),
-        "omnidoc: open url \"ftp://h/x\": unsupported URL scheme (\"ftp\")"
+        "unsupported URL scheme \"ftp\" in \"ftp://h/x\""
     );
-    assert_eq!(
-        err("http://[::1/x").to_string(),
-        "omnidoc: open url \"http://[::1/x\": parse \"http://[::1/x\": missing ']' in host"
-    );
+    let e = err("http://[::1/x");
+    assert_eq!(e.kind(), ErrorKind::Other);
+    assert_eq!(e.to_string(), "invalid URL \"http://[::1/x\"");
 }
 
 #[test]
 fn page_and_image_from_server() {
     let addr = serve();
-    let logs = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    let sink = logs.clone();
-    let opts = OpenOptions::new().logf(std::sync::Arc::new(move |m: &str| {
-        sink.lock().unwrap().push_str(m);
-    }));
-    let doc = Document::open(&format!("http://{addr}/page.html"), opts).unwrap();
+    let (doc, log) = omnidoc_testlog::capture(|| {
+        Document::open(&format!("http://{addr}/page.html"), OpenOptions::new()).unwrap()
+    });
     assert_eq!(doc.page_count(), 1);
-    let log = logs.lock().unwrap().clone();
     assert!(!log.contains("image"), "{log}");
 
     let e = Document::open(&format!("http://{addr}/none.html"), OpenOptions::new())
@@ -87,8 +84,6 @@ fn page_and_image_from_server() {
     assert_eq!(e.kind(), ErrorKind::NotFound);
     assert_eq!(
         e.to_string(),
-        format!(
-            "omnidoc: open url \"http://{addr}/none.html\": fetch http://{addr}/none.html: status 404: resource not found"
-        )
+        format!("fetch http://{addr}/none.html: status 404")
     );
 }

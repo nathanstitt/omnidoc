@@ -6,5 +6,8 @@ license.workspace = true
 publish = false
 description = "An HEVC (H.265) decoder for the intra still pictures of HEIF images."
 
+[dependencies]
+thiserror = "2.0.21"
+
 [lints]
 workspace = true

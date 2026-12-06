@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::document::Document;
-use crate::error::{malformed, Error};
+use crate::error::{malformed, Error, FilterSite, Malformed};
 use crate::object::{number, Dict, Object};
 
 /// A rectangle in default user space units (points).
@@ -26,8 +26,8 @@ impl Rectangle {
 
 /// One page, with its inherited attributes resolved.
 ///
-/// (The Go `Page` holds a pointer to its document. Here the methods that
-/// need the document take it as an argument.)
+/// A page does not hold its document. The methods that need the document
+/// take it as an argument.
 #[derive(Debug, Clone)]
 pub struct Page {
     dict: Arc<Dict>,
@@ -52,10 +52,10 @@ impl Document {
     /// Walks the page tree from the catalog and makes the flat page list.
     pub(crate) fn load_pages(&mut self) -> Result<(), Error> {
         let Some(root) = self.get_dict(self.trailer_get("Root")) else {
-            return malformed("missing document catalog (/Root)");
+            return malformed(Malformed::NoCatalog);
         };
         let Some(pages_root) = self.get_dict(root.get("Pages")) else {
-            return malformed("missing page tree (/Pages)");
+            return malformed(Malformed::NoPageTree);
         };
         let mut pages = Vec::new();
         self.walk_page_tree(
@@ -66,7 +66,7 @@ impl Document {
             &mut pages,
         )?;
         if pages.is_empty() {
-            return malformed("document has no pages");
+            return malformed(Malformed::NoPages);
         }
         self.pages = pages;
         Ok(())
@@ -84,7 +84,7 @@ impl Document {
         pages: &mut Vec<Page>,
     ) -> Result<(), Error> {
         if depth > 64 {
-            return malformed("page tree too deep (possible cycle)");
+            return malformed(Malformed::PageTreeDepth);
         }
         if let Some(mb) = self.rectangle(node.get("MediaBox")) {
             inh.media_box = Some(mb);
@@ -104,12 +104,12 @@ impl Document {
         match typ {
             b"Page" => pages.push(new_page(node, &inh)),
             b"Pages" | b"" => {
-                // An empty `/Kids` array counts as no array (in Go it is a nil
-                // slice).
-                let kids = self.get_array(node.get("Kids")).filter(|k| !k.is_empty());
+                // A `/Kids` array, also an empty one, makes the node a page
+                // tree node (ISO 32000-1 7.7.3.2).
+                let kids = self.get_array(node.get("Kids"));
                 let Some(kids) = kids else {
-                    // Some pages have no `/Type`. A node with content or a
-                    // media box is a page.
+                    // Some pages have no `/Type`. A node with no `/Kids`, and
+                    // with content or a media box, is a page.
                     if typ.is_empty()
                         && (node.contains_key("Contents") || node.contains_key("MediaBox"))
                     {
@@ -203,30 +203,23 @@ impl Page {
             Object::Array(a) => {
                 let streams: Vec<_> = a.iter().filter_map(|e| doc.get_stream(Some(e))).collect();
                 if streams.is_empty() && !a.is_empty() {
-                    return malformed("page /Contents array holds no readable streams");
+                    return malformed(Malformed::ContentsUnreadable);
                 }
                 streams
             }
-            other => {
-                return malformed(format!(
-                    "page /Contents is {}, not a stream or array",
-                    type_name(&other)
-                ));
-            }
+            other => return malformed(Malformed::ContentsType(type_name(&other))),
         };
         let mut buf = Vec::new();
         for (i, s) in streams.iter().enumerate() {
             let (data, image_filter) = doc.decoded_stream(s).map_err(|e| match e {
                 Error::Filter { source, .. } => Error::Filter {
-                    context: format!("page content stream {i}"),
+                    site: FilterSite::ContentStream(i),
                     source,
                 },
                 other => other,
             })?;
             if image_filter.is_some() {
-                return malformed(format!(
-                    "page content stream {i} unexpectedly image-encoded"
-                ));
+                return malformed(Malformed::ContentImage(i));
             }
             if i > 0 {
                 buf.push(b'\n');
@@ -255,6 +248,35 @@ fn type_name(o: &Object) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::normalize_rotate;
+    use crate::Document;
+
+    /// A PDF with the given objects 3 and 4 as the kids of the page tree
+    /// root. The file has no cross-reference table, so the parser scans the
+    /// objects.
+    fn two_kids(kid3: &str, kid4: &str) -> Document {
+        let text = format!(
+            "%PDF-1.7\n\
+             1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 1 >> endobj\n\
+             3 0 obj {kid3} endobj\n\
+             4 0 obj {kid4} endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF\n"
+        );
+        Document::parse(text.into_bytes()).unwrap()
+    }
+
+    // Rule `pdf-empty-kids`.
+    #[test]
+    fn an_empty_kids_array_is_a_page_tree_node() {
+        let page = "<< /Type /Page /MediaBox [0 0 100 100] >>";
+        let doc = two_kids("<< /Kids [] /Contents 5 0 R /MediaBox [0 0 50 50] >>", page);
+        assert_eq!(doc.page_count(), 1);
+        assert_eq!(doc.pages()[0].media_box.urx, 100.0);
+        // With no `/Kids` key, a node with no `/Type` and with content is
+        // still a page.
+        let doc = two_kids("<< /Contents 5 0 R /MediaBox [0 0 50 50] >>", page);
+        assert_eq!(doc.page_count(), 2);
+    }
 
     #[test]
     fn rotate() {

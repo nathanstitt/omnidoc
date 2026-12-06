@@ -1,10 +1,11 @@
 //! The relative references of a shared formula, moved to a member cell.
-//! Port of Go `formula.go`.
+
+use crate::parse::{MAX_SHEET_COLS, MAX_SHEET_ROWS};
 
 /// Moves each relative A1 reference of `src` by (`d_row`, `d_col`). The
 /// text of string literals and quoted sheet names is kept. A reference
-/// moved before row 1 or column A is `#REF!`.
-pub fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
+/// moved out of the sheet is `#REF!`.
+pub(crate) fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
     if d_row == 0 && d_col == 0 {
         return src.to_string();
     }
@@ -91,21 +92,22 @@ fn shift_ref(r: &str, d_row: i64, d_col: i64) -> String {
         Some(s) => (true, s),
         None => (false, s),
     };
-    let (mut row, true) = omnidoc_gostd::atoi_go(s) else {
+    let Ok((row, col)) = crate::coords::parse_cell_ref(&format!("{col_part}{s}")) else {
+        // Not a cell of a sheet (a name such as `LOG10` past row 1048576).
         return r.to_string();
     };
-    let mut col = col_part.bytes().fold(0i64, |col, c| {
-        col * 26 + i64::from(c.to_ascii_uppercase() - b'A' + 1)
-    });
-    if !col_anchored {
-        col = col.wrapping_add(d_col);
-    }
-    if !row_anchored {
-        row = row.wrapping_add(d_row);
-    }
-    if col < 1 || row < 1 {
+    let shift = |v: i64, d: i64, anchored: bool, max: i64| {
+        if anchored {
+            return Some(v);
+        }
+        v.checked_add(d).filter(|v| (1..=max).contains(v))
+    };
+    let (Some(row), Some(col)) = (
+        shift(row, d_row, row_anchored, MAX_SHEET_ROWS),
+        shift(col, d_col, col_anchored, MAX_SHEET_COLS),
+    ) else {
         return "#REF!".into();
-    }
+    };
     let mut out = String::new();
     if col_anchored {
         out.push('$');
@@ -116,4 +118,31 @@ fn shift_ref(r: &str, d_row: i64, d_col: i64) -> String {
     }
     out.push_str(&row.to_string());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_references_move() {
+        assert_eq!(shift_formula("A1+$B$2+C$3", 1, 1), "B2+$B$2+D$3");
+        assert_eq!(shift_formula("A1", -1, 0), "#REF!");
+        assert_eq!(shift_formula("\"A1\"&'B2'!C3", 1, 0), "\"A1\"&'B2'!C4");
+    }
+
+    // A reference moved past row 1048576 or column XFD is `#REF!`, as one
+    // moved before row 1 is; a cell text past the sheet is not a cell
+    // reference. The addition does not wrap.
+    #[test]
+    fn references_moved_out_of_the_sheet_are_ref_errors() {
+        assert_eq!(shift_formula("A1048576+1", 1, 0), "#REF!+1");
+        assert_eq!(shift_formula("XFD1", 0, 1), "#REF!");
+        assert_eq!(shift_formula("A1", i64::MAX, 0), "#REF!");
+        assert_eq!(shift_formula("A1", 0, i64::MIN), "#REF!");
+        assert_eq!(
+            shift_formula("A9223372036854775807+XFE1", 1, 1),
+            "A9223372036854775807+XFE1"
+        );
+    }
 }

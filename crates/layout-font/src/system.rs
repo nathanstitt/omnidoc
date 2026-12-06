@@ -1,12 +1,10 @@
 //! Font providers: a directory of font files, and the fonts of the
-//! operating system. Port of Go `system.go` and `osfont.go`.
+//! operating system.
 
 use std::path::PathBuf;
 
 use omnidoc_font::{Face, Provider};
-use omnidoc_gostd::to_lower;
-
-use crate::Logf;
+use omnidoc_xml::case::to_lower;
 
 /// Gives font files for the `local()` sources of `@font-face` rules. A
 /// provider that can also find a family by name and style gives itself in
@@ -117,23 +115,15 @@ impl SystemFontProvider for ChainFontProvider {
 /// The fonts that are installed on the system. The font list is made at
 /// the first lookup, one time for each process.
 #[derive(Default)]
-pub struct OsFontProvider {
-    logf: Option<Logf>,
-}
+pub struct OsFontProvider;
 
 impl OsFontProvider {
     pub fn new() -> OsFontProvider {
-        OsFontProvider::default()
-    }
-
-    pub fn with_logf(logf: Logf) -> OsFontProvider {
-        OsFontProvider { logf: Some(logf) }
+        OsFontProvider
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
-        if let Some(logf) = &self.logf {
-            logf(&message());
-        }
+        tracing::warn!("{}", message());
     }
 
     /// Reports whether a font file is the family that was requested. A
@@ -174,7 +164,7 @@ impl Provider for OsFontProvider {
                 fontdb::Style::Normal
             },
         })?;
-        let (source, _) = db.face_source(id)?;
+        let (source, index) = db.face_source(id)?;
         let fontdb::Source::File(path) = source else {
             return None;
         };
@@ -186,9 +176,59 @@ impl Provider for OsFontProvider {
                 return None;
             }
         };
+        // The callers read the first face of a file, so the face of a
+        // collection that the query found becomes a file of its own.
+        let Some(data) = collection_face(data, index) else {
+            self.log(|| format!("osfont: face {index} of {filename:?} cannot be read"));
+            return None;
+        };
         self.declares_family(&data, family, &filename)
             .then_some(data)
     }
+}
+
+/// The face `index` of a font file as an SFNT of its own. A file that is
+/// not a collection (`ttcf`) is its face 0. For a collection, the table
+/// directory of the face and its tables are copied to a new file, each
+/// table on a 4-byte boundary (OpenType, "Font Collections"). `None` if the
+/// face is not there or its directory points past the end of the file.
+fn collection_face(data: Vec<u8>, index: u32) -> Option<Vec<u8>> {
+    if data.get(..4) != Some(b"ttcf") {
+        return (index == 0).then_some(data);
+    }
+    let be16 = |at: usize| -> Option<usize> {
+        let b = data.get(at..at.checked_add(2)?)?;
+        Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
+    };
+    let be32 = |at: usize| -> Option<usize> {
+        let b = data.get(at..at.checked_add(4)?)?;
+        usize::try_from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok()
+    };
+    let index = usize::try_from(index).ok()?;
+    if index >= be32(8)? {
+        return None;
+    }
+    let dir = be32(12usize.checked_add(index.checked_mul(4)?)?)?;
+    let num_tables = be16(dir.checked_add(4)?)?;
+    let records = dir.checked_add(12)?;
+    let header_len = 12 + 16 * num_tables;
+    let mut out = data.get(dir..dir.checked_add(12)?)?.to_vec();
+    let mut tables = Vec::new();
+    let mut at = header_len;
+    for i in 0..num_tables {
+        let rec_at = records.checked_add(16 * i)?;
+        let rec = data.get(rec_at..rec_at.checked_add(16)?)?;
+        let (start, len) = (be32(rec_at + 8)?, be32(rec_at + 12)?);
+        let table = data.get(start..start.checked_add(len)?)?;
+        out.extend_from_slice(&rec[..8]);
+        out.extend_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
+        out.extend_from_slice(&rec[12..16]);
+        tables.extend_from_slice(table);
+        tables.resize(tables.len().next_multiple_of(4), 0);
+        at = header_len.checked_add(tables.len())?;
+    }
+    out.extend_from_slice(&tables);
+    Some(out)
 }
 
 impl SystemFontProvider for OsFontProvider {
@@ -299,7 +339,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Go TestFamilyMatches, TestNormalizeFamilyName.
     #[test]
     fn family_names() {
         assert_eq!(
@@ -317,7 +356,6 @@ mod tests {
         assert!(!family_matches("", "Arial") && !family_matches("Arial", ""));
     }
 
-    // Go TestDiskFontProvider*.
     #[test]
     fn disk_provider() {
         assert_eq!(
@@ -341,7 +379,104 @@ mod tests {
         assert_eq!(extension("A.TTF"), ".ttf");
     }
 
-    // Go TestOSFontProviderMissReturnsFalse.
+    // A request for `Arial` does not give "Arial Unicode MS". The lookup is
+    // by the exact family name, so each installed style of Arial is found.
+    // Which families are installed depends on the system.
+    #[test]
+    fn arial_is_not_arial_unicode() {
+        let os = OsFontProvider::new();
+        let db = crate::scan::system_fonts();
+        let installed = |family: &str| {
+            db.faces()
+                .flat_map(|f| &f.families)
+                .any(|(n, _)| n == family)
+        };
+        if !installed("Arial") {
+            eprintln!("Arial is not installed; skipped");
+            return;
+        }
+        for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+            let data = os
+                .load_styled("Arial", bold, italic)
+                .unwrap_or_else(|| panic!("Arial bold={bold} italic={italic}"));
+            let declared = Face::load_sfnt(&data).ok().and_then(|f| f.family_name());
+            assert_eq!(
+                declared.as_deref(),
+                Some("Arial"),
+                "bold={bold} italic={italic}"
+            );
+        }
+    }
+
+    /// A collection of the SFNT files `fonts`, each face with its own copy
+    /// of its tables.
+    fn make_collection(fonts: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = b"ttcf\x00\x01\x00\x00".to_vec();
+        out.extend_from_slice(&u32::try_from(fonts.len()).unwrap().to_be_bytes());
+        let mut body = Vec::new();
+        let first = 12 + 4 * fonts.len();
+        for font in fonts {
+            let base = first + body.len();
+            out.extend_from_slice(&u32::try_from(base).unwrap().to_be_bytes());
+            let mut face = font.clone();
+            let n = usize::from(u16::from_be_bytes([face[4], face[5]]));
+            for i in 0..n {
+                let at = 12 + 16 * i + 8;
+                let off = u32::from_be_bytes(face[at..at + 4].try_into().unwrap());
+                let moved = off + u32::try_from(base).unwrap();
+                face[at..at + 4].copy_from_slice(&moved.to_be_bytes());
+            }
+            body.extend_from_slice(&face);
+            body.resize(body.len().next_multiple_of(4), 0);
+        }
+        out.extend_from_slice(&body);
+        out
+    }
+
+    fn family_of(data: &[u8]) -> Option<String> {
+        Face::load_sfnt(data).ok().and_then(|f| f.family_name())
+    }
+
+    // Rule `osfont-ttc-face`: the face of a collection that the query
+    // finds is the face that the provider gives, not face 0.
+    #[test]
+    fn collection_face_is_the_requested_face() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let fonts = [
+            std::fs::read(dir.join("testdata/webfont.ttf")).unwrap(),
+            std::fs::read(dir.join("../../testdata/wpt/fonts/Ahem.ttf")).unwrap(),
+        ];
+        let families = fonts.each_ref().map(|f| family_of(f));
+        assert_ne!(families[0], families[1]);
+        let ttc = make_collection(&fonts);
+        for (index, want) in families.iter().enumerate() {
+            let face = collection_face(ttc.clone(), index as u32).unwrap();
+            assert_eq!(&family_of(&face), want, "face {index}");
+        }
+        assert_eq!(collection_face(ttc.clone(), 2), None);
+        assert_eq!(collection_face(ttc[..40].to_vec(), 1), None, "cut");
+        assert_eq!(
+            collection_face(fonts[0].clone(), 0).as_ref(),
+            Some(&fonts[0])
+        );
+        assert_eq!(collection_face(fonts[0].clone(), 1), None);
+    }
+
+    /// The bold face of Helvetica is face 1 of `Helvetica.ttc` on macOS.
+    /// Which families are installed depends on the system.
+    #[test]
+    fn bold_face_of_an_installed_collection() {
+        let os = OsFontProvider::new();
+        let Some(data) = os.load_styled("Helvetica", true, false) else {
+            eprintln!("Helvetica is not installed; skipped");
+            return;
+        };
+        let mut db = fontdb::Database::new();
+        db.load_font_data(data);
+        let faces: Vec<_> = db.faces().map(|f| f.weight).collect();
+        assert_eq!(faces, [fontdb::Weight::BOLD]);
+    }
+
     #[test]
     fn os_provider_miss() {
         let os = OsFontProvider::new();
@@ -349,8 +484,7 @@ mod tests {
             .load_styled("No Such Family 4f1c9", false, false)
             .is_none());
         assert!(os.load_local("Arial").is_none());
-        // Go TestOSFontProviderResolvesInstalledFont: a family that is
-        // installed gives a file that declares that family. Which families
+        // A family that is installed gives a file that declares that family. Which families
         // are installed depends on the system.
         for family in ["Helvetica", "DejaVu Sans", "Arial", "Liberation Sans"] {
             if let Some(data) = os.load_styled(&family.to_uppercase(), false, false) {

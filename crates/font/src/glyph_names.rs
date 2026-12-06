@@ -1,6 +1,5 @@
-//! Glyph names to characters. Port of `glyphsnames.GlyphToRune` of the Go
-//! font library (textlayout), which the Go font package uses for Type 1
-//! character maps and for the lookup by Adobe Glyph List name.
+//! Glyph names to characters, for Type 1 character maps and for the lookup
+//! by Adobe Glyph List name.
 
 #[path = "glyph_names_table.rs"]
 mod table;
@@ -21,7 +20,7 @@ fn is_word(c: u8) -> bool {
 /// The character of a glyph name, if it has one.
 ///
 /// The value is a `u32`, not a `char`: a name such as `uniD800` gives a
-/// surrogate value in Go, and `C99999` gives its number.
+/// surrogate value, and `C99999` gives its number.
 pub(crate) fn glyph_to_rune(glyph: &str) -> Option<u32> {
     let mut glyph = glyph;
     // "eight.lf" is "eight": `^(\w+)\.\w+$`, so one dot only.

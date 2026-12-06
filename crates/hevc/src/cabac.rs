@@ -1,5 +1,4 @@
-//! The CABAC arithmetic decoder (H.265 §9.3.4.3). Port of Go `cabac.go`.
-
+//! The CABAC arithmetic decoder (H.265 §9.3.4.3).
 use crate::bits::BitReader;
 use crate::Error;
 
@@ -92,13 +91,13 @@ pub(crate) struct Cabac<'a> {
 impl<'a> Cabac<'a> {
     /// Starts the decoder at the current position of `r`, which must be on
     /// a byte boundary.
-    pub fn new(mut r: BitReader<'a>) -> Result<Cabac<'a>, Error> {
+    pub(crate) fn new(mut r: BitReader<'a>) -> Result<Cabac<'a>, Error> {
         if !r.byte_aligned() {
-            return Err(Error::Invalid("CABAC init off byte boundary".into()));
+            return Err(Error::Invalid("CABAC init off a byte boundary"));
         }
         let offset = r.u(9);
         if r.failed || offset >= 510 {
-            return Err(Error::Invalid("CABAC init offset".into()));
+            return Err(Error::Invalid("CABAC init offset"));
         }
         Ok(Cabac {
             r,
@@ -108,7 +107,7 @@ impl<'a> Cabac<'a> {
     }
 
     /// A decoder with no data: each read fails.
-    pub fn empty() -> Cabac<'a> {
+    pub(crate) fn empty() -> Cabac<'a> {
         Cabac {
             r: BitReader::new(&[], "slice data"),
             range: 510,
@@ -118,13 +117,13 @@ impl<'a> Cabac<'a> {
 
     /// Starts the decoder again at the current position of its reader
     /// (after PCM samples).
-    pub fn restart(&mut self) -> Result<(), Error> {
+    pub(crate) fn restart(&mut self) -> Result<(), Error> {
         let r = std::mem::replace(&mut self.r, BitReader::new(&[], "slice data"));
         *self = Cabac::new(r)?;
         Ok(())
     }
 
-    pub fn decode_bin(&mut self, ctxs: &mut [CtxModel], ctx_idx: usize) -> u32 {
+    pub(crate) fn decode_bin(&mut self, ctxs: &mut [CtxModel], ctx_idx: usize) -> u32 {
         let ctx = &mut ctxs[ctx_idx];
         let q = (self.range >> 6 & 3) as usize;
         let lps_range = RANGE_TAB_LPS[usize::from(ctx.state)][q];
@@ -151,7 +150,7 @@ impl<'a> Cabac<'a> {
         bin
     }
 
-    pub fn decode_bypass(&mut self) -> u32 {
+    pub(crate) fn decode_bypass(&mut self) -> u32 {
         self.offset = self.offset << 1 | self.r.u(1);
         if self.offset >= self.range {
             self.offset -= self.range;
@@ -161,7 +160,7 @@ impl<'a> Cabac<'a> {
         }
     }
 
-    pub fn decode_bypass_bits(&mut self, n: usize) -> u32 {
+    pub(crate) fn decode_bypass_bits(&mut self, n: usize) -> u32 {
         let mut v: u32 = 0;
         for _ in 0..n {
             v = v.wrapping_shl(1) | self.decode_bypass();
@@ -169,7 +168,7 @@ impl<'a> Cabac<'a> {
         v
     }
 
-    pub fn decode_terminate(&mut self) -> u32 {
+    pub(crate) fn decode_terminate(&mut self) -> u32 {
         self.range -= 2;
         if self.offset >= self.range {
             return 1;
@@ -181,7 +180,7 @@ impl<'a> Cabac<'a> {
         0
     }
 
-    pub fn failed(&self) -> bool {
+    pub(crate) fn failed(&self) -> bool {
         self.r.failed
     }
 }

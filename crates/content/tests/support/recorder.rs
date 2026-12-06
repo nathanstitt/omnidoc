@@ -29,13 +29,13 @@ pub enum Op {
     },
     Shading(GridShader, BlendMode),
     PushClip(Path, FillRule),
-    BeginGroup,
-    EndGroup {
+    BeginGroup {
         alpha: f64,
         blend: BlendMode,
         clip: i32,
         soft: i32,
     },
+    EndGroup,
     Save,
     Restore,
     BuildClipMask {
@@ -95,8 +95,8 @@ impl Shader for GridShader {
 
 /// A device that records each call. It paints nothing.
 ///
-/// A shading is recorded as the Go recorder records it: a grid of the device
-/// size, sampled at the pixel centers.
+/// A shading is recorded as a grid of the device size, sampled at the pixel
+/// centers.
 pub struct Recorder {
     size: (u32, u32),
     pub ops: Vec<Op>,
@@ -135,8 +135,7 @@ impl Recorder {
     }
 
     /// The id of a mask; -1 for no mask. A mask that this recorder did not
-    /// make (a caller combined two masks) is recorded with its pixels, as
-    /// the Go recorder does.
+    /// make (a caller combined two masks) is recorded with its pixels.
     fn mask_id(&mut self, mask: Option<&GroupMask>) -> i32 {
         let Some(mask) = mask else {
             return -1;
@@ -183,7 +182,7 @@ impl Device for Recorder {
     }
 
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, blend: BlendMode) {
-        // The Go recorder writes straight alpha (`recStraight`).
+        // The recorder keeps straight alpha.
         let mut pix = img.clone();
         if pix.alpha == AlphaKind::Premultiplied {
             for px in pix.data.chunks_exact_mut(4) {
@@ -244,11 +243,7 @@ impl Device for Recorder {
         self.ops.push(Op::PushClip(path.clone(), rule));
     }
 
-    fn begin_group(&mut self) {
-        self.ops.push(Op::BeginGroup);
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
@@ -256,12 +251,16 @@ impl Device for Recorder {
         soft_mask: Option<&GroupMask>,
     ) {
         let (clip, soft) = (self.mask_id(clip_mask), self.mask_id(soft_mask));
-        self.ops.push(Op::EndGroup {
+        self.ops.push(Op::BeginGroup {
             alpha,
             blend,
             clip,
             soft,
         });
+    }
+
+    fn end_group(&mut self) {
+        self.ops.push(Op::EndGroup);
     }
 
     fn save(&mut self) {

@@ -34,7 +34,7 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/layout` (`page.go`, `borderradius.go`, `gradient.go`) | `crates/layout` | Ported. `Item` (a struct with a kind and each payload) is an enum |
 | `pkg/resource` `loader.go`, data URLs of `http.go` | `crates/resource` | Ported, with a Go defect not copied (see "DirLoader with a relative base"). The loader has no context (see "Cancellation") |
 | `pkg/resource` `http.go` (`HTTPLoader`), Go `net/http` client redirects, `x/net/http/httpproxy` | `crates/resource` `http.rs` (`HttpLoader`, `redact`), `proxy.rs` (`ProxyConfig`, `ProxyFunc`) | Ported with `ureq` 2.12 and `rustls` (owner decision, 2026-12-05), with Go defects not copied (see "HTTP loader"). Cancellation by context is not ported |
-| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_gostd::url` | Ported for the parts the loader uses |
+| Go `net/url` (`Parse`, `ResolveReference`, `String`, `EscapedPath`, `Userinfo`), `net/netip.ParseAddr` | `omnidoc_resource::url` | Ported for the parts the loader uses; `String` is `Display` |
 | `pkg/internal/layout/font` | `crates/layout-font` | Ported |
 | `adrg/sysfont` | `fontdb` 0.23 | Replaced |
 | `pkg/internal/layout/inline` (all files) | `crates/inline` | Ported |
@@ -64,20 +64,20 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/xlsx` reader (`xlsx.go`, `parse.go`, `styles.go`, `value.go`, `colwidth.go`, `coords.go`, `formula.go`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `rels.go`); `pkg/internal/numfmt` | `crates/xlsx` (`omnidoc-xlsx`) | Ported as a public crate (tinycld uses it) |
 | `pkg/xlsx` editor (`edit.go`, `edit_sheet.go`, `edit_styles.go`, `internal/xmlpart`, `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go`, `pivots.go`) | `crates/xlsx/src/edit/` (`File`, `SheetEdit`, `StylePatch`); `crates/zip/src/writer.rs` | Ported, with the write half of `cf.go`, `comments.go`, `hyperlinks.go`, `autofilter.go` (`edit/features.rs`) and `pivots.go` (`edit/pivots.rs`) |
 | `pkg/omnidoc` `xlsx_frontend.go` | `crates/omnidoc` `xlsx.rs`; `OpenOptions::sheets` (Go `WithSheets`); `ErrorKind::SheetNotFound` | Ported |
-| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages of `x/text` are `charmap.rs` (generated) and `encoding_rs` with the `x/text` rules. Cancellation by context is not ported |
+| `pkg/xls` (`xls.go`, `record.go`, `workbook.go`, `sheet.go`, `styles.go`, `codepage.go`) | `crates/xls` (`omnidoc-xls`): `open`, `open_bytes`, `is_xls`, `Error` | Ported as a public crate. The code pages are `encoding_rs`, and `charmap.rs` (generated from `x/text`) for the DOS code pages that `encoding_rs` does not have. Cancellation by context is not ported |
 | `pkg/omnidoc` `xls_frontend.go` | `crates/omnidoc` `xlsx.rs` (`xls_workbook_html`), `Format::Xls` in `document.rs` | Ported |
 | `pkg/internal/epub`; `pkg/omnidoc` `epub_frontend.go` | `crates/omnidoc` `epub.rs` (`Book`, `book_to_html`, `EpubLoader`); `Format::Epub` in `document.rs` | Ported. The OPF and container are read with `omnidoc_xml::unmarshal::root` |
 | `pkg/internal/pptx`; `pkg/omnidoc` `pptx_frontend.go` | `crates/omnidoc` `pptx.rs` (`Presentation`, `presentation_to_html`); `Format::Pptx` in `document.rs` | Ported. The parts are streamed with `omnidoc_xml::decoder::Decoder` |
-| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_gostd::path` (the XLSX copies use it) | Ported |
-| Go `net/http.DetectContentType` | `omnidoc_gostd::sniff::detect_content_type` | Ported |
+| Go `path` (`Clean`, `Join`, `Dir`, `Base`, `Ext`) | `omnidoc_zip::path` (the XLSX copies use it) | Ported |
+| Go `net/http.DetectContentType` | `crates/omnidoc/src/sniff.rs` (`detect_content_type`, private) | Ported |
 | Go `xml.Decoder.Token` (the checks over `RawToken`) | `omnidoc_xml::decoder::Decoder` | Ported |
 | `encoding/xml` `Unmarshal`, `beevik/etree` (XLSX, EPUB) | `quick-xml` and `crates/xml` (`omnidoc-xml`: `dom.rs`, `unmarshal.rs`; `omnidoc_xlsx::dom` re-exports `dom`) | Replaced. `unmarshal.rs` keeps the `Unmarshal` rules that change a result |
-| `time.Time` (the date arithmetic of `numfmt`) | `crates/gostd/src/time.rs` | Reproduced: the Go calendar code with wrapping arithmetic |
+| `time.Time` (the date arithmetic of `numfmt`) | `crates/xlsx/src/time.rs` (`omnidoc_xlsx::DateTime`) | Rewritten: the proleptic Gregorian calendar with checked arithmetic (rule `no-go-int-wrap-time`) |
 | `pkg/internal/layout/paint` | `crates/layout-paint` | Ported |
 | `pkg/internal/boxwalk`, `pkg/internal/csvwrite`; `pkg/omnidoc` `csvwrite_backend.go` | `crates/omnidoc/src/write/` (`boxwalk.rs`, `csv.rs`): `Document::write_csv`, `write_tsv`, `CsvOptions` | Ported |
 | `pkg/internal/rtfwrite`, `pkg/internal/imageconv`; `pkg/omnidoc` `rtfwrite_backend.go` | `crates/omnidoc/src/write/rtf.rs`: `Document::write_rtf`, `RtfOptions`; `write/imageconv.rs` (`decode_config`, `transcode_to_png`); the reflow renderer keeps the loader of its source (Go `reflowResources`) | Ported |
 | `pkg/docx` writer (`write.go`, `write_body.go`, `write_parts.go`) | `crates/docx/src/write.rs`: `Document::to_bytes`, `save`, `add_image`, `default_styles`; `ErrorKind::InvalidDocument`, `TooLarge` | Ported as a public API of `omnidoc-docx`. Cancellation by context is not ported |
-| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/svgwrite` (`SvgDevice`, a `Device`); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
+| `pkg/internal/svgwrite`; `pkg/omnidoc` `svgwrite_backend.go` (`WriteSVG`, `paintVector`) | `crates/omnidoc/src/svgwrite.rs` (`SvgDevice`, a `Device`; the crate `omnidoc-svgwrite` until phase 4, merged into `omnidoc`, its one user); `Document::write_svg`, `SvgOptions` in `crates/omnidoc/src/document.rs` | Ported. Cancellation by context is not ported |
 | `pkg/internal/pdfwrite`; `pkg/omnidoc` `pdfwrite_backend.go` (`WritePDF`) | `crates/pdfwrite` (`omnidoc-pdfwrite`: `write_document`, `Options`, `PageDevice`, a `Device`); `Document::write_pdf`, `PdfOptions` in `crates/omnidoc/src/document.rs` | Ported, with Go defects not copied (see "PDF writer"). `PDFOptions.Print` and `BundledFonts` are not ported (Go `WritePDF` does not read them). Cancellation by context is not ported |
 | `pkg/internal/epubwrite`; `pkg/omnidoc` `epubwrite_backend.go` | `crates/omnidoc/src/write/epub.rs`: `Document::write_epub`, `EpubOptions`. `omnidoc_zip::Writer::add_stored` writes the stored `mimetype` entry | Ported. Cancellation by context is not ported |
 | `pkg/internal/pptxwrite`; `pkg/omnidoc` `pptxwrite_backend.go` | `crates/omnidoc/src/write/pptx.rs`: `Document::write_pptx`, `PptxOptions` | Ported. Cancellation by context is not ported |
@@ -86,18 +86,18 @@ The contract is [PARITY-CONTRACT.md](PARITY-CONTRACT.md). This file has only wha
 | `pkg/internal/htmlwrite`; `pkg/omnidoc` `htmlwrite_backend.go` | `crates/omnidoc/src/write/html.rs`: `Document::write_html`, `HtmlWriteOptions`; `html::write` with the XHTML mode for the EPUB writer | Ported |
 | `pkg/internal/extract`; `pkg/omnidoc` `pdf_backend.go` (`cssboxRoot`, `dataURILoader`) | `crates/omnidoc/src/extract/` (`collect.rs`, `words.rs`, `bidi.rs`, `blocks.rs`, `tables.rs`, `images.rs`, `lower.rs`); `Renderer::Pdf { root }` (a `OnceLock`) and `DataUriLoader` in `document.rs`; `PageResources::with_log_prefix` in `crates/raster` | Ported, with Go defects not copied (see "PDF structure extraction") |
 | `pkg/omnidoc` `convert.go` (`ConvertOptions`, `Convert`, `ConvertFile`, `Document.Write`) | `crates/omnidoc/src/convert.rs`: `convert`, `convert_file`, `ConvertOptions`, `Document::write`; `PdfOptions::print`, `SvgOptions::page` | Ported. `ConvertOptions.HTML` (a list of options) is `open: OpenOptions`. An http(s) input is fetched with `Document::open_url`. Cancellation by context is not ported |
-| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `omnidoc_gostd::os` | Reproduced: the error texts of omnidoc hold it |
+| Go `*os.PathError` text (`os.ReadFile`, `os.Create`, `os.WriteFile`, `os.MkdirAll`) | `std::fs`; the `std::io::Error` is the `source()` of the omnidoc error | Not reproduced (owner decision, 2026-12-05: error text need not match Go). The Go `os` texts are removed |
 | `pkg/crop`; the Catmull-Rom path of `x/image/draw` (`Kernel.Scale` with `scaleX_RGBA`, `scaleX_NRGBA`, `scaleY_RGBA_Src`) | `crates/omnidoc/src/crop.rs` (`omnidoc::crop`: `rect`, `scale`, `scale_rect`, `Options`, `Strategy`, `Weights`, `Rect`); `ErrorKind::InvalidSize` (Go `crop.ErrInvalidSize`) | Ported. `Weights` has `Option<f64>` in place of pointers; sizes are `u32` |
 | `pkg/omnidoc` `image_backend.go` (`WriteImage`, `WriteImageRect`, `EncodeImage`, `EncodeImageRect`); `pkg/internal/webp` `Encode` | `crates/omnidoc/src/image_out.rs`: `Document::write_image`, `write_image_rect`, `encode_image`, `encode_image_rect`, `ImageOptions` | Ported |
 | `image/png`, `image/jpeg` (encoding), `HugoSmits86/nativewebp` | `png` 0.18, `image` 0.25 (JPEG encoder), `image-webp` 0.2 (lossless encoder) | Replaced |
 | `pkg/internal/markdownwrite`; `pkg/omnidoc` `markdown_backend.go`, `image_export.go` | `crates/omnidoc/src/write/` (`markdown.rs`, `images.rs`): `Document::write_markdown`, `write_text`, `MarkdownOptions` | Ported, with two Go defects not copied (see "Structure writers") |
 | — | `crates/html-bench` | New: times the HTML pipeline on one file (`--by-kind` for a profile). Go side: `pkg/omnidoc/htmlbench_test.go` |
 | `golang.org/x/image/colornames` | the table in `crates/css/src/color.rs` | Replaced (149 names, written out by a Go test) |
-| `strconv.ParseFloat`, `strconv.Atoi`, `strings.ToLower`, `strings.EqualFold` | `crates/gostd` | Reproduced: the Go number syntax and the simple case mapping decide what CSS text means |
+| `strconv.ParseFloat`, `strconv.FormatFloat` (`%g`), `strconv.Atoi`, `strings.ToLower`, `strings.ToUpper`, `strings.EqualFold`, `strconv.Quote` | `omnidoc_xml::number` (`parse_float`, `parse_float_or_inf`, `format_g`), `omnidoc_xml::case` (`to_lower`, `to_upper`, `equal_fold`), `str::parse::<i64>` (with `IntErrorKind` where the reader keeps the limit of an overflow), `{:?}` for quoting; in CSS, `crates/css/src/number.rs` and the ASCII case functions of `str` | The float grammar and the simple case mapping are reproduced where other crates use them. `str::parse::<i64>` has the `Atoi` grammar. Quoting is Rust `{:?}` (owner decision, 2026-12-05: error text need not match Go). CSS text no longer uses them: the CSS number grammar and ASCII case (rules `css-number-grammar`, `css-keyword-ascii-case`) |
 | `textlayout` fonts | `skrifa` 0.50 | Replaced |
-| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `flag.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
-| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `crates/omnidoc-cli/src/flag.rs`; `convert.rs` `rel` | Reproduced, not `clap`: the flag syntax, the error text and the usage layout are a contract |
-| `pkg/internal/function` (all files) | `crates/function` | Ported. `Func` (an interface with five implementers) is the enum `Function` |
+| `cmd/omnidoc` (`main.go`, `args.go`, `convert.go`, `crop.go`, `rasterize.go`) | `crates/omnidoc-cli` (the binary `omnidoc`): `main.rs`, `convert.rs`, `rasterize.rs`, `crop.rs` | Ported, with Go defects not copied (see "Command line") |
+| Go `flag` (the parts the command uses), `strconv.ParseInt(s, 0, 64)`, `ParseBool`, `filepath.Rel` | `clap` (derive); `convert.rs` `rel` | Replaced by `clap` in phase 4 (2026-12-06): `--name` only, decimal numbers (see "Command line") |
+| `pkg/internal/function` (all files) | `crates/raster/src/function` (the crate `omnidoc-function` until phase 4; merged into `omnidoc-raster`, its one user) | Ported. `Func` (an interface with five implementers) is the enum `Function` |
 | `math.Pow`, `Sin`, `Cos`, `Atan2`, `Log`, `Log10` | `libm` crate | Replaced. Not the platform C library, so a result is the same on each platform |
 | `crypto/md5`, `crypto/sha256`, `crypto/sha512`, `crypto/aes` | `md-5`, `sha2`, `aes` (RustCrypto) | Replaced. CBC and RC4 are written in `crypt.rs` |
 
@@ -165,7 +165,8 @@ that `crates/pdf/src/differential.rs` compares.
 - `RasterDevice::new` returns `None` above 65535 px on a side (`vello_cpu` limit). Go had no limit.
 - The device is deferred. Pixels exist only after `finish()`; Go painted into a caller-owned image.
 - `NewRegion` / `WriteBounds` (sub-region render) are not ported (see "Region rendering").
-- `SetLogf` is not ported. The Go device logs no degradation on these paths today.
+- The Go device log setter is not ported: the Rust crates log through `tracing`. The Go device
+  logs no degradation on these paths today.
 - `build_clip_mask` unions children with source-over (`a + b − ab`); Go used `max`. They differ
   only where two antialiased edges overlap.
 - An image edge is antialiased; Go tested the pixel center.
@@ -225,38 +226,25 @@ that `crates/pdf/src/differential.rs` compares.
 - A `LineTo` or `CubeTo` with no current point starts a subpath as the Go stroker did.
 - `clamp8` rounds half up; CMYK conversion is the naive `(1−c)(1−k)`.
 - Blend math keeps the Go `math.Min`/`math.Max` NaN result.
-- Raster (Go defects kept, each a follow-up): the colours of an image with an `/SMask` are
-  divided by the mask alpha as if they were premultiplied, and wrap above 255, so such an image
-  is too bright where the mask is not opaque; a 16-bit image sample is its high byte divided by
-  65535, so a 16-bit image is almost black; a font is made again at each `Tf`.
-- Content: text is not under the soft mask (Go does not wrap glyph paint calls); a pattern fill
-  does not go to the graphics sink; `Tf` reads the size from the last operand; the operand stack
+- Raster (Go defect kept, fixed 2026-12-06): a font was made again at each `Tf`. Now a font
+  object is made one time for each page (see "Slow paths").
+- Content: `Tf` reads the size from the last operand; the operand stack
   keeps the last 64 operands.
 - Function: an empty array is "missing" (a nil slice in Go), except `/Bounds` of a stitching
   function with one sub-function (an accepted Go defect).
-- Function: a PostScript word is a number if Go `strconv.ParseFloat` accepts it: underscores
-  between digits, hexadecimal floats, `inf`, `nan`; a value that overflows is an operator.
-- Function: a program error gives zeros that are not clamped to `/Range`; a short stack is
-  right-aligned in the outputs; `div`, `idiv` and `mod` by zero give 0; `not` of a value that is
-  not 0 or 1 is the bitwise complement.
-- Function: a float goes to an integer with saturation, NaN to 0 (in Go it depends on the CPU).
+- Function: a short stack is right-aligned in the outputs; `div`, `idiv` and `mod` by zero give
+  0.
 - Function: a sampled function with many dimensions of size 1 visits 2^m corners, as Go does.
 - PDF: numbers go through `f64` in the lexer, so an integer above 2^53 loses precision. A value
   out of the integer range saturates (in Go the result depends on the CPU).
-- PDF: an empty `/Kids` array counts as no array (it is a nil slice in Go), so such a node with
-  `/Contents` or `/MediaBox` and no `/Type` is a page.
-- PDF: `/DP` is read only if `/DecodeParms` is absent; a null `/DecodeParms` hides `/DP`.
 - PDF: a lexer error in the two tokens after an integer, or in the token after `>>`, fails the
   object.
 - PDF: cross-reference entries that were read before an error stay, and the rebuild adds to them.
 - PDF: only the empty user password is tried. `aes_cbc_decrypt` gives malformed input back as it
   is, less the IV block.
-- Filter: predictor arithmetic on `Colors`, `BitsPerComponent` and `Columns` wraps as Go `int`
-  does. A bytes-per-pixel of 0 (negative `Colors`) makes PNG "Sub" add each byte to itself.
-- Filter: an ASCII85 group above `s8W-!` wraps to 32 bits and is not an error.
 - Filter: a truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
-- Filter: a zlib stream with a wrong Adler-32 is decoded again as raw deflate, and is an error
-  only if that fails also. The zlib header test is the Go test (no preset dictionary).
+- Filter: the zlib header test is the Go test (no preset dictionary); data that fails it is read
+  as raw deflate.
 
 ## Go defects not reproduced (owner decision, 2026-12-01)
 
@@ -344,11 +332,8 @@ Where `skrifa` and the Go library differ, `Program` reproduces Go:
   start if it is not there already. A Type 1 `closepath` adds that line and leaves the current
   point of the Go library where it was, so the next `moveto` adds it again.
 - A standalone CFF font has no character map, advance 0 and no metrics.
-- The Type 1 character map is `cmap[GlyphToRune(name)] = gid` for each glyph in order: the last
-  glyph wins (`$` is `dollar.oldstyle`) and each name with no character goes to U+0000.
-- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`. A
-  font with no OS/2 table gives the default metrics (0.8, 0.2, 0): the Go library dereferences a
-  nil table and the Go caller recovers from the panic. Quirk kept; a candidate for a later fix.
+- SFNT metrics: the OS/2 typographic values if the font sets USE_TYPO_METRICS, else `hhea`
+  (also with no OS/2 table: rule `sfnt-no-os2-metrics`).
 
 PDF fonts: Go makes the glyph source of each font in the page resources of 48 fixture PDFs (54
 fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs` compares
@@ -357,10 +342,11 @@ fonts; 3 give an error class) and decodes four byte strings; `tests/pdf_fonts.rs
 Accepted Go defect (2026-12-01): the Go Type 1 charstring parser has no `div` operator, so it cannot
 load a glyph that uses it: 22 glyphs of the 8 bundled Type 1 fonts (`hyphen.alt`,
 `hyphendbl.alt`, `tie`, `undertie`, `undertieinverted`) have no outline and advance 0 in Go.
-`Program` draws them. One visible effect: in a bundled font with no `/Encoding`, code 0 goes
-through the Type 1 character map entry for U+0000, which is the last glyph with no character
-(`hyphendbl.alt`). Go shows nothing for code 0 there; Rust shows that glyph. The tests count the
-class (22 glyphs in `programs`, code 0 of 17 fonts in `pdf_fonts`).
+`Program` draws them. One visible effect was that in a bundled font with no `/Encoding`, code 0
+went through the Type 1 character map entry for U+0000, which was the last glyph with no
+character (`hyphendbl.alt`); since rule `type1-cmap-standard-names` U+0000 is not mapped, and
+code 0 shows nothing, as in Go. The tests counted the class (22 glyphs in `programs`, code 0 of
+17 fonts in `pdf_fonts`).
 
 Accepted difference (2026-12-01): damaged font programs. `skrifa` and the Go library are different
 parsers and do not accept the same damaged fonts. `tests/damaged_programs.rs` measures 900
@@ -402,27 +388,16 @@ Design differences from Go:
 - `UsedPage::margin_boxes` is in slot order. Go gives map order.
 - `compute_margin_box` is a function; in Go it is a method of `Stylesheet` that does not use the
   sheet.
-- The declaration probe (`decl_survives_substitution`): Go changes each field of a style by
-  reflection and applies the declaration; an enumeration gets a value out of range. Rust uses
-  two probes with two different enum variants. The result is the same, including the cases
-  where a declared value is equal to a probe value.
+- Validity of a declaration with `var()`: Go applies it to a probe style (each field changed by
+  reflection) and calls it valid if the probe changes. Rust has no probe: `apply_declaration`
+  returns whether the property accepts the value, and leaves the style as it was if not (see
+  `css-no-probe`).
 - Limits where Go has none (its stack grows): `color-mix()` nested above 64 levels is not a
   colour; an `@media` block nested above 64 levels is ignored.
 - Input is `&str`. Go accepts bytes that are not UTF-8; the caller of the Rust crate converts.
 
 Quirks kept (each is Go behaviour that the recording has; candidates for follow-ups):
 
-- `rem` is read as `em`.
-- After `color: var(--invalid)`, a later `color: red` with no `var()` does not apply: only a
-  later declaration with a valid `var()` makes the property valid again.
-- A declared value that is equal to a probe value (`z-index: var(--z)` with 24415) is dropped.
-- In the `background` shorthand all the text after `/` is the size, so
-  `url(a) top / cover fixed` is invalid.
-- `object-position: right 25%` gives x = 25 %.
-- `page: Auto` is the page name `auto`.
-- A declaration list is split at each `;`, also in `url(...)`.
-- `border: 1px bogus red` ignores the component that is not known.
-- `repeat(auto-fill, 0.000000001px)` counts its repetitions one by one (a long loop).
 - A pseudo-element selector (`::before`) is dropped here; the layout has its own path.
 
 For the HTML speed goal: `Resolver::compute` tests each rule of each sheet against each element,
@@ -539,24 +514,10 @@ Design differences from Go:
 
 Quirks kept:
 
-- The two parts of a block that a page break splits share their background layers: each part
-  moves the layers when it moves to its page, so a background image or gradient of a split
-  block is displaced.
-- A relatively positioned block that is split is painted whole on the page of its top (the
-  stacking context has the fragment before the split), with the X of its glyphs moved by the
-  page margin and its Y not.
-- The other children of the root than the body are shared by the pages; each page moves them by
-  its margin again.
 - The header strips of a collapsed table that repeat on a later page are found by their
   position in the header band; a strip of height 0 at the band edge repeats too.
-- Each implicit grid track has the first size of `grid-auto-rows` / `grid-auto-columns`. Go
-  means to cycle through the list, and its index is always 0.
-- A grid container does not take its absolutely positioned children out of its items.
-- The visual order is that of the Go library: runs where the level direction changes, in
-  logical order (reversed for an RTL paragraph). For levels above 1 (a number in right-to-left
-  text) this is not the full rule L2 of UAX #9. A follow-up.
 - After a paragraph separator in a line (a carriage return that a face has a glyph for), the
-  rest of the line has the direction of the run before it.
+  rest of the line has the level of the character before it.
 - Text is shaped one character at a time, with no kerning and no ligatures, but for the scripts
   of `needs_complex_shaping`.
 - A line breaks at spaces only (and between clusters where `word-break` permits); there is no
@@ -586,8 +547,8 @@ Design differences from Go:
   is the node.
 - The several `Build…` functions of Go are one `build` with a media parameter.
 - There is no panic recovery around box generation.
-- `css::Transform::default()` is all zeros (the Go zero value): an anonymous box has the zero
-  style, and its dump must be equal.
+- `css::Transform::default()` is the identity (the Go zero value is all zeros), so an
+  anonymous box, which has the default style, has no transform (rule `anon-fragment-identity`).
 
 ## CSS layout engine (in progress)
 
@@ -607,7 +568,7 @@ fragments, 25 636 items, 0 differences**. Not compared: the 15 documents with SV
 is not ported yet.
 
 The generated grid documents found one difference that the literals of the Go tests did not
-reach (the implicit track quirk below).
+reach (the implicit track sizes, since fixed: rule `grid-auto-tracks-cycle`).
 
 Pagination: `Engine::layout_paged` (pages of one size) and `Engine::layout_paged_doc` (`@page`
 rules: sizes, margins, named pages, margin boxes with counters, named strings and running
@@ -636,9 +597,9 @@ Design differences from Go:
   in Go it is in `Layout`.
 - No cancellation (see "Cancellation") and no panic recovery in `layout`.
 - A copy of a fragment (a part of a split block, the root and body of a page) shares its
-  children by index, and its background layers and glyph lists by `Rc<RefCell<…>>`, as the
-  shallow copies of Go share them by pointer. So `Engine` and `Frags` are not `Send`; the pages
-  that they give are.
+  children by index, as the shallow copies of Go do. Its background layers are its own, and its
+  glyph lists are shared by `Rc` until a move copies them (Go shared both by pointer). So
+  `Engine` and `Frags` are not `Send`; the pages that they give are.
 - The margin boxes of a page are in slot order (`BTreeMap`). In Go the order is that of a map
   iteration.
 - The caller takes the canvas background (`propagate_canvas_background`) before a paged layout
@@ -652,18 +613,7 @@ Design differences from Go:
 - GIF, WebP and HEIF images do not decode yet (logged).
 - An SVG reference is found by its text (`.svg`, `data:image/svg`); Go reads the content.
 
-Quirks kept:
-
-- The positioned descendants of a table caption that wait for a stacking context are dropped.
-- The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
-  the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
-  a zero matrix.
-- A rule (underline, border of an inline box) does not move with the relative offset of its
-  box (`translate_items`).
-- Each background layer uses the repeat, position, size, origin and clip of the box, not of
-  the layer.
-- A rounded box paints no inset shadow.
-- A percentage `height` is a percentage of the width of the containing block.
+The Go quirks that the port first kept here are fixed (see "Fixed after the port").
 
 ## SVG filter primitives
 
@@ -983,8 +933,8 @@ differences**. `Engine::unported` is removed: nothing is left that it can name.
 ## Compound files (CFB)
 
 `crates/cfb` (Go `pkg/internal/cfb`) reads OLE2 containers: the header, the DIFAT, the FAT, the
-directory tree, the mini stream. The error text is the Go text (`%q` through
-`omnidoc_gostd::quote`, `%w` wrappers through `Error::within`), because callers show it.
+directory tree, the mini stream. A name is found with the simple case folding of
+`omnidoc_xml::case::equal_fold`.
 
 Go `TestRecordCFB` (`pkg/internal/cfb/portcfb_test.go`) records a text transcript (each `List`
 entry, each `ReadStream` result with an FNV-1a hash, and `Has`/`HasStream`/`ReadStream` probes)
@@ -996,8 +946,6 @@ inputs (407 opened), 0 differences**.
 Mutation check: 14 changes, 13 detected. Not detected: the limit of the DIFAT walk, which is
 equivalent (the cycle check stops the walk first).
 
-`omnidoc_gostd::quote` escapes the characters that Rust can tell are not printable; Go
-`unicode.IsPrint` uses the Unicode tables, so a rare format character can be quoted differently.
 
 ## ZIP archives
 
@@ -1154,7 +1102,7 @@ that is not well-formed fails at the same point as in Go, but the error text is 
 Intended divergences:
 
 - `column_name` above 8 letters: Go panics (an index out of range); Rust gives the letters.
-- `gostd::to_upper` keeps a character whose upper case has more than one character (Go
+- `omnidoc_xml::case::to_upper` keeps a character whose upper case has more than one character (Go
   `unicode.ToUpper` does the same; `str::to_uppercase` does not).
 - Cancellation: Go `OpenBytes` takes a context and checks it between sheets. The Rust reader
   has no context (see "Cancellation").
@@ -1226,12 +1174,11 @@ Intended divergences:
   content are the same.
 
 Quirks kept: a cache name is matched to a date header with the 13 date layouts of Go
-`cacheNameLayouts` through `omnidoc_gostd::time::parse_date` (Go `time.Parse` for date fields:
+`cacheNameLayouts` through `parse_date` of `crates/xlsx/src/time.rs` (Go `time.Parse` for date fields:
 the two-digit year rule, padded and unpadded fields, month names in any ASCII case, a space that
-matches more spaces); `cacheId` and `rId` numbers wrap past `i64::MAX` as in Go; a text,
+matches more spaces); a text,
 CDATA or attribute value with a character that XML does not allow is a parse error
-(`illegal character code U+0001`), as Go `encoding/xml` gives it; a duplicate zip name keeps the first entry; a leading byte order mark of a part
-is written back (Go `etree` keeps it as text); an empty `definedNames` is removed with no
+(`illegal character code U+0001`), as Go `encoding/xml` gives it; a duplicate zip name keeps the first entry; an empty `definedNames` is removed with no
 change to the dirty state; Excel's default row height is 12.75 pt for Arial 10, else 15 pt.
 
 Tests: Go `TestRecordXLSXEdit` (`pkg/xlsx/portedit_test.go`) runs scripts of edit operations
@@ -1279,13 +1226,11 @@ from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the fo
 `ErrUnsupportedVersion`, `ErrCorrupt`, `ErrTooLarge`), with the Go text; `Error::Sheet` is the
 `sheet %q: %w` wrapper and `Error::root` gives the sentinel past it.
 
-- The single-byte code pages (`charmap.rs`) are generated from Go `x/text` by
-  `TestGenXLSCodePageTables` (`OMNIDOC_GEN_XLS_TABLES=<file>`), so each byte gives the Go
-  character.
-- The CJK code pages use the decode loops of `x/text` (which bytes a bad sequence consumes) and
-  `encoding_rs` for the character of a valid pair. `x/text` has no character where WHATWG gives a
-  private use character, and none for the 19 GBK pairs that GB18030-2022 changed; these give
-  U+FFFD.
+- The code pages that `encoding_rs` has (866, 874, the CJK code pages, 1250 to 1258, Mac Roman
+  and Mac Cyrillic) decode through `encoding_rs` as it is (rule `xls-codepage-encoding-rs`).
+  The DOS code pages that it does not have (437, 850, 852, 855, 858, 860, 862, 863, 865) are
+  tables in `charmap.rs`, generated from Go `x/text` by `TestGenXLSCodePageTables`
+  (`OMNIDOC_GEN_XLS_TABLES=<file>`).
 - The Go Latin-1 fallback of `decodeBytes` is not ported: the `x/text` decoders that it wraps
   never return an error.
 - No cancellation: Go checks the context before each sheet and every 4096 records. Not ported
@@ -1293,8 +1238,8 @@ from its compound file into the `Workbook` of `omnidoc-xlsx`; `is_xls` is the fo
 
 Quirks kept: font index 4 reads record 3 (the Go `ifnt >= 4` test); a cell outside the grid of
 the XFs keeps its own `style_id`; a padding cell with an XF past the table gets XF 0; a LABEL
-whose string is cut keeps the characters before the cut; the STRING of a formula is lost when
-another record (except SHRFMLA, ARRAY, TABLE) comes first.
+whose string is cut keeps the characters before the cut. (The STRING of a formula: fixed, rule
+`xls-formula-string`.)
 
 Tests: Go `TestRecordXLS` (`pkg/xls/portxls_test.go`) records `IsXLS` and the reader dump of the
 two samples, 64 stream mutations and 16 file mutations of each, 47 crafted streams (every cell
@@ -1361,13 +1306,11 @@ the caller.
 
 - The model is Rust: `Bullet` and `Option<Align>` are enums (Go strings), a picture is
   `Option<ImageRef>`, and the level is `i64` (Go `int`).
-- Quirks kept: an `a:ext` anywhere in a shape (an `extLst` entry too) sets the frame size, so
-  the size can be 0; a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the
-  text of an `a:fld` is not read; a run with the text "\n" is a line break; the first `off`
+- Quirks kept: a paragraph in a run (`a:p` in `a:r`) is read into the same paragraph; the first `off`
   attribute that parses is used.
-- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either. The
-  port takes the first in the part. The recordings have no package with two such
-  relationships.
+- Go `firstRelOfType` iterates a map, so with two relationships of one type Go takes either.
+  Two relationships of a type that a part has once are now an error (rule
+  `pptx-single-rels`).
 - Go defect not reproduced: a bulleted paragraph with a negative `lvl` (or a `lvl` at a limit of
   `int`, where `lvl + 1` wraps) makes `writeBulletRun` index `stack[-1]`, and Go panics. The
   port closes only the open lists, and the item has no list (`negative_level_does_not_panic`).
@@ -1400,7 +1343,7 @@ which the tokenizer rejects).
 and style tables, hyperlink fields, lists, tables, PNG and JPEG pictures as data URIs, the page
 geometry, the cp1252 and `\u` escapes). Text is bytes, as in Go: a document in UTF-8 reads
 correctly, and `\ansicpg` is not read. `Format::Rtf` gives the HTML to the HTML pipeline; the
-log messages go to `OpenOptions::logf`.
+log messages are `tracing` warnings.
 
 Go defects not reproduced (each is a `fixed/` case with its own check in `tests/rtf.rs`):
 
@@ -1453,7 +1396,8 @@ Go defects not reproduced (each is a `fixed/` case with its own check):
 - A `gridSpan` above 1000 is 1000, as the HTML `colspan` limit, in the lowering and in the table
   layout (which now caps the spans of each frontend). The grid of a table also has a budget
   (owner decision, 2026-12-04): at most 2^22 slots (rows × columns) and 2^16 columns. A cell that
-  does not fit is dropped, and a `<col>` column past the limit is not made. Without it, a first
+  does not fit is dropped (with a log line, rule `table-grid-budget-log`), and a `<col>` column
+  past the limit is not made. Without it, a first
   row of 1000 cells with `colspan="1000"` and 5000 short rows makes 10^9 slots; with it, the
   document opens and rasters in 0.1 s (`tests/limits.rs`, unit tests in `table.rs`). Go keeps 2000000000, and its layout of the
   fuzz seed uses many gigabytes (a frontend run used 133 GB). Rust lays out and rasters it in
@@ -1557,7 +1501,8 @@ The structure of a PDF comes from extraction (see "PDF structure extraction").
 - CSV and TSV (`csv.rs`): the field rules of Go `encoding/csv` (quotes for the separator, a
   quote, a line end, a white space first, and `\.`).
 - The occupancy grid of a table (`boxwalk::build_occupancy_grid`) has the budget of the layout:
-  2^22 slots. A cell that makes the grid larger is dropped. Go has no limit: one cell of
+  2^22 slots. A cell that makes the grid larger is dropped and logged (one line for each table).
+  Go has no limit: one cell of
   `colspan=1000 rowspan=65534` takes more than 4 GB in Go (rule `fixed/huge-span`).
 
 - Markdown and plain text (`markdown.rs`), with `max_bytes` (cut at a character boundary) and
@@ -1683,7 +1628,7 @@ generation puts it in an anonymous block).
 
 ## SVG writer
 
-`crates/svgwrite`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
+`crates/omnidoc/src/svgwrite.rs`: `SvgDevice` writes each `Device` call as SVG markup: paths, clips as nested
 `<g clip-path>`, groups with opacity, blend mode and masks, native linear and radial gradients,
 glyphs as `<use>` of one outline definition with an `aria-label`. A mask, offscreen content and a
 shading with no SVG form (a mesh, a focal radius) are drawn by the raster backend and embedded as
@@ -1721,7 +1666,7 @@ shapes only (`EDGES`; each passes at scale 1.5). The "fused multiply-add" run: G
 determinant of `ScaleFactor` as `fma(-b, c, a*d)` = 9.000000000000002, so a filter region bound
 is 156.00000000000003 and the buffer has one more row (checked with `math.fma`).
 
-Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/svgwrite` for the branches that
+Mutations: `SvgDevice` 45, 44 detected (unit tests in `crates/omnidoc/src/svgwrite.rs` for the branches that
 the documents do not reach: an unbalanced group, a near-singular shading, a focal radius, an
 empty soft mask, a mask with an offset, label trimming); the other is equivalent (a shading in an
 empty clip paints nothing on the native and on the sampled path). `write_svg` 6, 5 detected; the
@@ -1840,12 +1785,9 @@ Differences from Go (named rules in `tests/extract.rs`):
 - `jpeg-decode`: an image of a PDF with JPEG data is compared by luma (`PARITY-CONTRACT.md`).
 
 Go behaviour kept: one table for each page (the stream strategy looks at all the lines of the
-page); a run of list items is one list with the tag of its first marker (`- a` then `1. b` is
-one `ul`); a cell that a span covers keeps its text in the grid (the box is not written); a page
+page); a cell that a span covers keeps its text in the grid (the box is not written); a page
 with `/Rotate` is read in the rotated frame, so text that the content does not turn reads down
-the page; the glyph sinks of the content interpreter never set bold or italic, so a paragraph is
-never bold or italic (Go `blockEmphasis` reads flags that are always false; Rust does not carry
-them).
+the page. (Bold and italic, which Go never found: fixed, rule `extract-emphasis`.)
 
 `tests/extract.rs` against `TestRecordExtract` (`pkg/omnidoc/portextract_test.go`): 340
 documents (crafted raw PDFs for the parts that the files do not reach: a clip that hides or crops
@@ -1877,7 +1819,7 @@ print media when `pdf.print` is set for a PDF output) and call `Document::write`
 pair again against the document's format and gives each writer its options with the conversion's
 log function and bundled fonts. `convert_file` writes through a buffer and gives a flush error
 only when the conversion succeeded (Go: the close error). The file errors have the Go text
-(`open <path>: no such file or directory`, `omnidoc_gostd::os`); `Document::open` and
+(`open <path>: no such file or directory`, from the removed `omnidoc_gostd::os`); `Document::open` and
 `open_html_file` use it too.
 
 `tests/convert.rs` against `TestRecordConvert` (`pkg/omnidoc/portconvert_test.go`): `Convert` of 15
@@ -1939,11 +1881,11 @@ equal aspect gives the same window either way) and no skip of a weight of 0 (it 
 ## Command line
 
 `crates/omnidoc-cli` (Go `cmd/omnidoc`), the binary `omnidoc`: `convert`, `rasterize`, `version`,
-`help`. `flag.rs` is the part of Go `flag` that the command uses (`-name` and `--name`,
-`-name=value`, the next argument as the value of a flag that is not a bool, `--`, `-h` and
-`-help`, the Go error text, `PrintDefaults` with its type names and defaults), with Go
-`strconv.ParseInt(s, 0, 64)` (base prefixes, underscores) and `ParseBool`; `reorder_args` moves
-the positional arguments after the flags, as Go does. `convert.rs` has Go `filepath.Rel` for the
+`help`. The flags of `convert` and `rasterize` are `clap` derive structs (`ConvertFlags`,
+`RasterizeFlags`); the four commands are matched by hand, so that `-v` stays `version` and each
+error has exit code 1. Phase 4 (2026-12-06) replaced the port of Go `flag` (`flag.rs`) with
+`clap`. `clap` has no long flag with one dash, so `-name` is now an error with the hint
+`--name`; see `CHANGELOG.md` 2.0.0 for the other syntax changes. `convert.rs` has Go `filepath.Rel` for the
 links of `--images-dir`. The version comes from `OMNIDOC_VERSION`, `OMNIDOC_COMMIT` and
 `OMNIDOC_DATE` at build time (Go: `-ldflags -X`).
 
@@ -2009,7 +1951,7 @@ bundled fonts it finds the font beside it only. `ChainFontProvider` has a unit t
 ## HTTP loader
 
 `crates/resource/src/http.rs` (`HttpLoader`, `redact`), `proxy.rs` (Go `x/net/http/httpproxy`) and
-`omnidoc_gostd::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
+`omnidoc_resource::url` (Go `net/url`: `Parse`, `ResolveReference`, `String`, `EscapedPath`, the
 userinfo, the `url.Error` text, and `netip.ParseAddr` for IP literals). The client is `ureq` 2.12
 with `rustls` (owner decision, 2026-12-05). Its own redirects and its proxy from the environment
 are off: the loader follows the redirects itself (at most 10, each `Location` resolved by the Go
@@ -2167,96 +2109,1354 @@ The table grid has a budget (owner decision, 2026-12-04; see the DOCX section). 
   cap on the boxes (or the layout memory) of one document, with an error or a cut at the cap;
   smaller boxes (the cost for each cell and row above); an open that streams pages instead of a
   layout of the whole document. Measure on the armv7 board first.
-- The PDF writer keeps the content of all pages, and then the whole file, in memory before it
-  writes to `out` (as Go does). Follow-up: write each page to `out` when it is ready.
+- Done (2026-12-06): the PDF writer kept the content of all pages, and then the whole file, in
+  memory before it wrote to `out` (as Go does). It now writes each page to `out` when it is
+  painted (`pdfwrite/src/page.rs`, `render_and_write`); a painter does not start a page more
+  than `2 * workers` pages ahead of the writer. The page content is compressed on the painter
+  thread. The objects are in the order that they are written, not in id order (the page tree,
+  id 1, is written last); each object is byte for byte the same. Measured (release, median of 3,
+  M4 Pro): a 535-page document from 2.2 MB of generated HTML, letter pages, peak resident 1013
+  MB before, 709 MB after (the open alone: 660 MB); time 16.6 s before, 14.1 s after. Evidence:
+  for each of the 907 corpus inputs that write a PDF, all pages of the old and new PDF raster
+  to the same pixels, and the files have the same length; for the 535-page file, each object
+  by id and the trailer are the same.
+- The PDF writer reads all the items of a layout page for each band of it: the glyph pass
+  (`FontEmbedder::use_glyph` for each band) and `band_items`. A tall page cut into `n` bands
+  costs `n` times its items (in the run above, the glyph pass alone takes seconds). Follow-up:
+  read each page one time.
+
+### Fixed after the port (2026-12-05)
+
+Go defects that the port copied, then fixed. The tests are in
+`crates/omnidoc/tests/writer_content.rs`, if the item names no other test.
+
+- `writer-list-siblings`: `boxwalk.IsListContainer` is true for a block with one list item child,
+  and the list writers skipped the other children (`<p>x</p><li>y</li>` lost "x"). Each writer
+  now writes such a child as a block in its place. The items around it stay one list (one
+  numbering in DOCX and RTF; in HTML a later part of an `<ol>` has `start`).
+- `writer-cell-blocks`: the blocks of a table cell were only its direct children, so the blocks in
+  a wrapper (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) were one block with nothing
+  between them ("twothree") in the CSV, TSV, XLSX, Markdown, text, HTML, RTF and EPUB writers.
+  `boxwalk::cell_blocks` finds the blocks through the wrappers, as the PPTX writer did (rule
+  `pptx-cell-blocks`); all the cell writers use it.
+- `writer-block-images`: an image at block level (`display: block`) next to blocks is not put in
+  an anonymous block, and each writer went into it as into a wrapper; a replaced box has no
+  children, so the image was dropped (12 of the 13 `<img>` of `testdata/htmldoc/index.html`).
+  `boxwalk::is_paragraph` makes a replaced box a paragraph of its own in each writer.
+- `writer-grid-budget-log`: `boxwalk.BuildOccupancyGrid` has no limit on the grid (one cell with
+  large spans takes GBs). Rust keeps its budget of 2^22 slots (see "Structure writers"), and now
+  logs the cells that it drops, one line for each table; before, the drop was silent. Test:
+  `grid_budget_drop_is_logged` in `write/boxwalk.rs`.
+- `docx-nested-list-block`: the DOCX lowering puts a nested list level in the box of its item, a
+  paragraph with an inline formatting context, and the layout skipped it ("unexpected non-inline
+  child in inline formatting context"): the nested items of
+  `testdata/external/docx/ComplexNumberedLists.docx` were not drawn. Go has the same defect; it
+  laid out a DOCX with no logger, so the loss was not seen. Box generation must not leave a block
+  in an inline context (CSS 2.1 9.2.1.1; the HTML box tree is normalized by `anon::normalize`),
+  so the fix is in the lowering: the inline content of the item goes in an anonymous block, with
+  the hanging indent of the paragraph, and the item becomes a block formatting context. Test:
+  `crates/omnidoc/tests/docx_lists.rs`. The space after the item paragraph now comes after its
+  nested list (the CSS nesting), not between the item and the nested list as in Word.
+- `raster-smask-straight`: the rasterizer divided the colours of an image with an `/SMask` by the
+  mask alpha as if they were premultiplied (Go `straightRGBA`), and a value above 255 wrapped,
+  so such an image was too bright, with speckles of wrong colour on its soft edges. ISO 32000-1
+  11.6.5.3: the colours are straight; with `/Matte` the stored colour is `m + a(c − m)`, and the
+  rasterizer now removes the matte (in RGB: exact for gray and RGB images, near for CMYK). Tests:
+  `smask_colours_are_straight` and `smask_matte_is_removed` in `crates/raster/src/image.rs`.
+  Snapshots: the soft edges of the images in `external/pdf/google-doc-document.pdf` and
+  `external/pdf/cropped-rotated-scaled.pdf`.
+- `raster-16bit`: a 16-bit image sample was its high byte divided by 65535, so a 16-bit image was
+  almost black. A sample is now the full big-endian value over 65535 (ISO 32000-1 8.9.5.2), and
+  `/Decode` maps 0..65535 to its range, as for the other depths. This also applies to a 16-bit
+  `/SMask`. Test: `sixteen_bit_samples` in `crates/raster/src/image.rs`. No snapshot changes: no
+  corpus file has a 16-bit image.
+- `pdfwrite-smask-straight`: the PDF writer and the rasterizer did not agree on the colours under
+  an `/SMask`: the writer wrote them straight (rule `pdf-image-straight`), and the rasterizer
+  read them as premultiplied, so a PDF that Rust writes rendered back with the wrong colours
+  (`[40, 160, 80, 128]` came back as `[80, 64, 159, 128]`). The writer was correct (straight RGB,
+  the alpha in a DeviceGray `/SMask`, no `/Matte`); `raster-smask-straight` fixed the reader. Test:
+  `crates/omnidoc/tests/pdf_image_roundtrip.rs` writes an HTML image with translucent pixels as
+  a PDF, renders it back on a transparent background and compares the straight colour and the
+  alpha (within 2).
+- `css-rem`: `rem` was read as `em`, so it used the font size of the element. CSS Values 4
+  §6.1.1: `rem` is the font size of the root element. The cascade replaces each `rem` dimension
+  of a value (after `var()` substitution, not in a `url()`) with px from the root font size,
+  which the style now carries (`root_font_size_pt`, inherited). On the root element, `font-size`
+  in `rem` uses the initial font size, and the other properties use the root's own font size.
+  Test: `rem_is_the_root_font_size` in `crates/css/src/cascade.rs`.
+- `css-declaration-split`: a declaration list was split at each `;`, also in a `url(...)`, a
+  string or a block, and comments were removed before the split, also in strings. The list is
+  now split with the tokenizer, at a `;` that is not in a string, a function or a block (CSS
+  Syntax 3 §5.4.5); a comment is removed only where it is a comment. This also applies to the
+  `style` attribute of SVG. Test: `declarations_split_at_top_level_semicolons` in
+  `crates/css/src/parse.rs`.
+- `css-keyword-ascii-case`: keywords, units, function names, property names, `!important`,
+  at-rule names, pseudo-classes and HTML hint values were compared with the Unicode simple
+  folding of Go (`strings.EqualFold`, `strings.ToLower`), so `in\u{17F}et` was `inset` and
+  `blac\u{212A}` was `black`. CSS keywords are ASCII case-insensitive (CSS Syntax 3 §2.1; CSS
+  Values 4 §2.2); `eq_ignore_ascii_case` and `to_ascii_lowercase` now do it in `crates/css`
+  and in the CSS values that `crates/layout-css` reads (filter lengths, `currentcolor`, margin
+  box `element()` and `string()` names). `page: Auto` is now the keyword `auto` (it was the
+  page name `auto`). Test: `keywords_are_ascii_case_insensitive` in `crates/css/src/apply.rs`.
+- `css-number-grammar`: CSS numbers were read with Go `strconv.ParseFloat` and `strconv.Atoi`,
+  so `1_000`, `0x1p3`, `inf` and `nan` were numbers, and the tokenizer read `1e3px` as 1 with
+  the unit `e3px`, `+5px` as a delimiter and a dimension, and `1.2.3px` as one malformed
+  number. `crates/css/src/number.rs` has the grammar of CSS Syntax 3 §4.3.12 (`[+-]? digits?
+  (. digits)? ([eE] [+-]? digits)?`); the tokenizer, the colour and transform numbers,
+  `flex-grow`/`flex-shrink`, the integers (`widows`, `orphans`, `line-clamp`, counters, An+B,
+  the HTML hints), `@page` sizes and the filter lengths of `crates/layout-css` use it.
+  `crates/css` no longer depends on `omnidoc-gostd`. Tests: `numbers_follow_the_css_grammar`
+  in `crates/css/src/apply.rs`, `grammar` in `crates/css/src/number.rs`, `numbers` in
+  `crates/css/src/token.rs`, `filter_lengths_use_the_css_number_grammar` in
+  `crates/layout-css/src/engine.rs`.
+- `css-position-keywords`: `object-position` took the first percentage as x also after a
+  horizontal keyword (`right 25%` gave x = 25 %, y = 50 %), and `background-position` (also the
+  `background` shorthand and the `at` of a radial gradient) accepted `top 5px` (x = 5px) and
+  `left right` (x = 100 %). CSS Values 4 §9.1: of two components, the first is horizontal
+  (`left`, `center`, `right` or a length) and the second vertical (`top`, `center`, `bottom` or
+  a length); only two keywords can swap. `right 25%` is now x = 100 %, y = 25 %; `top 5px` and
+  `left right` are invalid. The two properties share one parser. Tests: `positions_and_sizes`
+  in `crates/css/src/background.rs`, `others` in `crates/css/src/apply.rs`.
+- `css-background-slash`: in the `background` shorthand all the text after the first `/` was the
+  size, so `url(a) top / cover fixed` was invalid; the position components could be anywhere
+  in the layer (`top url(a) left`), and a component could be given two times (the last won).
+  CSS Backgrounds 3 §3.10: `<bg-position> [ / <bg-size> ]?` is one run, the size directly
+  after the `/`, and the other components (image, repeat, attachment, one or two boxes, the
+  colour of the last layer) in any order, each one time. A `/` with no position before it is
+  invalid. A transparent colour in a layer that is not the last now makes the value invalid
+  too. Test: `backgrounds` in `crates/css/src/apply.rs`.
+- `css-auto-fill-count`: the count of `repeat(auto-fill | auto-fit, …)` was found by adding one
+  repetition at a time, and had no limit, so `repeat(auto-fill, 0.000000001px)` in a wide
+  container looped about 10^15 times and then made as many tracks. The count is now
+  ⌊(size + gap) / (sum of the tracks + tracks × gap)⌋, corrected by one step for rounding, and
+  at most the limit of one `repeat()` (100 000 tracks). Test:
+  `auto_repeat_count_is_arithmetic` in `crates/css/src/grid.rs`.
+- `css-shorthand-invalid`: a shorthand ignored a component that it did not know, or set the
+  longhands one by one and stopped at the first bad part, so `border: 1px bogus red` was a red
+  1 px border with no style, and `grid-template: 30px / bogus` set the rows. CSS Values 4 §2.2: a
+  value that does not match the grammar is invalid as a whole, and the declaration is ignored.
+  `border` and `border-<side>`, `flex-flow`, `list-style`, `font`, `text-decoration`,
+  `place-*`, `grid-template` and `grid` now parse the whole value first (each component one
+  time) and set their longhands only if it is valid. Components that the grammar has but the
+  style does not model (`small-caps`, a decoration colour, a list image) are valid. Test:
+  `shorthands_with_an_unknown_component_are_invalid` in `crates/css/src/apply.rs`. The `flex`
+  shorthand with three factors, or with two bases, is invalid too; a unitless zero after the two
+  factors is the basis (`flex: 1 1 0`, CSS Flexbox 1 §7.2). Test: `flex` cases in `others`.
+- `css-no-probe`: a declaration with `var()` was valid if it changed a probe style (the initial
+  style with each field changed: text with a suffix, an integer with bits flipped, …). A value
+  equal to the probe value was "not accepted", so `z-index: var(--z)` with `--z: 24415` was
+  dropped, and `font-weight: var(--w)` with `bold` too (the probe was bold). Now
+  `apply_declaration` returns whether the property accepts the value, and leaves the style as
+  it was if not; the cascade asks it directly. The probe, the `Perturb` trait and the
+  `go_struct!` and `go_enum!` macros (with the Go field names) are removed; the types use plain
+  derives. Test: `custom_properties` in `crates/css/src/cascade.rs`.
+- `css-var-invalid-later`: after a declaration with a `var()` that is invalid at computed-value
+  time, the property was skipped until a later declaration with a valid `var()`, so
+  `color: var(--invalid); color: red` was not red. CSS Variables 1 §3.1: the invalid declaration
+  makes the property `unset` in its place in the cascade; the declarations before it do not
+  apply, and each later one applies as usual. The cascade now keeps, for each property, the
+  position of the last invalid declaration, and skips only the declarations up to it. Test:
+  `custom_properties` in `crates/css/src/cascade.rs`.
+- `css-font-size-relative`: `font-size` kept the declared number with no regard to its unit, so
+  `2em` was 2 and `150%` was 150 (the layout resolves the `em` of the other properties with the
+  font size, but nothing resolved the font size itself). CSS Fonts 4 §2.5: `em` and percentages
+  in `font-size` are of the computed font size of the parent (on the root, of the initial font
+  size), as are `larger` and `smaller` (ratio 1.2); a negative size is invalid. The keywords
+  are now ASCII case-insensitive, and `xxx-large` (48) is added. `apply_declaration` takes the
+  font size of the parent; in the `font` shorthand, `em` and percentages of the line height are
+  of the size that the shorthand gives. In a page margin box, the base style is the parent.
+  Test: `font_size_is_relative_to_the_parent` in `crates/css/src/cascade.rs`. No snapshot
+  changes: no corpus file has a relative font size.
+- `css-integer-clamp`: `z-index` and `order` read an integer with wrapping arithmetic, as Go did,
+  so `99999999999999999999` was 7766279631452241919; the other integers (`widows`, `orphans`,
+  `line-clamp`, counters, An+B, the HTML hints) were invalid out of the `i64` range. CSS Values
+  4 §5.2: an integer out of the supported range is clamped to it. `parse_integer` now clamps to
+  the `i64` range, and `z-index` and `order` use it. The arithmetic on those integers does not
+  wrap either: a counter stays at the end of the range (`saturating_add`), `:nth-*()` computes
+  p − b in i128, `<ol start>` − 1 and the `<font size>` level saturate. Tests:
+  `integers_are_clamped` in `crates/css/src/apply.rs`, `grammar` in `crates/css/src/number.rs`,
+  `an_plus_b` in `crates/css/src/selector.rs`, `legacy_values` in `crates/css/src/hints.rs`,
+  `inheritance_and_hints` in `crates/css/src/cascade.rs`, `counters_do_not_wrap` in
+  `crates/layout-css/src/counters.rs`. No snapshot changes.
+- `css-custom-ident-case`: page names (`page`, `@page <name>`), `string-set` names (and the
+  name in `string()`) and running element names (`running()`, `element()`) were lower-cased,
+  as in Go, so `@page Chapter` matched `page: CHAPTER`, and `string(Title)` read the string
+  `title`. CSS Values 4 §4.2: a custom ident is case-sensitive. The names now keep their case,
+  and a page rule matches a page name only if it is equal. `page: auto` is still the keyword
+  (ASCII case-insensitive). Tests: `keywords_are_ascii_case_insensitive` and `others` in
+  `crates/css/src/apply.rs`, `page_rules` in `crates/css/src/page.rs`, `string_set` in
+  `crates/css/src/stringset.rs`, `margin_content` in `crates/layout-css/src/marginbox.rs`. No
+  snapshot changes.
+- `css-font-keywords`: `font-weight` set bold for `bold`, `700`, `800` and `900` as written, and
+  upright for each other value (`bolder`, `BOLD`, `bogus`); `font-style` set italic for
+  `italic` and `oblique` as written, and upright for each other value. CSS Fonts 4 §2.2:
+  `font-weight` is `normal | bold | bolder | lighter | <number [1,1000]>`; §2.4: `font-style`
+  is `normal | italic | oblique <angle [-90deg,90deg]>?`; keywords are ASCII
+  case-insensitive, and another value makes the declaration invalid. The style models the
+  weights 400 and 700 only, so a weight above 500 is bold (the face that font matching, §5.2,
+  selects among the two), `bolder` is bold and `lighter` is not (the table of relative
+  weights for 400 and 700). `oblique 0deg` is upright. The `font` shorthand uses the same
+  grammar (`oblique 20deg 600 12px serif` is valid). The comment of the HTML user agent sheet
+  that said `bolder` and `smaller` do not parse is corrected. Test: `font_keywords` in
+  `crates/css/src/apply.rs`. No snapshot changes: the corpus uses `bold` only.
+- `css-escapes-url-token`: the tokenizer of Go had no escapes and no url token: `\201C` in a
+  string was the text `\201C`, `r\65 d` was not `red`, `.\31 0px` (the class `10px`) matched
+  nothing, a `\"` ended a string, and in an unquoted `url(...)` a `/*` was a comment and a
+  quote started a string. CSS Syntax 3: the tokenizer now decodes escapes in idents, strings,
+  hashes and units (§4.3.7: up to six hex digits and one white space, or one character; zero, a
+  surrogate or a value above U+10FFFF is U+FFFD), reads `url(` with no quote as one url token
+  (§4.3.6), a newline in a string as a bad string (§4.3.5) and a URL with a quote, a `(`, white
+  space inside or a non-printable character as a bad URL (§4.3.14). A token has its decoded
+  `value` beside its source `text`. The value grammars read text, so the parser stores a
+  declaration value with each escape decoded where the tokens stay the same (an ident that
+  needs an escape keeps one, so `\31 0px` stays the ident "10px", which is not a length), and an
+  unquoted URL as a quoted one (`url(a;b.png)` is `url("a;b.png")`); a declaration with a bad
+  string or a bad URL is dropped, as no property accepts one. Property names are decoded. The
+  selector parser reads tokens (so names are decoded, and `:nth-child(2n + 1)` with white
+  space is valid; Go split it at the spaces and dropped it), and so does the `@page` selector.
+  `unquote`, `take_func` and the comma splitters are token-based, so a `,` or a `)` in a string
+  does not split; the `content`, `string-set` and margin box `content` strings are decoded.
+  Tests: `escapes_and_urls` in `crates/css/src/token.rs` and `crates/css/src/cascade.rs`,
+  `escapes_and_urls_in_declarations` in `crates/css/src/parse.rs`, `splitting` and
+  `functions` in `crates/css/src/util.rs`, `dropped_selectors` in `crates/css/src/selector.rs`,
+  `page_rules` in `crates/css/src/page.rs`, `margin_content` in
+  `crates/layout-css/src/marginbox.rs`. No snapshot changes: the corpus has no escape and no
+  unquoted URL with such characters.
+- `css-position-3-4`: a position of three or four components (`right 10px bottom 20px`) was
+  invalid. CSS Values 4 §9.1: a `<position>` (`object-position`, the `at` of a radial
+  gradient) of four components is two edges, each with its offset, in any order; CSS
+  Backgrounds 3 §3.6: a `<bg-position>` (`background-position`, the position of the
+  `background` shorthand) also has three components, where one edge has no offset (`left 10px
+  top`) or one group is `center`. `BackgroundPos` has `x_from_end` and `y_from_end` for a
+  length from the right or bottom edge; a percentage from those edges becomes the percentage
+  from the other edge (`right 10%` is 90 %). The layout gives a background position as a
+  fraction of the free space plus pixels (`right 10px` is 1 and −10 px; the
+  `pos_*_is_pct` flags of `BackgroundImageItem` are removed), and a gradient centre from the
+  end edge as the tile size less the offset. `object-position` still takes no lengths. Tests:
+  `positions_and_sizes` in `crates/css/src/background.rs`, `radial` in
+  `crates/css/src/gradient.rs`, `others` and `backgrounds` in `crates/css/src/apply.rs`,
+  `offsets_from_the_end_edge` in `crates/layout-css/src/background.rs`. No snapshot changes:
+  the corpus has no position of three or four components.
+- `css-var-shorthand-unset`: the `unset` of an invalid `var()` (`css-var-invalid-later`) was by
+  property name, so `padding: 10px; padding-top: var(--none)` kept the top padding, and
+  `margin: var(--none)` did not unset an earlier `margin-top`. CSS Variables 1 §3.1 and Cascade
+  5 §1.2: the invalid declaration makes each longhand of its property `unset` in its place. The
+  cascade now applies the declarations in order, and at an invalid `var()` copies each longhand
+  of the property from the style before the declarations (the inherited or initial value). The
+  new `crates/css/src/longhand.rs` has the longhands of each property (aliases such as
+  `word-wrap` are their longhand) and the fields of each longhand. Tests:
+  `invalid_var_unsets_longhands` in `crates/css/src/cascade.rs`; `longhands_hold_each_field`
+  in `crates/css/src/longhand.rs` applies a value of each property that the style models and
+  checks that its longhands hold each field that it sets. No snapshot changes: the corpus has no
+  invalid `var()`.
+- `table-grid-budget-log`: the CSS table layout (`crates/layout-css/src/table.rs`,
+  `TableGrid::build`) drops a cell that makes the grid larger than `MAX_GRID_SLOTS` slots or
+  `MAX_GRID_COLS` columns, and the drop was silent. It now logs one line for the table with the
+  count of dropped cells, as `writer-grid-budget-log` does for the writers. Test:
+  `grid_budget_drops_cells` in `crates/layout-css/src/table.rs`. No snapshot changes: no table of
+  the corpus is past the budget.
+- `grid-auto-tracks-cycle`: each implicit grid track had the first size of `grid-auto-rows` /
+  `grid-auto-columns` (Go meant to cycle, but its index read the length of the slice that it
+  appended to, so it was always 0). CSS Grid 2 §7.6: the implicit tracks take the sizes of the
+  list in turn, so `grid-auto-rows: 10px 20px` gives rows of 10, 20, 10, … px. The layout makes
+  no implicit track before the explicit grid, so the backward cycle of the specification has no
+  case. Test: `implicit_tracks_cycle_through_the_auto_list` in `crates/layout-css/src/grid.rs`.
+  No snapshot changes: the corpus has no `grid-auto-*` list of two or more sizes.
+- `grid-abspos-not-items`: a grid container placed its absolutely positioned children as grid
+  items, so each took a cell and moved the items after it, and was laid out in its cell. CSS
+  Grid 2 §9: such a child is not a grid item. `layout_grid` now gives it to the positioned
+  context, as the flex layout does, and it is laid out after the flow in its containing block
+  (the padding box of the nearest positioned ancestor, or the page for `fixed`). The grid area
+  of §9.1 as a containing block (a child with grid lines) is not done: such a child uses the
+  padding box of the grid, as with `auto` lines. Test: `grid_abspos_child_is_not_an_item` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes: the corpus has no absolutely
+  positioned child of a grid.
+- `percent-height`: a percentage `height`, `min-height` and `max-height` was of the width of
+  the containing block (Go passed the width as the basis). CSS 2.1 §10.5 and §10.7: it is of
+  the height of the containing block; if that height depends on the content, `height` is `auto`,
+  `min-height` 0 and `max-height` `none`. `Engine::cb_height` is the definite content height
+  of the containing block of the flow that is laid out: a block gives its own (a length, a
+  flex or grid override, or a percentage of a definite basis) to its children; an anonymous
+  block passes the basis of its parent through; the containing block of an absolutely
+  positioned box is definite; a grid item's basis is its grid area (`auto` while the tracks are
+  sized); the initial containing block is the page area of a paged layout (CSS Paged Media 3
+  §3.3), a margin box for a running element, and not definite in one page of the height of the
+  content. A replaced box uses the same basis, and a flex or grid container with a percentage
+  height of a definite basis is definite. Test:
+  `percentage_height_is_of_the_containing_block_height` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes: the corpus has no percentage height.
+- `background-layer-values`: each background layer used the repeat, position, size, origin and
+  clip of the box (the values of the first layer of the `background` shorthand, or of the
+  longhand, which took one value only), so in `background: url(a) no-repeat, url(b) repeat-x`
+  both layers were `no-repeat`. CSS Backgrounds 3 §2.2: each of these longhands is a comma
+  list with one value for each layer, and a list shorter than the list of images repeats.
+  `ComputedStyle::background_repeat`, `background_position`, `background_size`,
+  `background_origin`, `background_clip` and `background_attach` are lists (`BgList`, an
+  `Arc<[T]>`), the longhands parse comma lists, the shorthand sets the list of its layers, and
+  `BackgroundLayer` holds the image only. The layout reads the values of layer `i` with
+  `layer_value`. Tests: `backgrounds` in `crates/css/src/apply.rs`,
+  `background_layers_use_their_own_values` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes: the corpus has no background of two layers with different values.
+- `inset-shadow-rounded`: a box with rounded corners painted no inset shadow (Go skipped it).
+  CSS Backgrounds 3 §7.1: an inset shadow is in the padding box, clipped to it with its radii,
+  and its shape has the radii of the padding box less the spread (§7.1.1). `ShadowItem` has
+  the radii of the padding box (`radii`, boxed so that an item stays small); the paint clips
+  to the rounded padding box and draws a rounded shape, sharp or blurred. Test:
+  `rounded_box_paints_its_inset_shadow` in `crates/layout-css/tests/layout.rs` (rasterizes a
+  sharp and a blurred inset shadow in a round box). No snapshot changes: no rounded box of the
+  corpus has an inset shadow.
+- `relative-offset-rules`: `translate_items`, which moves the items of a relatively positioned
+  box by its offset (and the margin boxes by the bleed), did not move a rule (an underline, a
+  line-through, the border of an inline box), and did not move the origin of a transform, so a
+  `position: relative; left: 30px` paragraph had its underline 30 px to the left of its text,
+  and a turned box turned about its old centre. CSS 2.1 §9.4.3: the box moves with its
+  content. A rule now moves, and a transform matrix `m` becomes `T(d) · m · T(−d)`. Test:
+  `relative_offset_moves_rules_and_transforms` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes: the corpus has no relatively positioned box with a rule or a transform in
+  its first pages.
+- `caption-positioned`: the relatively positioned descendants of a table caption, which wait
+  for a stacking context to paint them (`BlockResult::pending_positioned`), were dropped by the
+  table layout, so they were not drawn. Two causes: the table layout did not take them from the
+  caption (it does for a cell), and a caption was not a block formatting context, so its
+  fragment would not paint a positioned list. CSS 2.1 §9.4.1: a table caption establishes a
+  new block formatting context. `establishes_new_bfc` now includes `TableCaption`, and the
+  caption fragment takes its positioned descendants, as a cell does. Test:
+  `table_caption_keeps_positioned_descendants` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes: the corpus has no caption with a positioned descendant, and no caption whose
+  margins or floats a new formatting context changes.
+- `anon-fragment-identity`: an anonymous box has the default style, and the default
+  `css::Transform` was all zeros (the Go zero value), which is not the identity. Where the
+  fragment of such a box is painted by `append_items` directly (an anonymous table cell, a
+  block formatting context), a zero matrix was pushed and its content collapsed to a point: the
+  content of `<div style="display:table"><div>…</div></div>` was not drawn.
+  `Transform::default()` is now the identity, and `transformed` is "not the identity" (so
+  `transform: scale(0)`, also all zeros, is a transform, with its stacking context, as CSS
+  Transforms 1 §3 says). Test: `anonymous_fragment_has_the_identity_transform` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes: no anonymous cell of the corpus is
+  painted by `append_items`.
+- `bidi-l2`: the visual order of a line (`omnidoc_inline::reorder`) was that of the Go library:
+  runs where the direction of the level changes, each RTL run reversed, and the runs reversed
+  for an RTL paragraph. For levels above 1 that is wrong: in "a א 12 ב" (LTR paragraph) the
+  number is at level 2, and Go gave "a  א12ב " where UAX #9 gives "a ב 12 א". `reorder` now
+  applies rule L2 (`BidiInfo::reorder_visual`: from the highest level to the lowest odd level,
+  reverse each run at that level or higher) to the levels of rule L1
+  (`reordered_levels_per_char`, which was correct already), and mirrors a glyph at an odd level
+  (L4). Test: `number_in_rtl_text` in `crates/inline/src/bidi.rs` (levels 1 to 3, and the L1
+  trailing white space of an RTL line). No snapshot changes: the corpus has no number or
+  embedding in right-to-left text.
+- `fragment-own-background`: the two parts of a block that a page break splits, and the copies
+  of the root and the body for each page, shared the background layers of the box
+  (`Rc<RefCell>`). Each part moved the shared layers to its page, so the layers were moved two
+  times (a page margin displaced them), and the head painted the background of the whole box
+  below its bottom. CSS Fragmentation 3 §5.4 (`box-decoration-break: slice`): the background of
+  a split box is drawn as if the box were not split, and each part shows its slice. Now each
+  copy owns its layers (with the origin of the whole box), and a layer is clipped to the border
+  box of its part when it is painted. The glyph lists of a copy are shared until a move, which
+  copies them (`Rc::make_mut`), so a move of one copy does not move the other. Test:
+  `split_box_background_is_sliced` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
+  the corpus has no split box with a background image or gradient.
+- `fragment-relative-split`: a relatively positioned block is in the positioned list of its
+  stacking context, and a page break replaced it by two parts only in the list of its parent.
+  The stacking context kept the whole fragment, so it was painted whole on the page of its top.
+  Also both parts of a split stacking context kept its whole positioned list, so a positioned
+  descendant was painted on both pages. CSS Fragmentation 3 §4.4: each part of a box is on its
+  page. Now `split_any_block_for_page` records the parts of each split fragment
+  (`Engine::split_parts`); the positioned list of the root is expanded to the parts
+  (`positioned_leaves`), and the list of a split stacking context is given to its parts (a
+  fragment in the subtree of a part goes to that part, another one to the part at its Y). Test:
+  `split_relative_box_is_painted_in_parts` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes: the corpus has no relatively positioned block that a page break splits.
+- `paginate-root-children-once`: the copy of the root for each page shared the other children
+  of the root than the body (a `head` made visible), so each page painted them and moved them
+  again by its margin (page 2 had them one margin lower, and so on). Also the copies of the root
+  and the body were moved to their page by their Y only, not with their own content (background
+  layers, lines, clip). Now the other children of the root are on the first page only (they are
+  before the body; the first page starts at their top), and each wrapper copy is moved with
+  `Frags::translate`, so each fragment of a page moves one time. Test:
+  `root_child_is_on_its_page_once` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
+  no corpus document has a visible child of the root other than the body.
+- `svg-use-of-use`: Go marked the target of a `use` as open before it built it, so a `use` that
+  names a `use` found its own mark and drew nothing (a false cycle). SVG 2 §5.6: a `use` is in
+  error only on a circular reference, also through an ancestor (`<g id="g"><use
+  href="#g"/></g>`). `usage::cyclic_uses` now finds the `use` elements on a cycle one time per
+  document: the strongly connected components (Tarjan) of the graph of child edges and `use`
+  to target edges. Such a `use` draws nothing; a `use` that names content with a cycle in it
+  draws that content without the `use` in error. The depth and node limits stay. Tests:
+  `use_of_use_draws_its_target` and `use_on_a_cycle_draws_nothing` in `crates/svg/src/scene/mod.rs`.
+  Snapshots: `structure/use/indirect.svg` (three bars, was two) and
+  `structure/symbol/indirect-symbol-reference.svg` (the symbol is drawn, was empty);
+  `structure/use/indirect-recursive-2.svg` and `-3.svg` (the `use` of an ancestor is in error,
+  so one square, was two); `painting/marker/recursive-5.svg` (the end marker is drawn; its
+  `use` found a false cycle before).
+- `svg-stop-style`: Go read the stops of a gradient with the presentation attributes only, so a
+  `style` attribute or a stylesheet rule on a `stop` had no effect, and `currentColor` and
+  `inherit` read the `stop` only. SVG 2 §14.3: `stop-color` and `stop-opacity` are properties.
+  The stops now take the cascade of the document (its sheets, no host, as other referenced
+  content); `inherit` takes the value of the parent, and `currentColor` is the inherited
+  `color` of the stop. Test: `stop_properties_use_the_cascade` in
+  `crates/svg/src/scene/paint.rs`. No snapshot changes: the corpus has no stop with a `style`,
+  a rule, or a value that its ancestors give.
+- `svg-stop-opacity-multiply`: Go set the alpha of a stop to `stop-opacity`, so the alpha of
+  `stop-color` was lost (`hsla(60, 100%, 50%, 0.5)` was opaque). SVG 2 §14.3: the stop colour
+  is `stop-color` with its alpha multiplied by `stop-opacity`. Now the two multiply, with the
+  rounding of `fill-opacity` (`compose_alpha`; Go truncated). Test:
+  `stop_opacity_multiplies_the_alpha` in `crates/svg/src/scene/paint.rs`. Snapshots:
+  `paint-servers/{linearGradient,radialGradient,stop}/hsla-color.svg` (the `hsla` stop is half
+  transparent, was opaque); `stop-opacity/50percent.svg`,
+  `linearGradient/single-stop-with-opacity-used-by-fill-and-stroke.svg` and
+  `structure/use/complex-style-resolving-order.svg` change by 1 in a channel (the rounding).
+- `svg-mask-inherit`: the content of a `mask` inherited from the ancestors of the `mask` element
+  and skipped the element, so `<mask fill="white">` did not reach its shapes. CSS Masking 1
+  §7.1 and SVG 2 §8.3: a `mask` is a container that is not drawn in place, so its content
+  inherits from it and its ancestors (not from the element that uses the mask; that part was
+  correct). Now the content inherits from the style of the `mask` element; the properties that
+  are not inherited (`opacity`, `mask`) are dropped by `build_node`. `display` does not apply to
+  a `mask` (CSS Masking 1 §7.1), so `display: none` on the mask or an ancestor does not hide
+  the content any more. Test: `mask_content_inherits_from_the_mask` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus mask sets an inherited
+  property on the `mask` element.
+- `svg-percent-lengths`: Go resolved a percentage on a shape attribute against 0, with a log
+  line, so `width="50%"` drew nothing. SVG 2 §8.9: a percentage is of the width of the viewport
+  for `x`, `width`, `rx`, `cx`, `x1`, `x2`, of its height for the vertical ones, and of the
+  normalized diagonal sqrt((w² + h²) / 2) for `r`. `shape_path` now takes the viewport; the
+  log line is gone. In clip path, mask and pattern content with `objectBoundingBox` units the
+  viewport is 1 by 1 (`BBOX_VIEWPORT`), so 50 % is half of the bounding box. Tests:
+  `percentages_resolve_against_the_viewport` in `crates/svg/src/shapes.rs`,
+  `percentages_in_bounding_box_units` in `crates/svg/src/scene/mod.rs`. No snapshot changes:
+  the corpus has no percentage on a shape (the resvg files with one were not vendored; see
+  `testdata/svg/resvg/README.md`).
+- `svg-mask-url-space`: `parse_paint_server_ref` took the id from byte 4 of the value, so with
+  white space before `url(` the id was wrong. The style values are trimmed first, but the
+  cycle check of masks (`mask_ref_cycles`) reads the `mask` attribute of each `mask` as it is
+  written: with `mask=" url(#m1)"` on `m2`, the chain `m1` → `m2` → `m1` was not found and
+  `m1` was masked by `m2`. CSS Syntax 3: white space before a component value is not part of
+  it. The function now skips CSS white space first. Test: `mask_url_with_white_space` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes: no corpus value has white space before
+  `url(`.
+- `svg-font-weight`: `crates/svg` had its own `font-weight` parser (Go `style.go`): `bolder`
+  and `lighter` added or took 100 (limited to 100..900), a weight of 600 or more was bold, the
+  keywords were lower-cased with Unicode folding, and the `font` shorthand took no number
+  weight (`font="600 12px serif"` read 600 as the size). CSS Fonts 4 §2.2: `font-weight` is
+  normal | bold | bolder | lighter | <number [1,1000]>, with keywords in ASCII case;
+  `bolder` and `lighter` follow the table of relative weights (`bolder` of 400 is 700, of 600
+  is 900); with the faces 400 and 700, font matching (§5.2) selects bold above 500. The CSS
+  crate now exports its parser as `font_weight(value, parent)` and `is_bold_weight` (rule
+  `css-font-keywords` uses them, with no change of result), and the SVG style uses them; the
+  weight is an `f64`. In the shorthand a number is the weight if a size follows it. Test:
+  `font_weight_follows_css_fonts_4` in `crates/svg/src/style.rs`. Snapshot:
+  `text/font-weight/bolder-without-parent.svg` (the `bolder` line is bold, was 500 and
+  regular; the file compares it with a line of weight 700).
+- `ascii85-overflow-error`: an ASCII85 group above `s8W-!` wrapped to 32 bits, as in Go, and was
+  not an error. ISO 32000-1 7.4.3: such a group is an error. The group value now uses checked
+  arithmetic, and an overflow is a `Malformed` error (the padded last group of valid data cannot
+  overflow). Tests: `ascii85_largest_group` and `ascii85_overflow_is_an_error` in
+  `crates/filter/tests/filter.rs`. No snapshot changes: no corpus stream has such a group.
+- `predictor-params-error`: the predictor arithmetic on `Colors`, `BitsPerComponent` and
+  `Columns` wrapped as Go `int`, an explicit 0 was read as "not specified", any `Predictor` other
+  than 1 and 2 was PNG, and a bytes-per-pixel of 0 (negative `Colors`) made PNG "Sub" add each
+  byte to itself. ISO 32000-1 Table 8: `Predictor` is 1, 2 or 10 to 15, `Colors` 1 or more,
+  `BitsPerComponent` 1, 2, 4, 8 or 16, `Columns` 1 or more. With a predictor, another value, or
+  a row size that overflows, is now a `Malformed` error; with no predictor the keys are not
+  read. `omnidoc_filter::Params` holds the four keys as `Option<i64>` (absent is `None`). Tests:
+  `predictor_defaults`, `predictor_params_out_of_range_are_errors` and
+  `predictor_params_are_not_read_with_no_predictor` in `crates/filter/tests/filter.rs`;
+  `filter_chain` now sets the keys as `Some`. No snapshot changes: the corpus predictors have
+  valid parameters.
+- `zlib-ignore-checksum`: a zlib stream with a wrong Adler-32, or with corrupt data, was decoded
+  again from its first byte as raw deflate, as in Go, and was an error only if that failed also.
+  Owner decision (2026-12-05): a bad checksum is accepted, as pdf.js and MuPDF do, in one decode.
+  The data after a valid zlib header is now inflated one time and the trailer is not read; a
+  corrupt stream is a `Malformed` error. A truncated stream still gives the bytes decoded so
+  far. Tests: `zlib_bad_checksum_is_ignored` (was an error) and
+  `zlib_corrupt_data_is_not_read_again_as_raw_deflate` (was decoded as "A") in
+  `crates/filter/tests/filter.rs`. No snapshot changes: the corpus zlib streams are valid.
+- `function-error-range`: a Type 4 program error gave zeros that were not clamped to `/Range`,
+  with no log line. ISO 32000-1 7.10.5 defines no result for a program error, and each output
+  of a Type 4 function is clamped to its range. The outputs are now zeros clamped to `/Range`,
+  and the first error of each function is logged (a warning). Test:
+  `program_error_gives_zeros_clamped_to_the_range` in `crates/raster/src/function/postscript.rs`. No
+  snapshot changes: no corpus function has a program error.
+- `function-not`: the Type 4 stack held only `f64`, booleans were 1 and 0, and `not` was logical
+  for 0 and 1 and bitwise for other values, so `1 not` gave 0 (PostScript: -2). ISO 32000-1
+  7.10.5.1: the language has integers, reals and booleans with the PostScript types. The stack
+  now holds typed values: a number with no decimal point is an integer; `add`, `sub` and `mul`
+  of two integers give an integer, or a real when it overflows; comparisons, `true` and `false`
+  give booleans; `and`, `or`, `xor` and `not` are logical for booleans and bitwise for integers;
+  `idiv`, `mod`, `bitshift`, `copy`, `index` and `roll` take integers; `if` and `ifelse` take a
+  boolean; a boolean output is an error. An operand of the wrong type is a program error
+  (`typecheck`). `cvi` out of the `i64` range is an error (was a saturation, NaN to 0), and
+  `i64::MIN -1 idiv` gives the real 2^63 (was a Go wrap to `i64::MIN`). Tests:
+  `not_is_logical_for_booleans_and_bitwise_for_integers`,
+  `logic_operators_keep_the_operand_type`, `a_boolean_output_is_a_program_error` and the typed
+  forms of the earlier tests (`integer_edges_do_not_panic` changed for `idiv`) in
+  `crates/raster/src/function/postscript.rs`. No snapshot changes: the one corpus Type 4 program
+  (`pdf-gen/shading-function.pdf`, `{ 0 exch }`) has no boolean.
+- `postscript-number-syntax`: a Type 4 word was a number if Go `strconv.ParseFloat` accepted it
+  (underscores between digits, hexadecimal floats, exponents, `inf`, `nan`), and each other word
+  was an operator that failed only when it ran. ISO 32000-1 7.3.3 and 7.10.5.1: a number is an
+  optional sign and digits with at most one decimal point; the operators are those of Table 42.
+  A number now follows that syntax (an integer above the `i64` range is a real, PLRM 3.2.2), and
+  a word that is neither a number nor an operator of Table 42 is a parse error of the function.
+  Tests: `numbers_follow_the_pdf_syntax`, `an_unknown_word_is_a_parse_error` and
+  `each_operator_is_known_to_the_interpreter` in `crates/raster/src/function/postscript.rs`;
+  `program_error_gives_zeros_clamped_to_the_range` now fails with `add` on a short stack (its
+  unknown word is now a parse error), and `integer_edges_do_not_panic` gives `cvi` a large
+  integer, not `1e300`. No snapshot changes.
+- `pdf-empty-kids`: an empty `/Kids` array counted as no array (a nil slice in Go), so a page
+  tree node with `/Kids []`, no `/Type`, and `/Contents` or `/MediaBox` was a page. ISO 32000-1
+  7.7.3.2: a node with `/Kids` is a page tree node, and its `/Kids` can be empty. A `/Kids`
+  array of any length now makes such a node a page tree node; a node with a `/Type` is decided
+  by its `/Type`, as before, and a node with no `/Type` and no `/Kids` but with content or a
+  media box is still a page (a repair for producers that omit `/Type`, as pdf.js and MuPDF
+  do). Test: `an_empty_kids_array_is_a_page_tree_node` in `crates/pdf/src/page.rs`. No
+  snapshot changes: no corpus file has an empty `/Kids`.
+- `pdf-null-decodeparms`: each stream read `/DP` when `/DecodeParms` was absent, and a null
+  `/DecodeParms` hid `/DP`; an inline image with both kept the null. ISO 32000-1 Table 92: `/DP`
+  is an abbreviation of inline images only; 7.3.9: a null value is the same as an absent key.
+  The stream filters and the `/JBIG2Globals` lookup now read `/DecodeParms` only, and the inline
+  image path (which writes the abbreviations out in full) drops null values first, so its `/DP`
+  is read. Tests: `dp_is_not_a_stream_key` in `crates/pdf/src/resolve.rs` and
+  `inline_image_null_decode_parms` in `crates/raster/src/image.rs`. No snapshot changes: no
+  corpus stream has `/DP`.
+- `raster-decode-smask-indexed`: the `/Decode` array of an `/SMask` image was not read, the
+  `/Decode` of an Indexed image was ignored, and the `/Decode` of a gray JPEG (two numbers) was
+  ignored because the JPEG path took only six. ISO 32000-1 8.9.5.2 and Table 90: each image,
+  the soft mask also, maps its samples through `/Decode`; for an Indexed image the default is
+  [0 2^bpc-1] and the result is rounded to an index (an index past the palette stays black). The
+  soft mask (raw and DCT) and the Indexed path now read `/Decode`, and a gray JPEG takes one
+  pair. Tests: `smask_decode_is_read`, `gray_jpeg_smask_decode_is_read` and
+  `indexed_decode_is_read` in `crates/raster/src/image.rs`. No snapshot changes: no corpus
+  soft mask or Indexed image has a `/Decode`.
+- `type1-cmap-standard-names`: the Type 1 character map was `cmap[GlyphToRune(name)] = gid` for
+  each glyph in order, as in Go: the last glyph won (`$` was `dollar.oldstyle` in the bundled
+  TeX Gyre fonts) and each name with no character went to U+0000. Adobe Glyph List
+  specification: a name with a suffix after a period is a variant of the glyph of its base
+  name. A name with no suffix now wins over a variant, else the first glyph wins, and a name
+  with no character is not mapped (code 0 of a bundled font with no `/Encoding` no longer
+  shows `hyphendbl.alt`). Test: `type1_cmap_takes_the_standard_glyph_name` in
+  `crates/font/src/program.rs`. No snapshot changes: the corpus text in the bundled Type 1 fonts
+  is mapped by glyph name, not through this map.
+- `sfnt-no-os2-metrics`: an SFNT with no OS/2 table (or an OS/2 version above 5) got the default
+  metrics (0.8, 0.2, 0): the Go library dereferences a nil table and the Go caller recovers from
+  the panic. Apple TrueType fonts and many embedded subsets have no OS/2 table. Such a font now
+  takes the `hhea` ascender, descender and line gap over the `head` units per em, and a later
+  OS/2 version is read with the fields of version 5. Test: `sfnt_with_no_os2_table_uses_hhea`
+  in `crates/font/src/program.rs`. Snapshot: `htmldoc/index.html/p1.png`, the two rows of
+  bitmap emoji (`NotoColorEmoji-CBDT.ttf` has no OS/2 table) are about 1 px lower, from the
+  `hhea` ascent (in the tolerance of the corpus test; the file is written again).
+- `content-text-softmask`: glyphs were painted with no soft mask (Go does not wrap the glyph
+  paint calls), so text under an ExtGState `/SMask` was not masked. ISO 32000-1 11.6.5: the
+  soft mask applies to each painting operation. A shown string that paints (render modes 0 to 2
+  and 4 to 6, and at least one glyph with an outline) now runs in one soft-mask group, as a fill
+  does; one group for each string renders the mask one time for each string, not for each
+  glyph (glyphs of one string that overlap with partial alpha composite in the group first).
+  Test: `text_under_soft_mask` in `crates/content/tests/resources.rs`. No snapshot changes (all
+  snapshots written again are equal in bytes).
+- `content-pattern-sink`: a fill with a pattern colour painted the shading and returned before
+  the graphics sink, so the PDF structure extraction did not see the filled path (a shaded
+  table cell or rule). A pattern fill is a fill of the path; it now goes to the sink as a
+  `VectorKind::Fill`, as a colour fill does. Test: `pattern_fill_goes_to_the_graphics_sink` in
+  `crates/content/tests/resources.rs`. No snapshot changes (all snapshots written again are
+  equal in bytes).
+- `no-go-int-wrap-pdf`: the PDF pipeline copied the wraparound of Go `int` and `uint32` in
+  these places. Each now uses checked arithmetic, or the limit of the specification:
+  - xref table and xref stream: an object number past `i64::MAX` is a malformed error (the
+    document falls back to the rebuild). An xref stream `/W` width is 0 to 8 bytes (ISO 32000-1
+    7.5.8.2); other widths are an error (before, a width above 8 kept the low 64 bits and a
+    negative width was 0 bytes).
+  - Object stream: `/First` plus an offset that overflows is out of the data (`null`).
+  - LZW: `EarlyChange` other than 0 or 1 is an error (Table 8).
+  - Simple font `/Differences` and `/Widths`, CID `/W`: a code or CID past `i64::MAX` is not
+    mapped (before, it wrapped to negative CIDs).
+  - ToUnicode `bfrange` with a string destination: the codes past U+FFFF in the last UTF-16
+    unit are not mapped (before, they wrapped to U+0000 and up).
+  - CBDT image ranges and COLR paint offsets: a sum past 32 bits is out of the table.
+  - TrueType phantom points: the side-bearing sums are 32-bit, not 16-bit.
+  - WOFF2 `glyf`: a first contour with no point is an error (its end point wrapped to 65535),
+    and a coordinate sum past 32 bits is an error.
+  - SFNT builder: a directory header field above 16 bits is 65535.
+  Kept: RC4 (`crypt.rs`), the PNG and TIFF predictor byte sums (mod 256 by definition) and the
+  SFNT table checksum. Tests: `xref_table_object_number_overflow_is_an_error`,
+  `xref_stream_widths`, `xref_stream_object_number_overflow_is_an_error`,
+  `offset_overflow_is_out_of_the_data`, `lzw_early_change_out_of_range_is_an_error`,
+  `cid_widths_do_not_wrap`, `bfrange_does_not_wrap`, `first_contour_with_no_point`,
+  `directory_header`. No snapshot changes (all snapshots written again are equal in bytes).
+- `osfont-exact-family`: Go `sysfont` gave "Arial Unicode MS" for `Arial` on macOS, the family
+  check rejected it, and Go fell back to a bundled face although Arial was installed. The Rust
+  provider (`OsFontProvider` in `crates/layout-font/src/system.rs`) finds the family by its
+  exact name in `fontdb` and never had the defect; the family check stays as a guard. Test:
+  `arial_is_not_arial_unicode` in `system.rs` (each style of Arial gives a file that declares
+  `Arial`; skipped where Arial is not installed). No snapshot changes (no corpus document asks
+  the system fonts).
+- `xls-formula-string`: the STRING record of a formula with a string result was lost when a
+  record other than SHRFMLA, ARRAY or TABLE came between them (Go cleared the wait at each
+  other record), so the cell was empty. A STRING has no cell address and holds the result of the
+  formula before it ([MS-XLS] String); the wait now ends only at the next cell record
+  (`record::CELLS`), and a STRING after another cell is not used. Tests: `formula_string_follows`,
+  `formula_string_after_other_records`, `formula_string_after_a_cell` in
+  `crates/xls/src/sheet.rs`. No snapshot changes (all snapshots written again are equal in
+  bytes).
+- `xls-codepage-encoding-rs`: the BIFF5 code pages copied Go `x/text`: Windows-1252 and the other
+  single-byte code pages were generated tables with U+FFFD for the bytes that `x/text` does not
+  map, and the CJK code pages rejected the private use characters of WHATWG, the 19 GBK pairs
+  that GB18030-2022 changed (`GBK_2022`), and consumed other bytes after a bad sequence. Each
+  code page that `encoding_rs` has now decodes through it as it is (the WHATWG Encoding
+  Standard: `0x81` in Windows-1252 is U+0081, GBK `A6 D9` is U+FE10, `AA A1` is U+E000);
+  `charmap.rs` keeps only the DOS code pages that `encoding_rs` does not have. Tests:
+  `encoding_rs_code_pages`, `dos_code_pages` in `crates/xls/src/codepage.rs`. No snapshot changes
+  (the corpus workbooks are BIFF8, whose strings are Unicode).
+- `xlsx-pivot-ids`: the XLSX editor took the largest `cacheId` and `rId` number plus one with
+  wrapping arithmetic, as Go `int` does, so after `i64::MAX` the new id was negative, and a
+  `cacheId` past `u32::MAX` was written although `cacheId` is an `xsd:unsignedInt`. `next_free_id`
+  (`crates/xlsx/src/edit/mod.rs`) now gives the id after the largest in `1..=limit` (`i64::MAX`
+  for `rId`, `u32::MAX` for `cacheId`), or the smallest free id when that is past the limit;
+  `register_pivot_cache` uses `next_rel_id` for its relationship. Tests:
+  `next_rel_id_after_the_largest`, `next_rel_id_does_not_wrap` in `edit/mod.rs`,
+  `cache_id_after_the_largest`, `cache_id_stays_an_unsigned_int` in `edit/pivots.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes).
+- `xml-bom-not-text`: `omnidoc_xml::dom::Part::parse` kept a leading byte order mark as a text
+  node before the XML declaration, as Go `encoding/xml` and `etree` do, so the XLSX editor had a
+  text node in the prolog of the part and wrote it back. The mark is the encoding signature, not
+  character data (XML 1.0 §4.3.3 and Appendix F); the parse now drops it, and a part that the
+  editor writes again is UTF-8 with no mark. Test: `byte_order_mark_is_not_text` in
+  `crates/xml/src/dom.rs`. No snapshot changes (all snapshots written again are equal in bytes).
+- `extract-list-kind`: the PDF structure extraction put each run of list items in one list with
+  the tag of its first marker, so `- a` then `1. b` was one `ul` and the numbered item lost its
+  numbering in the writers. `group_list_items` (`crates/omnidoc/src/extract/lower.rs`) now starts
+  a new list where the kind changes (a bullet, or a marker that ends in `.` or `)`). Tests:
+  `page_shape`, `list_runs_are_split_by_other_blocks_and_by_list_kind` in `lower.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes).
+- `extract-emphasis`: the glyph sinks of the content interpreter had no weight or slant, so the
+  PDF structure extraction never found bold or italic text (Go `blockEmphasis` read flags that
+  were always false). `GlyphSource::style` (`crates/content/src/font.rs`) gives the style of a
+  font, and `TextGlyph` carries it. A PDF font is bold for a base font name with `bold`, the
+  ForceBold flag or a `/FontWeight` of 600 or more, and italic for a name with `italic` or
+  `oblique`, the Italic flag or an `/ItalicAngle` other than 0 (ISO 32000-1 9.8.2;
+  `font_style` in `crates/font/src/pdf_font.rs`). A word is bold or italic when each of its
+  glyphs is; a paragraph or a list item is a text box for each run of one style
+  (`Block::runs`), so the writers mark it (`one **two three** four` in Markdown). Not covered:
+  synthetic styles (fill-and-stroke text, a slanted text matrix), and the text of headings and
+  table cells (one style for the box). Tests: `crates/omnidoc/tests/pdf_emphasis.rs` (raw PDFs
+  built in the test), `runs_of_one_style` in `crates/omnidoc/src/extract/blocks.rs`. No snapshot
+  changes (all snapshots written again are equal in bytes; the bold text of the corpus PDFs is in
+  headings and table cells).
+- `pptx-xfrm-frame`: the PPTX reader took each element named `off` or `ext` in a shape as its
+  frame, as Go did, so an extension list entry (`a:extLst/a:ext`, which has no `cx` or `cy`)
+  after the transform set the size to 0. The frame is now the `a:off` and `a:ext` of the
+  `xfrm` of the shape only (ECMA-376 Part 1 20.1.7.6; `RawShape::xfrm` in
+  `crates/omnidoc/src/pptx.rs`). Test: `extension_list_is_not_the_frame` in `pptx.rs` (packages
+  built in the test). No snapshot changes (the corpus has no PPTX).
+- `pptx-field-text`: the PPTX reader dropped the text of a text field (`a:fld`: a slide number,
+  a date), as Go did. A field holds a run with its value when the file was saved (ECMA-376
+  Part 1 21.1.2.2.4); it is now a run with its properties and text. Test: `field_text_is_a_run`
+  in `crates/omnidoc/src/pptx.rs`. No snapshot changes (the corpus has no PPTX).
+- `pptx-line-break`: an `a:br` was a run with the text "\n", and the HTML writer wrote each run
+  with that text as `<br>`, so a run whose text was a line feed (`<a:t>&#10;</a:t>`) was a break
+  too. A break is the `a:br` element only (ECMA-376 Part 1 21.1.2.2.1): `Run::line_break` marks
+  it, and a line feed in a run is text. Test: `only_a_break_element_is_a_line_break` in
+  `crates/omnidoc/src/pptx.rs`. No snapshot changes (the corpus has no PPTX).
+- `pptx-single-rels`: Go `firstRelOfType` took a relationship of a type from a map, so with two
+  main parts, two layouts of a slide or two masters of a layout Go took either, and the port
+  took the first in the part. A package has one main part, a slide one layout and a layout one
+  master (ECMA-376 Part 1 13.3); two are now an error (`Rels::single_of_type`, the owner
+  decision of 2026-12-05 to reject malformed input). Test:
+  `two_relationships_of_a_single_type_are_an_error` in `crates/omnidoc/src/pptx.rs`. No snapshot
+  changes (the corpus has no PPTX).
+- `no-go-int-wrap-time`: the Go `time` port (now `crates/xlsx/src/time.rs`) copied the Go calendar code with the
+  wraparound of Go `int`, so a far Excel serial gave a meaningless date, and Go `Sub` stopped at
+  about 292 years, so `set_date` of a date after about 2191 wrote a wrong serial. The calendar
+  is now the proleptic Gregorian calendar with `i128` arithmetic; `DateTime::new`, `add_days` and
+  `add_seconds` give `None` out of the range of the type, and `sub` is exact. A serial is a date
+  only from -9999-01-01 to 9999-12-31 (ECMA-376 Part 1 18.17.4.1): out of that range a cell with
+  a date format is a number with General text (`numfmt::date_value`, `format_serial_date`), and
+  `set_date` gives an error. Tests: `fields_out_of_range_move_on` and `far_times_do_not_wrap` in
+  `time.rs`, `serial_out_of_the_date_range_is_a_number` in `crates/xlsx/src/numfmt.rs`,
+  `date_serials` and `date_out_of_the_range_is_an_error` in `crates/xlsx/src/edit/sheet.rs`. No
+  snapshot changes (the corpus has no date out of the range).
+- `no-go-int-wrap-xlsx`: the XLSX reader and editor copied the wraparound of Go `int` and had no
+  upper limit for a cell. A sheet has rows 1 to 1048576 and columns 1 to 16384, and `sheetId`
+  and `numFmtId` are `xsd:unsignedInt` (ECMA-376 Part 1 18.2.19, 18.8.30). Now:
+  `parse_cell_ref` rejects a cell past XFD or row 1048576 (Go wrapped a long column); a `row`
+  or `col` element with a number out of the sheet is ignored (Go took `n - 1` of any number, and
+  clamped a large `max`); a shared formula reference moved out of the sheet is `#REF!` (Go had
+  no upper limit and wrapped); the editor gives an error for a cell, column, note or frozen
+  pane out of the sheet (`check_cell`, `check_col`; `set_col_width`, `clear_col_width` and
+  `set_frozen` now return `Result`, and a negative frozen count is an error); a new `sheetId`
+  or custom `numFmtId` is the one after the largest valid id, else the first free id
+  (`next_free_id`, now with a first id: 164 for a format). The column split, the cell after a
+  frozen pane and the place of a note use plain arithmetic on the checked values. Tests:
+  `references_out_of_the_sheet_are_bad` in `crates/xlsx/src/coords.rs`,
+  `row_and_column_numbers_out_of_the_sheet_are_ignored` in `parse.rs`,
+  `relative_references_move` and `references_moved_out_of_the_sheet_are_ref_errors` in
+  `formula.rs`, `cells_out_of_the_sheet_are_errors` in `edit/sheet.rs`,
+  `sheet_id_stays_an_unsigned_int` in `edit/mod.rs`, `custom_format_id_after_the_largest` and
+  `custom_format_id_stays_an_unsigned_int` in `edit/styles.rs`. No snapshot changes.
+- `no-go-int-wrap-css`: the last wrapping arithmetic of `crates/css`: `:left` and `:right`
+  computed the page number `i + 1` with wrapping addition. They now test the parity of the index
+  (`rem_euclid`), so no number is computed. No output changes (at `i64::MAX` the wrapped sum had
+  the right parity). The CSS counters were done before (rule `css-integer-clamp`: they saturate).
+  Test: `page_rules` in `crates/css/src/page.rs`. No snapshot changes.
+- `css-unit-ascii-case`: `parse_length` in `crates/css/src/value.rs` matched the unit with
+  case, so `1PX` and `2Em` were not lengths and the declaration was dropped. CSS Values 4 §2.2:
+  units are ASCII case-insensitive; the unit and `auto` are now compared so. Test:
+  `units_are_ascii_case_insensitive` in `crates/css/src/value.rs`. No snapshot changes; no WPT
+  test changes.
+- `css-id-hash`: each hash token with a name was an id selector, so `#123` matched
+  `id="123"`. Selectors 4 §16: an id selector is a hash token of type "id", whose name starts an
+  ident sequence (CSS Syntax 3 §4.3.9); `#123` and `#-1` now make the selector invalid, and
+  `#\31 23` is the id `123`. Test: `id_selectors_need_an_id_hash` in
+  `crates/css/src/selector.rs`. No snapshot changes; no WPT test changes.
+- `legacy-font-size`: `<font size>` trimmed the value, took one sign and gave the rest to the
+  integer parser, which takes a sign too, so `++1` was `+1` (size 4); and text after the digits
+  made the value invalid. HTML "rules for parsing a legacy font size": leading ASCII white
+  space, one optional sign, then ASCII digits (at least one); the text after the digits is
+  ignored. `++1` and `+ 1` are now ignored, `+1x` is 4. Test: `legacy_values` in
+  `crates/css/src/hints.rs`. No snapshot changes; no WPT test changes.
+- `ua-small-big`: `ua.css` had no rules for `small` and `big`, so they did not change the font
+  size. HTML §15.3.4: `small { font-size: smaller }`, `big { font-size: larger }` (ratio 1.2,
+  rule `css-font-size-relative`). Test: `small_and_big_change_the_font_size` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
+- `css-rule-tokens`: the rule scanner of `crates/css/src/parse.rs` read bytes and counted
+  braces, so a `{` or `}` in a string (`content: "}"`) ended or opened a block; and an at-rule
+  with no block (`@import "a";`, `@charset "x";`, `@layer a, b;`) took the text up to the next
+  block, so the next rule was lost. CSS Syntax 3 §5.4.1 to §5.4.3: the list of rules is read as
+  tokens; a block is a `{}`, `()` or `[]` simple block, so a brace in a string, a comment, a
+  function or brackets does not count; an at-rule ends at a `;` at its top level or at its
+  block; and an at-keyword is `@` and an ident sequence (`@-1import` is a delimiter and a
+  number, so it starts a qualified rule with a bad selector). The block text keeps its
+  comments; the declaration parser removes them. Tests: `rules_are_read_as_tokens` and
+  `sheets` in `crates/css/src/parse.rs`. No snapshot changes. WPT: 10 tests now pass. 5 tests
+  passed before only by error and fail now; each needs a feature that is not there:
+  `css-page/layers-003-print` and `layers-004-print` (cascade layers: `@layer a, b;` took the
+  next `@page` rule with it, so the test and the reference had the same default margins);
+  `CSS2/visudet/inline-block-baseline-010`, `-012`, `-014` (XHTML: the `<![CDATA[` of the style
+  sheet is text in the HTML syntax, and its `[` opens a block that takes the whole sheet, as
+  CSS Syntax 3 says; the old scanner dropped only the first rule).
+- `css-em-computed-font-size`: `line-height` and `transform` resolved `em` (and the line height
+  its percentage) with the font size at that point of the declaration order, so
+  `line-height: 2em; font-size: 20px` used the old size; the line height of the `font`
+  shorthand used the size of the shorthand also when a later `font-size` changed it. CSS Values
+  4 §6.1.1: `em` is of the computed font size of the element. The declarations now keep `em`
+  and percentages (a transform translation in `em` is in `Transform::em_x`/`em_y`), and
+  `ComputedStyle::resolve_font_relative` resolves them after the declarations of the element
+  (in the cascade and in a margin box), so a child inherits the computed length. Test:
+  `em_is_of_the_final_font_size` in `crates/css/src/cascade.rs`. No snapshot changes; no WPT
+  test changes.
+- `css-object-position-lengths`: `object-position` kept only percentages (as two fractions), so
+  a value with a length (`10px 2em`, `right 5px top`) was invalid. CSS Images 3 §5.6: it is a
+  `<position>`. The style keeps it as a `BackgroundPos` (`object_position`); the layout
+  resolves each axis as for a background position (a fraction of the free space and a length;
+  an offset from the right or bottom edge is the free space less the length), and `ImageItem`
+  has `pos_x_px` and `pos_y_px`. A length also moves an image with `object-fit: fill`. Tests:
+  `others` in `crates/css/src/apply.rs`, `object_position_lengths` in
+  `crates/layout-paint/src/lib.rs`. No snapshot changes; no WPT test changes (no test of the
+  set has `object-position`).
+- `css-grid-area-lines`: `grid-area: <name>` was an area name beside the four lines, and the
+  layout used it before the lines, so `grid-area: main; grid-row: 1` ignored the `grid-row`;
+  an unset of one line cleared the name. A named line (`grid-row: main`) was not resolved.
+  CSS Grid 2 §8.4: `grid-area: main` sets the four lines to `main`, and a line that is not
+  given copies the line it follows if that is a name (`main / 2` has the row end `main`);
+  §8.3: the area gives the implicit lines `main-start` and `main-end`, which a start or end
+  line `main` names. `GridPlacement::area_name` is removed; `area_lines` in
+  `crates/layout-css/src/grid.rs` gives each named line of an area its line number. A name of
+  no area is `auto`, as before: the lines of a track list have no names in this engine.
+  Tests: `grid_area_name_is_four_lines` in `crates/layout-css/tests/layout.rs`, `track_lists`
+  in `crates/css/src/grid.rs`. No snapshot changes; no WPT test changes.
+- `css-font-weight-number`: the style kept the weight as a bool, and `bolder` and `lighter`
+  were computed from 400, so `bolder` in a parent of weight 300 was bold (CSS Fonts 4 §2.2:
+  400), and `lighter` in a parent of 900 was not bold (700). `ComputedStyle::font_weight` is
+  now the computed weight (1 to 1000, inherited); `bolder` and `lighter` are of the weight of
+  the parent (`ParentFont`, also in the `font` shorthand), not of an earlier declaration;
+  `bold()` is a weight above 500, the face that font matching selects (§5.2). `ua.css` now
+  has `b, strong { font-weight: bolder }` (HTML §15.3.3). Test: `font_weight_is_a_number` in
+  `crates/css/src/cascade.rs`. No snapshot changes; no WPT test changes.
+- `abs-cb-padding-box`: `resolve_absolute` used the content box of the positioned ancestor as
+  the containing block, so offsets and percentages of an absolute box did not include the
+  padding. CSS 2.1 §10.1: it is the padding box. Test: `absolute_box_uses_the_padding_box` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test passes or fails from
+  it (the pixel counts of 5 failing tests change).
+- `rel-offset-percent-height`: a relative `top` or `bottom` percentage was of 0, also when the
+  containing block height was definite. CSS 2.1 §9.3.2: it is of the containing block height,
+  and it is `auto` when that height is not definite (then the other offset applies).
+  `relative_offset` takes the definite height (`cb_height`) or `None`. Test:
+  `relative_percentage_offset_uses_a_definite_height` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes; no WPT test changes.
+- `canvas-body-background`: `propagate_canvas_background` took the first block child of the
+  root as the body, so a `head` with `display: block` gave the canvas its background. CSS
+  Backgrounds 3 §2.11.2: the first `body` child of the root. `BoxNode::is_body` marks the box
+  of a `body` element. Test: `canvas_takes_the_body_background` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes; no WPT test changes.
+- `flex-grid-definite-height`: the flex and grid layouts read the `height` of the container
+  again as a raw length, so `box-sizing: border-box`, `min-height` and `max-height` did not
+  change the height that the items fill. CSS Sizing 3 §4, CSS Flexbox 1 §9.8: the definite
+  size is the content height after `box-sizing` and the min and max. Both now use
+  `cb_height`, which `layout_block` sets from `resolve_fixed_height`. Test:
+  `flex_and_grid_heights_use_box_sizing` in `crates/layout-css/tests/layout.rs`. No snapshot
+  changes; no WPT test changes.
+- `abs-stretched-definite-height`: an absolute box with `top` and `bottom` and an auto height
+  got its height from the offsets only after the layout of its children, so a percentage
+  height or a flex or grid fill in it had no basis. CSS 2.1 §10.6.4 and CSS Sizing 3 §4: that
+  height is definite. `resolve_absolute` now lays out the box with that height as its
+  `height`. Test: `stretched_absolute_box_has_a_definite_height` in
+  `crates/layout-css/tests/layout.rs`. WPT: `css-flexbox/flex-abspos-inset-nested-002` now
+  passes. No snapshot changes.
+- `replaced-percent-height-auto`: a percentage height of a replaced box with no definite basis
+  fell back to the `height` attribute, and a log line said that the box had "no basis". CSS
+  2.1 §10.5: the percentage behaves as `auto`, and the attribute is a presentational hint that
+  the percentage won over, so the box takes its intrinsic size and ratio. This is the
+  specified behaviour, so the log line is removed. Test:
+  `replaced_percentage_height_with_no_basis_is_auto` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes; no WPT test changes.
+- `table-column-budget-log`: `add_column_hint` stopped at `MAX_GRID_COLS` with no log line,
+  so the columns of column boxes past the limit were lost silently. It now gives the number
+  that it did not make, and the table logs one line with the total. Test:
+  `column_hints_stop_at_the_limit` in `crates/layout-css/src/table.rs`. No snapshot changes;
+  no WPT test changes.
+- `vertical-extent-used-height`: the overflow check of a vertical writing-mode run read the
+  `height` of its box as a number of points, so `50%` was 50 points and `10em` was 10. It now
+  uses the used content height (`cb_height`). Test:
+  `vertical_run_overflow_uses_the_used_height` in `crates/layout-css/tests/layout.rs`. No
+  snapshot changes; no WPT test changes.
+- `outer-shadow-rounded`: the outer `box-shadow` of a rounded box was a rectangle, and it was
+  clipped out of the rectangle of the box. CSS Backgrounds 3 §7.1 and §7.1.1: the shadow has
+  the radii of the border box grown by the spread (a radius below the spread grows by
+  `s × (1 + (r/s − 1)³)`), and it is painted only outside the rounded border box. The
+  `ShadowItem` of an outer shadow now has the radii of the border box;
+  `CornerRadii::spread` gives the radii of the shape, also for an inset shadow with a negative
+  spread. Tests: `rounded_box_paints_a_rounded_outer_shadow` in
+  `crates/layout-css/tests/layout.rs`, `spread_radii` in `crates/layout/src/radii.rs`. No
+  snapshot changes; no WPT test passes or fails from it (`box-shadow-border-radius-001` has
+  10 fewer different pixels).
+- `background-repeat-style`: `background-repeat` took only `repeat`, `repeat-x`, `repeat-y`
+  and `no-repeat`, so `space`, `round` and a two-value `<repeat-style>` made the declaration
+  invalid. CSS Backgrounds 3 §2.4: one or two of `repeat | space | round | no-repeat`.
+  The style keeps a `BackgroundRepeat` (a `RepeatKind` for each axis), also from the
+  `background` shorthand; `BackgroundImageItem` has a `TileRepeat` for each axis. `round`
+  scales the tile so that a whole number of tiles fills the positioning area, and an auto size
+  on the other axis keeps the ratio (§3.9); `space` puts the whole tiles that fit from edge
+  to edge with equal gaps, or one tile at its position if only one fits. Tests: `backgrounds`
+  in `crates/css/src/apply.rs`, `round_tiles` in `crates/layout/src/lib.rs`, `space_tiles` in
+  `crates/layout-paint/src/background.rs`. WPT: 5 now pass (`background-repeat-round-1a`,
+  `-1e`, `background-repeat-space-2`, `-6`, `-10`). No snapshot changes.
+- `css-wide-keywords` (found with the WPT set): the cascade did not know `inherit`, `initial`
+  and `unset`, so a declaration with one of them was not valid (or, for `font-family`, named
+  a family "inherit"). CSS Cascade 4 §7.3: each longhand of the property takes the computed
+  value of the parent, the initial value, or (for `unset`) the one of the two that the
+  property takes when it is not given. `revert` is not supported and stays not valid. Test:
+  `css_wide_keywords` in `crates/css/src/cascade.rs`. WPT: 2 now pass
+  (`css-tables/row-group-margin-border-padding`, `CSS2/text/text-transform-005`). No snapshot
+  changes.
+- `border-line-width-currentcolor` (found with the WPT set): the initial border width was 0
+  and the initial border colour transparent, a `border` shorthand with no colour took the
+  `color` at the time of the declaration, `thin`, `medium` and `thick` were not widths, and
+  `currentcolor` was not a border colour. So `border-style: solid` alone painted nothing, and
+  `border: medium solid` was not valid. CSS Backgrounds 3 §3.2 and §3.3: the initial width is
+  `medium` (3px), the initial colour `currentcolor`, a `<line-width>` is `thin | medium |
+  thick` or a length of 0 or more (not a percentage); the computed width of a side with the
+  style `none` or `hidden` is 0. A `currentcolor` side (`border_current_color`) gets the final
+  `color` of the element at the end of the cascade, whatever the order of the declarations;
+  `inherit` takes that computed colour (CSS 2.2 §6.2.1, as `CSS2/cascade/inherit-computed-001`
+  expects). A collapsed table border with the style `none` has no width (a DOCX style keeps
+  the initial width). Tests: `boxes` and `backgrounds` in `crates/css/src/apply.rs`,
+  `invalid_var_unsets_longhands` in `crates/css/src/cascade.rs`. No snapshot changes. WPT: no
+  test now passes. Two tests that passed by error now fail: `CSS2/borders/border-005.xht` (its
+  reference has its style in a CDATA section, which the HTML parser reads as CSS junk, and
+  the test uses `in`, which is not supported; before, both pages had no border) and
+  `css-tables/col-definite-size-001` (the reference has empty cells with `border-style:
+  solid`; they are now painted, and the test shows that columns from `col` boxes with no
+  cells are not laid out as the reference expects; before, both pages had the same wrong
+  widths).
+- `table-col-width-no-cells` (found with the WPT set): in `table-layout: auto` the width of
+  a column box was used only for a column with a cell, so a column of `col` boxes with no
+  cell had the width 0. CSS Tables 3 §3.9.2: the min-content width of a column is at least
+  its width. Test: `column_width_holds_with_no_cells` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes. WPT: no test passes from it; the first table of
+  `col-definite-size-001` is now as in its reference. That test still fails: a column with no
+  cell and an auto or percentage width keeps its border spacing, and its reference has none
+  (not fixed: CSS Tables 3 does not define it).
+- `css-import-sheet-urls` (HTML, found 2026-12-05): a URL in a linked stylesheet (`url()`,
+  `@font-face` `src`) was resolved against the document, not against the stylesheet (CSS
+  Values 4 §4.5.1), and `@import` was not read. Now `Stylesheet::imports` has each `@import`
+  before the first other rule (CSS Cascade 4 §2.1; `@charset` and an `@layer` statement can
+  come before it), and `Stylesheet::map_urls` resolves each URL of a linked sheet against
+  the URL of the sheet (`crates/layout-css/src/sheets.rs`). The imported sheets are read
+  through the same `ResourceLoader`, before the sheet that imports them, with the media type
+  of the `@import`; 16 levels at most, and a sheet that is in the chain of its importers is
+  not read again (each skip is logged). Tests: `import_preludes`, `value_urls`
+  (`crates/css/src/import.rs`), `sheets` (`crates/css/src/parse.rs`),
+  `urls_against_a_sheet` (`crates/layout-css/src/sheets.rs`) and
+  `linked_sheets_import_and_resolve_urls` (`crates/layout-css/tests/layout.rs`). WPT: 5 now
+  pass (`CSS2/cascade/at-import-002`, `-006`, `CSS2/media/media-dependency-002`, `-004`,
+  `-005`). No snapshot changes.
+- `grid-abspos-area-cb` (Layout, found 2026-12-05): an absolutely positioned child of a grid
+  container with grid lines used the padding box of the grid as its containing block. CSS
+  Grid 2 §9.1: its containing block is its grid area; an `auto` line, a line that is not in
+  the grid (also by a span), and a span from an `auto` line are the padding edge; lines in the
+  wrong order change places and an end line equal to the start line is removed (§8.3.1). A
+  line between two tracks is the edge of the track in the area, not of the gap.
+  `DeferredAbs::area` (`GridAreaCb`) has the edges, from the content box of the grid; RTL
+  mirrors the columns. A grid with no items now has its explicit tracks (before, it had no
+  content). Test: `absolute_grid_child_uses_its_grid_area` in
+  `crates/layout-css/tests/layout.rs`. WPT: 1 now passes
+  (`css-grid/abspos/positioned-grid-items-negative-indices-003`); 4 others differ in fewer
+  pixels. Most of the other `css-grid/abspos` tests use `#grid > div`: the child combinator
+  is not supported, so the positions do not apply. `subgrid/abs-pos-002` differs in more
+  pixels: subgrid is not supported, so the area comes from wrong tracks. No snapshot changes.
+- `css-selector-combinators` (found with the WPT set): a selector with `>`, `+` or `~` was
+  dropped, so its rule never applied. Selectors 4 §16: `>` takes the parent, `+` the previous
+  element sibling, `~` a previous element sibling. `Selector` now has a combinator between each
+  two compound selectors; matching tries each candidate of a descendant or general-sibling
+  combinator (the nearest ancestor is enough when only descendant combinators come before).
+  `Node::prev_sibling` is new (HTML: `ElementRef::prev_sibling`; SVG: the previous child of the
+  parent). A combinator with no compound selector on one side makes the selector invalid.
+  Tests: `combinators` and `dropped_selectors` (`crates/css/src/selector.rs`),
+  `sibling_indexes` (`crates/html/src/lib.rs`). No snapshot changes. WPT: 19 now pass. 38 tests
+  that passed by error now fail: their test and reference both lost the `>` rules and showed
+  the same wrong page. With the rules they show other gaps: an SVG background image (8,
+  `background-size/vector`), multicol (5), print fragmentation of a flex column (1), writing
+  modes (6), the static position and self-alignment of an absolutely positioned child of a
+  grid or flex container (10), `flex-wrap: balance` (3), `border-image` (1), a percentage
+  `gap` (2), a column flex container that wraps at its `max-height` (1), and named lines in
+  `repeat(auto-fill, …)` (1).
+- `gap-percent` (found with the WPT set): a percentage `column-gap` or `row-gap` of a grid or
+  flex container was 0. CSS Box Alignment 3 §8.1: it is of the content box, the width for
+  `column-gap` and the height for `row-gap`. With a height that is not definite, a percentage
+  `row-gap` stays 0 (the second pass of §8.1, which resolves it against the used height for the
+  layout of the content, is not done; `grid-gutters-011` needs it). Test:
+  `percentage_gaps_use_the_content_box` in `crates/layout-css/tests/layout.rs`. WPT: 1 now
+  passes (`css-grid/alignment/grid-gutters-007`). No snapshot changes.
+- `svg-zero-viewbox` (found with the WPT set): a `viewBox` with a width or a height of 0 was
+  ignored, so the content was painted with no viewBox. SVG 2 §8.6: a value of 0 disables the
+  rendering of the element; a negative value is an error (the viewBox is ignored). The root
+  `svg`, a `symbol`, a `marker` and a `pattern` with such a viewBox now paint nothing
+  (`ViewBox::disables_rendering`). Test: `zero_view_box_disables_rendering` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes. WPT: no change by itself; with
+  `dir-loader-svg-type` the 4 `background-size/vector/zero-*` tests pass.
+- `dir-loader-svg-type` (found with the WPT set): `DirLoader` gave a `.svg` file no content
+  type, and the SVG cache reads a resource as SVG only with the type `image/svg+xml`. So an
+  SVG image or background from a file was not drawn. `.svg` now has the type `image/svg+xml`
+  (the WPT test loader is changed in the same way). Test: `dir_loader` in
+  `crates/resource/src/lib.rs`. No snapshot changes. WPT: 31 now pass
+  (`css-backgrounds/background-size/vector`); the rest of that folder differs in the default
+  size of an SVG image with no or percentage dimensions (CSS Images 3 §5.3).
+- `paged-positioned-body` (Layout, found 2026-12-05): in pages, the copy of a relatively
+  positioned body had no positioned list, and the body itself stayed in the positioned list of
+  the root. So the whole body (all its blocks) was painted again on the first page, and its
+  absolutely positioned children only there, at the offset of their own page. Now the
+  positioned children of the body go to the page of their position, in the list of the body
+  copy of that page (CSS 2.1 §10.1: the body is their containing block), and the body copy
+  takes the place of the body in the positioned list of the page root. Test:
+  `positioned_children_of_a_positioned_body_are_paged` in `crates/layout-css/tests/layout.rs`.
+  No snapshot changes. WPT: no change.
+- SVG, CSS and layout (2026-12-06). WPT: 373 of 1205 passed before, 435 pass now; each fix
+  writes `testdata/wpt/expected-fail.txt` again.
+  - `svg-memo-viewport`: the clip, mask, marker and filter memos had the element id as their
+    only key, so a reference in a second viewport used the result of the first. The key holds
+    the viewport. Snapshot: `svg/resvg/…/recursive-5` (marker), now correct.
+  - `svg-mask-cycle-cascade`: `mask_ref_cycles` read the raw `mask` attribute; it reads the
+    cascaded property, so a `mask` from `style` or a sheet is in the cycle check.
+  - `svg-display-referenced`: `display: none` on a `clipPath`, a `marker` or an ancestor hid the
+    referenced content; `display` does not apply there (SVG 2 §15.5, §11.6).
+  - `svg-stroke-percent`: percentage `stroke-width`, `stroke-dasharray` and
+    `stroke-dashoffset` resolved against 0; they resolve against the viewport diagonal.
+    Snapshot: `svg/resvg/…/stroke-dashoffset/percent-units`, now correct.
+  - `svg-viewbox-viewport`: content inside a `viewBox` resolves percentages against the
+    `viewBox`. The `x`/`y` percentages of a pattern with a `viewBox` were correct; a test
+    shows it.
+  - `svg-style-import`: an SVG `<style>` reads its `@import` rules with the loader of the
+    document; an SVG image (no other resource) skips them with a log line.
+  - `css-single-token`: `parse_grid_line` and `first_length` accepted tokens after the value.
+  - `css-keyword-case`: keywords such as `line-height: NORMAL` are ASCII case-insensitive.
+  - `css-border-longhands`: invalid `border-*-style` and `border-width` values are refused.
+  - `css-inset`: the `inset` shorthand is read.
+  - `html-sheet-order`: `<style>` sheets came before all `<link>` sheets, and `<link media>`
+    was ignored. The sheets are in document order with their media; a link that is not
+    `stylesheet`, or is `alternate`, is skipped. Test:
+    `style_and_link_sheets_are_in_document_order`.
+  - `css-clip`: `clip: rect()` (commas or spaces, `auto` sides) clips absolute and fixed boxes;
+    the painter skips the content of an empty clip, which it ignored before. Test:
+    `clip_rect_clips_an_absolute_box`. WPT: +9 (`clip-004` …). `abspos-overflow-hidden-001-print`
+    now fails: `vh` is not supported, so the outer box is 0 high and its `overflow: hidden`
+    correctly hides the child; it passed only because the empty clip was ignored.
+  - `css-positioned-tree-order`: relative and absolute boxes with the same z-order paint in
+    tree order (`(z, tree_order)`).
+  - `css-flex-column-max-height-wrap`: a column flex container with an auto height wraps at
+    its `max-height` (`HeightLimits`). Test: `column_flex_wraps_at_its_max_height`.
+  - `css-grid-percent-row-gap`: a percentage row gap in an auto-height grid is 0 while the
+    height is found, then resolves against the used height. Test:
+    `percentage_row_gap_resolves_against_the_used_height`.
+  - `css-grid-abspos-self-align`: an absolutely positioned grid child with two auto insets on
+    an axis is self-aligned in its grid area; `self-start`, `self-end`, `left`, `right` and
+    `last baseline` are read. WPT: +12.
+  - `css-grid-implicit-before`: a grid line before the explicit grid was clamped to line 1; it
+    makes implicit tracks there (the auto-track list in reverse).
+  - `css-grid-item-margins`: grid track sizing and placement ignored item margins, padding
+    and border; auto margins take the free space, and a stretched height stays in its min/max.
+    Test: `grid_item_margins_are_in_the_grid_area`. Snapshot: `htmldoc/index.html` p1, the
+    content below the fieldset moves 2 px (the legend margin counts). WPT: +14.
+  - `css-content-distribution-normal`: the initial `justify-content`, `align-content`,
+    `align-items` and `justify-items` were start or stretch; they are `normal`. In grid only
+    `auto` max tracks stretch (§12.8), a replaced item aligns to start, and an auto-width
+    inline grid shrinks to its columns. Test: `normal_content_distribution_stretches`. WPT:
+    +9; `positioned-grid-items-negative-indices-003` now fails from a pixel seam (the layout
+    is exact; see the painter item below).
+  - `min-content-empty-line`: in `measure_content_uncached`, an empty line took one glyph, so
+    "a bcdef" after a leading space measured as "a" and "bcdef". Test:
+    `min_content_measures_the_word_after_a_leading_space`.
+  - `bg-natural-size`: an SVG background with no width, height or ratio is sized by CSS Images
+    3 §5.3.2 (`NaturalSize::concrete`); a gradient has no natural size. Test:
+    `missing_natural_sizes_come_from_the_area`. WPT: +18.
+  - `split-bfc-floats`: a block that is a formatting context and breaks across pages gave its
+    `floats` list to both parts, so each float was painted on each page and cut by the part's
+    clip. `distribute_floats` gives each float to its part, which grows to hold it. Test:
+    `split_formatting_context_gives_each_float_to_its_part`.
+  - `css-gap-legacy-aliases`: `grid-gap`, `grid-row-gap` and `grid-column-gap` are aliases.
+- `xlsx-date-layout-no-panic`: `next_date_chunk` (`crates/xlsx/src/time.rs`) panicked on a
+  layout that is not a date layout. It returns `Option`, and `parse_date` gives no match.
+  Tests: `non_date_layouts_match_nothing`, `cache_name_layouts_are_date_layouts`.
+- `pptx-indent-level-range`: `write_bullet_run` used `level + 1` with wrapping on an `i64`
+  level, so a large level opened that many `<ul>` and a negative one wrote an `<li>` outside a
+  list. `Paragraph.level` is a `usize` in 0..=8 (`ST_TextIndentLevelType`): 0 or less, or not
+  a number, is 0; above 8 or an overflow is 8. Test: `level_is_in_the_drawingml_range`.
+- `docx-layout-panic-log`: a DOCX layout panic gave an empty page with no warning.
+  `layout_or_empty_page` (`document.rs`) logs it for DOCX and HTML. Test:
+  `layout_panic_is_logged`.
+- `xlsx-edit-row-limits`: the editor's style setters checked only `row < 1`/`col < 1`, and
+  `set_row_height`/`ensure_row` accepted 0, negative rows and rows past 1048576. `check_row`
+  and `check_cell` apply the sheet limits; `ensure_row` returns `Result` and gives the parse
+  error of a part that does not parse. Public API: `set_row_height`, `clear_row_height` and
+  `clear_row_style` return `Result`; `Error::NoSheetData` is removed. Test:
+  `row_and_style_setters_check_the_sheet_limits`.
+- `xlsx-edit-xml-chars`: the editor's `xml_escape` (notes, pivot tables) wrote characters that
+  XML 1.0 §2.2 does not allow, so Excel could not read the part. It uses
+  `omnidoc_xml::escape::attr`, which drops them. Test:
+  `notes_drop_characters_that_xml_does_not_allow`.
+- `docx-note-ref-id-0`: the writer dropped `FootnoteRef(0)` and `EndnoteRef(0)`, from a Go
+  "0 = none" sentinel. An id is `ST_DecimalNumber`, and 0 is not reserved (ECMA-376 17.11.14,
+  17.11.7; `w:type` marks the separators). Test: `note_reference_of_id_0_is_written`.
+- `xml-simple-case-fold`: `equal_fold` matched İ (U+0130) with `i` and did not match ς with
+  σ/Σ. It uses Unicode simple case folding (C+S) from `crates/xml/data/CaseFolding.txt`
+  (Unicode 16.0.0); `tests/case_fold_table.rs` checks and (with `--ignored`) regenerates
+  `src/case_fold_table.rs`. Test: `equal_fold_is_simple_case_folding`.
+- `markup-keyword-ascii-case`: `rel=stylesheet`, `type=text/css` and `@import` used
+  `equal_fold`; HTML and CSS keywords are ASCII case-insensitive only ("ſtylesheet" is not a
+  stylesheet). Tests: `sheets_and_links`, `style_type_and_import_are_ascii_case_insensitive`.
+- `xml-unmarshal-strict` (leniency rejected): `unmarshal::root` and `Part::parse` accepted
+  content after the root and a DOCTYPE, and the readers took the last copy of a repeated
+  element that the schema allows once. Now one root and only Misc after it (XML 1.0 §2.1), no
+  DTD (OPC M1.17), and `one()`/`kids2` report repetition in EPUB, PPTX, the XLSX workbook,
+  shared strings, styles, comments and pivots. Public API: `kids2` returns `Result`; new
+  `Repeated`, `ShapeError`, `one()`; new `XmlError` variants `TextOutsideRoot`, `AfterRoot`,
+  `Repeated`. Tests: `root_is_the_one_element_of_a_well_formed_document`,
+  `a_single_element_is_not_repeated`, `one_root_and_no_text_outside_it`,
+  `repeated_package_elements_are_errors`, `repeated_presentation_elements_are_errors`,
+  `repeated_single_elements_are_errors`.
+- `checked-arithmetic`: wrapping arithmetic in zip (offsets and sizes past `i64::MAX` are
+  `Error::Format`; `dos_time` clamps each field so a field cannot overflow into the next),
+  docx (relationship ids, `w:hanging`: a negative value is not a valid `ST_TwipsMeasure`),
+  `omnidoc/src/docx.rs` (list counters, merge columns) and the CLI page numbers. Kept on
+  purpose: CRC32, the SFNT checksum, RC4, the PNG/TIFF predictors (mod 256), the image LCG and
+  the HEVC arithmetic. Tests: `zip64_offset_past_the_limit_is_a_format_error`,
+  `dos_time_fields_stay_in_their_bits`, `hanging_is_a_non_negative_measure`,
+  `new_relationship_ids_do_not_wrap`, `hanging_indent_does_not_wrap`,
+  `list_counter_does_not_wrap`, `grid_span_past_the_limit_does_not_wrap`, `pages`.
+- `inline-table-generator`: `inline/src/tables.rs` had no generator. `tests/unicode_tables.rs`
+  builds it from `icu_properties` 2.4 (Unicode 18.0.0); the grapheme, Extended_Pictographic
+  and mirror tables move from about Unicode 13 to Unicode 18. Test: `tables_are_current`.
+- `font-encoding-generator`: `font/src/encoding.rs` had hand-written tables, and its glyph
+  names lacked the 63 accented letters, `quoteleft`, `quoteright` and `sfthyphen`, so
+  `/Differences` with `eacute` gave character 0. `src/encoding_tables.rs` is generated from
+  `data/glyphlist.txt` (AGL 2.0) and `data/latin-encodings.txt` (Annex D codes). Tests:
+  `tables_are_current`, `latin_names_have_their_characters`.
+- `xls-charmap-generator`: `xls/src/charmap.rs` had no generator. `data/dos-code-pages.txt`
+  (CP437/850/852/855/858/860/862/863/865) and `tests/charmap_table.rs` regenerate it; all 2304
+  values are the same. Test: `tables_are_current`.
+
+  None of these changes a snapshot.
+- `tiff-predictor-depths`: TIFF predictor 2 returned the data unchanged for each depth other
+  than 8 bits. Each component is now the sum of its difference and the same component of the
+  pixel to its left, modulo 2^bpc (TIFF 6.0 §14; ISO 32000-1 7.4.4.4); 16-bit samples are
+  big-endian; packed components start at the high bit of a byte-aligned row. Test:
+  `tiff_predictor_all_depths`. No snapshot changes.
+- `postscript-plrm-errors`, `postscript-round-half-up`: in a PostScript calculator function,
+  `div`/`idiv`/`mod` by zero, a non-finite `div`, an `exp` that overflows (or 0 to a negative
+  power, or a negative base with a non-integer exponent) are `undefinedresult`, and `sqrt` of a
+  negative number and `ln`/`log` of 0 or less are `rangecheck` (PLRM 8.2); they go to the
+  function error path (zeros clamped to `/Range`, one warning). Before, each gave 0. `round`
+  gives the greater integer for a half (−2.5 → −2). Tests: `arithmetic_errors_follow_the_plrm`,
+  `round_halves_go_up`. No snapshot changes.
+- `filter-abbreviations-inline-only`: the filter abbreviations (`AHx`, `A85`, `LZW`, `Fl`,
+  `RL`, `CCF`, `DCT`) were accepted on each stream; ISO 32000-1 Table 93 allows them only in
+  inline images. `decode_inline_image` writes them out in full; a full key wins over its
+  abbreviation by an explicit rule (before, by `BTreeMap` order). `DCT` in an inline image now
+  decodes. Tests: `abbreviated_filter_names_are_unknown`,
+  `abbreviated_filter_is_not_a_stream_filter`, `inline_image_abbreviations`. No snapshot
+  changes.
+- `pdf-page-out-of-range`: a PDF page index past the end gave `ErrorKind::Other`; now
+  `PageOutOfRange`, as for the other formats. Test: `crates/omnidoc/tests/page_index.rs`.
+- `webp-key-frame`: a lossy WebP whose frame is not a key frame gave 0 × 0; RFC 9649 §2.5
+  requires a key frame, so it is `ConfigError::WebpHeader`. Test:
+  `webp_frame_that_is_not_a_key_frame_is_an_error`.
+- `hevc-pps-per-slice`: each slice header was parsed with the PPS of the lowest id (again only
+  when there was more than one PPS). Now `slice_pps_id` reads `slice_pic_parameter_set_id`, each
+  header is parsed once with the PPS that it names, an absent PPS is `MissingPps`, and slices
+  that name different PPSs are an error (H.265 7.4.7.1). An `expect` is gone. Test:
+  `each_slice_uses_the_pps_that_it_names`. No snapshot changes.
+- `osfont-ttc-face`: `OsFontProvider::load_styled` returned the whole TTC and ignored the face
+  index of fontdb, so bold Helvetica (`Helvetica.ttc`) was face 0. `collection_face` copies the
+  requested face to a standalone SFNT with checked reads. Tests:
+  `collection_face_is_the_requested_face`, `bold_face_of_an_installed_collection` (skipped when
+  Helvetica is not installed).
+- `pdfwrite-font-descriptor`: each written font was `DTACUL+Embedded` with Flags 4 and
+  ItalicAngle 0. `Face::info` reads the PostScript name, italic angle, fixed pitch, weight and
+  serif class (SFNT `name`, `post`, `OS/2`, `head`; Type 1 clear text). The descriptor sets
+  FixedPitch, Serif, Italic, ForceBold, and exactly one of Symbolic and Nonsymbolic (ISO
+  32000-1 9.8.2). Only a TrueType subset gets a six-letter tag (9.6.4); a CIDFontType0 Type0
+  BaseFont is `name-Identity-H`. Tests: `face_info`, `written_pdf_keeps_bold_and_italic`.
+- `extract-synthetic-emphasis`, `extract-emphasis-blocks`: extraction marks a glyph bold in
+  render mode 2 or 6, and italic when its rendering matrix leans right by a tangent above 0.1
+  (`SYNTHETIC_SLANT`). Headings use the runs of the block, and table cells keep the style of
+  their words (`blocks::style_runs`); `Block::text` is removed. Tests:
+  `synthetic_bold_and_slant`, `emphasis_in_headings_and_cells`. Snapshot change:
+  `external/pdf/google-doc-document.pdf/out.md`: the table's header row and first column are
+  bold (`Arial-BoldMT`, bold in `p1.png`).
+- `xlsx-rgb-hex` (found 2026-12-06, security): `normalize_rgb` checked only the length of a
+  colour, and `cell_style_attr` wrote the fill colour into a `style` attribute with no escape,
+  so a crafted `rgb` value put markup into the HTML of a workbook. Now a colour must be 6 or 8
+  hex digits (ECMA-376 `ST_UnsignedIntHex`), and the HTML writer escapes the attribute (a
+  caller can build a `Cell` by hand). Tests: `rgb_is_hex_only` (`crates/xlsx/src/parse.rs`),
+  `style_attribute_is_escaped` (`crates/omnidoc/src/xlsx.rs`). No snapshot changes.
+- `cli-margin-zero` (found 2026-12-06): `omnidoc convert --margin 0` gave the default margin,
+  not no margin, although the help says "0 for none". Now an absent flag is the default of the
+  writer, 0 is no margin, and a negative or non-finite value is an error. Test: `margin` in
+  `crates/omnidoc-cli/src/convert.rs`. No snapshot changes.
+- `css-absolute-units` (found with the WPT set): a property value read only `px`, `pt` and
+  `em`, so `in`, `cm`, `mm`, `Q` and `pc` made the declaration invalid, and `pt` was the same
+  as `px`. Now each absolute unit is its fixed ratio of `px` (CSS Values 4 §6.2: 1in = 2.54cm =
+  96px = 72pt = 6pc = 101.6Q), in values, in `@page` and in filter lengths
+  (`omnidoc_css::absolute_unit_px`). Tests: `absolute_units_are_px`,
+  `filter_lengths_have_the_css_absolute_units`. No snapshot changes. WPT: 13 more pass; 25 that
+  passed by error now fail. In each of the 25, the test and its reference both lost their
+  `in`/`cm`/`mm`/`pt` declarations, so both showed the same wrong page. With the units read,
+  they show other gaps: `clip` (9, `visufx/clip-*`), print fragmentation (8), and margin and
+  border tests of CSS2 (`margin-left-044`, `margin-right-065`, `padding-left-025`,
+  `padding-right-015`, `border-left-applies-to-012`, `border-right-width-058`, `floats-005`,
+  `list-style-position-applies-to-001`), which are open in "Wrong output (fix):".
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
-- `boxwalk.BuildOccupancyGrid` has no limit on the grid: one cell with large spans takes GBs
-  (Rust drops the cell over 2^22 slots; see "Structure writers").
-
-Found while porting the writers, copied in `write/boxwalk.rs` and the writers (all writers lose
-the content; fix after the port with a named rule):
-
-- `boxwalk.IsListContainer` is true for a block with one list item child, and the list writers
-  skip the other children: `<p>x</p><li>y</li>` loses "x" in each writer.
-- The blocks of a table cell are only its direct children: the blocks in a wrapper
-  (`<td><p>one</p><div><p>two</p><p>three</p></div></td>`) are one block with nothing between
-  them ("twothree") in the CSV, Markdown, text, HTML, RTF and EPUB writers. The PPTX writer does
-  not copy it (rule `pptx-cell-blocks`).
-- An image that is a direct child of a block that also holds blocks is dropped by each writer
-  (`block` recurses into it and a replaced box has no children): 13 of the 14 images of
-  `testdata/htmldoc/index.html`.
-
 Owner rule, 2026-12-04: the port does not copy Go bugs blindly. The items below were copied
-before the rule; the owner decided to finish the port first and then fix them. Each fix makes the
-Rust result differ from the Go recording on purpose, so each needs a named rule in its
-differential test.
+before the rule; the owner decided to finish the port first and then fix them. The differential
+tests are deleted: each fix now gets a test, its snapshot changes in `testdata/snapshots/`, a
+rule name, and a line in `CHANGELOG.md`.
 
 Wrong output (fix):
 
-- Raster: an image with `/SMask` is too bright (colours divided by alpha, wrap above 255); a
-  16-bit image is almost black. The PDF writer writes straight colours under an `/SMask`, so the
-  Rust renderer shows the PDFs that Rust writes with this defect (a half-transparent green pixel
-  is grey).
-- CSS: `rem` is `em`; after `color: var(--invalid)` a later valid `color` does not apply; a
-  value equal to the probe 24415 is dropped; in `background` all text after `/` is the size;
-  `object-position: right 25%` gives x = 25 %; a declaration list is split at `;` in `url()`;
-  `border: 1px bogus red` ignores `bogus`.
-- Layout: implicit grid tracks take only the first `grid-auto-*` size; a grid keeps absolute
-  children as items; split blocks share displaced backgrounds, a relative split block is painted
-  whole, root children move again on each page; percentage `height` of the width; background
-  layers use the box values; no inset shadow on a rounded box; underline not moved by a relative
-  offset; positioned descendants of a table caption dropped; bidi is not the full rule L2.
-- SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
-  the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
-  `url()` with leading white space in a mask gives a wrong id.
-- PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
-- Fonts: Type 1 character map (last glyph wins, names with no character go to U+0000); an SFNT
-  with no OS/2 table gets default metrics.
-- PDF functions: zeros after a program error are not clamped to `/Range`; `not` of a value other
-  than 0 or 1 is the bitwise complement.
-- PDF: an empty `/Kids` counts as no array; a null `/DecodeParms` hides `/DP`.
-- OS fonts (Go side): `sysfont` gives "Arial Unicode MS" for `Arial` on macOS, the family check
-  rejects it, and Go falls back although Arial is installed.
-- XLS: the STRING of a formula is lost when another record comes first. Code pages: drop the
-  `x/text` emulation (private-use rejection, the `GBK_2022` list, the bad-sequence byte rules)
-  and use `encoding_rs` as it is.
-- XLSX editor: `cacheId` and `rId` wrap past `i64::MAX`; a leading byte order mark is written
-  back as text.
-- PDF extraction: a run of list items with different markers is one list with the tag of the
-  first; text in bold or italic is not found (the glyph sinks have no weight or slant).
-- PPTX: an `a:ext` in an `extLst` sets the frame size to 0; `a:fld` text is dropped; a run with
-  the text "\n" is a line break; `firstRelOfType` order.
+- Image headers (found 2026-12-06): the tests that PORTING names for this module
+  (`crates/omnidoc/tests/image_config.rs`, `detect.rs`, `epub.rs`, `crates/zip/tests/zip.rs`)
+  are not in the repository; the unit tests in `image_config.rs` are new (2026-12-06).
+- Found while narrowing visibility (2026-12-06):
+  - `crates/layout-css/src/inline_layout.rs` `measure_content_uncached`: glyphs of `rest` may
+    be skipped when `break_next` gives an empty line.
+- Rust patterns (found 2026-12-06):
+  - Four `catch_unwind` guards stay: two in `crates/heif/src/lib.rs` cover only our own code
+    (`omnidoc-hevc`, `heif`: about 370 index expressions that a hostile file reaches); the one
+    in `crates/omnidoc/src/extract/collect.rs` also covers `skrifa`, `zune-jpeg` and
+    `hayro-jbig2`, and the one in `crates/pdfwrite/src/page.rs` also covers `vello_cpu` and
+    `skrifa`. To remove the two HEIF guards, the decoder must be shown free of panics; a fuzz
+    harness is the way to find the inputs that panic.
+  - "Go `X`" doc comments and Go-style message texts: done (2026-12-06). The comments of the
+    Rust code describe each item on its own terms; none names Go. What remains: the Go font
+    family (`assets/gofont/`, a font name), the rule ID `no-go-int-wrap-pdf`, and the MIT
+    attribution of the glyph name table (`crates/font/src/glyph_names_table.rs`).
+  - Visibility: done (2026-12-06). The items that only their own crate uses are `pub(crate)`
+    or private (the `unreachable_pub` lint, and a search of the other crates for each item
+    that the crate root exports), and the dead code that this showed is removed. The public
+    API of `omnidoc`, `omnidoc-xlsx`, `omnidoc-docx`, `omnidoc-xls` and `omnidoc-resource` (the
+    loader of `OpenOptions`) does not change. Public fields are not narrowed. Types that a
+    public field or signature uses stay `pub` in their private module. The list is in
+    `CHANGELOG.md`.
+  - Crate merges: done (2026-12-06). `omnidoc-function` is the module `function` of
+    `omnidoc-raster`, and `omnidoc-svgwrite` is the module `svgwrite` of `omnidoc`: each had
+    one user and no use alone. The other crates stay: each is a natural unit (a format, a
+    layer or a backend), or has more than one user.
+  - Sentinel values: the public options, the layout boxes, the DOCX model and the RTF and
+    XLSX readers use `Option`, enums and `usize` now. Sentinels that remain: the one-based
+    `i64` row and column of the XLSX editor API (about 29 functions; `column_name` and
+    `cell_ref` give "" below 1); `BoxNode::col_span`/`row_span` (0 when not a cell) and
+    `sem_tag` ("" for none); the `paged`/`explicit_size` bool pairs in `OpenOptions` and
+    `PagedConfig`; the `i64` sibling positions in `omnidoc_css::SiblingIndex`; the PPTX model
+    `level`, `grid_span` and font size 0; `Run::color` alpha 0 for "not set" in
+    `omnidoc_inline`; the margin box extent "0 or less".
+  - Global state: the proxy settings and the connection pool of `HttpLoader` were process
+    globals; each loader owns them now. The system font scan (`system_fonts()`) stays one
+    process-wide cache: a font installed after the first scan is not seen.
+  - Own code where a crate exists (phase 4):
+    - The command line flags: done (2026-12-06). The port of Go `flag` is replaced by `clap`
+      (see "Command line").
+    - One escaper: done (2026-12-06). `omnidoc_xml::escape` is the one escape of XML and HTML
+      output: `text` and `attr` (the OOXML and EPUB writers; the characters that XML does not
+      allow are dropped), and an `Escape` constant for each other rule set that a writer had,
+      so that no output changes: `XML_QUOTES` (SVG writer), `DOM` (`dom`; named `ETREE` until phase 4), `MARKUP_TEXT`
+      and `MARKUP_ATTR` (HTML writer, the HTML that the readers build, the XLSX editor),
+      `HTML` (RTF reader, Go `html.EscapeString`) and `HTML_SERIALIZE` (`omnidoc-html`).
+      The SVG writer now depends on `omnidoc-xml`. Not unified, because the output would
+      change: the XLSX editor keeps a character that XML does not allow (see below).
+    - The `zip` crate: done (2026-12-06), decision: keep `crates/zip`. `zip` 9.9.0
+      (`default-features = false`, feature `deflate`) was compared with our reader and writer,
+      by its source and by a test on hand-made archives. These guarantees are lost:
+      - Duplicate names: `ZipArchive` keeps the entries in an `IndexMap` by name, so two
+        entries `a` become one (the later data at the place of the first). Our list keeps
+        both, and the XLSX editor writes both again. The `zip` writer refuses a duplicate
+        name.
+      - The record count: `zip` reads exactly the count of the end record (and falls back to
+        an earlier end record when a header fails). An end record with count 1 before a
+        directory of 2 headers opens with 1 entry; ours refuses it ("unexpected end of
+        data"). Our low-16-bit rule (more than 65535 entries without ZIP64) is lost.
+      - The disk number: `zip` refuses an end record with disk number 1 ("Multi-disk ZIP
+        files are not supported"); ours ignores it.
+      - Checksums: `zip` checks a CRC of 0 (an entry with CRC 0 in both headers gives
+        "Invalid checksum"); ours skips the check, as the format rule says. `zip` does not
+        read the data descriptor; ours checks its CRC (a descriptor flag with no descriptor
+        is an error for us and is accepted by `zip`).
+      - The errors are `std::io::Error` texts after the first read, so the variants of
+        `omnidoc_zip::Error` (`Checksum`, `Format`, `UnexpectedEof`, `Corrupt`), which are
+        in the public `omnidoc::Error`, cannot be given back with certainty.
+      - The writer output changes: version 10 (stored) where ours writes 20, the host system
+        (by default Unix, or DOS on a Windows build; an option can set it) and the permission
+        bits in the external attributes, and a different deflate encoder
+        (`zlib-rs`, not `miniz_oxide`), so each DOCX, XLSX, PPTX and EPUB file that omnidoc
+        writes changes. Names must be `str`: a name that is not UTF-8 (the XLSX editor writes
+        the name of the input part again) cannot be written.
+      - Kept, or possible with a wrapper: the size limits against zip bombs (a `take` of
+        the limit around the entry reader; `zip` also stops at the declared size), names as
+        bytes (`name_raw`), the raw bytes of an entry (`data_start` and the compressed size).
+      The dependency is removed again. `zip` 9.9.0 also brings `zopfli`, `typed-path`,
+      `indexmap`, `nix`, `getrandom` and others to the tree. The recorded transcript test
+      that the "ZIP archives" section names (`crates/zip/tests/zip.rs`) is not in the
+      repository; the compare test is not kept either.
+    - The `imagesize` crate: done (2026-12-06), decision: keep `image_config.rs`.
+      `imagesize` 0.15.0 (MIT, no dependencies) gives the same size on each of the 67 PNG,
+      JPEG, GIF and WebP files under `testdata/`, and reads less of the file. But it does not
+      check the header, so the open of a damaged image changes (a test on hand-made headers):
+      - PNG: it reads the size at offset 16 with no check of the chunk type, the CRC or the
+        values. A wrong IHDR CRC and a width of 0 give a size (ours: "invalid checksum",
+        "non-positive dimension").
+      - JPEG: it takes the first SOF marker of any type. A lossless (SOF3) or 12-bit image
+        gives a size (ours: "unsupported JPEG feature").
+      - GIF: it does not check the version or the global colour table (`GIF89b` and a cut
+        table give a size; ours: an error).
+      - WebP: it reads the VP8 size with the two scale bits, and a frame that is not a key
+        frame (16x32 with scale bits gives 49168x32; ours 16x32, and 0x0 for a frame that is
+        not a key frame). The VP8L signature is not checked.
+      - The errors are three kinds with no detail (`NotSupported`, `CorruptedImage`, an I/O
+        error), so the texts of `ConfigError` in the open error are lost.
+      The image frontend would then make a page for an image that the decoder cannot draw.
+      No dependency is added. The recorded test that the frontends section names
+      (`tests/image_config.rs`) is not in the repository, and `image_config.rs` has no unit
+      tests.
+- CSS and layout (found 2026-12-05 and 2026-12-06, with the WPT set):
+  - The CSS2 margin, padding and border tests that `css-absolute-units` exposed (for example
+    `margin-left-044`) fail in their references, not in the layout: the 8 references put
+    `<![CDATA[ … ]]>` in `<style>` of an `.xht` file, which the harness parses as HTML, so the
+    first rule is invalid and the reference is blank (125 `.xht` files of the WPT tree use
+    CDATA). The fix is an XHTML (XML) parse path, used for `.xht`.
+  - Leading collapsible spaces are not removed at the start of a line (CSS Text 3 §4.1.2):
+    in `<div>   foo</div>` the first glyph is at x=4 (`anonymous-grid-items-001`). The fix
+    changes many snapshots.
+  - The painter does not snap to pixels: backgrounds that overlap at a fractional edge show a
+    seam (`positioned-grid-items-negative-indices-003`).
+  - A table does not stretch as a grid or flex item; it keeps its shrink-to-fit width.
+  - Not supported: `fit-content()` grid tracks; `width`/`max-width: min-content |
+    max-content | fit-content`; `vh` and `vw` (64 WPT tests); `calc()` (`grid-gutters-011`).
+    `grid-gutters-016`: an inline grid with a percentage column gap shrinks with no new
+    layout.
+  - A `min-content` track uses the max-content contributions when it sizes its limit. The
+    height of a stretched grid item is not definite for its children, so a nested grid with
+    `1fr` rows is 0 high.
+  - The static position of an absolutely positioned box in a block is approximate (the
+    start of the containing block). `media_from_prelude` gives All for an unknown media type.
+  - Seen in the code, not tested: in `split`, `set_height` keeps the old clip height (its
+    only caller lays out at the definite height); `slice_wrapper_for_page` makes a wrapper
+    higher but not its `clip_rect` (no wrong result found: the clip covers the content of the
+    unsplit wrapper).
+- Office formats and fonts (found 2026-12-05 and 2026-12-06):
+  - `crates/heif/src/meta.rs` (about lines 378, 457, 473): file offsets and lengths use
+    `wrapping_add`; they must use checked arithmetic.
+  - The upright table of text layout uses scripts, not the UTR #50 `Vertical_Orientation`
+    U/Tu that CSS `text-orientation: mixed` needs: §, ©, ±, and the arrows U+2190–21FF turn
+    sideways.
+  - PPTX `sldId` reads the later of `id` and `r:id` by local name; it must read `r:id` by
+    namespace. PPTX bullets: when the first item is deeper, a `<ul>` is directly in a `<ul>`.
+  - The DOCX renderer note marker shows the raw id and hides an id of 0 or less
+    (`*id > 0`, `omnidoc/src/docx.rs`).
+  - The XLSX editor DOM serializer replaces characters that XML does not allow with U+FFFD;
+    notes and pivots drop them. `set_row_height` and `set_col_width` write a NaN or negative
+    size.
+  - The DOCTYPE refusal (`xml-unmarshal-strict`) also applies to EPUB. XML 1.0 allows a
+    DOCTYPE; OPC forbids it. Check EPUB 3.3 and allow it there if the spec does. EPUB
+    `has_property` uses Unicode case folding; the EPUB spec is not clear on case.
+  - The paragraph that names `crates/xlsx/tests/reader.rs` (564 recorded workbooks) is stale:
+    that folder does not exist.
 
-Go leniency on malformed input (reject or simplify):
+- PDF (found 2026-12-05):
+  - An Indexed index past the palette is black (check ISO 32000-1 8.6.6.3: clamp to `hival`?
+    MuPDF clamps: `pixmap.c:2045`, `colorspace.c:930`). The fix is one line in
+    `decode_raw_image` (`crates/raster/src/image.rs`); the test `raw_gray_and_indexed` asserts
+    black for index 7.
+  - Text and soft masks: the soft mask is one group for each shown string. ISO 32000-1 9.3.8:
+    with the text knockout parameter `TK` true (the default), the whole text object is one
+    elementary object; with `TK` false, each glyph is. `TK` is not read, and the device has no
+    knockout group.
+  - The colour space abbreviations (`G`, `RGB`, `CMYK`, `I`) are accepted in image XObjects
+    (`image_cs_by_name`, `resolve_cs_array`); the inline path needs them in `[/I /RGB …]`
+    arrays, so those must be written out in full first.
+  - The PDF writer writes fixed FontBBox, Ascent, Descent, CapHeight and StemV values; the
+    Serif flag is never set for a Type 1 face (bundled TeX Gyre Termes); Symbolic is decided
+    from the drawn characters, not from all glyphs of the program.
 
-- `omnidoc_xml::unmarshal`: a repeated element read again into one value, bytes after the root
-  ignored, a DOCTYPE skipped.
-- Filters: ASCII85 overflow wraps; predictor arithmetic wraps; a zlib stream with a bad Adler-32
-  is decoded again as raw deflate.
-- PDF functions: PostScript numbers with underscores, hexadecimal floats, `inf`, `nan`.
+- SVG (found 2026-12-06):
+  - A `<style>` in an inline `<svg>` is not part of the HTML cascade.
+  - `em` is fixed at 16 px. Marker `refX` percentages use the outer viewport.
+  - The clip and mask memos depend on the set of elements cut during a cycle check.
 
-Slow paths (after the above): a font made again at each `Tf`; 2^m corners of a sampled
-function with size-1 dimensions; `repeat(auto-fill, <tiny>)` counted one by one.
 
-SVG scene (Go quirks kept):
+Go leniency on malformed input. Owner decision, 2026-12-05: reject it. Each item becomes an
+error or follows the specification:
 
-- A `use` that names a `use` draws nothing. Go marks the target as open before it builds it,
-  and the target finds its own mark and reports a cycle.
-- The stops of a gradient read presentation attributes only: a `style` attribute and a
-  stylesheet rule on a `stop` have no effect.
-- `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
-- The content of a mask inherits from the ancestors of the `mask` element, not from the
-  `mask` element.
-- A percentage on a shape attribute (`width="50%"`) is 0, with a log message.
-- A `url()` value with white space before it in a `mask` attribute of a `mask` gives a wrong id.
+- Done (2026-12-06, rule `xml-unmarshal-strict`): `omnidoc_xml::unmarshal`, a repeated element
+  read again into one value, bytes after the root ignored, a DOCTYPE skipped.
 
-- Pagination: give each part of a split block its own background layers; paginate a relatively
-  positioned block that is split; do not move the shared children of the root for each page.
+Kept, because real files need it (owner decision, 2026-12-05):
 
-- Grid: cycle through the `grid-auto-rows` / `grid-auto-columns` list for implicit tracks; take
-  absolutely positioned children out of the grid items.
+- A zlib stream with a bad Adler-32 is decoded; the checksum is ignored, as pdf.js and MuPDF
+  do, in one decode (done: rule `zlib-ignore-checksum`).
+- A truncated Flate, LZW, ASCII or run-length stream gives the bytes decoded so far.
+
+Error text (owner decision, 2026-12-05): an error message need not be the Go text. Errors become
+typed Rust errors (`thiserror` enums with `source()`, `std::io::Error` kept, no Go `%q` quoting,
+no rebuilt Go `os.PathError` or image decoder texts). This lands before the 2.0.0 tag, so the
+new texts are the 2.0 texts (done, 2026-12-06: each library crate that can fail has its own
+`thiserror` enum; `omnidoc::Error` keeps `kind()` and the cause chain; the command line prints
+`error: a: b: c`).
+
+Slow paths (done, 2026-12-06):
+
+- A font was made again at each `Tf`. `PageResources` (`raster/src/page.rs`) now keeps the
+  font of each font object (number, generation) for the page and its forms; a direct font
+  dictionary is made at each use, as before. The warnings of the font
+  (`omnidoc_font::new_with_warnings`) and its error are logged at each use, as when the font
+  was made each time, so the logs do not change. Measured (release, 150 dpi, all pages, median
+  of 3 runs of 10): `external/pdf/cropped-rotated-scaled.pdf` 39.0 → 13.6 ms,
+  `external/pdf/pdflatex-4-pages.pdf` 37.0 → 35.0 ms, `external/pdf/multicolumn.pdf` 20.3 →
+  18.5 ms; the 39-page PDF that the PDF writer makes of `htmldoc/index.html` (each page has the
+  fonts of the whole document, and a `Tf` for each run), 72 dpi: 55.3 s → 0.41 s. All pages
+  of the 949 corpus inputs, and of the PDFs that the writer makes of them, have the same pixels.
+- The interpolation of a sampled function ran over the 2^m corners of all m inputs, also for
+  an input with one sample. It now runs over the corners of the inputs with more than one
+  sample only; the result is bit for bit the same (a size-1 input has the weight 1 exactly).
+  An input count of 64 or more gave 0 corners (the shift overflowed), so the samples were not
+  read; now it gives the sample (`sampled::tests`).
 
 - **HTML render speed (owner goal, 2026-12-01).** The target is the dashboard in `~/code/upnexty`:
   Luckfox Lyra Zero W, RK3506B, 3 Cortex-A7 cores at 1.2 GHz, **armv7 32-bit**, 512 MB RAM,
@@ -2324,9 +3524,9 @@ SVG scene (Go quirks kept):
     the page needs and which is not ported.
   - When the HTML leaves are ported: profile first, then optimize. Changes that do not change
     the output can go in with the port; others wait for parity. Known candidates: fonts made
-    again at each `Tf` and each text run; gradients sampled for each device pixel; one pixmap
-    for each group.
-- Fix the two image defects above (soft-mask colours, 16-bit samples).
+    again at each text run (at each `Tf`: done, see "Slow paths"); gradients sampled for each
+    device pixel; one pixmap for each group.
+- Fixed (2026-12-05): the two image defects above (`raster-smask-straight`, `raster-16bit`).
 
 - Fixed (2026-12-05): `DirLoader` with a relative base (see "DirLoader with a relative base").
 
@@ -2334,11 +3534,57 @@ SVG scene (Go quirks kept):
   local branch with a commit for each leaf.
 - Generate the third-party notices for a binary release (`cargo about`).
 
-- Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
-- Sample a shading only in the exact clip, not its bounding box.
-- SVG writer memory: each mask is a PNG of the full page (the raster backend does not crop it),
-  and the markup of a page is held in memory (one `String` for the page, one for each open
-  group) before it is written. Crop the masks to their coverage; stream the page body.
+- Done (2026-12-06, owner approval): `begin_group` takes the opacity, blend mode and masks, and
+  `end_group` takes nothing, so a group is a native vello layer (`push_layer`). Before, each
+  group was a child context of the full page, rendered and drawn into its parent as an image.
+  The callers build the masks before they paint the group content. vello clips each path of the
+  content with each pushed clip path, so a layer under a pushed clip applied the clip 2 times at
+  its edges (errors up to 53 levels against an exact f64 reference). So `begin_group` pops the
+  innermost clip path and gives it as the layer clip (vello intersects it with the clips that
+  are still pushed), then pops the others; `end_group` pops the layer and pushes the clips
+  again. With a mask and an opacity below 1, the opacity is multiplied into the u8 mask (mean
+  bias against the reference over 20 masked groups +0.98 → +0.68 levels; one masked group with
+  alpha 0.6 +0.20 → +0.06). Against the reference, a masked group is about 0.2 levels lighter
+  on average than with the image draw (vello rounds the layer mask differently); groups with no
+  mask are the same. pdfwrite writes a mask form into the resources of the current content;
+  svgwrite still holds the group content until `end_group`, so that a group with no content
+  writes nothing and the ids do not change. The PDF and SVG output of the 987 corpus inputs that
+  convert is byte-identical. Corpus snapshots: 56 resvg masking, clip-path and filter inputs
+  change by at most 1 level; `testdata/htmldoc/index.html` (all 76 pages at 150 dpi) is
+  identical; the WPT expected failures do not change. Measured (release, median of 3, M4 Pro):
+  a 2000 × 2000 SVG with 60 groups that each have a clip path, a mask and an opacity, at 96 dpi,
+  2.14 → 1.30 s (same pixels within 4 levels); the 77 resvg `masking` inputs at 600 dpi, one
+  process each, 2.11 → 1.82 s; all 867 resvg inputs, 7.54 → 7.60 s at 150 dpi and 38.43 →
+  38.42 s at 600 dpi (process start dominates); htmldoc 1.96 → 1.94 s (no groups on its pages).
+  A synthetic 1000 × 1000 scene with 100 groups of 5 paths: 81.5 → 10.5 ms (normal), 138.3 →
+  43.7 ms (mixed blend modes), 127.5 → 28.6 ms (a mask on half of the groups).
+- Done (2026-12-06): sample a shading only in the exact clip, not its bounding box. The raster
+  device keeps each clip path that is not a rectangle on the pixel axes, and `fill_shading`
+  samples only the pixels in the reach of the clip (`path_reach` in `raster/src/device.rs`:
+  the pixels whose row centre is inside the path, and those within one pixel of an edge; the
+  edges are flattened at 0.05 px). The layer is drawn one image pixel for each device pixel,
+  with nearest sampling, so a pixel that the clip does not cover is not read; the output is the
+  same. Measured (release, median of 3 runs of 20): `pdf-gen/shading-pattern.pdf` (a diamond
+  filled with an axial shading pattern) 4.1 → 3.6 ms at 300 dpi, 1.1 → 1.0 ms at 150 dpi;
+  `pdf-gen/shading-axial.pdf` (a rectangle clip) 5.7 → 5.7 ms; a generated 1920 × 1080 SVG
+  with 60 gradient circles, rounded rectangles and triangles 31.0 → 31.3 ms at 150 dpi (an SVG
+  gradient is cheap to sample; the reach costs about as much as it saves). The pages of the
+  949 corpus inputs have the same pixels at 96 dpi and at 200 dpi.
+- Done (2026-12-06): SVG writer memory. Each mask was a PNG of the full page (the raster backend
+  does not crop it), and the markup of a page was held in memory (one `String` for the page,
+  one for each open group) before it was written. Now a mask is cut to the bounds of its
+  covered pixels, 2 pixels wider (`MASK_PAD`, so that a renderer that filters the image at
+  another scale reads the same edge); a mask that covers nothing hides its group, as before.
+  The page body is written to `out` as it is painted, and each definition just before its first
+  use. The content of an open group is still held until `end_group`, because the attributes of
+  the group element come at the end (see the `begin_group` item). Measured (release, median of
+  3, M4 Pro): a 2000 × 2000 SVG page with 60 clipped and masked groups, peak resident 1060 MB
+  before, 55 MB after; time 9.1 s before, 0.48 s after; output 3.45 MB before, 218 KB after.
+  `testdata/htmldoc/index.html` (7.1 MB of SVG, no masks): 80 MB before, 67 MB after (the open
+  alone: 65 MB); the time is the same within the noise. Evidence: for each of the 949 corpus
+  inputs, the SVG of pages 1 to 3 rasters to the same pixels before and after, at 96 and at 137
+  dpi; the masked page is the same at 50, 72, 96 and 137 dpi. The corpus SVGs are 0.04 % smaller
+  in total.
 - Go `TestHTMLDocShowcase` needs a loopback socket and fails in a sandbox without one.
 
 ## Verification (2026-12-01)

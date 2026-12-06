@@ -1,5 +1,4 @@
-//! residual_coding (H.265 §7.3.8.11). Port of Go `residual.go`.
-
+//! residual_coding (H.265 §7.3.8.11).
 use crate::ctxinit::*;
 use crate::decoder::{invalid_stream, SliceDecoder};
 use crate::scan::{scan_order, ScanPos};
@@ -14,10 +13,23 @@ fn sb_get(coded: &[bool], scan: &[ScanPos], x: usize, y: usize) -> bool {
         .is_some_and(|i| coded[i])
 }
 
+/// The transform block whose sig_coeff_flag contexts are derived: its
+/// size, colour component, scan order and coded sub-blocks.
+#[derive(Clone, Copy)]
+struct SigBlock<'s> {
+    log2_size: usize,
+    c_idx: usize,
+    scan_idx: u32,
+    coded_sb: &'s [bool],
+    sb_scan: &'s [ScanPos],
+    /// The width of the block in samples.
+    n: usize,
+}
+
 impl<'a> SliceDecoder<'a> {
     /// The coefficient levels of a transform block, in `block` (row by
     /// row). The result is transform_skip_flag.
-    pub fn decode_residual(
+    pub(crate) fn decode_residual(
         &mut self,
         block: &mut [i32],
         log2_size: i32,
@@ -110,15 +122,20 @@ impl<'a> SliceDecoder<'a> {
             while pos >= 0 {
                 let pu = pos as usize;
                 let (xp, yp) = (usize::from(sub_scan[pu].x), usize::from(sub_scan[pu].y));
-                let (xc, yc) = ((sb_x << 2) + xp, (sb_y << 2) + yp);
                 if pu == 0 && infer_sb_dc_sig && sig_pos.is_empty() {
                     sig_pos.push(0);
                     pos -= 1;
                     continue;
                 }
-                let ctx = self.sig_coeff_ctx(
-                    xc, yc, xp, yp, sb_x, sb_y, l, c_idx, scan_idx, &coded_sb, sb_scan, n,
-                );
+                let blk = SigBlock {
+                    log2_size: l,
+                    c_idx,
+                    scan_idx,
+                    coded_sb: &coded_sb,
+                    sb_scan,
+                    n,
+                };
+                let ctx = self.sig_coeff_ctx(&blk, (xp, yp), (sb_x, sb_y));
                 if self.bin(ctx) == 1 {
                     sig_pos.push(pu);
                 }
@@ -214,22 +231,23 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// The context of sig_coeff_flag (§9.3.4.2.5).
-    #[allow(clippy::too_many_arguments)]
+    /// `(xp, yp)` is the position in the sub-block and `(sb_x, sb_y)` the
+    /// position of the sub-block.
     fn sig_coeff_ctx(
         &self,
-        xc: usize,
-        yc: usize,
-        xp: usize,
-        yp: usize,
-        sb_x: usize,
-        sb_y: usize,
-        log2_size: usize,
-        c_idx: usize,
-        scan_idx: u32,
-        coded_sb: &[bool],
-        sb_scan: &[ScanPos],
-        n: usize,
+        blk: &SigBlock<'_>,
+        (xp, yp): (usize, usize),
+        (sb_x, sb_y): (usize, usize),
     ) -> usize {
+        let SigBlock {
+            log2_size,
+            c_idx,
+            scan_idx,
+            coded_sb,
+            sb_scan,
+            n,
+        } = *blk;
+        let (xc, yc) = ((sb_x << 2) + xp, (sb_y << 2) + yp);
         let mut sig_ctx = if log2_size == 2 {
             SIG_CTX_IDX_MAP_4X4[(yp << 2) + xp]
         } else if xc + yc == 0 {

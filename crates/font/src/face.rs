@@ -1,9 +1,7 @@
 //! A font face for reflow text: a character gives a glyph outline and an
-//! advance, both independent of the point size. Port of Go `family.go`,
-//! `notdef.go` and the loader of `sfnt.go`.
+//! advance, both independent of the point size.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use omnidoc_render::Path;
@@ -28,34 +26,121 @@ pub struct Style {
     pub italic: bool,
 }
 
+/// What a font program says of its face, for a PDF font descriptor (ISO
+/// 32000-1 9.8). See [`Face::info`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct FaceInfo {
+    /// The PostScript name, if the program has one.
+    pub postscript_name: Option<String>,
+    /// Degrees counter-clockwise from the vertical: negative for glyphs
+    /// that lean to the right.
+    pub italic_angle: f64,
+    /// All the glyphs have the same width.
+    pub fixed_pitch: bool,
+    /// The glyphs have serifs.
+    pub serif: bool,
+    pub bold: bool,
+    pub italic: bool,
+}
+
+/// The [`FaceInfo`] of the tables of an SFNT. A table that is missing or
+/// short gives the default of its values.
+fn sfnt_info(tables: &crate::sfnt::SfntTables<'_>) -> FaceInfo {
+    let table = |tag: &[u8; 4]| tables.get(tag).copied().unwrap_or_default();
+    let u16_at = |t: &[u8], at: usize| t.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    let (post, os2, head) = (table(b"post"), table(b"OS/2"), table(b"head"));
+    // `post`: italicAngle is a 16.16 fixed number at 4, isFixedPitch a
+    // 32-bit value at 12.
+    let italic_angle = post.get(4..8).map_or(0.0, |b| {
+        f64::from(i32::from_be_bytes([b[0], b[1], b[2], b[3]])) / 65536.0
+    });
+    let fixed_pitch = post.get(12..16).is_some_and(|b| b.iter().any(|&x| x != 0));
+    // `OS/2`: usWeightClass at 4, sFamilyClass at 30, the PANOSE bytes at
+    // 32 (family kind, then serif style), fsSelection at 62.
+    let weight = u16_at(os2, 4).unwrap_or(400);
+    let selection = u16_at(os2, 62).unwrap_or(0);
+    let serif = match u16_at(os2, 30).map(|c| c >> 8) {
+        // The IBM classes with serifs: oldstyle, transitional, modern,
+        // Clarendon, slab and freeform serifs.
+        Some(1..=5 | 7) => true,
+        Some(0) | None => match os2.get(32..34) {
+            // Latin text, with a serif style other than sans.
+            Some(&[2, style]) => (2..=10).contains(&style),
+            _ => false,
+        },
+        Some(_) => false,
+    };
+    // `head`: macStyle at 44, bit 0 bold, bit 1 italic.
+    let mac_style = u16_at(head, 44).unwrap_or(0);
+    FaceInfo {
+        postscript_name: tables.get(b"name").and_then(|t| select_name(t, 6)),
+        italic_angle,
+        fixed_pitch,
+        serif,
+        bold: weight >= 600 || mac_style & 1 != 0 || selection & (1 << 5) != 0,
+        // fsSelection bit 0 is italic, bit 9 oblique.
+        italic: italic_angle != 0.0
+            || mac_style & 2 != 0
+            || selection & 1 != 0
+            || selection & (1 << 9) != 0,
+    }
+}
+
+/// The [`FaceInfo`] of a Type 1 program (PFA or PFB): the `def`s of the
+/// clear text before `eexec`.
+fn type1_info(data: &[u8]) -> FaceInfo {
+    let end = data
+        .windows(5)
+        .position(|w| w == b"eexec")
+        .unwrap_or(data.len());
+    let text = String::from_utf8_lossy(&data[..end]);
+    // The token after a key: `/FontName /Name def`, `/ItalicAngle -12 def`,
+    // `/Weight (Bold) readonly def`.
+    let value = |key: &str| -> Option<String> {
+        let at = text.find(key)? + key.len();
+        let rest = text[at..].trim_start();
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        Some(match rest.strip_prefix('(') {
+            Some(s) => s.split(')').next()?.to_string(),
+            None => rest
+                .split(|c: char| c.is_whitespace() || "/()[]{}<>%".contains(c))
+                .next()?
+                .to_string(),
+        })
+    };
+    let name = value("/FontName").filter(|n| !n.is_empty());
+    let italic_angle = value("/ItalicAngle")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|a| a.is_finite())
+        .unwrap_or(0.0);
+    let weight = value("/Weight").unwrap_or_default().to_ascii_lowercase();
+    let lower_name = name.as_deref().unwrap_or_default().to_ascii_lowercase();
+    FaceInfo {
+        italic_angle,
+        fixed_pitch: value("/isFixedPitch").as_deref() == Some("true"),
+        serif: false,
+        bold: ["bold", "black", "heavy", "demi"]
+            .iter()
+            .any(|w| weight.contains(w)),
+        italic: italic_angle != 0.0
+            || lower_name.contains("italic")
+            || lower_name.contains("oblique"),
+        postscript_name: name,
+    }
+}
+
 /// A font file cannot become a [`Face`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoadError {
-    /// A malformed WOFF or WOFF2 container. (As in Go, also data of less
-    /// than 4 bytes.)
-    InvalidWoff(InvalidWoff),
+    /// A malformed WOFF or WOFF2 container. (Also data of less than 4
+    /// bytes.)
+    #[error("invalid WOFF container")]
+    InvalidWoff(#[from] InvalidWoff),
     /// Not a font format that is known, or a font program that does not
     /// parse.
+    #[error("unsupported font program")]
     UnsupportedFontProgram,
-}
-
-impl fmt::Display for LoadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            LoadError::InvalidWoff(e) => e.fmt(f),
-            LoadError::UnsupportedFontProgram => {
-                f.write_str("font: unsupported embedded font program")
-            }
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
-
-impl From<InvalidWoff> for LoadError {
-    fn from(e: InvalidWoff) -> Self {
-        LoadError::InvalidWoff(e)
-    }
 }
 
 /// A font face. It is read-only and safe to share between threads. Parsing
@@ -123,7 +208,7 @@ impl Face {
     /// the signature.
     pub fn load_sfnt(data: &[u8]) -> Result<Face, LoadError> {
         let Some(sig) = signature(data) else {
-            return Err(InvalidWoff("too short".into()).into());
+            return Err(InvalidWoff::Malformed("data shorter than a signature").into());
         };
         let decoded;
         let sfnt: &[u8] = match sig {
@@ -231,7 +316,7 @@ impl Face {
     /// units, y up) and an advance (em). It is glyph 0 of the font if that
     /// has an outline; if not, a hollow box. The bundled TeX Gyre faces
     /// have a blank glyph 0.
-    pub fn notdef_glyph(&self) -> (Path, f64) {
+    pub(crate) fn notdef_glyph(&self) -> (Path, f64) {
         match self.prog.outline(0).filter(|o| !o.is_empty()) {
             Some(outline) => {
                 let adv = self.prog.advance_em(0);
@@ -269,6 +354,21 @@ impl Face {
         })
     }
 
+    /// What the program says of the face for a PDF font descriptor (ISO
+    /// 32000-1 9.8). An SFNT gives the PostScript name (name ID 6), the
+    /// `post` italic angle and fixed pitch, the `OS/2` weight, selection
+    /// flags and family class, and the `head` style bits. A Type 1 program
+    /// gives `/FontName`, `/ItalicAngle`, `/isFixedPitch` and `/Weight`
+    /// from its clear text; it has no serif data.
+    pub fn info(&self) -> FaceInfo {
+        let data = self.prog.data();
+        if self.is_open_type() {
+            first_face_tables(data).map_or_else(FaceInfo::default, |t| sfnt_info(&t))
+        } else {
+            type1_info(data)
+        }
+    }
+
     pub fn units_per_em(&self) -> f64 {
         self.prog.units_per_em()
     }
@@ -297,12 +397,6 @@ impl Face {
     /// font gives none.
     pub fn glyph_v_advance(&self, gid: u32) -> f64 {
         self.prog.v_advance_em(gid)
-    }
-
-    /// The vertical-writing metrics in em; `None` if the face has no `vhea`
-    /// table.
-    pub fn v_metrics(&self) -> Option<(f64, f64, f64)> {
-        self.prog.v_metrics()
     }
 
     /// Reports whether the face has a COLR and CPAL pair that can be used.
@@ -356,9 +450,8 @@ fn agl_rune_gids(names: &HashMap<String, u32>) -> HashMap<u32, u32> {
 }
 
 /// The entry of a `name` table for a name ID, as text. The selection is that
-/// of the Go font library (and of FreeType): a Windows entry in English, then
-/// a Macintosh entry (English, then Roman), then any Windows entry, then a
-/// Unicode-platform entry.
+/// of FreeType: a Windows entry in English, then a Macintosh entry (English,
+/// then Roman), then any Windows entry, then a Unicode-platform entry.
 fn select_name(table: &[u8], name_id: u16) -> Option<String> {
     let be = |at: usize| {
         table
@@ -458,21 +551,21 @@ mod tests {
         assert_eq!(mac_roman(0xFF), 'ˇ');
     }
 
-    // Go TestLoadStandardUnsupported and TestLoadSFNTRejectsGarbage.
+    // An unknown standard font and bytes that are not a font give no face.
     #[test]
     fn unsupported() {
         assert!(Face::load_standard("Wingdings", Style::default()).is_none());
-        assert_eq!(
-            Face::load_sfnt(b"not a font").unwrap_err(),
-            LoadError::UnsupportedFontProgram
-        );
+        assert!(matches!(
+            Face::load_sfnt(b"not a font"),
+            Err(LoadError::UnsupportedFontProgram)
+        ));
         assert!(matches!(
             Face::load_sfnt(b"ab"),
             Err(LoadError::InvalidWoff(_))
         ));
     }
 
-    // Go TestLoadStandardSpaceHasAdvanceNoOutline and the bullet fallback.
+    // A space has an advance and no outline; a missing bullet is made.
     #[test]
     fn standard_face() {
         let face = Face::load_standard("Arial", Style::default()).unwrap();
@@ -485,5 +578,31 @@ mod tests {
         // Glyph 0 of the bundled face is blank: the box is made.
         assert_eq!(face.notdef_glyph().1, NOTDEF_ADVANCE_EM);
         assert!(!face.is_open_type() && face.family_name().is_none());
+    }
+
+    // Rule `pdfwrite-font-descriptor`: the descriptor values of a Type 1
+    // program (the bundled faces) and of an SFNT.
+    #[test]
+    fn face_info() {
+        let info = |family: &str, bold, italic| {
+            Face::load_standard(family, Style { bold, italic })
+                .unwrap()
+                .info()
+        };
+        let plain = info("Helvetica", false, false);
+        assert!(!plain.bold && !plain.italic && !plain.fixed_pitch);
+        assert!(plain.postscript_name.is_some_and(|n| !n.is_empty()));
+        let bold = info("Helvetica", true, false);
+        assert!(bold.bold && !bold.italic);
+        let slanted = info("Times", false, true);
+        assert!(slanted.italic && slanted.italic_angle < 0.0 && !slanted.bold);
+        // An SFNT (Inconsolata): fixed pitch from `post`.
+        let mono = info("Courier", false, false);
+        assert!(mono.fixed_pitch && !mono.italic && !mono.bold);
+
+        let ttf = include_bytes!("../assets/gofont/Go-Bold-Italic.ttf");
+        let go = Face::load_sfnt(ttf).unwrap().info();
+        assert!(go.bold && go.italic && go.italic_angle < 0.0 && !go.fixed_pitch);
+        assert_eq!(go.postscript_name.as_deref(), Some("Go-BoldItalic"));
     }
 }

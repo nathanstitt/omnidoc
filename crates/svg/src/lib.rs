@@ -1,4 +1,4 @@
-//! SVG documents. Port of Go `pkg/internal/svg`.
+//! SVG documents.
 //!
 //! - `geom`: numbers, lengths, angles, transforms, the viewBox matrix; path
 //!   data and the outlines of the basic shapes.
@@ -12,10 +12,17 @@
 pub mod cascade;
 pub mod doc;
 pub mod geom;
-pub mod index;
+mod index;
 pub mod scene;
 pub mod style;
+
+pub use index::ImportSheets;
 
 mod arc;
 mod pathdata;
 mod shapes;
+
+/// Logs a construct that is skipped or not supported.
+fn warn(message: &str) {
+    tracing::warn!("{message}");
+}

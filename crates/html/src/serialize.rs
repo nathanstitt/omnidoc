@@ -1,8 +1,9 @@
-//! The markup of an inline `<svg>` subtree, for the SVG parser. The form is
-//! that of the Go serializer (`x/net/html` `Render`), so that the SVG parser
-//! gets the same text.
+//! The markup of an inline `<svg>` subtree, for the SVG parser. The form
+//! (void elements as `<name/>`, the escapes below) does not change, so that
+//! the SVG parser gets the same text as in earlier versions.
 
 use html5ever::ns;
+use omnidoc_xml::escape::Escape;
 
 use crate::sink::{Id, RawKind, RawNode, NO_PARENT};
 
@@ -29,17 +30,7 @@ const LITERAL_TEXT_ELEMENTS: [&str; 8] = [
 
 /// Text and attribute values: `& ' < > "` and carriage return.
 fn escape(s: &str, out: &mut String) {
-    for c in s.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '\'' => out.push_str("&#39;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&#34;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(c),
-        }
-    }
+    Escape::HTML_SERIALIZE.escape_into(out, s);
 }
 
 /// Comment text: `&`, and a `>` that could end the comment (at the start,

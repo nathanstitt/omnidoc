@@ -1,12 +1,15 @@
-//! Masks. Port of Go `mask.go`.
+//! Masks.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use super::builder::{fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport};
+use super::builder::{
+    fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, Viewport, BBOX_VIEWPORT,
+};
 use super::{Mask, MaskKind, Units};
+use crate::cascade::CascadeCtx;
 use crate::doc::Element;
-use crate::style::MaskType;
+use crate::style::{MaskType, Style};
 
 /// The largest number of masks that mask one another in a chain.
 const MAX_MASK_CHAIN_DEPTH: usize = 64;
@@ -40,32 +43,33 @@ impl<'a> SceneBuilder<'a> {
         self.resolve_mask(fragment_id(iri)?, depth)
     }
 
-    /// True if the `mask` attributes from this value lead back to the mask
-    /// `from`, or to a mask that is being built.
-    fn mask_ref_cycles(&self, value: &str, from: &str) -> bool {
-        let mut seen: HashSet<&str> = HashSet::from([from]);
-        let mut value = value;
+    /// True if the `mask` properties from this value lead back to the mask
+    /// `from`, or to a mask that is being built. The property of each mask
+    /// is its cascaded value: an attribute, a `style` or a sheet.
+    fn mask_ref_cycles(&self, value: &str, from: &str, ctx: &CascadeCtx<'a>) -> bool {
+        let mut seen: HashSet<String> = HashSet::from([from.to_string()]);
+        let mut value = value.to_string();
         for _ in 0..MAX_MASK_CHAIN_DEPTH {
-            let Some(id) = mask_ref_id(value) else {
+            let Some(id) = mask_ref_id(&value) else {
                 return false;
             };
-            if !seen.insert(id) || self.building_mask.contains(id) {
+            if !seen.insert(id.to_string()) || self.building_mask.contains(id) {
                 return true;
             }
-            let next = self
-                .svg_element(id)
-                .filter(|(_, el)| el.local == "mask")
-                .and_then(|(_, el)| el.attr("mask"));
-            match next {
-                Some(next) => value = next,
-                None => return false,
-            }
+            let Some((el_id, _)) = self.svg_element(id).filter(|(_, el)| el.local == "mask") else {
+                return false;
+            };
+            value = self
+                .inherited_style_for(el_id, ctx)
+                .apply(el_id, ctx)
+                .mask_ref;
         }
         false
     }
 
     fn resolve_mask(&mut self, id: &str, depth: usize) -> Option<Arc<Mask>> {
-        if let Some(m) = self.mask_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(m) = self.mask_memo.get(&key) {
             return Some(m.clone());
         }
         if depth >= MAX_MASK_CHAIN_DEPTH || self.building_mask.contains(id) {
@@ -88,12 +92,25 @@ impl<'a> SceneBuilder<'a> {
             Units::UserSpaceOnUse
         };
         let mut mask = None;
-        if !self_style.mask_ref.is_empty() && !self.mask_ref_cycles(&self_style.mask_ref, id) {
+        if !self_style.mask_ref.is_empty() && !self.mask_ref_cycles(&self_style.mask_ref, id, &ctx)
+        {
             mask = self.resolve_mask_ref_at(&self_style.mask_ref, depth + 1);
         }
-        // The content inherits from the ancestors of the mask, not from the
-        // mask: its `opacity` and `mask` are those of the mask (as in Go).
-        let kids = self.build_kids_group(&el.kids, &inherited, &ctx);
+        // The content inherits from the mask element, as the children of a
+        // container (CSS Masking 1 §7.1); `build_node` drops the properties
+        // that are not inherited, such as `opacity` and `mask`. `display`
+        // does not apply to a mask or its ancestors: the mask is drawn only
+        // where it is used.
+        let content_parent = Style {
+            display: true,
+            ..self_style.clone()
+        };
+        let saved_vp = self.vp;
+        if content_units == Units::ObjectBoundingBox {
+            self.vp = BBOX_VIEWPORT;
+        }
+        let kids = self.build_kids_group(&el.kids, &content_parent, &ctx);
+        self.vp = saved_vp;
         self.building_mask.remove(id);
         let m = Arc::new(Mask {
             units,
@@ -106,7 +123,7 @@ impl<'a> SceneBuilder<'a> {
             kids,
             mask,
         });
-        self.mask_memo.insert(id.to_string(), m.clone());
+        self.mask_memo.insert(key, m.clone());
         Some(m)
     }
 }

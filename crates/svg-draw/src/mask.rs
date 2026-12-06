@@ -1,5 +1,4 @@
-//! The mask of a `mask` element. Port of Go `mask.go`.
-
+//! The mask of a `mask` element.
 use omnidoc_render::{BlendMode, Device, FillRule, GroupMask, Matrix, Path};
 use omnidoc_svg::scene::{Mask, MaskKind};
 
@@ -40,9 +39,9 @@ impl Renderer {
             // The `mask` of the mask applies to the content.
             let own = self.build_mask(scratch, own, m, target);
             scratch.save();
-            scratch.begin_group();
+            scratch.begin_group(1.0, BlendMode::Normal, None, own.as_ref());
             paint_kids(scratch);
-            scratch.end_group(1.0, BlendMode::Normal, None, own.as_ref());
+            scratch.end_group();
             scratch.restore();
         })
     }

@@ -25,12 +25,12 @@ pub(crate) struct Blend {
 }
 
 impl Blend {
-    pub const NORMAL: Blend = Blend {
+    pub(crate) const NORMAL: Blend = Blend {
         mode: BlendMode::Normal,
         named: false,
     };
 
-    pub fn from_name(name: &str) -> Blend {
+    pub(crate) fn from_name(name: &str) -> Blend {
         Blend {
             mode: BlendMode::from_pdf_name(name).unwrap_or_default(),
             named: !name.is_empty() && name != "Normal",
@@ -86,7 +86,7 @@ pub(crate) struct GState {
 }
 
 impl GState {
-    pub fn new(base: Matrix) -> GState {
+    pub(crate) fn new(base: Matrix) -> GState {
         const BLACK: Rgba8 = Rgba8::new(0, 0, 0, 255);
         GState {
             ctm: base,
@@ -107,7 +107,7 @@ impl GState {
             stroke_tint: None,
             fill_shading: None,
             soft_mask: None,
-            // Go has the zero matrix here; it is read only with a mask set.
+            // The zero matrix; it is read only when a mask is set.
             soft_mask_ctm: Matrix {
                 a: 0.0,
                 b: 0.0,
@@ -134,8 +134,7 @@ impl GState {
 
 /// A colour with its alpha scaled.
 ///
-/// A factor out of `[0, 1]` saturates. (In Go that conversion to 8 bits
-/// depends on the CPU.)
+/// A factor out of `[0, 1]` saturates.
 pub(crate) fn with_alpha(c: Rgba8, a: f64) -> Rgba8 {
     Rgba8 {
         a: (f64::from(c.a) * a + 0.5) as u8,

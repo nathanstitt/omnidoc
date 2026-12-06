@@ -1,4 +1,4 @@
-//! Draws an SVG scene on a `Device`. Port of Go `pkg/internal/svg/draw`.
+//! Draws an SVG scene on a `Device`.
 
 mod clip;
 mod filter;
@@ -14,7 +14,7 @@ use omnidoc_layout::VectorScene;
 use omnidoc_render::{
     BlendMode, Device, FillRule, GroupMask, Matrix, Path, Rgba8, Shader, ShadingDesc,
 };
-use omnidoc_svg::scene::{GradientPaint, Group, Node, PatternPaint, Scene, Shape};
+use omnidoc_svg::scene::{ClipPath, GradientPaint, Group, Mask, Node, PatternPaint, Scene, Shape};
 
 /// The largest depth of patterns in the content of patterns.
 const MAX_PATTERN_NESTING_DEPTH: usize = 4;
@@ -26,16 +26,28 @@ pub(crate) const MAX_DRAW_CALLS: usize = 200_000;
 /// The largest number of cells of one pattern fill.
 const MAX_PATTERN_TILE_CELLS: i64 = 10_000;
 
-/// A function that gets the messages of a draw.
-pub type Logf = Arc<dyn Fn(&str) + Send + Sync>;
-
 /// Draws one scene. It has no state that changes, so one renderer can
 /// draw on more than one thread.
 pub struct Renderer {
     scene: Arc<Scene>,
-    logf: Logf,
     /// The fonts of the text, made at the first text.
     faces: std::sync::OnceLock<omnidoc_layout_font::FaceCache>,
+}
+
+/// What a paint call passes down: the matrix to device space, the opacity
+/// that multiplies the paint, and the state of the draw.
+#[derive(Clone, Copy)]
+pub(crate) struct PaintCtx<'w> {
+    pub m: Matrix,
+    pub alpha: f64,
+    pub warned: &'w Warn,
+}
+
+/// The clip path and the mask that apply to a painted result.
+#[derive(Clone, Copy)]
+pub(crate) struct ClipAndMask<'a> {
+    pub clip: Option<&'a ClipPath>,
+    pub mask: Option<&'a Mask>,
 }
 
 /// The state of one draw: the messages that were logged (each one time),
@@ -67,10 +79,9 @@ pub(crate) fn scale_alpha(a: u8, factor: f64) -> u8 {
 }
 
 impl Renderer {
-    pub fn new(scene: Arc<Scene>, logf: Logf) -> Renderer {
+    pub fn new(scene: Arc<Scene>) -> Renderer {
         Renderer {
             scene,
-            logf,
             faces: std::sync::OnceLock::new(),
         }
     }
@@ -79,14 +90,10 @@ impl Renderer {
         &self.scene
     }
 
-    pub(crate) fn log(&self, msg: &str) {
-        (self.logf)(msg);
-    }
-
     /// Logs a message if its flag is not set, and sets the flag.
     pub(crate) fn log_once(&self, flag: &Cell<bool>, msg: impl FnOnce() -> String) {
         if !flag.replace(true) {
-            self.log(&msg());
+            tracing::warn!("{}", msg());
         }
     }
 
@@ -173,10 +180,13 @@ impl Renderer {
             let filter_bounds = self.group_user_bounds(node);
             let clip_target = || clip_bounds.get();
             let filter_target = || filter_bounds.get();
+            let clipping = ClipAndMask {
+                clip: node.clip_path.as_deref(),
+                mask: node.mask.as_deref(),
+            };
             self.paint_filtered_then_clip(
                 dev,
-                node.clip_path.as_deref(),
-                node.mask.as_deref(),
+                clipping,
                 gm,
                 Some(&clip_target),
                 out_alpha,
@@ -189,13 +199,16 @@ impl Renderer {
                         filter::paint_unfiltered(target, a, &mut source);
                         return;
                     }
+                    let ctx = PaintCtx {
+                        m: gm,
+                        alpha: a,
+                        warned,
+                    };
                     self.paint_filtered_alpha(
                         target,
                         filter,
-                        gm,
                         Some(&filter_target),
-                        warned,
-                        a,
+                        ctx,
                         &mut source,
                     );
                 },
@@ -214,11 +227,6 @@ impl Renderer {
             self.paint_kids(dev, node, gm, alpha, warned);
             return;
         }
-        dev.save();
-        dev.begin_group();
-        warned.group_depth.set(warned.group_depth.get() + 1);
-        self.paint_kids(dev, node, gm, 1.0, warned);
-        warned.group_depth.set(warned.group_depth.get() - 1);
         let clip_mask = node
             .clip_path
             .as_ref()
@@ -227,12 +235,17 @@ impl Renderer {
             .mask
             .as_ref()
             .and_then(|mk| self.build_mask(dev, mk, gm, None));
-        dev.end_group(
+        dev.save();
+        dev.begin_group(
             alpha * node.opacity,
             BlendMode::Normal,
             clip_mask.as_ref(),
             soft_mask.as_ref(),
         );
+        warned.group_depth.set(warned.group_depth.get() + 1);
+        self.paint_kids(dev, node, gm, 1.0, warned);
+        warned.group_depth.set(warned.group_depth.get() - 1);
+        dev.end_group();
         dev.restore();
     }
 
@@ -242,15 +255,23 @@ impl Renderer {
         }
         let opacity = clamp01(s.style.opacity);
         let sm = s.m.then(m);
+        let ctx = |alpha| PaintCtx {
+            m: sm,
+            alpha,
+            warned,
+        };
         let Some(filter) = &s.filter else {
-            self.paint_shape_content(dev, s, sm, alpha, opacity, true, warned);
+            self.paint_shape_content(dev, s, ctx(alpha), opacity, true);
             return;
         };
         let bounds = || s.path.bounds();
+        let clipping = ClipAndMask {
+            clip: s.clip_path.as_deref(),
+            mask: s.mask.as_deref(),
+        };
         self.paint_filtered_then_clip(
             dev,
-            s.clip_path.as_deref(),
-            s.mask.as_deref(),
+            clipping,
             sm,
             Some(&bounds),
             alpha * opacity,
@@ -258,15 +279,13 @@ impl Renderer {
                 self.paint_filtered_alpha(
                     target,
                     filter,
-                    sm,
                     Some(&bounds),
-                    warned,
-                    a,
+                    ctx(a),
                     // The shape with no filter, opacity, clip and mask. It
-                    // is one more draw call, as in Go.
+                    // counts as one more draw call in the budget.
                     &mut |inner: &mut dyn Device| {
                         if self.count_draw_call(warned) {
-                            self.paint_shape_content(inner, s, sm, 1.0, 1.0, false, warned);
+                            self.paint_shape_content(inner, s, ctx(1.0), 1.0, false);
                         }
                     },
                 );
@@ -287,17 +306,19 @@ impl Renderer {
     /// The fill, the stroke and the markers of a shape. With
     /// `clip_and_mask` false the clip path and the mask of the shape are
     /// not applied (a filter applies them to its result).
-    #[allow(clippy::too_many_arguments)]
     fn paint_shape_content(
         &self,
         dev: &mut dyn Device,
         s: &Shape,
-        sm: Matrix,
-        alpha: f64,
+        ctx: PaintCtx<'_>,
         opacity: f64,
         clip_and_mask: bool,
-        warned: &Warn,
     ) {
+        let PaintCtx {
+            m: sm,
+            alpha,
+            warned,
+        } = ctx;
         let dp = s.path.transform(sm);
         let has_fill =
             s.fill_gradient.is_some() || s.fill_pattern.is_some() || s.style.fill_paint().is_some();
@@ -321,22 +342,22 @@ impl Renderer {
             self.paint_fill(dev, s, &dp, sm, alpha * opacity, warned);
             self.paint_stroke(dev, s, &dp, sm, alpha * opacity, warned);
         } else {
-            dev.save();
-            dev.begin_group();
-            warned.group_depth.set(warned.group_depth.get() + 1);
-            self.paint_fill(dev, s, &dp, sm, alpha, warned);
-            self.paint_stroke(dev, s, &dp, sm, alpha, warned);
-            warned.group_depth.set(warned.group_depth.get() - 1);
             let bounds = || s.path.bounds();
             let clip_mask: Option<GroupMask> =
                 clip.map(|cp| self.build_clip_mask(dev, cp, sm, Some(&bounds)));
             let soft_mask = mask.and_then(|mk| self.build_mask(dev, mk, sm, Some(&bounds)));
-            dev.end_group(
+            dev.save();
+            dev.begin_group(
                 opacity,
                 BlendMode::Normal,
                 clip_mask.as_ref(),
                 soft_mask.as_ref(),
             );
+            warned.group_depth.set(warned.group_depth.get() + 1);
+            self.paint_fill(dev, s, &dp, sm, alpha, warned);
+            self.paint_stroke(dev, s, &dp, sm, alpha, warned);
+            warned.group_depth.set(warned.group_depth.get() - 1);
+            dev.end_group();
             dev.restore();
         }
         self.paint_markers(dev, s, sm, alpha * opacity, warned);
@@ -355,7 +376,12 @@ impl Renderer {
         if let Some(g) = &s.fill_gradient {
             fill_gradient(dev, dp, rule, g, sm, alpha);
         } else if let Some(p) = &s.fill_pattern {
-            self.fill_pattern(dev, dp, rule, p, sm, alpha, warned);
+            let ctx = PaintCtx {
+                m: sm,
+                alpha,
+                warned,
+            };
+            self.fill_pattern(dev, dp, rule, p, ctx);
         } else if let Some(mut fp) = s.style.fill_paint() {
             fp.color.a = scale_alpha(fp.color.a, alpha);
             dev.fill(dp, &fp);
@@ -393,17 +419,19 @@ impl Renderer {
     }
 
     /// Fills a path with the tiles of a pattern.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_pattern(
         &self,
         dev: &mut dyn Device,
         dp: &Path,
         rule: FillRule,
         p: &PatternPaint,
-        sm: Matrix,
-        alpha: f64,
-        warned: &Warn,
+        ctx: PaintCtx<'_>,
     ) {
+        let PaintCtx {
+            m: sm,
+            alpha,
+            warned,
+        } = ctx;
         if warned.pattern_depth.get() >= MAX_PATTERN_NESTING_DEPTH {
             self.log_once(&warned.depth_cap, || {
                 format!("svg: <pattern> nesting exceeded {MAX_PATTERN_NESTING_DEPTH} levels; deeper tiles were not painted")

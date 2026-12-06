@@ -1,13 +1,12 @@
 //! The colour grammar: named colours, hex forms, `rgb()`, `rgba()`,
-//! `hsl()`, `hsla()` and `color-mix()`. Port of Go `color.go`,
-//! `colorspace.go` and `colormix.go`. The SVG crate uses it too, so the
+//! `hsl()`, `hsla()` and `color-mix()`. The SVG crate uses it too, so the
 //! engine has one definition of a valid colour.
 
-use omnidoc_gostd::{parse_float, to_lower};
 use omnidoc_render::Rgba8;
 
+use crate::number::parse_number;
 use crate::token::{TokenKind, Tokenizer};
-use crate::util::{split_top_level_commas, trim_func};
+use crate::util::{has_fold_prefix, split_top_level_commas, trim_func};
 
 /// The CSS named colours (the SVG 1.1 list, `rebeccapurple` and
 /// `transparent`), in name order.
@@ -185,7 +184,7 @@ fn parse_color_at(s: &str, depth: usize) -> Option<Rgba8> {
     if s.as_bytes()[0] == b'#' {
         return parse_hex_color(&s.as_bytes()[1..]);
     }
-    let lower = to_lower(s);
+    let lower = s.to_ascii_lowercase();
     if lower.starts_with("rgb") || lower.starts_with("hsl") {
         return parse_functional_color(&lower);
     }
@@ -307,9 +306,9 @@ fn parse_functional_color(s: &str) -> Option<Rgba8> {
     ))
 }
 
-/// A number in the Go float syntax; not NaN and not infinite.
+/// A CSS number, with white space around it.
 pub(crate) fn parse_color_number(s: &str) -> Option<f64> {
-    parse_float(s.trim()).filter(|v| v.is_finite())
+    parse_number(s.trim())
 }
 
 /// `50%` as 0.5 × `scale`, or a number as it is.
@@ -609,7 +608,8 @@ struct FloatRgba {
     a: f64,
 }
 
-/// Go `clamp8`: NaN and negative values give 0.
+/// A channel value as a byte, rounded and clamped to 0..=255. NaN and
+/// negative values give 0.
 fn clamp8(v: f64) -> u8 {
     if v.is_nan() || v <= 0.0 {
         0
@@ -641,8 +641,8 @@ impl FloatRgba {
     }
 }
 
-/// The limit of nested `color-mix()` functions. Go has no limit; its stack
-/// grows. Above the limit the value is not a colour.
+/// The limit of nested `color-mix()` functions. Above the limit the value is
+/// not a colour.
 const MAX_MIX_DEPTH: usize = 64;
 
 /// `color-mix(in <space> [<hue> hue]?, <color> <percent>?, <color> <percent>?)`.
@@ -792,7 +792,7 @@ fn rgb([r, g, b]: Triple) -> FloatRgba {
 
 /// `in <space>` or `in <polar space> <mode> hue`.
 fn parse_interpolation_method(s: &str) -> Option<(MixSpace, HueMode)> {
-    let lower = to_lower(s);
+    let lower = s.to_ascii_lowercase();
     let fields: Vec<&str> = lower.split_whitespace().collect();
     if fields.len() < 2 || fields[0] != "in" {
         return None;
@@ -849,7 +849,7 @@ fn parse_mix_component(s: &str, depth: usize) -> Option<(FloatRgba, Option<f64>)
         return None;
     }
     let joined = colour_parts.join(" ");
-    let colour = if to_lower(&joined).starts_with("color-mix") {
+    let colour = if has_fold_prefix(&joined, "color-mix") {
         parse_color_mix(&joined, depth + 1)?
     } else {
         FloatRgba::from_rgba(parse_color_at(&joined, depth + 1)?)
@@ -865,7 +865,6 @@ mod tests {
         parse_color_value(s).map(|c| [c.r, c.g, c.b, c.a])
     }
 
-    // Go TestParseColorValue*, TestParseHexColor*.
     #[test]
     fn simple_colors() {
         assert_eq!(c(" Red "), Some([255, 0, 0, 255]));
@@ -881,7 +880,6 @@ mod tests {
         assert_eq!(c(""), None);
     }
 
-    // Go TestParseFunctionalColor*.
     #[test]
     fn functional_colors() {
         assert_eq!(c("rgb(79 156 255 / 35%)"), Some([79, 156, 255, 89]));
@@ -897,7 +895,6 @@ mod tests {
         assert_eq!(c("rgb(1,2,3"), None);
     }
 
-    // Go TestColorMix*.
     #[test]
     fn color_mix() {
         assert_eq!(c("color-mix(in srgb, red, blue)"), Some([128, 0, 128, 255]));

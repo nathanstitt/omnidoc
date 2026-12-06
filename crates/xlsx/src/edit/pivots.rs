@@ -1,21 +1,21 @@
-//! Go `pivots.go`: pivot tables (read, add, remove) and the defined names of
-//! the workbook.
+//! Pivot tables (read, add, remove) and the defined names of the workbook.
 
 use std::collections::{BTreeMap, HashMap};
 
 use super::features::{
     path_base, path_clean, path_dir, path_join, rel_path, xml_escape, WORKBOOK_ORDER,
 };
-use super::{rel_id_attr, File, SheetEdit, CONTENT_TYPES, WORKBOOK, WORKBOOK_RELS};
+use super::{
+    next_free_id, next_rel_id, rel_id_attr, File, SheetEdit, CONTENT_TYPES, WORKBOOK, WORKBOOK_RELS,
+};
 use crate::dom::{Element, Part};
 use crate::parse::{on_off, on_off_default, RawCell};
-use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2};
+use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2, one, ShapeError};
 use crate::{parse_range, DefinedName, Error, Value};
 
-/// One pivot table: its source data, place and field layout (Go
-/// `PivotTable`). The cache has `refreshOnLoad`, so a consumer computes the
-/// values again on open: the definition, not the computed results, is what
-/// a save keeps.
+/// One pivot table: its source data, place and field layout. The cache has
+/// `refreshOnLoad`, so a consumer computes the values again on open: the
+/// definition, not the computed results, is what a save keeps.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PivotTable {
     pub name: String,
@@ -70,8 +70,8 @@ pub struct PivotTable {
     pub show_error: bool,
 }
 
-/// The band layout of the `<location>` of a pivot table (Go
-/// `PivotLocation`): offsets from the top-left cell of the location range.
+/// The band layout of the `<location>` of a pivot table: offsets from the
+/// top-left cell of the location range.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PivotLocation {
     pub first_header_row: i64,
@@ -81,7 +81,7 @@ pub struct PivotLocation {
     pub col_page_count: i64,
 }
 
-/// One aggregated field (Go `PivotValueField`).
+/// One aggregated field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PivotValueField {
     /// The source-column name.
@@ -119,8 +119,8 @@ const RELS_OPEN: &str =
 /// The `x` of the "Values" placeholder in `rowFields` and `colFields`.
 const VALUES_FIELD_INDEX: i64 = -2;
 
-/// The date forms a producer names a date header by (Go
-/// `cacheNameLayouts`).
+/// The date forms a producer names a date header by, as layouts of
+/// `parse_date` (`crate::time`).
 const CACHE_NAME_LAYOUTS: &[&str] = &[
     "1/2/06",
     "01/02/06",
@@ -146,28 +146,21 @@ fn rels_name_of(part: &str) -> String {
     ])
 }
 
-/// The root of a part as Go `xml.Unmarshal` reads it.
+/// The parsed part; `None` when it does not parse or has no root element.
 fn unmarshal(data: &[u8]) -> Option<Part> {
     Part::parse(data).ok().filter(|p| p.root().is_some())
 }
 
-/// Go `Atoi` as the reader uses it: the value, or 0 on an error (the
-/// clamped value on a range error).
-fn atoi_or_zero(s: &str) -> i64 {
-    omnidoc_gostd::atoi_go(s).0
-}
-
 impl File {
-    /// Go `sheetRelTargets`: the target parts of every relationship of a
+    /// The target parts of every relationship of a
     /// type on a part, from the current state.
     fn rel_targets(&self, part: &str, rel_type: &str) -> Vec<String> {
-        let Some(doc) = self
+        let doc = self
             .raw_part_current(&rels_name_of(part))
-            .and_then(|d| unmarshal(&d))
-        else {
+            .and_then(|d| unmarshal(&d));
+        let Some(root) = doc.as_ref().and_then(Part::root) else {
             return Vec::new();
         };
-        let root = doc.root().expect("checked");
         let dir = path_dir(part);
         kids(root, "Relationship")
             .filter(|r| attr_str(r, "Type") == rel_type)
@@ -184,7 +177,8 @@ impl File {
             .collect()
     }
 
-    /// Go `PivotTables`: the pivot tables of every sheet.
+    /// The pivot tables of every sheet. A table that does not read is
+    /// skipped.
     pub fn pivot_tables(&mut self) -> Vec<PivotTable> {
         let mut out = Vec::new();
         for (name, part) in self.sheet_parts() {
@@ -197,10 +191,10 @@ impl File {
         out
     }
 
-    /// Go `readPivotTable`: one pivot table part with its cache definition.
+    /// Reads one pivot table part with its cache definition.
     fn read_pivot_table(&mut self, part_name: &str, target_sheet: &str) -> Option<PivotTable> {
         let doc = unmarshal(&self.raw_part_current(part_name)?)?;
-        let def = PivotDef::read(doc.root().expect("checked")).ok()?;
+        let def = PivotDef::read(doc.root()?).ok()?;
 
         let mut pt = PivotTable {
             name: def.name,
@@ -224,12 +218,17 @@ impl File {
 
         let mut fields = Vec::new();
         if let Some(cache_part) = self.cache_def_for(part_name, def.cache_id) {
-            if let Some(cache) = self
+            let cache = self
                 .raw_part_current(&cache_part)
-                .and_then(|d| unmarshal(&d))
-            {
-                let root = cache.root().expect("checked");
-                for ws in kids2(root, "cacheSource", "worksheetSource") {
+                .and_then(|d| unmarshal(&d));
+            if let Some(root) = cache.as_ref().and_then(Part::root) {
+                // CT_PivotCacheDefinition has one `cacheSource`, with at
+                // most one `worksheetSource`, and one `cacheFields`.
+                let ws = match one(root, "cacheSource").ok()? {
+                    Some(source) => one(source, "worksheetSource").ok()?,
+                    None => None,
+                };
+                if let Some(ws) = ws {
                     if let Some(v) = attr_last(ws, "sheet") {
                         pt.source_sheet = v.to_string();
                     }
@@ -237,7 +236,7 @@ impl File {
                         pt.source_range = v.to_string();
                     }
                 }
-                for cf in kids2(root, "cacheFields", "cacheField") {
+                for cf in kids2(root, "cacheFields", "cacheField").ok()? {
                     let name = attr_str(cf, "name");
                     // A calculated or grouping field is not a source column.
                     if on_off_default(&attr_str(cf, "databaseField"), true) {
@@ -316,7 +315,7 @@ impl File {
         Some(pt)
     }
 
-    /// Go `cacheDefFor`: the cache definition of a pivot table, through the
+    /// The cache definition part of a pivot table, through the
     /// rels of the pivot part, else the `pivotCaches` of the workbook by
     /// `cacheId`.
     fn cache_def_for(&mut self, pt_part: &str, cache_id: i64) -> Option<String> {
@@ -331,7 +330,7 @@ impl File {
         let rids: Vec<String> = wb
             .child("pivotCaches")?
             .children_named("pivotCache")
-            .filter(|pc| atoi_or_zero(pc.attr_or("cacheId", "-1")) == cache_id)
+            .filter(|pc| crate::parse::int_or_limit(pc.attr_or("cacheId", "-1")) == cache_id)
             .map(|pc| pc.attr_or("id", "").to_string())
             .collect();
         for rid in rids {
@@ -346,8 +345,8 @@ impl File {
         None
     }
 
-    /// Go `dropPart` of `RemovePivotTables`: the part is left out of the
-    /// save, with its content-type override.
+    /// Leaves a part out of the save, and removes its content-type
+    /// override.
     fn drop_part(&mut self, name: &str) -> Result<(), Error> {
         self.deleted.insert(name.to_string());
         self.added.remove(name);
@@ -361,8 +360,8 @@ impl File {
         Ok(())
     }
 
-    /// Go `RemovePivotTables`: every pivot table and cache, with their
-    /// relationships and workbook entries.
+    /// Removes every pivot table and cache, with their relationships and
+    /// workbook entries.
     pub fn remove_pivot_tables(&mut self) -> Result<(), Error> {
         self.root_mut(CONTENT_TYPES)?;
         for (_, part) in self.sheet_parts() {
@@ -416,19 +415,16 @@ impl File {
         Ok(())
     }
 
-    /// Go `AddPivotTable`: the cache definition (field names from the
+    /// Adds a pivot table: the cache definition (field names from the
     /// header row of the source, `refreshOnLoad` so a consumer computes the
     /// values), empty cache records, the table definition, and their
     /// relationships and content types.
     pub fn add_pivot_table(&mut self, pt: &PivotTable) -> Result<(), Error> {
         self.sheet(&pt.source_sheet)?;
-        let src = parse_range(&pt.source_range).map_err(|e| Error::Other(e.to_string()))?;
+        let src = parse_range(&pt.source_range)?;
         self.sheet(&pt.target_sheet)?;
         if pt.location.is_empty() {
-            return Err(Error::Other(format!(
-                "xlsx: pivot table {} needs a target location",
-                omnidoc_gostd::quote(&pt.name)
-            )));
+            return Err(Error::PivotLocation(pt.name.clone()));
         }
         // Every part that the wiring changes must exist before the first
         // change, so that a failure leaves the file as it was.
@@ -463,15 +459,13 @@ impl File {
             field_idx.insert(name.clone(), fields.len());
             fields.push(name);
         }
-        let resolve = |names: &[String], what: &str| -> Result<Vec<usize>, Error> {
+        let resolve = |names: &[String], axis: &'static str| -> Result<Vec<usize>, Error> {
             names
                 .iter()
                 .map(|n| {
-                    field_idx.get(n).copied().ok_or_else(|| {
-                        Error::Other(format!(
-                            "xlsx: pivot {what} field {} is not a source column",
-                            omnidoc_gostd::quote(n)
-                        ))
+                    field_idx.get(n).copied().ok_or_else(|| Error::PivotField {
+                        axis,
+                        name: n.clone(),
                     })
                 })
                 .collect()
@@ -480,37 +474,28 @@ impl File {
         let col_idx = resolve(&pt.cols, "column")?;
         let page_idx = resolve(&pt.filters, "filter")?;
         if !matches!(pt.values_axis.as_str(), "" | "row" | "col") {
-            return Err(Error::Other(format!(
-                r#"xlsx: pivot ValuesAxis {} is not "row" or "col""#,
-                omnidoc_gostd::quote(&pt.values_axis)
-            )));
+            return Err(Error::PivotValuesAxis(pt.values_axis.clone()));
         }
         let mut sort_of: HashMap<usize, &str> = HashMap::new();
         let on_axis =
             |n: &String| pt.rows.contains(n) || pt.cols.contains(n) || pt.filters.contains(n);
         for (name, order) in &pt.axis_sort {
             if order != "ascending" && order != "descending" {
-                return Err(Error::Other(format!(
-                    r#"xlsx: pivot sort {} for field {} is not "ascending" or "descending""#,
-                    omnidoc_gostd::quote(order),
-                    omnidoc_gostd::quote(name)
-                )));
+                return Err(Error::PivotSortOrder {
+                    order: order.clone(),
+                    field: name.clone(),
+                });
             }
             if !on_axis(name) {
-                return Err(Error::Other(format!(
-                    "xlsx: pivot sort field {} is not an axis field",
-                    omnidoc_gostd::quote(name)
-                )));
+                return Err(Error::PivotSortField(name.clone()));
             }
             sort_of.insert(field_idx[name], order);
         }
         let mut data_fields = Vec::with_capacity(pt.values.len());
         for v in &pt.values {
-            let idx = *field_idx.get(&v.field).ok_or_else(|| {
-                Error::Other(format!(
-                    "xlsx: pivot value field {} is not a source column",
-                    omnidoc_gostd::quote(&v.field)
-                ))
+            let idx = *field_idx.get(&v.field).ok_or_else(|| Error::PivotField {
+                axis: "value",
+                name: v.field.clone(),
             })?;
             let agg = if v.aggregation.is_empty() {
                 "sum"
@@ -576,24 +561,19 @@ impl File {
 
         let cache_id = self.register_pivot_cache(&cache_part)?;
 
-        let table = pivot_table_xml(
-            pt,
-            cache_id,
-            &fields,
-            &row_idx,
-            &col_idx,
-            &page_idx,
-            &sort_of,
-            &data_fields,
-        );
+        let layout = PivotLayout {
+            fields: &fields,
+            row_idx: &row_idx,
+            col_idx: &col_idx,
+            page_idx: &page_idx,
+            sort_of: &sort_of,
+            data_fields: &data_fields,
+        };
+        let table = pivot_table_xml(pt, cache_id, &layout);
         match table {
             Some(t) => self.set_part(&table_part, t.as_bytes())?,
-            // Go writes the bytes and fails to parse them.
-            None => {
-                return Err(Error::Other(format!(
-                    "xlsx: part {table_part}: xmlpart: invalid UTF-8"
-                )))
-            }
+            // A field name that is not UTF-8 cannot be written.
+            None => return Err(Error::PartUtf8(table_part)),
         }
         let rel_to_cache = rel_path(&path_dir(&table_part), &cache_part);
         self.set_part(
@@ -619,20 +599,12 @@ impl File {
         Ok(())
     }
 
-    /// Go `registerPivotCache`: a `pivotCaches` entry of the workbook (the
-    /// next `cacheId` and a new relationship) for a cache definition.
+    /// Adds a `pivotCaches` entry of the workbook (the next `cacheId` and a
+    /// new relationship) for a cache definition, and gives the `cacheId`.
     fn register_pivot_cache(&mut self, cache_part: &str) -> Result<i64, Error> {
         self.root_mut(WORKBOOK)?;
         let rels = self.root_mut(WORKBOOK_RELS)?;
-        let max_rel = rels
-            .children_named("Relationship")
-            .filter_map(|ch| {
-                ch.attr_or("Id", "")
-                    .strip_prefix("rId")
-                    .and_then(omnidoc_gostd::atoi)
-            })
-            .fold(0, i64::max);
-        let rid = format!("rId{}", max_rel.wrapping_add(1));
+        let rid = next_rel_id(rels);
         let rel = rels.create_element("Relationship");
         rel.create_attr("Id", &rid);
         rel.create_attr("Type", REL_PIVOT_CACHE_DEF);
@@ -644,19 +616,20 @@ impl File {
         let wb = self.root_mut(WORKBOOK)?;
         let id_attr = rel_id_attr(wb);
         let pcs = wb.ensure_child_in_order("pivotCaches", WORKBOOK_ORDER);
-        let max_cache = pcs
-            .children_named("pivotCache")
-            .filter_map(|pc| omnidoc_gostd::atoi(pc.attr_or("cacheId", "0")))
-            .fold(0, i64::max);
-        let cache_id = max_cache.wrapping_add(1);
+        // `cacheId` is an `xsd:unsignedInt`.
+        let cache_id = next_free_id(
+            pcs.children_named("pivotCache")
+                .filter_map(|pc| pc.attr_or("cacheId", "0").parse().ok()),
+            1,
+            i64::from(u32::MAX),
+        );
         let pc = pcs.create_element("pivotCache");
         pc.create_attr("cacheId", &cache_id.to_string());
         pc.create_attr(&id_attr, &rid);
         Ok(cache_id)
     }
 
-    /// Go `SetDefinedNames`: these names in place of the defined names of
-    /// the workbook.
+    /// Puts these names in place of the defined names of the workbook.
     pub fn set_defined_names(&mut self, names: &[DefinedName]) -> Result<(), Error> {
         let wb = self.root_mut(WORKBOOK)?;
         wb.remove_child_named("definedNames");
@@ -678,7 +651,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `DefinedNames`: the defined names of the workbook, with the
+    /// The defined names of the workbook, with the
     /// changes of this session.
     pub fn defined_names(&mut self) -> Vec<DefinedName> {
         let Some(dn) = self
@@ -695,7 +668,7 @@ impl File {
                 hidden: on_off(el.attr_or("hidden", "")),
                 local_sheet: match el.attr_or("localSheetId", "") {
                     "" => None,
-                    ls => omnidoc_gostd::atoi(ls),
+                    ls => ls.parse().ok(),
                 },
             })
             .collect()
@@ -706,14 +679,15 @@ impl File {
 struct DataField {
     idx: usize,
     agg: String,
-    /// `None` when Go makes the name of bytes that are not UTF-8.
+    /// `None` when the default name is not UTF-8 (see `display_name`).
     display: Option<String>,
     fmt_id: i64,
 }
 
-/// Go: `strings.ToUpper(agg[:1]) + agg[1:] + " of " + field` when no name
-/// is given. The first byte alone is not UTF-8 when it starts a longer
-/// character, and then Go writes bytes that are not UTF-8: `None`.
+/// The name of a data field: the given name, else the aggregation with its
+/// first byte in upper case, " of " and the field. The default name changes
+/// only the first byte, so it is not UTF-8 when the aggregation starts with
+/// a character of more than one byte: `None`.
 fn display_name(given: &str, agg: &str, field: &str) -> Option<String> {
     if !given.is_empty() {
         return Some(given.to_string());
@@ -729,19 +703,30 @@ fn display_name(given: &str, agg: &str, field: &str) -> Option<String> {
     ))
 }
 
+/// The fields of a pivot table and where they go: the cache field names,
+/// the field indices on the row, column and page axes, the sort order of
+/// each sorted field, and the value fields.
+#[derive(Clone, Copy)]
+struct PivotLayout<'a> {
+    fields: &'a [String],
+    row_idx: &'a [usize],
+    col_idx: &'a [usize],
+    page_idx: &'a [usize],
+    sort_of: &'a HashMap<usize, &'a str>,
+    data_fields: &'a [DataField],
+}
+
 /// The `pivotTableDefinition` part, or `None` when a data field name is not
 /// UTF-8.
-#[allow(clippy::too_many_arguments)]
-fn pivot_table_xml(
-    pt: &PivotTable,
-    cache_id: i64,
-    fields: &[String],
-    row_idx: &[usize],
-    col_idx: &[usize],
-    page_idx: &[usize],
-    sort_of: &HashMap<usize, &str>,
-    data_fields: &[DataField],
-) -> Option<String> {
+fn pivot_table_xml(pt: &PivotTable, cache_id: i64, layout: &PivotLayout<'_>) -> Option<String> {
+    let PivotLayout {
+        fields,
+        row_idx,
+        col_idx,
+        page_idx,
+        sort_of,
+        data_fields,
+    } = *layout;
     let style = if pt.style_name.is_empty() {
         DEFAULT_PIVOT_STYLE
     } else {
@@ -820,7 +805,7 @@ fn pivot_table_xml(
     }
     tb.push_str("/>");
 
-    // The last axis that names a field wins, as in Go.
+    // The last axis that names a field wins.
     let mut axis: HashMap<usize, &str> = HashMap::new();
     for (idxs, name) in [
         (row_idx, "axisRow"),
@@ -901,8 +886,8 @@ fn pivot_table_xml(
     Some(tb)
 }
 
-/// The attributes and lists of a `pivotTableDefinition`, as Go
-/// `xml.Unmarshal` reads them into the struct of `readPivotTable`.
+/// The attributes and lists of a `pivotTableDefinition` that
+/// `read_pivot_table` uses.
 #[derive(Default)]
 struct PivotDef {
     name: String,
@@ -943,10 +928,9 @@ struct DataFieldDef {
 }
 
 impl PivotDef {
-    /// An attribute that is not a number is an error of the whole read. A
-    /// repeated element is read into the same struct: an attribute it has
-    /// replaces the value, and its lists join.
-    fn read(root: &Element) -> Result<PivotDef, crate::unmarshal::NumError> {
+    /// An attribute that is not a number is an error of the whole read, and
+    /// so is a repeated element that CT_pivotTableDefinition allows once.
+    fn read(root: &Element) -> Result<PivotDef, ShapeError> {
         let int = |el: &Element, k: &str| attr_int(el, k).map(Option::unwrap_or_default);
         let mut d = PivotDef {
             name: attr_str(root, "name"),
@@ -965,7 +949,7 @@ impl PivotDef {
             show_error: attr_str(root, "showError"),
             ..Default::default()
         };
-        for loc in kids(root, "location") {
+        if let Some(loc) = one(root, "location")? {
             if let Some(v) = attr_last(loc, "ref") {
                 d.location_ref = v.to_string();
             }
@@ -982,23 +966,23 @@ impl PivotDef {
                 }
             }
         }
-        for pf in kids2(root, "pivotFields", "pivotField") {
+        for pf in kids2(root, "pivotFields", "pivotField")? {
             d.pivot_fields.push(PivotFieldDef {
                 axis: attr_str(pf, "axis"),
                 num_fmt_id: attr_int(pf, "numFmtId")?,
                 sort_type: attr_str(pf, "sortType"),
             });
         }
-        for f in kids2(root, "rowFields", "field") {
+        for f in kids2(root, "rowFields", "field")? {
             d.row_fields.push(int(f, "x")?);
         }
-        for f in kids2(root, "colFields", "field") {
+        for f in kids2(root, "colFields", "field")? {
             d.col_fields.push(int(f, "x")?);
         }
-        for f in kids2(root, "pageFields", "pageField") {
+        for f in kids2(root, "pageFields", "pageField")? {
             d.page_fields.push(int(f, "fld")?);
         }
-        for df in kids2(root, "dataFields", "dataField") {
+        for df in kids2(root, "dataFields", "dataField")? {
             d.data_fields.push(DataFieldDef {
                 name: attr_str(df, "name"),
                 fld: int(df, "fld")?,
@@ -1006,7 +990,7 @@ impl PivotDef {
                 num_fmt_id: attr_int(df, "numFmtId")?,
             });
         }
-        for st in kids(root, "pivotTableStyleInfo") {
+        if let Some(st) = one(root, "pivotTableStyleInfo")? {
             if let Some(v) = attr_last(st, "name") {
                 d.style_name = v.to_string();
             }
@@ -1016,7 +1000,7 @@ impl PivotDef {
 }
 
 impl SheetEdit<'_> {
-    /// Go `headerText`: the display text of a header cell of a pivot
+    /// The display text of a header cell of a pivot
     /// source (the rule of `Cell::text` of the reader).
     fn header_text(&mut self, row: i64, col: i64) -> String {
         let cd = self.cell(row, col);
@@ -1027,40 +1011,94 @@ impl SheetEdit<'_> {
             Value::Number(f) | Value::Date { serial: f, .. } => f,
         };
         let raw = RawCell {
-            row: 0,
-            col: 0,
+            pos: Some((0, 0)),
             typ: String::new(),
-            value: omnidoc_gostd::format_g(f),
+            value: omnidoc_xml::number::format_g(f),
             style_idx: cd.style_id,
             formula: String::new(),
-            shared_si: -1,
+            shared_si: None,
         };
         let date1904 = self.file.date1904();
         crate::value::display_value(&raw, &[], self.file.resolved_styles(), date1904)
     }
 
-    /// Go `cacheNameMatches`: a producer's cache field name still names the
-    /// header cell with the display text `text`.
+    /// True when a producer's cache field name still names the header cell
+    /// with the display text `text`: the same text, the text with a repeat
+    /// count from 2, or the same number or date in another format.
     fn cache_name_matches(&mut self, name: &str, text: &str, row: i64, col: i64) -> bool {
         if name == text || text.is_empty() {
             return true;
         }
         if let Some(rest) = name.strip_prefix(text).filter(|r| !r.is_empty()) {
-            if omnidoc_gostd::atoi(rest).is_some_and(|n| n >= 2 && n.to_string() == rest) {
+            if rest
+                .parse::<i64>()
+                .is_ok_and(|n| n >= 2 && n.to_string() == rest)
+            {
                 return true;
             }
         }
         match self.cell(row, col).value {
             Value::Number(f) => {
-                omnidoc_gostd::parse_float(&name.replace(',', "")).is_some_and(|v| v == f)
+                omnidoc_xml::number::parse_float(&name.replace(',', "")).is_some_and(|v| v == f)
             }
             Value::Date { time, .. } => {
                 let (y, m, d) = time.ymd();
                 CACHE_NAME_LAYOUTS
                     .iter()
-                    .any(|l| omnidoc_gostd::time::parse_date(l, name) == Some((y, m, d)))
+                    .any(|l| crate::time::parse_date(l, name) == Some((y, m, d)))
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Each layout is a date layout: written in its own form, the reference
+    // date reads back.
+    #[test]
+    fn cache_name_layouts_are_date_layouts() {
+        for layout in CACHE_NAME_LAYOUTS {
+            assert_eq!(
+                crate::time::parse_date(layout, layout),
+                Some((2006, 1, 2)),
+                "{layout}"
+            );
+        }
+    }
+
+    fn with_caches(ids: &[&str]) -> File {
+        let mut f = File::new();
+        let caches: String = ids
+            .iter()
+            .map(|id| format!("<pivotCache cacheId=\"{id}\" r:id=\"rId1\"/>"))
+            .collect();
+        let wb = format!(
+            "<workbook {SPREADSHEET_MAIN_XNS} xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets><pivotCaches>{caches}</pivotCaches></workbook>"
+        );
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f
+    }
+
+    #[test]
+    fn cache_id_after_the_largest() {
+        let mut f = with_caches(&["1", "7"]);
+        assert_eq!(f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(), 8);
+    }
+
+    // `cacheId` is an `xsd:unsignedInt` (ECMA-376 Part 1, `pivotCache`). An
+    // id out of that range takes no place, and the id after the largest
+    // valid id is the first free one when that is past the range.
+    #[test]
+    fn cache_id_stays_an_unsigned_int() {
+        let mut f = with_caches(&["1", "4294967295", "9223372036854775807", "-4"]);
+        assert_eq!(f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(), 2);
+        let mut f = with_caches(&["4294967294"]);
+        assert_eq!(
+            f.register_pivot_cache("xl/pivotCache/c.xml").unwrap(),
+            4294967295
+        );
     }
 }

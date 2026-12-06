@@ -1,5 +1,10 @@
-//! The public API of omnidoc: open, render and convert documents. Port of
-//! Go `pkg/omnidoc`.
+//! The public API of omnidoc: open, render and convert documents.
+//!
+//! What a call cannot render or convert exactly is a `tracing` event at
+//! level WARN; install a subscriber to see it. Each call that works on a
+//! document opens a span (`omnidoc.open`, `omnidoc.rasterize`,
+//! `omnidoc.write`, `omnidoc.convert`), and the worker threads of a call
+//! carry the caller's dispatcher and span.
 
 mod convert;
 pub mod crop;
@@ -17,14 +22,16 @@ mod image_out;
 mod markdown;
 mod pptx;
 mod rtf;
+mod sniff;
+mod svgwrite;
 mod write;
 mod xlsx;
 
 pub use convert::{convert, convert_file, ConvertOptions};
 pub use detect::detect_format;
 pub use document::{
-    Document, Logf, OpenOptions, PageResult, PdfOptions, RasterOptions, SvgOptions,
-    LETTER_HEIGHT_PT, LETTER_WIDTH_PT,
+    Document, OpenOptions, PageResult, PdfOptions, RasterOptions, SvgOptions, LETTER_HEIGHT_PT,
+    LETTER_WIDTH_PT,
 };
 pub use error::{Error, ErrorKind};
 pub use format::{can_convert, Format};
@@ -34,3 +41,8 @@ pub use write::{
     CsvOptions, DocxOptions, EpubOptions, HtmlWriteOptions, MarkdownOptions, PptxOptions,
     RtfOptions, XlsxOptions,
 };
+
+/// Logs a degradation: what the output cannot hold exactly.
+fn warn(message: &str) {
+    tracing::warn!("{message}");
+}

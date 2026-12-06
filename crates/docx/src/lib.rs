@@ -1,5 +1,5 @@
 //! WordprocessingML (.docx) documents: the model, the reader and the
-//! writer. Port of Go `pkg/docx`.
+//! writer.
 //!
 //! [`Document::open_bytes`] reads a package into the model. Unknown
 //! elements are dropped; a part that is not well-formed XML is an error.
@@ -14,71 +14,72 @@ mod write;
 pub use model::*;
 pub use write::default_styles;
 
-/// Why a package could not be read (Go `ErrNotDocx`, `ErrMissingPart`,
-/// `ErrMalformedXML`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorKind {
-    /// Not a ZIP, or no `[Content_Types].xml`.
-    NotDocx,
-    /// No main document part.
-    MissingPart,
-    /// A part that must be XML is not well-formed.
-    MalformedXml,
+/// Why a package could not be read or written.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The data is not a ZIP archive.
+    #[error("not an OOXML package")]
+    NotZip(#[source] omnidoc_zip::Error),
+    /// The archive has no `[Content_Types].xml`.
+    #[error("not an OOXML package: no [Content_Types].xml")]
+    NoContentTypes,
+    /// A part that the package must have is not there.
+    #[error("required part {0:?} missing")]
+    MissingPart(String),
+    /// A part that must be XML is not well-formed. `context` is the element
+    /// that the reader was in.
+    #[error("malformed XML in {context}")]
+    MalformedXml {
+        context: String,
+        #[source]
+        source: omnidoc_xml::dom::XmlError,
+    },
     /// Tables, content controls and revisions nest deeper than
     /// [`MAX_NESTING`].
+    #[error(
+        "tables, content controls and revisions nest deeper than {} levels",
+        MAX_NESTING
+    )]
     TooDeeplyNested,
-    /// The writer cannot write the document: a drawing or a hyperlink
-    /// names a relationship or a media part that is not there (Go
-    /// `ErrInvalidDocument`).
-    InvalidDocument,
+    /// A hyperlink names a relationship that the document does not have.
+    #[error("hyperlink names unknown relationship {0:?}")]
+    HyperlinkRelationship(String),
+    /// A drawing has no relationship id.
+    #[error("drawing has no relationship id")]
+    DrawingNoRelationship,
+    /// A drawing names a relationship that the document does not have.
+    #[error("drawing names unknown relationship {0:?}")]
+    DrawingRelationship(String),
+    /// The relationship of a drawing targets a media part that the
+    /// document does not have.
+    #[error("drawing relationship {rel_id:?} targets missing media part {target:?}")]
+    DrawingMedia { rel_id: String, target: String },
     /// The package is larger than a ZIP archive without ZIP64 can hold.
-    TooLarge,
+    #[error("package too large")]
+    TooLarge(#[source] omnidoc_zip::Error),
+    /// A file could not be read or written.
+    #[error("{}", path.display())]
+    Io {
+        path: std::path::PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
 }
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error {
-    pub kind: ErrorKind,
-    message: String,
-}
-
-impl Error {
-    pub(crate) fn new(kind: ErrorKind, detail: impl std::fmt::Display) -> Error {
-        let head = match kind {
-            ErrorKind::NotDocx => "docx: not an OOXML package",
-            ErrorKind::MissingPart => "docx: required part missing",
-            ErrorKind::MalformedXml => "docx: malformed XML",
-            ErrorKind::TooDeeplyNested => "docx: too deeply nested",
-            ErrorKind::InvalidDocument => "docx: invalid document",
-            ErrorKind::TooLarge => "docx: package too large",
-        };
-        Error {
-            kind,
-            message: format!("{head}: {detail}"),
-        }
-    }
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// The deepest nesting of tables, content controls and revisions that the
-/// reader accepts. (Go has no limit; the recursion of the reader, the
-/// lowering and the layout needs one.)
+/// reader accepts. The recursion of the reader, the lowering and the layout
+/// needs a limit.
 pub const MAX_NESTING: usize = 64;
 
 impl Document {
-    /// Reads a .docx package (Go `OpenBytes`).
+    /// Reads a .docx package.
     pub fn open_bytes(data: &[u8]) -> Result<Document, Error> {
         let pkg = package::Package::open(data)?;
         parse::parse_package(&pkg)
     }
 
-    /// Writes the document as a .docx package (Go `Bytes`). The inverse of
+    /// Writes the document as a .docx package. The inverse of
     /// [`Document::open_bytes`] for the model: a read of the result gives
     /// the document again, with new ids for the relationships of hyperlinks
     /// that have only a target. Two writes of one document give the same
@@ -88,15 +89,22 @@ impl Document {
     }
 
     /// Writes the document to a .docx file.
-    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), std::io::Error> {
-        let data = self.to_bytes().map_err(std::io::Error::other)?;
-        std::fs::write(path, data)
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), Error> {
+        let path = path.as_ref();
+        let data = self.to_bytes()?;
+        std::fs::write(path, data).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 
-    /// Reads a .docx file (Go `Open`).
-    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, std::io::Error> {
+    /// Reads a .docx file.
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Document, Error> {
         let path = path.as_ref();
-        let data = std::fs::read(path)?;
-        Document::open_bytes(&data).map_err(std::io::Error::other)
+        let data = std::fs::read(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        Document::open_bytes(&data)
     }
 }

@@ -810,7 +810,7 @@ bullet's design rationale is in its PR:
   resource. Fully-opaque, Normal-blend output is unchanged byte-for-byte — no resource and no `gs`
   operator are emitted.
 
-**Any → SVG writer** (`crates/svgwrite`, `SvgDevice`; `Document::write_svg`, `SvgOptions`, CLI `convert <in> <out>.svg`):
+**Any → SVG writer** (`crates/omnidoc/src/svgwrite.rs`, `SvgDevice`; `Document::write_svg`, `SvgOptions`, CLI `convert <in> <out>.svg`):
 
 - A third `Device` that serializes paint operations to SVG markup. It works for **every**
   input format, PDF included, because all three frontends already paint through `omnidoc_render::Device` —
@@ -822,8 +822,13 @@ bullet's design rationale is in its PR:
 - `write_svg` paints a PDF page with `omnidoc_raster::run_page` and a reflow page with
   `paint_page`, so it is not reflow-only. `run_page` shares
   the PDF page matrix/resource setup between the raster and SVG backends, so a page rendered to
-  SVG and the same page rasterized cannot drift. A panic while painting is an error, and the
-  page is not written.
+  SVG and the same page rasterized cannot drift. A panic while painting is an error; the output
+  then holds the start of the document.
+- **Streamed.** The markup goes to the output while the page is painted; only the content of an
+  open group waits for the end of its group (the group element gets its opacity, blend mode and
+  masks there). Each definition comes just before its first use: a glyph outline in a
+  `<defs>`, a `<clipPath>`, `<mask>` or gradient where it is (they never render in place). A
+  mask image holds only the bounds of the pixels that it covers, plus 2 pixels, not the page.
 - **Text is glyph outlines, not `<text>`** — stated plainly rather than approximated. The pipeline
   carries enough identity for real text on the reflow path (a `GlyphRef` has the face, the glyph id and the runes),
   but the bundled substitutes are TeX Gyre Type1 `.pfb`, which browsers cannot load via
@@ -1592,8 +1597,8 @@ read+write vocabulary for the tinycld text adoption path):
   OPPOSITE default. A `transform` on the `<mask>` element itself is ignored; only a transform on the
   masked element applies. An empty `<mask>` with no children makes its target FULLY TRANSPARENT,
   distinct from `mask="none"` or an unresolved reference, which mask not at all. Mask, clip-path, and
-  opacity compose in that order — clip → mask → opacity — by intersecting the mask before a single
-  `end_group` call. Nested masks, where one mask references another, terminate, as do
+  opacity compose in that order — clip → mask → opacity — by giving the masks and the opacity to a
+  single `begin_group` call. Nested masks, where one mask references another, terminate, as do
   self-referencing and cyclic mask chains, guarded by a `building_mask` recursion guard mirroring
   `building_clip`. Resolution happens during `Scene::parse`, like clip-path. raster implements
   `build_luminance_mask` exactly: it renders into a scratch pixmap and converts per pixel.
@@ -1957,11 +1962,14 @@ read+write vocabulary for the tinycld text adoption path):
   variants, opacity, fill-rule, linecap/linejoin/miterlimit, dasharray/dashoffset, display,
   visibility, and color. `transform` and shape geometry stay XML-attribute-only, matching SVG 1's
   separation of presentation from geometry.
-- Known gaps that fail safe rather than mismatch. Attribute selectors (`[foo]`) and the
-  combinators (`>`, `+`, `~`) parse without erroring but never match, because the selector engine
-  handles neither and they parse into an inert simple selector. `@import` is recognized and skipped
-  with a debug log rather than fetched. The selector gaps are shared with HTML (`crates/css`) and
-  tracked as planned work — see [docs/CSS-LAYOUT.md](docs/CSS-LAYOUT.md), "Selectors".
+- Known gaps that fail safe rather than mismatch. Attribute selectors (`[foo]`) parse without
+  erroring but never match. The combinators (`>`, `+`, `~`) match since 2026-12-05 (rule
+  `css-selector-combinators`). `@import` is read in HTML since 2026-12-05 (rule
+  `css-import-sheet-urls`), and in the `<style>` of an SVG file or an inline `<svg>` since
+  2026-12-06 (rule `svg-style-import`, with the loader of the document); an SVG image (`<img>`,
+  a background) loads no other resource, so its `@import` is skipped with a log line, as in a
+  browser. The selector gaps are shared with HTML
+  (`crates/css`) — see [docs/CSS-LAYOUT.md](docs/CSS-LAYOUT.md), "Selectors".
 - Two shared `crates/css` rules also apply to HTML: `!important` is recognized with
   no preceding whitespace (`red!important`), and `/* */` comments inside a `style=""` attribute value
   are stripped before parsing, as in a `<style>` sheet's rule body.

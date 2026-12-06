@@ -1,10 +1,12 @@
-//! Clip paths. Port of Go `clippath.go`.
+//! Clip paths.
 
 use std::sync::Arc;
 
 use omnidoc_render::Matrix;
 
-use super::builder::{fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder};
+use super::builder::{
+    fragment_id, func_iri, gradient_coord, is_func_iri, SceneBuilder, BBOX_VIEWPORT,
+};
 use super::usage::{MAX_USE_DEPTH, MAX_USE_NODES};
 use super::{ClipPath, ClipPathChild, Units};
 use crate::cascade::CascadeCtx;
@@ -49,7 +51,8 @@ impl<'a> SceneBuilder<'a> {
     }
 
     fn resolve_clip_path(&mut self, id: &str, depth: usize) -> Option<Arc<ClipPath>> {
-        if let Some(cp) = self.clip_memo.get(id) {
+        let key = self.memo_key(id);
+        if let Some(cp) = self.clip_memo.get(&key) {
             return Some(cp.clone());
         }
         if depth >= MAX_CLIP_PATH_CHAIN_DEPTH || self.building_clip.contains(id) {
@@ -62,7 +65,13 @@ impl<'a> SceneBuilder<'a> {
 
         let ctx = self.plain_ctx();
         let inherited = self.inherited_style_for(el_id, &ctx);
-        let self_style = inherited.apply(el_id, &ctx);
+        // `display` does not apply to a clip path or its ancestors (CSS
+        // Masking 1 §6.1): the clip path is used also where they are
+        // `none`. A child with `display: none` still does not clip.
+        let self_style = Style {
+            display: true,
+            ..inherited.apply(el_id, &ctx)
+        };
         let mut cp = ClipPath {
             m: self.element_transform(el_id),
             units: if el.attr("clipPathUnits") == Some("objectBoundingBox") {
@@ -76,13 +85,18 @@ impl<'a> SceneBuilder<'a> {
         if !self_style.clip_path_ref.is_empty() {
             cp.clip = self.resolve_clip_path_ref_at(&self_style.clip_path_ref, depth + 1);
         }
+        let saved_vp = self.vp;
+        if cp.units == Units::ObjectBoundingBox {
+            self.vp = BBOX_VIEWPORT;
+        }
         for &kid in &el.kids {
             cp.kids
                 .extend(self.build_clip_child(kid, &self_style, &ctx, depth));
         }
+        self.vp = saved_vp;
         self.building_clip.remove(id);
         let cp = Arc::new(cp);
-        self.clip_memo.insert(id.to_string(), cp.clone());
+        self.clip_memo.insert(key, cp.clone());
         Some(cp)
     }
 
@@ -187,7 +201,7 @@ impl<'a> SceneBuilder<'a> {
         if !st.display || !st.visible {
             return None;
         }
-        // A `text` target has no outline here (as in Go).
+        // A `text` target has no outline here.
         let path = self.shape_path(target)?;
         let x = gradient_coord(el.attr("x"), 0.0, true, self.vp.w);
         let y = gradient_coord(el.attr("y"), 0.0, true, self.vp.h);

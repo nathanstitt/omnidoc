@@ -1,5 +1,4 @@
-//! Sample adaptive offset (H.265 §7.3.8.3, §8.7.3). Port of Go `sao.go`
-//! (the serial path).
+//! Sample adaptive offset (H.265 §7.3.8.3, §8.7.3).
 
 use crate::ctxinit::*;
 use crate::decoder::SliceDecoder;
@@ -25,7 +24,7 @@ const EO_DELTA: [[[i32; 2]; 2]; 4] = [
 ];
 
 impl<'a> SliceDecoder<'a> {
-    pub fn parse_sao(&mut self, ctb_addr: usize, col: usize, row: usize) {
+    pub(crate) fn parse_sao(&mut self, ctb_addr: usize, col: usize, row: usize) {
         let s = self.sps;
         let pw = s.pic_width_ctbs as usize;
         let merge_ok = |d: &Self, other: usize| {
@@ -84,7 +83,7 @@ impl<'a> SliceDecoder<'a> {
     }
 
     /// Applies the offsets of each CTB, reading the samples before SAO.
-    pub fn apply_sao(&mut self) {
+    pub(crate) fn apply_sao(&mut self) {
         let s = self.sps;
         let src = (
             self.frame.y.clone(),

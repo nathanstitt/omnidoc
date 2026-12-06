@@ -1,4 +1,4 @@
-//! Image output (Go `image_backend.go`): a page as a PNG, a JPEG or a
+//! Image output: a page as a PNG, a JPEG or a
 //! WebP image, with an optional crop to an exact size.
 
 use std::io::Write;
@@ -6,7 +6,8 @@ use std::io::Write;
 use omnidoc_render::{AlphaKind, Pixmap};
 
 use crate::crop::{self, Rect};
-use crate::{Document, Error, ErrorKind, Format, RasterOptions};
+use crate::error::{Op, Repr};
+use crate::{Document, Error, Format, RasterOptions};
 
 /// The options of image output ([`Document::write_image`], [`encode_image`],
 /// and a conversion to [`Format::Png`], [`Format::Jpeg`] or
@@ -16,9 +17,9 @@ pub struct ImageOptions {
     /// The encoding: [`Format::Png`] (the default for
     /// [`Format::Unknown`]), [`Format::Jpeg`] or [`Format::WebP`].
     pub format: Format,
-    /// The JPEG quality, 1 to 100; 90 if 0. PNG and WebP are lossless
-    /// (WebP output is always VP8L).
-    pub quality: u8,
+    /// The JPEG quality, 1 to 100 (a value outside is clamped); 90 if
+    /// `None`. PNG and WebP are lossless (WebP output is always VP8L).
+    pub quality: Option<u8>,
     /// The page that a conversion writes (an output holds one image).
     /// [`Document::write_image`] takes its page as a parameter.
     pub page: usize,
@@ -38,15 +39,12 @@ impl ImageOptions {
     }
 
     fn quality(&self) -> u8 {
-        match self.quality {
-            0 => 90,
-            q => q.min(100),
-        }
+        self.quality.map_or(90, |q| q.clamp(1, 100))
     }
 }
 
 impl Document {
-    /// Go `WriteImage`: rasterizes page `index` and encodes it to `out`.
+    /// Rasterizes page `index` and encodes it to `out`.
     /// It works on each format of document.
     pub fn write_image(
         &self,
@@ -57,7 +55,7 @@ impl Document {
         self.write_image_rect(out, index, opts).map(|_| ())
     }
 
-    /// Go `WriteImageRect`: [`Document::write_image`], and the rectangle of
+    /// Does [`Document::write_image`] and returns the rectangle of
     /// the rasterized page that was cropped (all the page with no crop).
     pub fn write_image_rect(
         &self,
@@ -70,12 +68,12 @@ impl Document {
     }
 }
 
-/// Go `EncodeImage`: encodes an image that is already rasterized.
+/// Encodes an image that is already rasterized.
 pub fn encode_image(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
     encode_image_rect(out, img, opts).map(|_| ())
 }
 
-/// Go `EncodeImageRect`: [`encode_image`], and the rectangle of `img` that
+/// Does [`encode_image`] and returns the rectangle of `img` that
 /// it cropped (all of `img` with no crop).
 pub fn encode_image_rect(
     out: &mut dyn Write,
@@ -86,38 +84,45 @@ pub fn encode_image_rect(
         encode(out, img, opts)?;
         return Ok(Rect::new(0, 0, img.width as i32, img.height as i32));
     };
-    let (cropped, r) = crop::scale_rect(img, c).map_err(|e| e.context("omnidoc: crop image"))?;
+    let (cropped, r) = crop::scale_rect(img, c).map_err(|e| e.context(Op::CropImage))?;
     encode(out, &cropped, opts)?;
     Ok(r)
 }
 
-/// Go `encodeImageTo`.
+/// An image that cannot be encoded.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum EncodeError {
+    #[error(transparent)]
+    Png(png::EncodingError),
+    #[error(transparent)]
+    Jpeg(image::ImageError),
+    #[error("{width}x{height} image is larger than the format allows")]
+    TooLarge { width: u32, height: u32 },
+    #[error("image size {width}x{height} is not positive")]
+    Empty { width: u32, height: u32 },
+    #[error(transparent)]
+    Webp(image_webp::EncodingError),
+}
+
+/// Encodes `img` in the format of `opts` and writes it to `out`.
 fn encode(out: &mut dyn Write, img: &Pixmap, opts: &ImageOptions) -> Result<(), Error> {
-    let data = match opts.format() {
-        Format::Png => {
-            encode_png(img).map_err(|e| Error::other(format!("omnidoc: encode png: {e}")))?
-        }
-        Format::Jpeg => encode_jpeg(img, opts.quality())
-            .map_err(|e| Error::other(format!("omnidoc: encode jpeg: {e}")))?,
-        Format::WebP => {
-            encode_webp(img).map_err(|e| Error::other(format!("omnidoc: encode webp: {e}")))?
-        }
-        f => {
-            return Err(Error::new(
-                ErrorKind::UnsupportedFormat,
-                format!("omnidoc: encode image: {f} is not an image format: unsupported format"),
-            ))
-        }
+    let format = opts.format();
+    let encoded = match format {
+        Format::Png => encode_png(img),
+        Format::Jpeg => encode_jpeg(img, opts.quality()),
+        Format::WebP => encode_webp(img),
+        f => return Err(Repr::NotImageFormat(f).into()),
     };
+    let data = encoded.map_err(|source| Repr::Encode { format, source })?;
     out.write_all(&data)
-        .map_err(|e| Error::other(format!("omnidoc: write image: {e}")))
+        .map_err(|source| Repr::Output { format, source }.into())
 }
 
 fn is_opaque(img: &Pixmap) -> bool {
     img.data.chunks_exact(4).all(|p| p[3] == 255)
 }
 
-/// The pixels with straight alpha (Go `color.NRGBAModel`).
+/// The RGBA pixels with straight alpha.
 fn straight(img: &Pixmap) -> Vec<u8> {
     match img.alpha {
         AlphaKind::Straight => img.data.clone(),
@@ -137,8 +142,8 @@ fn straight(img: &Pixmap) -> Vec<u8> {
     }
 }
 
-/// The colour bytes with premultiplied alpha, without the alpha (Go
-/// `color.RGBA()` shifted to 8 bits): what the JPEG encoder of Go reads.
+/// The colour bytes with premultiplied alpha, without the alpha. A JPEG has
+/// no alpha, so a transparent pixel becomes black.
 fn premultiplied_rgb(img: &Pixmap) -> Vec<u8> {
     img.data
         .chunks_exact(4)
@@ -152,8 +157,8 @@ fn premultiplied_rgb(img: &Pixmap) -> Vec<u8> {
         .collect()
 }
 
-/// Go `png.Encode`: RGB for an opaque image, else RGBA with straight alpha.
-fn encode_png(img: &Pixmap) -> Result<Vec<u8>, String> {
+/// An 8-bit PNG: RGB for an opaque image, else RGBA with straight alpha.
+fn encode_png(img: &Pixmap) -> Result<Vec<u8>, EncodeError> {
     let mut out = Vec::new();
     let mut enc = png::Encoder::new(&mut out, img.width, img.height);
     enc.set_depth(png::BitDepth::Eight);
@@ -167,16 +172,19 @@ fn encode_png(img: &Pixmap) -> Result<Vec<u8>, String> {
         enc.set_color(png::ColorType::Rgba);
         straight(img)
     };
-    let mut w = enc.write_header().map_err(|e| e.to_string())?;
-    w.write_image_data(&data).map_err(|e| e.to_string())?;
-    w.finish().map_err(|e| e.to_string())?;
+    let mut w = enc.write_header().map_err(EncodeError::Png)?;
+    w.write_image_data(&data).map_err(EncodeError::Png)?;
+    w.finish().map_err(EncodeError::Png)?;
     Ok(out)
 }
 
-/// Go `jpeg.Encode` (4:2:0, baseline).
-fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, String> {
+/// A baseline JPEG with 4:2:0 chroma subsampling, at `quality`.
+fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, EncodeError> {
     if img.width > 65535 || img.height > 65535 {
-        return Err("image is too large to encode".into());
+        return Err(EncodeError::TooLarge {
+            width: img.width,
+            height: img.height,
+        });
     }
     let mut out = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
@@ -186,26 +194,21 @@ fn encode_jpeg(img: &Pixmap, quality: u8) -> Result<Vec<u8>, String> {
             img.height,
             image::ExtendedColorType::Rgb8,
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(EncodeError::Jpeg)?;
     Ok(out)
 }
 
 /// The largest side of a WebP image.
 const WEBP_MAX_DIMENSION: u32 = 16383;
 
-/// Go `webp.Encode`: lossless VP8L with straight alpha.
-fn encode_webp(img: &Pixmap) -> Result<Vec<u8>, String> {
-    if img.width == 0 || img.height == 0 {
-        return Err(format!(
-            "webp: encode: degenerate image size {}x{}",
-            img.width, img.height
-        ));
+/// A lossless (VP8L) WebP with straight alpha.
+fn encode_webp(img: &Pixmap) -> Result<Vec<u8>, EncodeError> {
+    let (width, height) = (img.width, img.height);
+    if width == 0 || height == 0 {
+        return Err(EncodeError::Empty { width, height });
     }
-    if img.width > WEBP_MAX_DIMENSION || img.height > WEBP_MAX_DIMENSION {
-        return Err(format!(
-            "webp: encode: image is {}x{}, exceeding the format's {WEBP_MAX_DIMENSION}-pixel limit",
-            img.width, img.height
-        ));
+    if width > WEBP_MAX_DIMENSION || height > WEBP_MAX_DIMENSION {
+        return Err(EncodeError::TooLarge { width, height });
     }
     let mut out = Vec::new();
     image_webp::WebPEncoder::new(&mut out)
@@ -215,13 +218,14 @@ fn encode_webp(img: &Pixmap) -> Result<Vec<u8>, String> {
             img.height,
             image_webp::ColorType::Rgba8,
         )
-        .map_err(|e| format!("webp: encode: {e}"))?;
+        .map_err(EncodeError::Webp)?;
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ErrorKind;
 
     fn decode_png(data: &[u8]) -> (png::ColorType, Vec<u8>) {
         let mut r = png::Decoder::new(std::io::Cursor::new(data))
@@ -267,10 +271,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::UnsupportedFormat);
-        assert_eq!(
-            e.to_string(),
-            "omnidoc: encode image: pdf is not an image format: unsupported format"
-        );
+        assert_eq!(e.to_string(), "pdf is not an image format");
         for f in [Format::Jpeg, Format::WebP] {
             out.clear();
             encode_image(
@@ -308,7 +309,9 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e.kind(), ErrorKind::InvalidSize);
-        assert!(e.to_string().starts_with("omnidoc: crop image: crop: 0x0"));
+        assert_eq!(e.to_string(), "crop image");
+        let cause = std::error::Error::source(&e).map(|c| c.to_string());
+        assert_eq!(cause.as_deref(), Some("crop size 0x0 is not positive"));
     }
 
     #[test]
@@ -320,6 +323,9 @@ mod tests {
             }
             .quality()
         };
-        assert_eq!((q(0), q(1), q(100), q(200)), (90, 1, 100, 100));
+        assert_eq!(
+            (q(None), q(Some(0)), q(Some(1)), q(Some(100)), q(Some(200))),
+            (90, 1, 1, 100, 100)
+        );
     }
 }

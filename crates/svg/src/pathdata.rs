@@ -1,8 +1,8 @@
-//! Path data (the `d` attribute). Port of Go `pathdata.go`.
+//! Path data (the `d` attribute).
 
 use omnidoc_render::Path;
 
-use crate::arc::arc_segments;
+use crate::arc::{arc_segments, ArcTo};
 use crate::geom::parse_number;
 
 struct Scanner<'a> {
@@ -105,7 +105,7 @@ fn quad_to(p: &mut Path, (x0, y0): (f64, f64), (qx, qy): (f64, f64), (x2, y2): (
 
 /// The path of a `d` attribute. At an error the path up to the error
 /// stays (SVG error handling).
-pub fn parse_path_data(d: &str) -> Path {
+pub(crate) fn parse_path_data(d: &str) -> Path {
     let mut p = Path::new();
     let mut sc = Scanner {
         s: d.as_bytes(),
@@ -206,18 +206,16 @@ pub fn parse_path_data(d: &str) -> Path {
                     return p;
                 };
                 let Some([x, y]) = sc.numbers() else { return p };
-                arc_segments(
-                    &mut p,
-                    cx,
-                    cy,
+                let arc = ArcTo {
                     rx,
                     ry,
-                    rotation,
-                    large,
+                    phi_deg: rotation,
+                    large_arc: large,
                     sweep,
-                    x + ox,
-                    y + oy,
-                );
+                    x: x + ox,
+                    y: y + oy,
+                };
+                arc_segments(&mut p, (cx, cy), arc);
                 (cx, cy) = (x + ox, y + oy);
             }
             b'Z' => {

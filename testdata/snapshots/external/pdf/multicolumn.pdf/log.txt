@@ -1,0 +1,2 @@
+extract: table detected via stream strategy (8x2)
+markdown table: no header row; promoting first row to GFM header

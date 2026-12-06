@@ -1,0 +1,1 @@
+svg: ignoring transform="qwe" on <path>: unparseable

@@ -1,19 +1,17 @@
-//! Splitting a fragment at a page break. Port of Go `fragmentpage.go`,
-//! `tablepage.go`, `flexgridpage.go` and the fragment copy of
-//! `pagemodel.go`.
+//! Splitting a fragment at a page break: blocks, tables, and flex and grid
+//! containers.
 //!
 //! A part of a split fragment is a copy that shares the children of the
-//! fragment (by index), as the shallow copies of Go do.
+//! fragment (by index). Its own content
+//! (lines, background layers) is its own.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+use std::collections::{HashMap, HashSet};
 
 use omnidoc_layout::{BorderItem, EdgeSide};
 
 use crate::boxtree::DisplayKind;
 use crate::engine::Engine;
-use crate::fragment::{BorderEdge, FragId, Fragment};
+use crate::fragment::{BorderEdge, FragId, Fragment, PositionedInfo};
 use crate::geom::{used_edges, Edges};
 
 /// A block grew when it was split (a table header that repeats): the
@@ -52,7 +50,7 @@ impl SplitResult {
         }
     }
 
-    pub fn parts(&self) -> Option<(FragId, FragId)> {
+    pub(crate) fn parts(&self) -> Option<(FragId, FragId)> {
         self.head.zip(self.tail)
     }
 }
@@ -241,6 +239,37 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Gives the floats of a split block formatting context root to the
+    /// part that they are in: a float that ends at `page_bottom` or above
+    /// to the head, the others to the tail. Each part grows to contain its
+    /// floats (CSS 2.1 §10.6.7).
+    fn distribute_floats(&mut self, parent: FragId, head: FragId, tail: FragId, page_bottom: f64) {
+        let floats = self.fr(parent).floats.clone();
+        if floats.is_empty() {
+            return;
+        }
+        let (in_head, in_tail): (Vec<FragId>, Vec<FragId>) = floats
+            .into_iter()
+            .partition(|&f| self.fr(f).y + self.fr(f).h <= page_bottom + 0.5);
+        let bottom = in_head
+            .iter()
+            .map(|&f| self.fr(f).y + self.fr(f).h)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let top = in_tail
+            .iter()
+            .map(|&f| self.fr(f).y)
+            .fold(f64::INFINITY, f64::min);
+        let h = &mut self.frags.0[head];
+        h.h = h.h.max(bottom - h.y);
+        h.floats = in_head;
+        let t = &mut self.frags.0[tail];
+        if top < t.y {
+            t.h += t.y - top;
+            t.y = top;
+        }
+        t.floats = in_tail;
+    }
+
     /// Splits a fragment so that its head ends at `page_bottom` or above.
     pub(crate) fn split_any_block_for_page(
         &mut self,
@@ -259,10 +288,71 @@ impl<'a> Engine<'a> {
             self.split_block_for_page(b, page_bottom, widows, orphans)
         };
         if let Some((head, tail)) = res.parts() {
+            self.distribute_floats(b, head, tail, page_bottom);
             clamp_clip_to_fragment(&mut self.frags.0[head]);
             clamp_clip_to_fragment(&mut self.frags.0[tail]);
+            self.split_parts.insert(b, (head, tail));
+            self.distribute_positioned(b, head, tail);
         }
         res
+    }
+
+    /// The parts of a fragment after the page breaks split it, in order;
+    /// the fragment itself if no break split it.
+    pub(crate) fn split_leaves(&self, id: FragId) -> Vec<FragId> {
+        match self.split_parts.get(&id) {
+            Some(&(head, tail)) => {
+                let mut leaves = self.split_leaves(head);
+                leaves.extend(self.split_leaves(tail));
+                leaves
+            }
+            None => vec![id],
+        }
+    }
+
+    /// The fragments of the subtree of a fragment (by its children).
+    fn subtree(&self, id: FragId) -> HashSet<FragId> {
+        let mut seen = HashSet::new();
+        let mut stack = vec![id];
+        while let Some(f) = stack.pop() {
+            if seen.insert(f) {
+                stack.extend(&self.fr(f).children);
+            }
+        }
+        seen
+    }
+
+    /// Gives the positioned fragments of a split stacking context to the
+    /// part that has them: a fragment in the subtree of a part (a
+    /// relatively positioned one, or a part of one that was split too), or
+    /// else the part at its Y. Both parts start with the list of the whole
+    /// fragment.
+    fn distribute_positioned(&mut self, parent: FragId, head: FragId, tail: FragId) {
+        let f = self.fr(parent);
+        if f.positioned.is_empty() {
+            return;
+        }
+        let entries: Vec<(FragId, PositionedInfo)> = f
+            .positioned
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (p, f.positioned_info.get(i).cloned().unwrap_or_default()))
+            .collect();
+        let (in_head, in_tail) = (self.subtree(head), self.subtree(tail));
+        let tail_y = self.fr(tail).y;
+        let (mut to_head, mut to_tail) = (Vec::new(), Vec::new());
+        for (p, info) in entries {
+            for leaf in self.split_leaves(p) {
+                let head_has = in_head.contains(&leaf)
+                    || (!in_tail.contains(&leaf) && self.fr(leaf).y < tail_y);
+                let part = if head_has { &mut to_head } else { &mut to_tail };
+                part.push((leaf, info.clone()));
+            }
+        }
+        for (part, entries) in [(head, to_head), (tail, to_tail)] {
+            let f = &mut self.frags.0[part];
+            (f.positioned, f.positioned_info) = entries.into_iter().unzip();
+        }
     }
 
     /// Splits a fragment at a forced break in it (`break-before: page` on
@@ -647,18 +737,12 @@ impl<'a> Engine<'a> {
     }
 
     /// A copy of a fragment and of its subtree. A fragment that is in more
-    /// than one list is copied one time. The copy has its own glyph lists;
-    /// the background layers stay shared, as in Go.
+    /// than one list is copied one time.
     pub(crate) fn clone_deep(&mut self, id: FragId, seen: &mut HashMap<FragId, FragId>) -> FragId {
         if let Some(existing) = seen.get(&id) {
             return *existing;
         }
-        let mut cloned = self.fr(id).clone();
-        for line in &mut cloned.lines {
-            let own = line.glyphs.borrow().clone();
-            line.glyphs = Rc::new(RefCell::new(own));
-        }
-        let copy = self.frags.push(cloned);
+        let copy = self.frags.push(self.fr(id).clone());
         seen.insert(id, copy);
         let (children, floats, positioned) = {
             let f = self.fr(id);

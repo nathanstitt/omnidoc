@@ -1,10 +1,10 @@
-//! Style changes through the editor (Go `edit_styles.go`). A patch copies
+//! Style changes through the editor. A patch copies
 //! the records of the current style, changes only the leaves it names,
 //! and reuses an equal record when there is one, so the facets that the
 //! editor does not model stay.
 
-use super::sheet::{ensure_cell, find_cell, SheetEdit};
-use super::{next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
+use super::sheet::{check_cell, check_row, ensure_cell, find_cell, SheetEdit};
+use super::{next_free_id, next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
 use crate::dom::{equal, Element};
 use crate::parse::{on_off, StyleTable};
 use crate::{numfmt, Border, Color, Error, Fill, Font, Style};
@@ -59,8 +59,7 @@ const BORDER_EDGE_ORDER: &[&str] = &[
 ];
 const XF_CHILD_ORDER: &[&str] = &["alignment", "protection", "extLst"];
 
-/// A partial style change (Go `StylePatch`): `None` leaves a facet as it
-/// is.
+/// A partial style change: `None` leaves a facet as it is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StylePatch {
     pub font: Option<FontPatch>,
@@ -131,13 +130,13 @@ impl StylePatch {
     }
 }
 
-/// Go `attrInt`: 0 when the attribute is absent or not a number.
+/// An integer attribute: 0 when it is absent or not a number.
 fn attr_int(el: &Element, name: &str) -> i64 {
-    omnidoc_gostd::atoi_go(el.attr_or(name, "0")).0
+    crate::parse::int_or_limit(el.attr_or(name, "0"))
 }
 
 impl File {
-    /// Go `resolvedStyles`: the style table of the current styles tree,
+    /// The style table of the current styles tree,
     /// built again after each change through `styles_root`.
     pub(crate) fn resolved_styles(&mut self) -> &StyleTable {
         if self
@@ -154,12 +153,12 @@ impl File {
         &self.style_cache.as_ref().expect("set above").1
     }
 
-    /// Go `DefaultFont`.
+    /// The default font of the workbook (the font of the Normal style).
     pub fn default_font(&mut self) -> Font {
         self.resolved_styles().default_font.clone()
     }
 
-    /// Go `stylesRoot`: the styles tree for a change (a styles part is
+    /// The styles tree for a change (a styles part is
     /// added when the workbook has none).
     pub(super) fn styles_root(&mut self) -> Result<&mut Element, Error> {
         if !self.part_exists(STYLES) {
@@ -170,8 +169,8 @@ impl File {
         self.root_mut(STYLES)
     }
 
-    /// Go `addStylesPart`: `xl/styles.xml` with its relationship and
-    /// content type.
+    /// Adds the minimal `xl/styles.xml` with its relationship and content
+    /// type.
     fn add_styles_part(&mut self) -> Result<(), Error> {
         self.root_mut(WORKBOOK_RELS)?;
         self.root_mut(CONTENT_TYPES)?;
@@ -193,7 +192,7 @@ impl File {
         Ok(())
     }
 
-    /// Go `patchXf`: a copy of xf `cur` with the patch, the index of an
+    /// Applies the patch to a copy of xf `cur`, and gives the index of an
     /// equal xf or of the added one.
     fn patch_xf(&mut self, cur: i64, p: &StylePatch) -> Result<i64, Error> {
         let root = self.styles_root()?;
@@ -242,8 +241,8 @@ impl File {
         Ok(dedupe_append(cell_xfs, "xf", xf))
     }
 
-    /// Go `xfForStyle`: the records of a whole style, and the index of its
-    /// xf.
+    /// Finds or adds the records of a whole style, and gives the index of
+    /// its xf.
     fn xf_for_style(&mut self, st: &Style) -> Result<i64, Error> {
         let root = self.styles_root()?;
         root.ensure_child_in_order("cellXfs", STYLE_SHEET_ORDER);
@@ -314,7 +313,7 @@ impl File {
 }
 
 impl File {
-    /// Go `dxfIDFor`: the index of an equal differential format in `dxfs`,
+    /// The index of an equal differential format in `dxfs`,
     /// or of the one added.
     pub(super) fn dxf_id(&mut self, st: &Style) -> Result<i64, Error> {
         let root = self.styles_root()?;
@@ -323,7 +322,7 @@ impl File {
     }
 }
 
-/// Go `buildDxfNode`: only the facets that the style declares.
+/// A `dxf` element with only the facets that the style declares.
 fn build_dxf(st: &Style) -> Element {
     let mut dxf = Element::new("dxf");
     let font = &st.font;
@@ -372,12 +371,12 @@ fn build_dxf(st: &Style) -> Element {
 }
 
 impl SheetEdit<'_> {
-    /// Go `styleAt`: the resolved style of an xf (with the edits).
+    /// The resolved style of an xf (with the edits).
     fn style_at(&mut self, xf: i64) -> Style {
         (*self.file.resolved_styles().style_for(xf)).clone()
     }
 
-    /// Go `CellStyle`: the resolved style of a cell.
+    /// The resolved style of a cell.
     pub fn cell_style(&mut self, row: i64, col: i64) -> Style {
         let id = self.cell(row, col).style_id;
         self.style_at(id)
@@ -385,54 +384,44 @@ impl SheetEdit<'_> {
 
     /// The `s` of a cell, created when absent, and whether it had one.
     fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
-        if row < 1 || col < 1 {
-            return Err(Error::BadRef(format!("({row}, {col})")));
-        }
-        let Some(row_el) = self.ensure_row(row) else {
-            return Err(self.no_sheet_data());
-        };
+        check_cell(row, col)?;
+        let row_el = self.ensure_row(row)?;
         let c = ensure_cell(row_el, row, col);
         Ok((attr_int(c, "s"), c.has_attr("s")))
     }
 
-    fn set_cell_s(&mut self, row: i64, col: i64, s: i64) {
-        if let Some(row_el) = self.ensure_row(row) {
-            if let Some(i) = find_cell(row_el, row, col) {
-                row_el.element_at_mut(i).create_attr("s", &s.to_string());
-            }
+    fn set_cell_s(&mut self, row: i64, col: i64, s: i64) -> Result<(), Error> {
+        let row_el = self.ensure_row(row)?;
+        if let Some(i) = find_cell(row_el, row, col) {
+            super::found_mut(row_el, i).create_attr("s", &s.to_string());
         }
+        Ok(())
     }
 
-    fn no_sheet_data(&self) -> Error {
-        Error::Other(format!("xlsx: sheet {} has no sheetData", self.name()))
-    }
-
-    /// Go `PatchCellStyle`: the patch over the style of a cell.
+    /// Applies the patch over the style of a cell. A cell out of the sheet
+    /// is an error.
     pub fn patch_cell_style(&mut self, row: i64, col: i64, p: &StylePatch) -> Result<(), Error> {
-        if row < 1 || col < 1 {
-            return Err(Error::BadRef(format!("({row}, {col})")));
-        }
+        check_cell(row, col)?;
         if p.is_empty() {
             return Ok(());
         }
         let (cur, has) = self.cell_style_index(row, col)?;
         let next = self.file.patch_xf(cur, p)?;
         if next != cur || !has {
-            self.set_cell_s(row, col, next);
+            self.set_cell_s(row, col, next)?;
         }
         Ok(())
     }
 
-    /// Go `SetCellStyle`: exactly this style (the facets of the old style
-    /// that it does not have go).
+    /// Gives a cell exactly this style (the facets of the old style
+    /// that it does not have go). A cell out of the sheet is an error.
     pub fn set_cell_style(&mut self, row: i64, col: i64, st: &Style) -> Result<(), Error> {
         self.cell_style_index(row, col)?;
         let idx = self.file.xf_for_style(st)?;
-        self.set_cell_s(row, col, idx);
-        Ok(())
+        self.set_cell_s(row, col, idx)
     }
 
-    /// Go `RowStyle`: the style of a row with `customFormat`.
+    /// The style of a row with `customFormat`; `None` for another row.
     pub fn row_style(&mut self, row: i64) -> Option<Style> {
         let el = self.find_row(row)?;
         if !on_off(el.attr_or("customFormat", "")) {
@@ -442,61 +431,54 @@ impl SheetEdit<'_> {
         Some(self.style_at(xf))
     }
 
-    /// Go `PatchRowStyle`.
+    /// Applies the patch over the style of a row (the default style when
+    /// the row has no `customFormat`). A row out of the sheet is an error.
     pub fn patch_row_style(&mut self, row: i64, p: &StylePatch) -> Result<(), Error> {
-        if row < 1 {
-            return Err(Error::BadRef(format!("row {row}")));
-        }
+        check_row(row)?;
         if p.is_empty() {
             return Ok(());
         }
-        let Some(el) = self.ensure_row(row) else {
-            return Err(self.no_sheet_data());
-        };
+        let el = self.ensure_row(row)?;
         let cur = if on_off(el.attr_or("customFormat", "")) {
             attr_int(el, "s")
         } else {
             0
         };
         let next = self.file.patch_xf(cur, p)?;
-        self.set_row_style_index(row, next);
-        Ok(())
+        self.set_row_style_index(row, next)
     }
 
-    /// Go `SetRowStyle`.
+    /// Gives a row exactly this style, with `customFormat`. A row out of
+    /// the sheet is an error.
     pub fn set_row_style(&mut self, row: i64, st: &Style) -> Result<(), Error> {
-        if row < 1 {
-            return Err(Error::BadRef(format!("row {row}")));
-        }
-        if self.ensure_row(row).is_none() {
-            return Err(self.no_sheet_data());
-        }
+        self.ensure_row(row)?;
         let idx = self.file.xf_for_style(st)?;
-        self.set_row_style_index(row, idx);
+        self.set_row_style_index(row, idx)
+    }
+
+    fn set_row_style_index(&mut self, row: i64, idx: i64) -> Result<(), Error> {
+        let el = self.ensure_row(row)?;
+        el.create_attr("s", &idx.to_string());
+        el.create_attr("customFormat", "1");
         Ok(())
     }
 
-    fn set_row_style_index(&mut self, row: i64, idx: i64) {
-        if let Some(el) = self.ensure_row(row) {
-            el.create_attr("s", &idx.to_string());
-            el.create_attr("customFormat", "1");
-        }
-    }
-
-    /// Go `ClearRowStyle`.
-    pub fn clear_row_style(&mut self, row: i64) {
+    /// Removes the style and `customFormat` of a row. A row out of the
+    /// sheet is an error.
+    pub fn clear_row_style(&mut self, row: i64) -> Result<(), Error> {
+        check_row(row)?;
         if self.find_row(row).is_none() {
-            return;
+            return Ok(());
         }
-        if let Some(el) = self.ensure_row(row) {
-            el.remove_attr("s");
-            el.remove_attr("customFormat");
-        }
+        let el = self.ensure_row(row)?;
+        el.remove_attr("s");
+        el.remove_attr("customFormat");
+        Ok(())
     }
 }
 
-/// Go `patchStyleRecord`: a copy of record `id` of a table with `edit`
-/// applied, deduplicated.
+/// Applies `edit` to a copy of record `id` of a table, and gives the index
+/// of an equal record or of the added one.
 fn patch_style_record(
     root: &mut Element,
     table: &str,
@@ -514,7 +496,8 @@ fn patch_style_record(
     dedupe_append(container, tag, rec)
 }
 
-/// Go `defaultStyleRecord`.
+/// An empty style record: a fill with no pattern, a border with five empty
+/// edges, else an element with no content.
 fn default_style_record(tag: &str) -> Element {
     let mut el = Element::new(tag);
     match tag {
@@ -531,7 +514,7 @@ fn default_style_record(tag: &str) -> Element {
     el
 }
 
-/// Go `defaultXfNode`.
+/// An xf with format, font, fill and border 0.
 fn default_xf() -> Element {
     let mut xf = Element::new("xf");
     for k in ["numFmtId", "fontId", "fillId", "borderId"] {
@@ -540,7 +523,7 @@ fn default_xf() -> Element {
     xf
 }
 
-/// Go `dedupeAppend`: the index of an equal record, or of `el` appended
+/// The index of an equal record, or of `el` appended
 /// (with the `count` of the container).
 fn dedupe_append(container: &mut Element, tag: &str, el: Element) -> i64 {
     let n = container.children_named(tag).count();
@@ -552,7 +535,7 @@ fn dedupe_append(container: &mut Element, tag: &str, el: Element) -> i64 {
     n as i64
 }
 
-/// Go `setToggleChild`: `<b/>`, `<i/>`, … present or absent.
+/// Makes a flag child (`<b/>`, `<i/>`, …) present or absent.
 fn set_toggle_child(font: &mut Element, name: &str, on: bool) {
     if on {
         font.ensure_child_in_order(name, FONT_CHILD_ORDER);
@@ -561,7 +544,7 @@ fn set_toggle_child(font: &mut Element, name: &str, on: bool) {
     }
 }
 
-/// Go `setValChild`: `<name val="…"/>`, absent for "".
+/// Sets the child `<name val="…"/>`; "" removes it.
 fn set_val_child(font: &mut Element, name: &str, val: &str, order: &[&str]) {
     if val.is_empty() {
         font.remove_child_named(name);
@@ -571,7 +554,7 @@ fn set_val_child(font: &mut Element, name: &str, val: &str, order: &[&str]) {
         .create_attr("val", val);
 }
 
-/// Go `setColorChild`: an explicit RGB colour in place of an indexed or
+/// Sets an explicit RGB colour in place of an indexed or
 /// theme colour ("" removes the colour).
 fn set_color_child(parent: &mut Element, name: &str, rgb: &str, order: &[&str]) {
     if rgb.is_empty() {
@@ -582,7 +565,7 @@ fn set_color_child(parent: &mut Element, name: &str, rgb: &str, order: &[&str]) 
     for k in ["indexed", "theme", "tint", "auto"] {
         el.remove_attr(k);
     }
-    el.create_attr("rgb", &format!("FF{}", omnidoc_gostd::to_upper(rgb)));
+    el.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
 }
 
 fn apply_font_patch(font: &mut Element, p: &FontPatch) {
@@ -615,9 +598,9 @@ fn apply_font_patch(font: &mut Element, p: &FontPatch) {
 }
 
 fn apply_fill_patch(fill: &mut Element, p: &FillPatch) {
-    // etree FindElement("patternFill"): the first child with the local tag.
+    // The first child with the local tag `patternFill`.
     let pf = match fill.index_of("patternFill") {
-        Some(i) => fill.element_at_mut(i),
+        Some(i) => super::found_mut(fill, i),
         None => fill.create_element("patternFill"),
     };
     if let Some(pattern) = &p.pattern {
@@ -686,22 +669,22 @@ fn apply_alignment_patch(xf: &mut Element, p: &AlignmentPatch) {
     }
 }
 
-/// Go `builtinNumFmtID`: 0 for "" and General, else the lowest builtin id
+/// The builtin id of a format code: 0 for "" and General, else the lowest builtin id
 /// with the code; `None` for a custom code.
 pub(super) fn builtin_num_fmt_id(code: &str) -> Option<i64> {
-    if code.is_empty() || omnidoc_gostd::equal_fold(code, "General") {
+    if code.is_empty() || code.eq_ignore_ascii_case("General") {
         return Some(0);
     }
     (1..=49).find(|&id| numfmt::builtin(id) == Some(code))
 }
 
-/// Go `numFmtIDFor`: a builtin id, the id of a custom format with the
-/// code, or a new id from 164.
+/// The id of a format code: a builtin id, the id of a custom format with
+/// the code, or a new custom format with an id from 164.
 pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
     if let Some(id) = builtin_num_fmt_id(code) {
         return id;
     }
-    let mut max_id = 163i64;
+    let mut used = Vec::new();
     match root.child("numFmts") {
         Some(nfs) => {
             for nf in nfs.children_named("numFmt") {
@@ -709,26 +692,29 @@ pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
                 if nf.attr_or("formatCode", "") == code {
                     return id;
                 }
-                max_id = max_id.max(id);
+                used.push(id);
             }
         }
         None => {
             root.ensure_child_in_order("numFmts", STYLE_SHEET_ORDER);
         }
     }
+    // `numFmtId` is an `xsd:unsignedInt`; the ids below 164 are builtin.
+    let id = next_free_id(used, 164, i64::from(u32::MAX));
     let nfs = root.child_mut("numFmts").expect("present or added");
     let nf = nfs.create_element("numFmt");
-    nf.create_attr("numFmtId", &(max_id.wrapping_add(1)).to_string());
+    nf.create_attr("numFmtId", &id.to_string());
     nf.create_attr("formatCode", code);
     let n = nfs.children_named("numFmt").count();
     nfs.create_attr("count", &n.to_string());
-    max_id.wrapping_add(1)
+    id
 }
 
-/// Go `buildColorAttrs`.
+/// Sets the attributes of one colour kind on `el`, in this order of
+/// preference: RGB, indexed, theme (with its tint), auto.
 fn build_color_attrs(el: &mut Element, c: &Color) {
     if !c.rgb.is_empty() {
-        el.create_attr("rgb", &format!("FF{}", omnidoc_gostd::to_upper(&c.rgb)));
+        el.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(&c.rgb)));
     } else if let Some(i) = c.indexed {
         el.create_attr("indexed", &i.to_string());
     } else if let Some(t) = c.theme {
@@ -741,7 +727,7 @@ fn build_color_attrs(el: &mut Element, c: &Color) {
     }
 }
 
-/// Go `colorEmpty`.
+/// True for a colour with no RGB, index, theme or auto.
 fn color_empty(c: &Color) -> bool {
     c.rgb.is_empty() && c.indexed.is_none() && c.theme.is_none() && !c.auto
 }
@@ -815,4 +801,39 @@ fn build_border(bd: &Border) -> Element {
         }
     }
     border
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn styles(ids: &[&str]) -> Element {
+        let mut root = Element::new("styleSheet");
+        let nfs = root.create_element("numFmts");
+        for (i, id) in ids.iter().enumerate() {
+            let nf = nfs.create_element("numFmt");
+            nf.create_attr("numFmtId", id);
+            nf.create_attr("formatCode", &format!("0.{i}"));
+        }
+        root
+    }
+
+    #[test]
+    fn custom_format_id_after_the_largest() {
+        assert_eq!(num_fmt_id_for(&mut styles(&[]), "0.000x"), 164);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170", "165"]), "0.000x"), 171);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170"]), "0.0"), 170);
+        assert_eq!(num_fmt_id_for(&mut styles(&["170"]), "0.00"), 2);
+    }
+
+    // `numFmtId` is an `xsd:unsignedInt` (ECMA-376 Part 1 18.8.30), and a
+    // custom id is 164 or more (the ids below are builtin). A new id stays
+    // in that range.
+    #[test]
+    fn custom_format_id_stays_an_unsigned_int() {
+        let mut root = styles(&["4294967295", "9223372036854775807", "-4"]);
+        assert_eq!(num_fmt_id_for(&mut root, "0.000x"), 164);
+        let mut root = styles(&["164", "4294967295"]);
+        assert_eq!(num_fmt_id_for(&mut root, "0.000x"), 165);
+    }
 }

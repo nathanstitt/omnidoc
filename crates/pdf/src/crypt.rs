@@ -5,12 +5,13 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
+use aes::cipher::consts::U16;
 use aes::cipher::{BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use md5::{Digest, Md5};
 use sha2::{Sha256, Sha384, Sha512};
 
 use crate::document::Document;
-use crate::error::Error;
+use crate::error::{Encryption, Error};
 use crate::object::{Dict, Object, Stream};
 
 const PASSWORD_PAD: [u8; 32] = [
@@ -39,8 +40,8 @@ pub(crate) struct Encrypter {
     method: Method,
 }
 
-fn unsupported<T>(message: impl Into<String>) -> Result<T, Error> {
-    Err(Error::Encrypted(message.into()))
+fn unsupported<T>(why: Encryption) -> Result<T, Error> {
+    Err(Error::Encrypted(why))
 }
 
 impl Document {
@@ -49,13 +50,12 @@ impl Document {
             return Ok(None);
         };
         let Some(enc_dict) = self.get_dict(Some(enc_obj)) else {
-            return unsupported("/Encrypt is not a dictionary");
+            return unsupported(Encryption::NotDict);
         };
         let filter = self.get_name(enc_dict.get("Filter"));
         if filter.as_ref().is_none_or(|f| f != "Standard") {
-            return unsupported(format!(
-                "unsupported security handler /{}",
-                filter.unwrap_or_default()
+            return unsupported(Encryption::Handler(
+                filter.map(|f| f.to_string()).unwrap_or_default(),
             ));
         }
         let r = self.get_int(enc_dict.get("R")).unwrap_or(0);
@@ -73,7 +73,7 @@ impl Document {
                 .setup_rc4_or_aes(&enc_dict, r, &o, &u, p, &id0)
                 .map(Some),
             5 | 6 => self.setup_aes_v3(&enc_dict, r, &u).map(Some),
-            _ => unsupported(format!("unsupported /Encrypt R={r}")),
+            _ => unsupported(Encryption::Revision(r)),
         }
     }
 
@@ -135,10 +135,10 @@ impl Document {
             return Ok(Method::None);
         }
         let Some(cf) = self.get_dict(enc_dict.get("CF")) else {
-            return unsupported(format!("/CF missing for crypt filter \"{stm_f}\""));
+            return unsupported(Encryption::NoCryptFilters(stm_f.to_string()));
         };
         let Some(fd) = self.get_dict(cf.get_name(&stm_f)) else {
-            return unsupported(format!("crypt filter \"{stm_f}\" not found in /CF"));
+            return unsupported(Encryption::CryptFilter(stm_f.to_string()));
         };
         let cfm = self.get_name(fd.get("CFM")).unwrap_or_default();
         match cfm.as_bytes() {
@@ -146,14 +146,14 @@ impl Document {
             b"AESV2" => Ok(Method::AesV2),
             b"AESV3" => Ok(Method::AesV3),
             b"Identity" | b"" => Ok(Method::None),
-            _ => unsupported(format!("unsupported crypt filter method /{cfm}")),
+            _ => unsupported(Encryption::Method(cfm.to_string())),
         }
     }
 
     fn setup_aes_v3(&self, enc_dict: &Dict, r: i64, u: &[u8]) -> Result<Encrypter, Error> {
         let ue = self.string(enc_dict.get("UE")).unwrap_or_default();
         if u.len() < 48 || ue.len() < 32 {
-            return unsupported("malformed AESV3 /U or /UE");
+            return unsupported(Encryption::AesV3Keys);
         }
         let (hash, validation_salt, key_salt) = (&u[0..32], &u[32..40], &u[40..48]);
         let password: &[u8] = &[];
@@ -162,7 +162,7 @@ impl Document {
         }
         let intermediate = hash_2b(password, key_salt, r);
         let Ok(cipher) = aes::Aes256::new_from_slice(&intermediate) else {
-            return unsupported("AESV3 key derivation");
+            return unsupported(Encryption::AesV3Key);
         };
         // CBC with a zero IV, no padding.
         let mut key = ue[..32].to_vec();
@@ -250,7 +250,7 @@ fn hash_2b(password: &[u8], salt: &[u8], r: i64) -> Vec<u8> {
 impl Encrypter {
     /// Decrypts the bytes of a string or stream of the indirect object
     /// `(num, gen)`.
-    pub fn decrypt<'a>(&self, num: i64, gen: i64, input: &'a [u8]) -> Cow<'a, [u8]> {
+    pub(crate) fn decrypt<'a>(&self, num: i64, gen: i64, input: &'a [u8]) -> Cow<'a, [u8]> {
         if input.is_empty() {
             return Cow::Borrowed(input);
         }
@@ -263,7 +263,7 @@ impl Encrypter {
     }
 
     /// Decrypts each string of an object tree and the raw bytes of a stream.
-    pub fn decrypt_object(&self, o: Object, num: i64, gen: i64) -> Object {
+    pub(crate) fn decrypt_object(&self, o: Object, num: i64, gen: i64) -> Object {
         let dict = |d: &Dict| -> Arc<Dict> {
             Arc::new(
                 d.iter()
@@ -306,7 +306,7 @@ impl Encrypter {
 }
 
 /// RC4. A key that is empty or longer than 256 bytes gives the data back
-/// unchanged (Go `rc4.NewCipher` gives an error there).
+/// unchanged.
 fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
     if key.is_empty() || key.len() > 256 {
         return data.to_vec();
@@ -329,7 +329,7 @@ fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
 }
 
 /// AES-CBC with the IV in the first block and PKCS#7 padding. Input that is
-/// not well formed comes back as it is (less the IV block), as in Go.
+/// not well formed comes back as it is (less the IV block).
 fn aes_cbc_decrypt<'a>(key: &[u8], input: &'a [u8]) -> Cow<'a, [u8]> {
     if input.len() < BLOCK {
         return Cow::Borrowed(input);
@@ -370,12 +370,12 @@ fn strip_pkcs7(b: &[u8]) -> usize {
 }
 
 /// CBC decryption in place. `data` is a multiple of the block size.
-fn cbc_decrypt(cipher: &impl BlockCipherDecrypt, iv: &[u8], data: &mut [u8]) {
+fn cbc_decrypt(cipher: &impl BlockCipherDecrypt<BlockSize = U16>, iv: &[u8], data: &mut [u8]) {
     let mut prev = [0u8; BLOCK];
     prev.copy_from_slice(iv);
-    for block in data.chunks_exact_mut(BLOCK) {
-        let ct: [u8; BLOCK] = block.try_into().expect("a block");
-        cipher.decrypt_block(block.try_into().expect("a block"));
+    for block in data.as_chunks_mut::<BLOCK>().0 {
+        let ct = *block;
+        cipher.decrypt_block(block.into());
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
         }
@@ -384,15 +384,15 @@ fn cbc_decrypt(cipher: &impl BlockCipherDecrypt, iv: &[u8], data: &mut [u8]) {
 }
 
 /// CBC encryption in place. `data` is a multiple of the block size.
-fn cbc_encrypt(cipher: &impl BlockCipherEncrypt, iv: &[u8], data: &mut [u8]) {
+fn cbc_encrypt(cipher: &impl BlockCipherEncrypt<BlockSize = U16>, iv: &[u8], data: &mut [u8]) {
     let mut prev = [0u8; BLOCK];
     prev.copy_from_slice(iv);
-    for block in data.chunks_exact_mut(BLOCK) {
+    for block in data.as_chunks_mut::<BLOCK>().0 {
         for (b, p) in block.iter_mut().zip(prev) {
             *b ^= p;
         }
-        cipher.encrypt_block(block.try_into().expect("a block"));
-        prev.copy_from_slice(block);
+        cipher.encrypt_block(block.into());
+        prev = *block;
     }
 }
 

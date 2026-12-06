@@ -1,9 +1,7 @@
-//! Custom properties (CSS Variables 1). Port of Go `customprop.go`.
+//! Custom properties (CSS Variables 1).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-use crate::port::Perturb;
 
 /// The custom properties of an element, by their full name with the `--`.
 /// They are inherited, their values are text that is not parsed until it is
@@ -36,13 +34,8 @@ impl CustomProps {
     }
 }
 
-/// Go does not change the map (its field is private).
-impl Perturb for CustomProps {
-    fn perturb(&mut self, _: bool) {}
-}
-
 /// Reports whether a declaration name is a custom property. `--` alone is
 /// one.
-pub fn is_custom_property(prop: &str) -> bool {
+pub(crate) fn is_custom_property(prop: &str) -> bool {
     prop.starts_with("--")
 }

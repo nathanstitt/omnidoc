@@ -4,6 +4,18 @@ use omnidoc_render::Path;
 /// string operand to glyphs.
 pub trait GlyphSource: Send + Sync {
     fn decode_string(&self, s: &[u8]) -> Vec<Glyph>;
+
+    /// The weight and slant of the font, for text extraction.
+    fn style(&self) -> FontStyle {
+        FontStyle::default()
+    }
+}
+
+/// The weight and slant of a font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FontStyle {
+    pub bold: bool,
+    pub italic: bool,
 }
 
 /// One glyph of a shown string.

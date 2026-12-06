@@ -8,6 +8,7 @@ description = "A reader of ZIP archives (OOXML and EPUB packages), with the beha
 
 [dependencies]
 miniz_oxide = "0.8"
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

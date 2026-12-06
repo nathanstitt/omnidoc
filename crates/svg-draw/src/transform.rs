@@ -1,6 +1,5 @@
-//! A device that draws on another device through a matrix. Port of Go
-//! `transformdevice.go`. The content of a filter is drawn in the pixel
-//! space of the filter with it.
+//! A device that draws on another device through a matrix. The content of
+//! a filter is drawn in the pixel space of the filter with it.
 
 use omnidoc_render::{
     BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, MaskPath, Matrix, Path, Pixmap,
@@ -61,18 +60,18 @@ impl Device for TransformDevice<'_> {
         self.inner.push_clip(&path.transform(self.m), rule);
     }
 
-    fn begin_group(&mut self) {
-        self.inner.begin_group();
-    }
-
-    fn end_group(
+    fn begin_group(
         &mut self,
         alpha: f64,
         blend: BlendMode,
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
-        self.inner.end_group(alpha, blend, clip_mask, soft_mask);
+        self.inner.begin_group(alpha, blend, clip_mask, soft_mask);
+    }
+
+    fn end_group(&mut self) {
+        self.inner.end_group();
     }
 
     fn save(&mut self) {

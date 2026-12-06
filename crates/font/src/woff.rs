@@ -1,5 +1,4 @@
-//! WOFF 1.0 and WOFF 2.0 containers to SFNT bytes. Port of Go `woff1.go`,
-//! `woff2.go` and `woff2glyf.go`.
+//! WOFF 1.0 and WOFF 2.0 containers to SFNT bytes.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -8,21 +7,45 @@ use crate::sfnt::{build_sfnt, SIG_WOFF, SIG_WOFF2};
 
 /// A WOFF or WOFF2 container is malformed: a bad signature, truncated data,
 /// bad compression, or a table transform that cannot be undone.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InvalidWoff(pub(crate) String);
-
-impl std::fmt::Display for InvalidWoff {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "font: invalid WOFF container: {}", self.0)
-    }
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidWoff {
+    /// A fixed condition: a truncated structure, a bad signature, a number
+    /// that overflows.
+    #[error("{0}")]
+    Malformed(&'static str),
+    /// A table whose data is outside the file or the decompressed block.
+    #[error("{format} table {tag:?} out of range")]
+    TableRange { format: &'static str, tag: String },
+    /// A WOFF table that does not inflate.
+    #[error("WOFF table {tag:?} does not inflate ({status:?})")]
+    Inflate {
+        tag: String,
+        status: miniz_oxide::inflate::TINFLStatus,
+    },
+    /// A WOFF table whose inflated length is not the declared length.
+    #[error("WOFF table {tag:?} inflates to {len} bytes, not the declared {declared}")]
+    TableLength {
+        tag: String,
+        len: usize,
+        declared: usize,
+    },
+    /// The Brotli block of a WOFF2 file does not decompress.
+    #[error("WOFF2 Brotli block")]
+    Brotli(#[source] std::io::Error),
+    /// A WOFF2 transform other than the one of `glyf` and `loca`.
+    #[error("WOFF2 transformed table {0:?} not supported")]
+    Transform(String),
+    #[error("transformed glyf sub-stream {0} out of range")]
+    SubStream(usize),
+    #[error("composite glyph {0} has no explicit bbox")]
+    CompositeBbox(usize),
 }
-
-impl std::error::Error for InvalidWoff {}
 
 type Result<T> = std::result::Result<T, InvalidWoff>;
 
-fn bad<T>(message: impl Into<String>) -> Result<T> {
-    Err(InvalidWoff(message.into()))
+fn bad<T>(why: &'static str) -> Result<T> {
+    Err(InvalidWoff::Malformed(why))
 }
 
 fn be16(b: &[u8], at: usize) -> u16 {
@@ -71,7 +94,10 @@ pub(crate) fn decode_woff1(data: &[u8]) -> Result<Vec<u8>> {
             be32(data, e + 12) as usize,
         );
         let Some(raw) = off.checked_add(comp_len).and_then(|end| data.get(off..end)) else {
-            return bad(format!("WOFF table {:?} out of range", tag_name(tag)));
+            return Err(InvalidWoff::TableRange {
+                format: "WOFF",
+                tag: tag_name(tag),
+            });
         };
         let table = if comp_len == orig_len {
             raw.to_vec()
@@ -80,13 +106,16 @@ pub(crate) fn decode_woff1(data: &[u8]) -> Result<Vec<u8>> {
                 raw,
                 orig_len.saturating_add(1),
             )
-            .map_err(|e| InvalidWoff(format!("WOFF table {:?} inflate: {e}", tag_name(tag))))?;
+            .map_err(|e| InvalidWoff::Inflate {
+                tag: tag_name(tag),
+                status: e.status,
+            })?;
             if out.len() != orig_len {
-                return bad(format!(
-                    "WOFF table {:?} length {} != declared {orig_len}",
-                    tag_name(tag),
-                    out.len()
-                ));
+                return Err(InvalidWoff::TableLength {
+                    tag: tag_name(tag),
+                    len: out.len(),
+                    declared: orig_len,
+                });
             }
             out
         };
@@ -178,7 +207,7 @@ pub(crate) fn decode_woff2(data: &[u8]) -> Result<Vec<u8>> {
     let mut block = Vec::new();
     brotli_decompressor::Decompressor::new(compressed, 4096)
         .read_to_end(&mut block)
-        .map_err(|e| InvalidWoff(format!("WOFF2 brotli: {e}")))?;
+        .map_err(InvalidWoff::Brotli)?;
 
     Ok(build(flavor, &reconstruct_tables(&entries, &block)?))
 }
@@ -217,7 +246,10 @@ fn reconstruct_tables(entries: &[Entry], block: &[u8]) -> Result<Vec<([u8; 4], V
             e.orig_length
         } as usize;
         let Some(raw) = off.checked_add(size).and_then(|end| block.get(off..end)) else {
-            return bad(format!("WOFF2 table {:?} out of range", tag_name(e.tag)));
+            return Err(InvalidWoff::TableRange {
+                format: "WOFF2",
+                tag: tag_name(e.tag),
+            });
         };
         off += size;
         match (e.transformed, &e.tag) {
@@ -231,12 +263,7 @@ fn reconstruct_tables(entries: &[Entry], block: &[u8]) -> Result<Vec<([u8; 4], V
                 loca_idx = Some(tables.len());
                 tables.push((e.tag, Vec::new()));
             }
-            (true, _) => {
-                return bad(format!(
-                    "WOFF2 transformed {:?} not supported",
-                    tag_name(e.tag)
-                ))
-            }
+            (true, _) => return Err(InvalidWoff::Transform(tag_name(e.tag))),
             (false, _) => tables.push((e.tag, raw.to_vec())),
         }
     }
@@ -269,18 +296,14 @@ fn read_255_uint16(b: &[u8]) -> Result<(u16, usize)> {
     let Some(&code) = b.first() else {
         return bad("255UInt16 truncated");
     };
-    let second = |what: &str| {
-        b.get(1)
-            .copied()
-            .ok_or_else(|| InvalidWoff(format!("255UInt16 {what} truncated")))
-    };
+    let second = |why: &'static str| b.get(1).copied().ok_or(InvalidWoff::Malformed(why));
     match code {
         253 => match b.get(1..3) {
             Some(w) => Ok((u16::from_be_bytes([w[0], w[1]]), 3)),
             None => bad("255UInt16 word truncated"),
         },
-        254 => Ok((u16::from(second("+506")?) + 506, 2)),
-        255 => Ok((u16::from(second("+253")?) + 253, 2)),
+        254 => Ok((u16::from(second("255UInt16 +506 truncated")?) + 506, 2)),
+        255 => Ok((u16::from(second("255UInt16 +253 truncated")?) + 253, 2)),
         _ => Ok((u16::from(code), 1)),
     }
 }
@@ -361,7 +384,7 @@ fn reconstruct_glyf(transformed: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
             .checked_add(size)
             .and_then(|end| transformed.get(off..end))
         else {
-            return bad(format!("transformed glyf sub-stream {i} out of range"));
+            return Err(InvalidWoff::SubStream(i));
         };
         *sub = s;
         off += size;
@@ -425,20 +448,20 @@ impl<'a> GlyfStreams<'a> {
             .is_some_and(|b| b & (0x80 >> (gid % 8)) != 0)
     }
 
-    fn explicit_bbox(&mut self) -> Result<&'a [u8]> {
-        let Some((bbox, rest)) = self.bbox_values.split_at_checked(8) else {
+    fn explicit_bbox(&mut self) -> Result<[u8; 8]> {
+        let Some((bbox, rest)) = self.bbox_values.split_first_chunk::<8>() else {
             return bad("bboxStream values truncated");
         };
         self.bbox_values = rest;
-        Ok(bbox)
+        Ok(*bbox)
     }
 
     /// The instruction length (in the glyph stream) and the instructions.
-    fn instructions(&mut self, what: &str) -> Result<&'a [u8]> {
+    fn instructions(&mut self, truncated: &'static str) -> Result<&'a [u8]> {
         let (len, n) = read_255_uint16(self.glyph)?;
         self.glyph = &self.glyph[n..];
         let Some((instructions, rest)) = self.instruction.split_at_checked(usize::from(len)) else {
-            return bad(format!("instructionStream truncated{what}"));
+            return bad(truncated);
         };
         self.instruction = rest;
         Ok(instructions)
@@ -454,8 +477,13 @@ impl<'a> GlyfStreams<'a> {
             if total > 0xFFFF {
                 return bad("simple glyph point count overflow");
             }
-            // A contour with no point gives 0 - 1, which wraps as in Go.
-            end_pts.push((total as u16).wrapping_sub(1));
+            // The end point of the first contour is its point count - 1, so a
+            // first contour with no point has no end point, and the glyph is
+            // not valid.
+            let Some(end) = total.checked_sub(1) else {
+                return bad("simple glyph: first contour has no point");
+            };
+            end_pts.push(end as u16);
         }
         let Some((point_flags, rest)) = self.flags.split_at_checked(total) else {
             return bad("flagStream truncated");
@@ -467,16 +495,19 @@ impl<'a> GlyfStreams<'a> {
         for &flag in point_flags {
             let (dx, dy, n) = decode_triplet(flag, self.glyph)?;
             self.glyph = &self.glyph[n..];
-            x += dx;
-            y += dy;
+            // 65535 points of a large delta can pass the 32-bit range.
+            let (Some(nx), Some(ny)) = (x.checked_add(dx), y.checked_add(dy)) else {
+                return bad("simple glyph coordinate overflow");
+            };
+            (x, y) = (nx, ny);
             xs.push(x);
             ys.push(y);
         }
-        let instructions = self.instructions("")?;
+        let instructions = self.instructions("instructionStream truncated")?;
 
         // The bounding box is explicit, or it is computed from the points.
         let bbox: [u8; 8] = if self.bbox_bit(gid) {
-            self.explicit_bbox()?.try_into().expect("8 bytes")
+            self.explicit_bbox()?
         } else {
             let clamp = |v: Option<i32>| v.unwrap_or(0).clamp(-32768, 32767) as i16;
             let corners = [
@@ -555,16 +586,17 @@ impl<'a> GlyfStreams<'a> {
             }
         }
         if !self.bbox_bit(gid) {
-            return bad(format!("composite glyph {gid} missing explicit bbox"));
+            return Err(InvalidWoff::CompositeBbox(gid));
         }
         let bbox = self.explicit_bbox()?;
 
         let mut rec = Vec::with_capacity(12 + consumed);
         rec.extend_from_slice(&(-1i16).to_be_bytes());
-        rec.extend_from_slice(bbox);
+        rec.extend_from_slice(&bbox);
         rec.extend_from_slice(&start[..consumed]);
         if have_instructions {
-            let instructions = self.instructions(" (composite)")?;
+            let instructions =
+                self.instructions("instructionStream truncated in a composite glyph")?;
             rec.extend_from_slice(&(instructions.len() as u16).to_be_bytes());
             rec.extend_from_slice(instructions);
         }
@@ -595,15 +627,18 @@ fn pack_delta(d: i32, short: u8, same_or_pos: u8, out: &mut Vec<u8>) -> u8 {
 mod tests {
     use super::*;
 
-    // Go TestUIntBase128.
     #[test]
     fn uint_base128() {
-        assert_eq!(read_uint_base128(&[0x3F]), Ok((63, 1)));
-        assert_eq!(read_uint_base128(&[0x81, 0x00]), Ok((128, 2)));
+        assert_eq!(read_uint_base128(&[0x3F]).ok(), Some((63, 1)));
+        assert_eq!(read_uint_base128(&[0x81, 0x00]).ok(), Some((128, 2)));
         assert_eq!(
-            read_uint_base128(&[0x8F, 0xFF, 0xFF, 0xFF, 0x7F]),
-            Ok((u32::MAX, 5))
+            read_uint_base128(&[0x8F, 0xFF, 0xFF, 0xFF, 0x7F]).ok(),
+            Some((u32::MAX, 5))
         );
+        assert!(matches!(
+            read_uint_base128(&[0x80, 0x01]),
+            Err(InvalidWoff::Malformed("UIntBase128 leading zero"))
+        ));
         assert!(read_uint_base128(&[0x80, 0x01]).is_err()); // leading zero
         assert!(read_uint_base128(&[0x81]).is_err()); // truncated
         assert!(read_uint_base128(&[0x90, 0x80, 0x80, 0x80, 0x00]).is_err()); // overflow
@@ -612,14 +647,14 @@ mod tests {
 
     #[test]
     fn uint16_255() {
-        assert_eq!(read_255_uint16(&[7]), Ok((7, 1)));
-        assert_eq!(read_255_uint16(&[253, 1, 2]), Ok((258, 3)));
-        assert_eq!(read_255_uint16(&[254, 4]), Ok((510, 2)));
-        assert_eq!(read_255_uint16(&[255, 4]), Ok((257, 2)));
+        assert_eq!(read_255_uint16(&[7]).ok(), Some((7, 1)));
+        assert_eq!(read_255_uint16(&[253, 1, 2]).ok(), Some((258, 3)));
+        assert_eq!(read_255_uint16(&[254, 4]).ok(), Some((510, 2)));
+        assert_eq!(read_255_uint16(&[255, 4]).ok(), Some((257, 2)));
         assert!(read_255_uint16(&[]).is_err() && read_255_uint16(&[253, 1]).is_err());
     }
 
-    // Go TestDecodeWOFF2RejectsBadSignature and TestDecodeWOFF1RejectsTruncated.
+    // A WOFF2 file with a bad signature and a truncated WOFF file are errors.
     #[test]
     fn rejects_bad_containers() {
         assert!(decode_woff2(&[0; 48]).is_err());
@@ -641,5 +676,27 @@ mod tests {
         assert_eq!(pack_delta(-200, X_SHORT, X_SAME_OR_POS, &mut out), X_SHORT);
         assert_eq!(pack_delta(-300, X_SHORT, X_SAME_OR_POS, &mut out), 0);
         assert_eq!(out, [200, 200, 0xFE, 0xD4]);
+    }
+
+    /// Streams for one simple glyph with these contour point counts, each
+    /// point at (+1, +1) (flag 10: one byte of dx and dy), no instructions.
+    fn one_glyph(points: &[u8]) -> GlyfStreams<'static> {
+        let total: usize = points.iter().map(|&p| usize::from(p)).sum();
+        GlyfStreams {
+            n_points: Box::leak(points.to_vec().into_boxed_slice()),
+            flags: Box::leak(vec![10u8; total].into_boxed_slice()),
+            glyph: Box::leak([vec![0x11u8; total], vec![0]].concat().into_boxed_slice()),
+            composite: &[],
+            bbox_bitmap: &[0],
+            bbox_values: &[],
+            instruction: &[],
+        }
+    }
+
+    // Rule `no-go-int-wrap-pdf`: a first contour with no point is an error.
+    #[test]
+    fn first_contour_with_no_point() {
+        assert!(one_glyph(&[2]).simple_glyph(0, 1).is_ok());
+        assert!(one_glyph(&[0, 2]).simple_glyph(0, 2).is_err());
     }
 }

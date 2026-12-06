@@ -1,4 +1,4 @@
-//! The structure of a PDF (Go `pkg/internal/extract`): paragraphs, headings,
+//! The structure of a PDF: paragraphs, headings,
 //! lists, tables and pictures, found from the positions of the glyphs and
 //! the vector graphics, as a box tree that the structure writers walk.
 //!
@@ -25,13 +25,10 @@ mod words;
 
 pub(crate) use lower::lower;
 
-/// The log function of the extraction.
-pub(crate) type Logf = omnidoc_raster::Logf;
-
-fn log(logf: &Logf, message: impl FnOnce() -> String) {
-    if let Some(f) = logf {
-        f(&message());
-    }
+/// Logs a step of the extraction; `message` runs only when a subscriber
+/// takes the event.
+fn log(message: impl FnOnce() -> String) {
+    tracing::warn!("{}", message());
 }
 
 /// A glyph in device space (points, y down).
@@ -47,6 +44,8 @@ pub(crate) struct Glyph {
     pub size: f64,
     /// A space that breaks a word.
     pub is_space: bool,
+    /// The weight and slant of the font.
+    pub style: omnidoc_content::FontStyle,
 }
 
 /// A ruling line: horizontal (at y = `a`, from x `b0` to `b1`) or vertical

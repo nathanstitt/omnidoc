@@ -1,4 +1,4 @@
-//! CSS counters, list markers and `content`. Port of Go `counters.go`.
+//! CSS counters, list markers and `content`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -48,11 +48,11 @@ impl Counters {
         }
         if b.display == DisplayKind::ListItem {
             let v = self.innermost("list-item");
-            *v = v.wrapping_add(1);
+            *v = v.saturating_add(1);
         }
         for op in &style.counter_increment {
             let v = self.innermost(&op.name);
-            *v = v.wrapping_add(op.value);
+            *v = v.saturating_add(op.value);
         }
         for op in &style.counter_set {
             *self.innermost(&op.name) = op.value;
@@ -139,5 +139,35 @@ fn counter_text(parent: &BoxNode, text: String) -> BoxNode {
         style: Arc::new(style),
         text,
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnidoc_css::{ComputedStyle, CounterOp};
+
+    // A counter that passes the integer range stays at its end (CSS
+    // integers are clamped, CSS Values 4 §5.2); it does not wrap.
+    #[test]
+    fn counters_do_not_wrap() {
+        let op = |value| CounterOp {
+            name: "c".into(),
+            value,
+        };
+        let mut style = ComputedStyle::initial();
+        style.counter_reset = vec![op(i64::MAX)];
+        style.counter_increment = vec![op(1)];
+        style.content = vec![ContentPart {
+            kind: ContentKind::Counter,
+            name: "c".into(),
+            ..Default::default()
+        }];
+        let mut root = BoxNode {
+            style: Arc::new(style),
+            ..Default::default()
+        };
+        resolve_counters(&mut root);
+        assert_eq!(root.children[0].text, i64::MAX.to_string());
     }
 }

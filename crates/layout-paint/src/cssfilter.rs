@@ -1,5 +1,5 @@
-//! The CSS `filter` property. Port of Go `cssfilter.go` and of the filter
-//! bracket of `paint.go`.
+//! The CSS `filter` property: the filter functions, and the paint of the
+//! items that a filter applies to.
 
 use omnidoc_filtereffects::Function;
 use omnidoc_layout::{shadow_sigma, FilterItem, Item};
@@ -64,8 +64,8 @@ impl Bounds {
             if !x.is_finite() || !y.is_finite() {
                 return false;
             }
-            self.min = (go_min(self.min.0, x), go_min(self.min.1, y));
-            self.max = (go_max(self.max.0, x), go_max(self.max.1, y));
+            self.min = (min_keep_first(self.min.0, x), min_keep_first(self.min.1, y));
+            self.max = (max_keep_first(self.max.0, x), max_keep_first(self.max.1, y));
         }
         true
     }
@@ -97,9 +97,9 @@ impl Bounds {
     }
 }
 
-// `math.Min` and `math.Max`; the values here are finite or infinite, not
-// NaN.
-fn go_min(a: f64, b: f64) -> f64 {
+/// `b` if it is less than `a`, else `a`. For equal values (also 0 and -0)
+/// and for a NaN `b` it keeps `a`. The values here are not NaN.
+fn min_keep_first(a: f64, b: f64) -> f64 {
     if b < a {
         b
     } else {
@@ -107,7 +107,9 @@ fn go_min(a: f64, b: f64) -> f64 {
     }
 }
 
-fn go_max(a: f64, b: f64) -> f64 {
+/// `b` if it is more than `a`, else `a`. For equal values (also 0 and -0)
+/// and for a NaN `b` it keeps `a`. The values here are not NaN.
+fn max_keep_first(a: f64, b: f64) -> f64 {
     if b > a {
         b
     } else {
@@ -339,7 +341,7 @@ pub(crate) fn apply_css_filter_chain(
     buf.to_rgba()
 }
 
-impl Painter<'_> {
+impl Painter {
     /// Paints the items of a filter on a surface, applies the filter and
     /// draws the result. If there is no surface, the items are painted
     /// with no filter, in a group.
@@ -352,9 +354,9 @@ impl Painter<'_> {
         depth: usize,
     ) {
         let unfiltered = |painter: &mut Self, dev: &mut dyn Device| {
-            dev.begin_group();
+            dev.begin_group(1.0, BlendMode::Normal, None, None);
             painter.paint_items(dev, inner, mat, depth);
-            dev.end_group(1.0, BlendMode::Normal, None, None);
+            dev.end_group();
         };
         if fi.funcs.is_empty() {
             return unfiltered(self, dev);
@@ -399,7 +401,6 @@ mod tests {
     use super::*;
     use omnidoc_render::AlphaKind;
 
-    // Go TestChainMargin.
     #[test]
     fn margins() {
         let funcs = [
@@ -419,7 +420,6 @@ mod tests {
         );
     }
 
-    // Go TestCSSFilterSurface.
     #[test]
     fn surfaces() {
         let fi = FilterItem {

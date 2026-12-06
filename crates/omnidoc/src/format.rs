@@ -1,11 +1,12 @@
-//! Document formats. Port of Go `format.go`.
+//! Document formats.
 
-use omnidoc_gostd::{quote, to_lower};
+use omnidoc_xml::case::to_lower;
+use omnidoc_zip::path::ext;
 
-use crate::error::{Error, ErrorKind};
+use crate::error::{Error, Repr};
 
-/// A document format. Go `Format` is a string type; `Unknown` is the
-/// empty string.
+/// A document format. Each format has a short name (see [`Format::as_str`]);
+/// the name of `Unknown` is the empty string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Format {
     #[default]
@@ -55,7 +56,7 @@ impl Format {
         &ALL
     }
 
-    /// The Go string value.
+    /// The short lower-case name, or "" for `Unknown`.
     pub fn as_str(self) -> &'static str {
         match self {
             Format::Unknown => "",
@@ -79,7 +80,8 @@ impl Format {
         }
     }
 
-    /// The input and output capabilities (Go `formatCaps`).
+    /// The input and output capabilities: whether omnidoc can read it and
+    /// whether it can write it. `None` for `Unknown`.
     fn caps(self) -> Option<(bool, bool)> {
         match self {
             Format::Unknown => None,
@@ -98,10 +100,10 @@ impl Format {
         self.caps().is_some_and(|c| c.1)
     }
 
-    /// Go `ParseFormat`: a format name or a file extension, case and a
-    /// leading dot ignored.
+    /// The format of a name or a file extension. Case, white space around
+    /// it and a leading dot are ignored.
     pub fn parse(s: &str) -> Result<Format, Error> {
-        let word = to_lower(s.trim_matches(is_go_space));
+        let word = to_lower(s.trim_matches(is_white_space));
         let word = word.strip_prefix('.').unwrap_or(&word);
         Ok(match word {
             "pdf" => Format::Pdf,
@@ -121,20 +123,15 @@ impl Format {
             "heic" | "heif" => Format::Heic,
             "webp" => Format::WebP,
             "svg" | "svgz" => Format::Svg,
-            _ => {
-                return Err(Error::new(
-                    ErrorKind::UnknownFormat,
-                    format!("omnidoc: format {}: unknown document format", quote(s)),
-                ))
-            }
+            _ => return Err(Repr::FormatName(s.to_string()).into()),
         })
     }
 
-    /// Go `FormatFromMIME`. Parameters are ignored; an unknown `text/*`
+    /// The format of a MIME type. Parameters are ignored; an unknown `text/*`
     /// type is plain text.
     pub fn from_mime(mime_type: &str) -> Format {
         let base = mime_type.split(';').next().unwrap_or("");
-        let mt = to_lower(base).trim_matches(is_go_space).to_string();
+        let mt = to_lower(base).trim_matches(is_white_space).to_string();
         match mt.as_str() {
             "application/pdf" | "application/x-pdf" => Format::Pdf,
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => {
@@ -170,7 +167,7 @@ impl Format {
         }
     }
 
-    /// Go `Format.MIME`: the canonical MIME type, or "" for `Unknown`.
+    /// The canonical MIME type, or "" for `Unknown`.
     pub fn mime(self) -> &'static str {
         match self {
             Format::Unknown => "",
@@ -198,9 +195,9 @@ impl Format {
         }
     }
 
-    /// Go `FormatFromPath`: the format of a file extension.
+    /// The format of the file extension of `path`, case ignored.
     pub fn from_path(path: &str) -> Format {
-        match to_lower(go_ext(path)).as_str() {
+        match to_lower(ext(path)).as_str() {
             ".pdf" => Format::Pdf,
             ".docx" => Format::Docx,
             ".html" | ".htm" | ".xhtml" => Format::Html,
@@ -229,64 +226,27 @@ impl std::fmt::Display for Format {
     }
 }
 
-/// Go `filepath.Ext` (Unix): the suffix from the last dot of the last
-/// element.
-fn go_ext(path: &str) -> &str {
-    for (i, c) in path.char_indices().rev() {
-        match c {
-            '/' => return "",
-            '.' => return &path[i..],
-            _ => {}
-        }
-    }
-    ""
-}
-
-/// Go `unicode.IsSpace` (the White_Space property), which
-/// `strings.TrimSpace` uses.
-fn is_go_space(c: char) -> bool {
+/// Whether `c` has the Unicode White_Space property.
+fn is_white_space(c: char) -> bool {
     c.is_whitespace()
 }
 
-/// Go `CanConvert`: whether `from` can be converted to `to`.
+/// Whether `from` can be converted to `to`.
 pub fn can_convert(from: Format, to: Format) -> Result<(), Error> {
     if from == Format::Unknown {
-        return Err(Error::new(
-            ErrorKind::UnknownFormat,
-            format!(
-                "omnidoc: input format {}: unknown document format",
-                quote(from.as_str())
-            ),
-        ));
+        return Err(Repr::UnknownInput.into());
     }
     if to == Format::Unknown {
-        return Err(Error::new(
-            ErrorKind::UnknownFormat,
-            format!(
-                "omnidoc: output format {}: unknown document format",
-                quote(to.as_str())
-            ),
-        ));
+        return Err(Repr::UnknownOutput.into());
     }
     if !from.valid_input() {
-        return Err(Error::new(
-            ErrorKind::UnsupportedFormat,
-            format!("omnidoc: {from} is not a supported input format: unsupported format"),
-        ));
+        return Err(Repr::UnsupportedInput(from).into());
     }
     if !to.valid_output() {
-        return Err(Error::new(
-            ErrorKind::UnsupportedFormat,
-            format!("omnidoc: {to} is not a supported output format: unsupported format"),
-        ));
+        return Err(Repr::UnsupportedOutput(to).into());
     }
     if from == to {
-        return Err(Error::new(
-            ErrorKind::SameFormat,
-            format!(
-                "omnidoc: cannot convert {from} to {to}: source and target are the same format"
-            ),
-        ));
+        return Err(Repr::SameFormat(from).into());
     }
     Ok(())
 }

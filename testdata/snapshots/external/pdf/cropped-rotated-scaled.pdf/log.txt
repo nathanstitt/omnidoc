@@ -1,0 +1,96 @@
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+extract: table detected via lattice strategy (7x3)
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+extract: table detected via lattice strategy (3x7)
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+extract: table detected via lattice strategy (7x3)
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+content: /ExtGState "fitzca9950" not found
+font: substituting bundled TeXGyreHeros-Regular for non-embedded base font "Helvetica"
+extract: table detected via lattice strategy (3x7)
+markdown table: no header row; promoting first row to GFM header
+markdown table: no header row; promoting first row to GFM header
+markdown table: no header row; promoting first row to GFM header
+markdown table: no header row; promoting first row to GFM header

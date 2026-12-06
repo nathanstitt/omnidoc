@@ -1,4 +1,4 @@
-//! The face cache. Port of Go `cache.go`.
+//! The face cache.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -6,11 +6,11 @@ use std::sync::{Arc, Mutex};
 
 use omnidoc_css::FontFace;
 use omnidoc_font::{Face, Style};
-use omnidoc_gostd::to_lower;
+use omnidoc_render::ErrorChain;
 use omnidoc_resource::ResourceLoader;
+use omnidoc_xml::case::to_lower;
 
 use crate::system::{extension, SystemFontProvider, FONT_EXTS};
-use crate::Logf;
 
 type Entry = Option<Arc<Face>>;
 
@@ -34,7 +34,6 @@ pub struct FaceCache {
     font_faces: HashMap<String, Vec<FontFace>>,
     loader: Option<Arc<dyn ResourceLoader>>,
     sys: Option<Arc<dyn SystemFontProvider>>,
-    logf: Option<Logf>,
 }
 
 fn normalize_family(s: &str) -> String {
@@ -135,7 +134,7 @@ impl Default for FaceCache {
 impl FaceCache {
     /// A cache with the bundled substitutes only.
     pub fn new() -> FaceCache {
-        FaceCache::with_fonts(&[], None, None, None)
+        FaceCache::with_fonts(&[], None, None)
     }
 
     /// A cache with `@font-face` rules, a loader for their `url()` sources,
@@ -145,7 +144,6 @@ impl FaceCache {
         faces: &[FontFace],
         loader: Option<Arc<dyn ResourceLoader>>,
         sys: Option<Arc<dyn SystemFontProvider>>,
-        logf: Option<Logf>,
     ) -> FaceCache {
         let mut font_faces: HashMap<String, Vec<FontFace>> = HashMap::new();
         for ff in faces {
@@ -159,14 +157,11 @@ impl FaceCache {
             font_faces,
             loader,
             sys,
-            logf,
         }
     }
 
     fn log(&self, message: impl FnOnce() -> String) {
-        if let Some(logf) = &self.logf {
-            logf(&message());
-        }
+        tracing::warn!("{}", message());
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -285,7 +280,8 @@ impl FaceCache {
                     return Vec::new();
                 }
             };
-            // In name order, as Go reads a directory.
+            // In name order, so that the order does not depend on the file
+            // system.
             let mut names: Vec<String> = entries
                 .filter_map(|e| e.ok())
                 .filter(|e| !e.path().is_dir())
@@ -304,12 +300,21 @@ impl FaceCache {
                 if !FONT_EXTS.contains(&ext.as_str()) {
                     continue;
                 }
-                let loaded = std::fs::read(dir.join(&name))
-                    .map_err(|e| e.to_string())
-                    .and_then(|data| Face::load_sfnt(&data).map_err(|e| e.to_string()));
-                match loaded {
+                let data = match std::fs::read(dir.join(&name)) {
+                    Ok(data) => data,
+                    Err(e) => {
+                        self.log(|| format!("font: fallback directory {shown:?}: {name}: {e}"));
+                        continue;
+                    }
+                };
+                match Face::load_sfnt(&data) {
                     Ok(face) => faces.push(Arc::new(face)),
-                    Err(e) => self.log(|| format!("font: fallback directory {shown:?}: {name}: {e}")),
+                    Err(e) => self.log(|| {
+                        format!(
+                            "font: fallback directory {shown:?}: {name}: {}",
+                            ErrorChain(&e)
+                        )
+                    }),
                 }
             }
             faces
@@ -342,7 +347,10 @@ impl FaceCache {
             Ok(face) => Some(Arc::new(face)),
             Err(e) => {
                 self.log(|| {
-                    format!("font provider {family:?}: decode failed (non-sfnt program?): {e}")
+                    format!(
+                        "font provider {family:?}: decode failed (non-sfnt program?): {}",
+                        ErrorChain(&e)
+                    )
                 });
                 None
             }
@@ -365,8 +373,9 @@ impl FaceCache {
                             Err(e) => {
                                 self.log(|| {
                                     format!(
-                                        "@font-face {family:?}: fetch {:?} failed: {e}",
-                                        src.url
+                                        "@font-face {family:?}: fetch {:?} failed: {}",
+                                        src.url,
+                                        ErrorChain(&e)
                                     )
                                 });
                                 None
@@ -378,7 +387,9 @@ impl FaceCache {
                 let Some(raw) = raw else { continue };
                 match Face::load_sfnt(&raw) {
                     Ok(face) => return Some(Arc::new(face)),
-                    Err(e) => self.log(|| format!("@font-face {family:?}: decode failed: {e}")),
+                    Err(e) => self.log(|| {
+                        format!("@font-face {family:?}: decode failed: {}", ErrorChain(&e))
+                    }),
                 }
             }
         }
@@ -459,15 +470,12 @@ mod tests {
         }
     }
 
-    // Go TestResolveDownloadedFace, TestResolveFamilyCaseVariantsShareCache,
-    // TestResolveMissingVariantResolves.
     #[test]
     fn downloaded_face_is_cached() {
         let l = loader(&["my.ttf"]);
         let c = FaceCache::with_fonts(
             &[rule("My Face", "", &[("", "my.ttf")])],
             Some(l.clone()),
-            None,
             None,
         );
         let face = c.resolve("My Face", REGULAR).unwrap();
@@ -479,51 +487,39 @@ mod tests {
         assert!(c.resolve("My Face", BOLD).is_some());
     }
 
-    // Go TestResolveUnknownFamilyFallsBackToBundled, TestNewFaceCacheUnchanged,
-    // TestResolveFallbackListSkipsUnresolvable, TestResolveAllUnresolvable*,
-    // TestResolveTerminalFallback*.
     #[test]
     fn bundled_and_terminal_fallback() {
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let sink = logs.clone();
-        let c = FaceCache::with_fonts(
-            &[],
-            None,
-            None,
-            Some(Box::new(move |m: &str| {
-                sink.lock().unwrap().push(m.to_string())
-            })),
-        );
-        assert!(c.resolve("Arial", REGULAR).is_some());
-        assert!(c
-            .resolve("TeX Gyre Termes, Nonesuch, serif", REGULAR)
-            .is_some());
-        assert!(logs.lock().unwrap().is_empty());
+        let c = FaceCache::with_fonts(&[], None, None);
+        let logs = omnidoc_testlog::lines(|| {
+            assert!(c.resolve("Arial", REGULAR).is_some());
+            assert!(c
+                .resolve("TeX Gyre Termes, Nonesuch, serif", REGULAR)
+                .is_some());
+        });
+        assert!(logs.is_empty());
         let serif = c.resolve("serif", REGULAR).unwrap();
         let mut last = None;
-        for _ in 0..3 {
-            last = c.resolve("Nonesuch One, Nonesuch Two", REGULAR);
-        }
+        let messages = omnidoc_testlog::lines(|| {
+            for _ in 0..3 {
+                last = c.resolve("Nonesuch One, Nonesuch Two", REGULAR);
+            }
+        });
         let face = last.unwrap();
         assert!(face.glyph(u32::from('A')).is_some());
         assert_eq!(face.program_bytes().0, serif.program_bytes().0);
         // One message for the three lookups: the answer is kept.
-        let messages = logs.lock().unwrap().clone();
         assert_eq!(messages.len(), 1);
         assert!(messages[0].contains("Nonesuch One"));
         let bold = c.resolve("Nonesuch One, Nonesuch Two", BOLD).unwrap();
         assert_ne!(bold.program_bytes().0, face.program_bytes().0);
     }
 
-    // Go TestResolveFetchFailureCachesFallback, TestResolveLocal*,
-    // TestResolveBestFirstPicksMatchingStyle.
     #[test]
     fn font_face_sources() {
         let l = loader(&[]);
         let c = FaceCache::with_fonts(
             &[rule("Arial", "", &[("", "missing.ttf")])],
             Some(l.clone()),
-            None,
             None,
         );
         assert!(c.resolve("Arial", REGULAR).is_some() && c.resolve("Arial", REGULAR).is_some());
@@ -534,7 +530,6 @@ mod tests {
             &[rule("Local Face", "", &[("webfont", "")])],
             None,
             Some(disk),
-            None,
         );
         assert!(c.resolve("Local Face", REGULAR).unwrap().is_open_type());
 
@@ -544,7 +539,6 @@ mod tests {
             &[rule("X", "", &[("nope", ""), ("", "u.ttf")])],
             Some(l),
             None,
-            None,
         );
         assert!(c.resolve("X", REGULAR).unwrap().is_open_type());
 
@@ -553,7 +547,7 @@ mod tests {
             rule("Two", "", &[("", "reg.ttf")]),
             rule("Two", "bold", &[("", "bold.ttf")]),
         ];
-        let c = FaceCache::with_fonts(&rules, Some(l.clone()), None, None);
+        let c = FaceCache::with_fonts(&rules, Some(l.clone()), None);
         c.resolve("Two", BOLD).unwrap();
         c.resolve("Two", REGULAR).unwrap();
         assert_eq!(*l.refs.lock().unwrap(), ["bold.ttf", "reg.ttf"]);
@@ -582,7 +576,6 @@ mod tests {
         }
     }
 
-    // Go TestResolveProviderBeatsBundled, TestResolveProviderNonSFNTFallsThrough.
     #[test]
     fn provider() {
         let stub = Arc::new(Stub {
@@ -590,7 +583,7 @@ mod tests {
             data: webfont(),
             calls: AtomicUsize::new(0),
         });
-        let c = FaceCache::with_fonts(&[], None, Some(stub.clone()), None);
+        let c = FaceCache::with_fonts(&[], None, Some(stub.clone()));
         // The bundled Arial substitute is a Type 1 face; the provider face is not.
         assert!(c.resolve("Arial", REGULAR).unwrap().is_open_type());
         assert_eq!(stub.calls.load(Ordering::Relaxed), 1);
@@ -599,11 +592,10 @@ mod tests {
             data: b"not a font".to_vec(),
             calls: AtomicUsize::new(0),
         });
-        let c = FaceCache::with_fonts(&[], None, Some(bad), None);
+        let c = FaceCache::with_fonts(&[], None, Some(bad));
         assert!(!c.resolve("Arial", REGULAR).unwrap().is_open_type());
     }
 
-    // Go TestResolveFallback_*.
     #[test]
     fn fallback_for_a_character() {
         let c = FaceCache::new();
@@ -627,7 +619,7 @@ mod tests {
             data: webfont(),
             calls: AtomicUsize::new(0),
         });
-        let c = FaceCache::with_fonts(&[], None, Some(stub), None);
+        let c = FaceCache::with_fonts(&[], None, Some(stub));
         let glyph = "webfont"
             .chars()
             .find(|&r| has_glyph(&Face::load_sfnt(&webfont()).unwrap(), r));
@@ -639,7 +631,6 @@ mod tests {
         );
     }
 
-    // Go TestResolveFallback_UsesTheSuppliedFontDirectory and the directory tests.
     #[test]
     fn fallback_directory() {
         let dir =
@@ -649,27 +640,19 @@ mod tests {
         std::fs::write(dir.join("a-broken.ttf"), "not a font").unwrap();
         std::fs::write(dir.join("notes.txt"), "text").unwrap();
         std::fs::write(dir.join("many.ttc"), "ttcf").unwrap();
-        let logs = Arc::new(Mutex::new(Vec::new()));
-        let sink = logs.clone();
-        let c = FaceCache::with_fonts(
-            &[],
-            None,
-            None,
-            Some(Box::new(move |m: &str| {
-                sink.lock().unwrap().push(m.to_string())
-            })),
-        );
+        let c = FaceCache::with_fonts(&[], None, None);
         // A character that the web font has and the bundled Greek face does
         // not: a private use character is in no bundled face.
         let web = Face::load_sfnt(&webfont()).unwrap();
         let r = ('A'..='z').find(|&r| has_glyph(&web, r)).unwrap();
-        assert!(c.resolve_fallback(r, "Nonesuch", REGULAR).is_none());
-        c.set_fallback_dir(&dir);
-        assert!(c
-            .resolve_fallback(r, "Nonesuch", REGULAR)
-            .unwrap()
-            .is_open_type());
-        let logs = logs.lock().unwrap().clone();
+        let logs = omnidoc_testlog::lines(|| {
+            assert!(c.resolve_fallback(r, "Nonesuch", REGULAR).is_none());
+            c.set_fallback_dir(&dir);
+            assert!(c
+                .resolve_fallback(r, "Nonesuch", REGULAR)
+                .unwrap()
+                .is_open_type());
+        });
         assert_eq!(logs.len(), 2, "{logs:?}");
         assert!(
             logs[0].contains("a-broken.ttf") && logs[1].contains("collections are not supported")

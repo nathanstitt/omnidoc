@@ -1,5 +1,5 @@
 //! Laid-out pages: the positioned items that a layout engine (HTML, DOCX)
-//! gives to the painter. Port of Go `pkg/internal/layout`.
+//! gives to the painter.
 //!
 //! Coordinates are in points, y down, from the top-left corner of the page.
 
@@ -106,7 +106,7 @@ pub enum Item {
 
 /// One `box-shadow`. The rectangle is the shape of the shadow: the border
 /// box for an outer shadow, the padding box for an inset shadow.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShadowItem {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -120,6 +120,9 @@ pub struct ShadowItem {
     pub spread: f64,
     pub color: Rgba8,
     pub inset: bool,
+    /// The radii of the rectangle (the border box or the padding box) of a
+    /// rounded box; `None` for square corners. (Boxed: an item is small.)
+    pub radii: Option<Box<CornerRadii>>,
 }
 
 /// The standard deviation of the Gaussian blur of a `box-shadow` with the
@@ -210,19 +213,89 @@ pub struct ImageItem {
     pub w_pt: f64,
     pub h_pt: f64,
     pub fit: ObjectFit,
-    /// `object-position` as fractions.
+    /// `object-position`: the image is at a fraction (`pos_x`, `pos_y`) of
+    /// the free space of the box, plus a length in points (`pos_x_px`,
+    /// `pos_y_px`).
     pub pos_x: f64,
     pub pos_y: f64,
+    pub pos_x_px: f64,
+    pub pos_y_px: f64,
 }
 
 /// CSS `background-size`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum BgSizeKind {
     #[default]
     Auto,
     Cover,
     Contain,
-    Explicit,
+    /// Pixels for each axis; `None` is `auto` for that axis.
+    Explicit {
+        w: Option<f64>,
+        h: Option<f64>,
+    },
+}
+
+/// The natural dimensions and the natural aspect ratio of an image (CSS
+/// Images 3 §5.1), each if it has one. A raster image has all three; an
+/// SVG image can have any of them; a gradient has none.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct NaturalSize {
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    /// Width divided by height.
+    pub ratio: Option<f64>,
+}
+
+impl NaturalSize {
+    /// A source with a width and a height, above 0.
+    pub fn fixed(w: f64, h: f64) -> NaturalSize {
+        NaturalSize {
+            w: Some(w),
+            h: Some(h),
+            ratio: Some(w / h),
+        }
+    }
+
+    /// The concrete size in a default size `(dw, dh)` when the specified
+    /// size gives `w`, `h` or neither (CSS Images 3 §5.3.2): an axis that is
+    /// not given comes from the ratio, then from the natural size, then
+    /// from the default size. With neither, an object with only a ratio
+    /// is contained in the default size.
+    pub fn concrete(&self, w: Option<f64>, h: Option<f64>, (dw, dh): (f64, f64)) -> (f64, f64) {
+        match (w, h, self.ratio) {
+            (Some(w), Some(h), _) => (w, h),
+            (Some(w), None, Some(r)) => (w, w / r),
+            (Some(w), None, None) => (w, self.h.unwrap_or(dh)),
+            (None, Some(h), Some(r)) => (h * r, h),
+            (None, Some(h), None) => (self.w.unwrap_or(dw), h),
+            (None, None, _) => match (self.w, self.h, self.ratio) {
+                (Some(w), Some(h), _) => (w, h),
+                (Some(w), None, r) => (w, r.map_or(dh, |r| w / r)),
+                (None, Some(h), r) => (r.map_or(dw, |r| h * r), h),
+                (None, None, Some(r)) => contain(r, dw, dh),
+                (None, None, None) => (dw, dh),
+            },
+        }
+    }
+}
+
+/// The largest box of ratio `r` (width / height) in `w`×`h`.
+fn contain(r: f64, w: f64, h: f64) -> (f64, f64) {
+    if w / h > r {
+        (h * r, h)
+    } else {
+        (w, w / r)
+    }
+}
+
+/// The smallest box of ratio `r` (width / height) that covers `w`×`h`.
+fn cover(r: f64, w: f64, h: f64) -> (f64, f64) {
+    if w / h > r {
+        (w, w / r)
+    } else {
+        (h * r, h)
+    }
 }
 
 /// A CSS background image. One of `img`, `scene` and `gradient` is set.
@@ -234,9 +307,8 @@ pub struct BackgroundImageItem {
     pub scene_w: f64,
     pub scene_h: f64,
     pub gradient: Option<Box<BackgroundGradient>>,
-    /// The size of the source in pixels; above 0.
-    pub intrinsic_w: f64,
-    pub intrinsic_h: f64,
+    /// The natural size of the source in pixels.
+    pub natural: NaturalSize,
     /// The positioning area (`background-origin`).
     pub origin_x: f64,
     pub origin_y: f64,
@@ -248,42 +320,89 @@ pub struct BackgroundImageItem {
     pub clip_w: f64,
     pub clip_h: f64,
     pub size_kind: BgSizeKind,
-    /// For [`BgSizeKind::Explicit`]: pixels for each axis; 0 or less is
-    /// `auto`.
-    pub size_w: f64,
-    pub size_h: f64,
-    /// The position: a fraction of the free space if `pos_*_is_pct`, else
-    /// pixels.
+    /// The position on each axis: a fraction of the free space plus pixels
+    /// (`right 10px` is the fraction 1 and −10 pixels).
     pub pos_x_frac: f64,
     pub pos_y_frac: f64,
     pub pos_x_px: f64,
     pub pos_y_px: f64,
-    pub pos_x_is_pct: bool,
-    pub pos_y_is_pct: bool,
-    pub repeat_x: bool,
-    pub repeat_y: bool,
+    pub repeat_x: TileRepeat,
+    pub repeat_y: TileRepeat,
+}
+
+/// How a background image repeats on one axis (CSS Backgrounds 3 §2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TileRepeat {
+    #[default]
+    Repeat,
+    /// As many whole tiles as fit in the positioning area, with equal
+    /// space between them; the first and the last touch its edges.
+    Space,
+    /// The tile is scaled so that a whole number of tiles fills the
+    /// positioning area.
+    Round,
+    NoRepeat,
 }
 
 impl BackgroundImageItem {
-    /// The size of one tile. (0, 0) if the source has no size.
+    /// The size of one tile, after `round` (CSS Backgrounds 3 §3.9). (0, 0)
+    /// if the source has no size.
     pub fn tile_size(&self) -> (f64, f64) {
-        let (iw, ih) = (self.intrinsic_w, self.intrinsic_h);
-        if iw <= 0.0 || ih <= 0.0 {
+        let (mut tw, mut th) = self.sized_tile();
+        if tw <= 0.0 || th <= 0.0 {
+            return (tw, th);
+        }
+        // A whole number of tiles, at least one, fills the area.
+        let round = |tile: f64, area: f64| {
+            if area <= 0.0 {
+                return tile;
+            }
+            area / (area / tile).round().max(1.0)
+        };
+        let (rx, ry) = (
+            self.repeat_x == TileRepeat::Round,
+            self.repeat_y == TileRepeat::Round,
+        );
+        let (w0, h0) = (tw, th);
+        if rx {
+            tw = round(tw, self.origin_w);
+        }
+        if ry {
+            th = round(th, self.origin_h);
+        }
+        // With `round` on one axis and an auto size on the other, the other
+        // axis keeps the ratio.
+        let (auto_w, auto_h) = match self.size_kind {
+            BgSizeKind::Auto => (true, true),
+            BgSizeKind::Explicit { w, h } => (w.is_none(), h.is_none()),
+            BgSizeKind::Cover | BgSizeKind::Contain => (false, false),
+        };
+        if rx && !ry && auto_h {
+            th = h0 * tw / w0;
+        } else if ry && !rx && auto_w {
+            tw = w0 * th / h0;
+        }
+        (tw, th)
+    }
+
+    /// The size of one tile from `background-size`; the default size is
+    /// the positioning area (CSS Backgrounds 3 §3.9). (0, 0) for an empty
+    /// tile.
+    fn sized_tile(&self) -> (f64, f64) {
+        let area = (self.origin_w, self.origin_h);
+        let n = &self.natural;
+        let (w, h) = match (self.size_kind, n.ratio) {
+            (BgSizeKind::Cover, Some(r)) => cover(r, area.0, area.1),
+            (BgSizeKind::Contain, Some(r)) => contain(r, area.0, area.1),
+            (BgSizeKind::Cover | BgSizeKind::Contain, None) => area,
+            (BgSizeKind::Explicit { w, h }, _) => n.concrete(w, h, area),
+            (BgSizeKind::Auto, _) => n.concrete(None, None, area),
+        };
+        // A size of 0 or less is empty; a NaN size stays.
+        if w <= 0.0 || h <= 0.0 {
             return (0.0, 0.0);
         }
-        let scaled = |s: f64| (iw * s, ih * s);
-        match self.size_kind {
-            BgSizeKind::Cover => scaled((self.origin_w / iw).max(self.origin_h / ih)),
-            BgSizeKind::Contain => scaled((self.origin_w / iw).min(self.origin_h / ih)),
-            // An axis that is `auto` keeps the ratio of the source.
-            BgSizeKind::Explicit => match (self.size_w, self.size_h) {
-                (w, h) if w <= 0.0 && h <= 0.0 => (iw, ih),
-                (w, h) if w <= 0.0 => (h * (iw / ih), h),
-                (w, h) if h <= 0.0 => (w, w * (ih / iw)),
-                (w, h) => (w, h),
-            },
-            BgSizeKind::Auto => (iw, ih),
-        }
+        (w, h)
     }
 }
 
@@ -361,13 +480,95 @@ pub struct VectorItem {
 mod tests {
     use super::*;
 
+    // CSS Backgrounds 3 §3.9: with `round`, a whole number of tiles fills
+    // the area; with `round` on one axis and an auto size on the other,
+    // that axis keeps the ratio.
+    #[test]
+    fn round_tiles() {
+        let item = |repeat_x, repeat_y, size_kind| BackgroundImageItem {
+            natural: NaturalSize::fixed(30.0, 20.0),
+            origin_w: 100.0,
+            origin_h: 45.0,
+            size_kind,
+            repeat_x,
+            repeat_y,
+            ..Default::default()
+        };
+        use TileRepeat::{Repeat, Round};
+        let auto = BgSizeKind::Auto;
+        assert_eq!(item(Round, Round, auto).tile_size(), (100.0 / 3.0, 22.5));
+        let (w, h) = item(Round, Repeat, auto).tile_size();
+        assert_eq!(w, 100.0 / 3.0);
+        assert!((h - 200.0 / 9.0).abs() < 1e-9, "{h}");
+        let explicit = BgSizeKind::Explicit {
+            w: Some(30.0),
+            h: Some(20.0),
+        };
+        assert_eq!(
+            item(Round, Repeat, explicit).tile_size(),
+            (100.0 / 3.0, 20.0)
+        );
+        // An `auto` height keeps the ratio of the source.
+        let auto_h = BgSizeKind::Explicit {
+            w: Some(60.0),
+            h: None,
+        };
+        assert_eq!(item(Repeat, Repeat, auto_h).tile_size(), (60.0, 40.0));
+        assert_eq!(item(Repeat, Repeat, auto).tile_size(), (30.0, 20.0));
+    }
+
+    // Rule `bg-natural-size`: CSS Images 3 §5.3.2, CSS Backgrounds 3 §3.9:
+    // an image with no natural width or height (an SVG image with no
+    // `width` and `height`) takes them from the ratio, else from the
+    // positioning area.
+    #[test]
+    fn missing_natural_sizes_come_from_the_area() {
+        let item = |natural, size_kind| {
+            BackgroundImageItem {
+                natural,
+                origin_w: 768.0,
+                origin_h: 256.0,
+                size_kind,
+                repeat_x: TileRepeat::NoRepeat,
+                repeat_y: TileRepeat::NoRepeat,
+                ..Default::default()
+            }
+            .tile_size()
+        };
+        let none = NaturalSize::default();
+        let w8 = NaturalSize {
+            w: Some(8.0),
+            ..Default::default()
+        };
+        let ratio = NaturalSize {
+            ratio: Some(2.0),
+            ..Default::default()
+        };
+        let auto = BgSizeKind::Auto;
+        let w12 = BgSizeKind::Explicit {
+            w: Some(12.0),
+            h: None,
+        };
+        let h32 = BgSizeKind::Explicit {
+            w: None,
+            h: Some(32.0),
+        };
+        assert_eq!(item(none, auto), (768.0, 256.0));
+        assert_eq!(item(none, w12), (12.0, 256.0));
+        assert_eq!(item(w8, auto), (8.0, 256.0));
+        assert_eq!(item(w8, h32), (8.0, 32.0));
+        assert_eq!(item(ratio, auto), (512.0, 256.0));
+        assert_eq!(item(ratio, h32), (64.0, 32.0));
+        assert_eq!(item(none, BgSizeKind::Contain), (768.0, 256.0));
+        assert_eq!(item(ratio, BgSizeKind::Cover), (768.0, 384.0));
+    }
+
     #[test]
     fn runes() {
         assert_eq!("".chars().collect::<Runes>(), Runes::None);
         assert_eq!("a".chars().collect::<Runes>(), Runes::One('a'));
         assert_eq!("ffi".chars().collect::<Runes>().as_slice(), ['f', 'f', 'i']);
-        // An item is small: a page has thousands. (The Go struct has each
-        // payload in each item.)
+        // An item is small: a page has thousands.
         assert!(
             std::mem::size_of::<Item>() <= 112,
             "{}",

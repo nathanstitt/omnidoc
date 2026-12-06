@@ -1,7 +1,7 @@
-//! The parts of a package to the model (Go `parse.go`, `parse_styles.go`,
-//! `numbering.go`, `footnotes.go`, `parts.go`). Each reader takes the
-//! tokens of one element to its end, as the Go reader does; an element of
-//! another namespace, or an unknown one, is skipped.
+//! The parts of a package to the model: the body, the styles, the
+//! numbering, the notes and the other parts. Each reader takes the tokens
+//! of one element to its end; an element of another namespace, or an
+//! unknown one, is skipped.
 
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ use omnidoc_xml::ns::{NsDecoder, NsToken, StartElement};
 
 use crate::model::*;
 use crate::package::Package;
-use crate::{Error, ErrorKind, MAX_NESTING};
+use crate::{Error, MAX_NESTING};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -18,15 +18,18 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 
 type Result<T> = std::result::Result<T, Error>;
 
-fn malformed(context: &str, e: XmlError) -> Error {
-    Error::new(ErrorKind::MalformedXml, format!("{context}: {e}"))
+fn malformed(context: &str, source: XmlError) -> Error {
+    Error::MalformedXml {
+        context: context.to_string(),
+        source,
+    }
 }
 
 pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
     let main = pkg.main_document_part()?;
     let data = pkg
         .part(&main)
-        .ok_or_else(|| Error::new(ErrorKind::MissingPart, &main))?;
+        .ok_or_else(|| Error::MissingPart(main.clone()))?;
     let mut doc = Document::default();
     parse_document(&data, &mut doc)?;
 
@@ -139,9 +142,9 @@ fn r_attr<'e>(e: &'e StartElement, local: &str) -> Option<&'e str> {
     e.attr_in(local, &[R_NS, ""])
 }
 
-/// Go `strconv.Atoi` of the trimmed value.
+/// The trimmed value as a decimal integer.
 fn atoi(v: &str) -> Option<i64> {
-    omnidoc_gostd::atoi(v.trim())
+    v.trim().parse().ok()
 }
 
 fn w_int(e: &StartElement, local: &str) -> Option<i64> {
@@ -154,13 +157,13 @@ fn w_twips(e: &StartElement, local: &str) -> Option<Twips> {
 
 fn on_off(v: &str) -> bool {
     matches!(
-        omnidoc_gostd::to_lower(v.trim()).as_str(),
+        omnidoc_xml::case::to_lower(v.trim()).as_str(),
         "" | "1" | "true" | "on" | "yes"
     )
 }
 
 fn justify(v: &str) -> Justify {
-    match omnidoc_gostd::to_lower(v.trim()).as_str() {
+    match omnidoc_xml::case::to_lower(v.trim()).as_str() {
         "center" => Justify::Center,
         "right" | "end" => Justify::Right,
         "both" | "distribute" => Justify::Both,
@@ -228,16 +231,15 @@ fn border(e: &StartElement) -> Border {
     }
 }
 
-/// Go `applyTblW`: a `pct` width or a `dxa` (or untyped) width.
-fn table_width(e: &StartElement, dxa: &mut Twips, pct: &mut i64) {
-    let Some(v) = w_int(e, "w") else {
-        return;
-    };
-    if w_attr(e, "type") == Some("pct") {
-        *pct = v;
+/// The width of a `w:tblW` or `w:tcW`: a `pct` width or a `dxa` (or
+/// untyped) width; a width of 0 is not set.
+fn table_width(e: &StartElement) -> Option<TableWidth> {
+    let v = w_int(e, "w").filter(|&v| v != 0)?;
+    Some(if w_attr(e, "type") == Some("pct") {
+        TableWidth::Pct(v)
     } else {
-        *dxa = Twips(v);
-    }
+        TableWidth::Dxa(Twips(v))
+    })
 }
 
 // ---------------------------------------------------------------- reader
@@ -281,12 +283,7 @@ impl<'a> Reader<'a> {
     fn enter(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > MAX_NESTING {
-            return Err(Error::new(
-                ErrorKind::TooDeeplyNested,
-                format!(
-                    "tables, content controls and revisions nest deeper than {MAX_NESTING} levels"
-                ),
-            ));
+            return Err(Error::TooDeeplyNested);
         }
         Ok(())
     }
@@ -297,7 +294,8 @@ impl<'a> Reader<'a> {
 
     /// The `w:` children of an element to its end: `on` takes each start
     /// element and reports whether it read the element to its end (else it
-    /// is skipped). Go `case xml.EndElement: if local == end`.
+    /// is skipped). The end element matches by local name, in any
+    /// namespace.
     fn children(
         &mut self,
         end: &str,
@@ -342,7 +340,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `appendBlockChild`: a paragraph, a table, or the blocks of a
+    /// Appends a block child: a paragraph, a table, or the blocks of a
     /// content control; the section that a paragraph ends.
     fn append_block(&mut self, s: &StartElement, blocks: &mut Vec<Block>) -> Result<Sect> {
         match s.name.local.as_str() {
@@ -371,7 +369,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseSdtBlocks`: the blocks of `w:sdtContent` as if the control
+    /// The blocks of `w:sdtContent` as if the control
     /// were not there.
     fn parse_sdt_blocks(&mut self, blocks: &mut Vec<Block>) -> Result<Sect> {
         let mut last = None;
@@ -452,7 +450,10 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseParaChild`.
+    /// A child of a paragraph: a run (with its drawings), a hyperlink (with
+    /// the comment markers moved out of it), a revision, a comment marker,
+    /// or the children of an inline content control. Another child is
+    /// skipped.
     fn parse_para_child(&mut self, s: &StartElement) -> Result<Vec<ParaChild>> {
         match s.name.local.as_str() {
             "r" => {
@@ -496,7 +497,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseInlineSdt`.
+    /// The paragraph children of an inline `w:sdtContent`, as if the
+    /// control were not there.
     fn parse_inline_sdt(&mut self) -> Result<Vec<ParaChild>> {
         let mut out = Vec::new();
         loop {
@@ -562,7 +564,7 @@ impl<'a> Reader<'a> {
 
     // -------------------------------------------------------- properties
 
-    /// Go `parsePPr`: the properties and the section of a `w:pPr`.
+    /// The properties and the section of a `w:pPr`.
     fn parse_ppr(&mut self) -> Result<(ParagraphProps, Sect)> {
         let mut props = ParagraphProps::default();
         let mut sect = None;
@@ -602,8 +604,8 @@ impl<'a> Reader<'a> {
         Ok((props, sect))
     }
 
-    /// Go `applyNumPr`. An error ends the element; it stays in the decoder
-    /// for the caller.
+    /// Reads the `w:ilvl` and `w:numId` of a `w:numPr` into `props`. An
+    /// error ends the element; it stays in the decoder for the caller.
     fn apply_num_pr(&mut self, props: &mut ParagraphProps) {
         loop {
             match self.dec.next_token() {
@@ -632,7 +634,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `applyTabs`.
+    /// Appends the `w:tab` stops of a `w:tabs` to `props`. An error ends the
+    /// element; it stays in the decoder for the caller.
     fn apply_tabs(&mut self, props: &mut ParagraphProps) {
         loop {
             match self.dec.next_token() {
@@ -652,7 +655,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseRPr`.
+    /// The properties of a `w:rPr`, with the previous properties of a
+    /// `w:rPrChange`.
     fn parse_rpr(&mut self) -> Result<RunProps> {
         let mut props = RunProps::default();
         self.children("rPr", |r, s| {
@@ -680,7 +684,8 @@ impl<'a> Reader<'a> {
         Ok(props)
     }
 
-    /// Go `parseBorders`.
+    /// The four edges of a border element that ends at `end` (`start` and
+    /// `end` are left and right).
     fn parse_borders(&mut self, end: &str) -> Result<BoxBorders> {
         let mut b = BoxBorders::default();
         self.children(end, |_, s| {
@@ -749,7 +754,7 @@ impl<'a> Reader<'a> {
 
     // -------------------------------------------------------------- runs
 
-    /// Go `parseRun`: the text between breaks and references as runs, and
+    /// A `w:r`: the text between breaks and references as runs, and
     /// the drawings of the run.
     fn parse_run(&mut self) -> Result<(Vec<Run>, Vec<Drawing>)> {
         let mut props = RunProps::default();
@@ -832,7 +837,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseDrawing`: the elements are matched by local name in any
+    /// A `w:drawing`: the elements are matched by local name in any
     /// namespace. `None` when there is no `blip` with an `embed`.
     fn parse_drawing(&mut self) -> Result<Option<Drawing>> {
         let mut dr = Drawing::default();
@@ -891,7 +896,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseHyperlink`: the runs, and the comment markers in the link
+    /// A `w:hyperlink`: the runs, and the comment markers in the link
     /// moved to before and after it.
     fn parse_hyperlink(
         &mut self,
@@ -969,7 +974,7 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             match s.name.local.as_str() {
-                "tblW" => table_width(s, &mut props.width_dxa, &mut props.width_pct),
+                "tblW" => props.width = table_width(s),
                 "jc" => props.justify = justify(w_val(s)),
                 "tblBorders" => {
                     props.borders = r.parse_borders("tblBorders")?;
@@ -1039,7 +1044,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Go `parseTcPr`: the properties, the span, the vertical merge and the
+    /// A `w:tcPr`: the properties, the span, the vertical merge and the
     /// revision marks of a cell.
     fn parse_tc_pr(&mut self, cell: &mut TableCell) -> Result<()> {
         self.children("tcPr", |r, s| {
@@ -1053,7 +1058,7 @@ impl<'a> Reader<'a> {
                     }
                 }
                 // A `w:vMerge` with no value continues the merge
-                // (ECMA-376 §17.4.85); Go reads it as a restart.
+                // (ECMA-376 §17.4.85).
                 "vMerge" => {
                     cell.v_merge = match w_attr(s, "val") {
                         None | Some("continue") => VMerge::Continue,
@@ -1061,8 +1066,10 @@ impl<'a> Reader<'a> {
                     }
                 }
                 "tcW" => {
-                    let mut pct = 0;
-                    table_width(s, &mut cell.props.width_dxa, &mut pct);
+                    // A cell keeps only a `dxa` width.
+                    if let Some(TableWidth::Dxa(w)) = table_width(s) {
+                        cell.props.width_dxa = Some(w);
+                    }
                 }
                 "vAlign" => {
                     cell.props.v_align = match w_val(s) {
@@ -1107,7 +1114,8 @@ fn attr_i64(e: &StartElement, local: &str) -> Option<i64> {
     atoi(e.attr_any(local)?)
 }
 
-/// Go `applyPPrChild`: the properties that are attributes of one element.
+/// Applies a child of a `w:pPr` whose properties are attributes of the one
+/// element.
 fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
     match e.name.local.as_str() {
         "pStyle" => props.style_id = w_val(e).to_string(),
@@ -1142,8 +1150,10 @@ fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
             if let Some(v) = w_twips(e, "firstLine") {
                 props.first_line = Some(v);
             }
-            if let Some(v) = w_int(e, "hanging") {
-                props.first_line = Some(Twips(v.wrapping_neg()));
+            // `hanging` is an ST_TwipsMeasure, a non-negative number; a
+            // negative one is not a valid value and is not read.
+            if let Some(v) = w_int(e, "hanging").filter(|v| *v >= 0) {
+                props.first_line = Some(Twips(-v));
             }
         }
         "framePr" => {
@@ -1162,7 +1172,8 @@ fn apply_ppr_child(props: &mut ParagraphProps, e: &StartElement) {
     }
 }
 
-/// Go `applyRPrChild`.
+/// Applies a child of a `w:rPr` (bold, italic, underline, size, colour,
+/// fonts and the other run properties) to `props`.
 fn apply_rpr_child(props: &mut RunProps, e: &StartElement) {
     match e.name.local.as_str() {
         "b" => props.bold = Some(on_off(w_val(e))),
@@ -1378,7 +1389,7 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
             "num" => {
                 let id = w_int(&s, "numId").unwrap_or(0);
                 let mut inst = NumInstance {
-                    abstract_id: -1,
+                    abstract_id: None,
                     overrides: BTreeMap::new(),
                 };
                 r.children("num", |r, s| {
@@ -1388,7 +1399,7 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
                     match s.name.local.as_str() {
                         "abstractNumId" => {
                             if let Some(v) = w_int(s, "val") {
-                                inst.abstract_id = v;
+                                inst.abstract_id = Some(v);
                             }
                         }
                         "lvlOverride" => {
@@ -1418,7 +1429,8 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
 }
 
 impl Reader<'_> {
-    /// Go `parseLvl`.
+    /// A `w:lvl` of a numbering definition: the format, the text, the start
+    /// and the indents.
     fn parse_lvl(&mut self) -> Result<NumLevel> {
         let mut lvl = NumLevel::default();
         self.children("lvl", |r, s| {
@@ -1444,7 +1456,7 @@ impl Reader<'_> {
                     }
                 }
                 "pPr" => {
-                    // Go `applyLvlPPr`: an error ends the element.
+                    // The `w:ind` of the level; an error ends the element.
                     loop {
                         match r.dec.next_token() {
                             Err(_) => break,
@@ -1470,5 +1482,36 @@ impl Reader<'_> {
             Ok(false)
         })?;
         Ok(lvl)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn first_line(ind: &str) -> Option<i64> {
+        let xml = format!(
+            "<w:document xmlns:w=\"{W_NS}\"><w:body><w:p><w:pPr><w:ind {ind}/></w:pPr></w:p></w:body></w:document>"
+        );
+        let mut doc = Document::default();
+        parse_document(xml.as_bytes(), &mut doc).unwrap();
+        match doc.body.first() {
+            Some(Block::Paragraph(p)) => p.props.first_line.map(|t| t.0),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // `w:hanging` is an ST_TwipsMeasure (a non-negative number) that
+    // becomes a negative first-line indent. A negative value is not valid
+    // and is not read; the largest value does not wrap.
+    #[test]
+    fn hanging_is_a_non_negative_measure() {
+        assert_eq!(first_line("w:hanging=\"360\""), Some(-360));
+        assert_eq!(first_line("w:firstLine=\"5\" w:hanging=\"-360\""), Some(5));
+        assert_eq!(first_line(&format!("w:hanging=\"{}\"", i64::MIN)), None);
+        assert_eq!(
+            first_line(&format!("w:hanging=\"{}\"", i64::MAX)),
+            Some(-i64::MAX)
+        );
     }
 }
