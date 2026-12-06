@@ -152,6 +152,16 @@ impl ViewBox {
         (w > 0.0 && h > 0.0).then_some(ViewBox { min_x, min_y, w, h })
     }
 
+    /// Reports whether a `viewBox` has a width or a height of 0 (and no
+    /// negative one). Such a viewBox disables the rendering of its element
+    /// (SVG 2 §8.6); a negative or unparseable one is ignored.
+    pub fn disables_rendering(s: &str) -> bool {
+        let Some(n) = parse_number_list(s) else {
+            return false;
+        };
+        matches!(n[..], [_, _, w, h] if w >= 0.0 && h >= 0.0 && (w == 0.0 || h == 0.0))
+    }
+
     /// The matrix from the viewBox to a viewport of a size, for a
     /// `preserveAspectRatio` value. The identity for a viewBox with no
     /// area.

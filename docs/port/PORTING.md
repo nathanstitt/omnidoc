@@ -3013,6 +3013,13 @@ Go defects that the port copied, then fixed. The tests are in
   layout of the content, is not done; `grid-gutters-011` needs it). Test:
   `percentage_gaps_use_the_content_box` in `crates/layout-css/tests/layout.rs`. WPT: 1 now
   passes (`css-grid/alignment/grid-gutters-007`). No snapshot changes.
+- `svg-zero-viewbox` (found with the WPT set): a `viewBox` with a width or a height of 0 was
+  ignored, so the content was painted with no viewBox. SVG 2 §8.6: a value of 0 disables the
+  rendering of the element; a negative value is an error (the viewBox is ignored). The root
+  `svg`, a `symbol`, a `marker` and a `pattern` with such a viewBox now paint nothing
+  (`ViewBox::disables_rendering`). Test: `zero_view_box_disables_rendering` in
+  `crates/svg/src/scene/mod.rs`. No snapshot changes. WPT: no change by itself; with
+  `dir-loader-svg-type` the 4 `background-size/vector/zero-*` tests pass.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 

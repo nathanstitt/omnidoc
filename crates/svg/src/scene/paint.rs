@@ -391,7 +391,8 @@ impl<'a> SceneBuilder<'a> {
         ps: &ResolvedServer<'a>,
         path: &Path,
     ) -> Option<PatternPaint> {
-        if ps.kids.is_empty() {
+        // SVG 2 §8.6: a viewBox width or height of 0 disables rendering.
+        if ps.kids.is_empty() || ps.attr("viewBox").is_some_and(ViewBox::disables_rendering) {
             return None;
         }
         if self.building_pattern.contains(id) {
@@ -448,7 +449,7 @@ impl<'a> SceneBuilder<'a> {
                     content_m = vb.matrix(w, h, par);
                 }
                 None => crate::warn(&format!(
-                    "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or non-positive extent"
+                    "svg: ignoring viewBox={vb_attr:?} on pattern {id:?}: unparseable or negative extent"
                 )),
             }
         } else if content_units_bbox {

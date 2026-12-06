@@ -44,6 +44,10 @@ impl<'a> SceneBuilder<'a> {
         if width <= 0.0 || height <= 0.0 {
             return None;
         }
+        // SVG 2 §8.6: a viewBox width or height of 0 disables rendering.
+        if el.attr("viewBox").is_some_and(ViewBox::disables_rendering) {
+            return None;
+        }
         self.building_marker.insert(id.to_string());
 
         let mut ref_x = gradient_coord(el.attr("refX"), 0.0, true, vp.w);
@@ -57,7 +61,7 @@ impl<'a> SceneBuilder<'a> {
                     (ref_x, ref_y) = view_box_m.apply(ref_x, ref_y);
                 }
                 None => crate::warn(&format!(
-                    "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or non-positive extent"
+                    "svg: ignoring viewBox={vb_attr:?} on marker {id:?}: unparseable or negative extent"
                 )),
             }
         }

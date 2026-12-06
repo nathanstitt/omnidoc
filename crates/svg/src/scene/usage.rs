@@ -204,8 +204,10 @@ impl<'a> SceneBuilder<'a> {
                     let par = sym.attr("preserveAspectRatio").unwrap_or_default();
                     vm = vb.matrix(w, h, par);
                 }
+                // SVG 2 §8.6: a width or height of 0 disables rendering.
+                None if ViewBox::disables_rendering(vb_attr) => return None,
                 None => crate::warn(&format!(
-                    "svg: ignoring viewBox={vb_attr:?} on symbol {:?}: unparseable or non-positive extent",
+                    "svg: ignoring viewBox={vb_attr:?} on symbol {:?}: unparseable or negative extent",
                     sym.id
                 )),
             }

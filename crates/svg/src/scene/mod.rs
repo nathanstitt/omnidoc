@@ -391,6 +391,12 @@ impl Scene {
         };
         let mut group = b.build_group(Document::ROOT, &root_style(&ctx), &ctx);
         group.opacity = builder::element_opacity(Document::ROOT, &ctx);
+        if root
+            .attr("viewBox")
+            .is_some_and(ViewBox::disables_rendering)
+        {
+            group.kids.clear();
+        }
         Ok(Scene {
             width_pt,
             height_pt,
@@ -434,8 +440,8 @@ fn root_style(ctx: &CascadeCtx<'_>) -> Style {
 fn resolve_view_box(attr: Option<&str>) -> Option<ViewBox> {
     let s = attr?;
     let vb = ViewBox::parse(s);
-    if vb.is_none() {
-        tracing::warn!("svg: ignoring viewBox={s:?}: unparseable or non-positive extent");
+    if vb.is_none() && !ViewBox::disables_rendering(s) {
+        tracing::warn!("svg: ignoring viewBox={s:?}: unparseable or negative extent");
     }
     vb
 }
@@ -484,6 +490,35 @@ mod tests {
 
     fn shapes(src: &str) -> usize {
         count_shapes(&Scene::parse(src.as_bytes()).unwrap().root)
+    }
+
+    // SVG 2 §8.6: a viewBox width or height of 0 disables the rendering of
+    // its element (the root, a symbol, a marker, a pattern); a negative one
+    // is an error, and the viewBox is ignored.
+    #[test]
+    fn zero_view_box_disables_rendering() {
+        let rect = r#"<rect width="10" height="10"/>"#;
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 8 0">{rect}</svg>"#)),
+            0
+        );
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 0 8">{rect}</svg>"#)),
+            0
+        );
+        assert_eq!(
+            shapes(&format!(r#"<svg {NS} viewBox="0 0 -8 8">{rect}</svg>"#)),
+            1
+        );
+        let symbol = |vb| {
+            format!(
+                r##"<svg {NS}><symbol id="s" viewBox="{vb}">{rect}</symbol><use href="#s" width="5" height="5"/></svg>"##
+            )
+        };
+        assert_eq!(shapes(&symbol("0 0 0 10")), 0);
+        assert_eq!(shapes(&symbol("0 0 10 10")), 1);
+        assert!(ViewBox::disables_rendering(" 0,0 0 0 "));
+        assert!(!ViewBox::disables_rendering("0 0 1 1") && !ViewBox::disables_rendering("0 0 0"));
     }
 
     // `use` elements in the content of `use` targets are cut at 64 levels.

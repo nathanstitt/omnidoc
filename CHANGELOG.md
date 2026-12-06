@@ -312,6 +312,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-selector-combinators` (a selector with `>`, `+` or `~` was dropped;
   `Node::prev_sibling` and `ElementRef::prev_sibling` are new).
 - Layout: `gap-percent` (a percentage `column-gap` or `row-gap` was 0).
+- SVG: `svg-zero-viewbox` (a `viewBox` with a width or height of 0 was ignored; it now
+  disables rendering; `ViewBox::disables_rendering` is new).
 
 ## [1.1.2] — 2026-10-29
 
