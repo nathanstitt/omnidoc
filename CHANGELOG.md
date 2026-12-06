@@ -284,6 +284,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   the root, not of the `body` element; `BoxNode` has `is_body`).
 - Layout: `flex-grid-definite-height` (the height that flex and grid items fill ignored
   `box-sizing`, `min-height` and `max-height` of the container).
+- Layout: `abs-stretched-definite-height` (an absolute box with `top`, `bottom` and an auto
+  height gave its children no definite height).
 
 ## [1.1.2] — 2026-10-29
 

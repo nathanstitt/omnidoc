@@ -799,10 +799,29 @@ impl<'a> Engine<'a> {
                 pos_ctx: &mut *pos_ctx,
                 pos_cb: PosCbOwner::of(node),
             };
+            let s = &*node.style;
+            let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
+            let height_auto = is_height_auto(node, Some(cb.h));
+            let stretched = height_auto && !top_auto && !bottom_auto;
+            // With `top` and `bottom` and an auto height, the height comes
+            // from the offsets (CSS 2.1 §10.6.4); it is definite, so it is
+            // the containing block height of the children (CSS Sizing 3
+            // §4). The override is a `height`, so it follows `box-sizing`.
+            let stretched_h = stretched.then(|| {
+                let insets = if s.box_sizing == "border-box" {
+                    0.0
+                } else {
+                    ed.insets_y()
+                };
+                (border.h - insets).max(0.0)
+            });
             // The containing block of an absolutely positioned box is a
             // padding box, whose height is known (CSS 2.1 §10.5).
-            let res = self.with_cb_height(Some(cb.h), |e| {
-                e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow)
+            let res = self.with_cb_height(Some(cb.h), |e| match stretched_h {
+                Some(h) => e.with_definite_height(node, h, |e| {
+                    e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow)
+                }),
+                None => e.layout_block(node, layout_cb_width, cb.x, cb.y, 0.0, flow),
             });
             for d in &mut pos_ctx.deferred[before..] {
                 if d.cb.is_node(node) && d.cb.frag.is_none() {
@@ -811,10 +830,7 @@ impl<'a> Engine<'a> {
             }
             let (fx, fy) = (self.frags.0[res.frag].x, self.frags.0[res.frag].y);
             self.frags.translate(res.frag, border.x - fx, border.y - fy);
-            let s = &*node.style;
-            let (top_auto, bottom_auto) = (is_auto(s.top), is_auto(s.bottom));
-            let height_auto = is_height_auto(node, Some(cb.h));
-            if height_auto && !top_auto && !bottom_auto {
+            if stretched {
                 self.frags.set_height(res.frag, border.h);
             }
             if height_auto && top_auto && !bottom_auto {

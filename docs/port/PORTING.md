@@ -2881,6 +2881,13 @@ Go defects that the port copied, then fixed. The tests are in
   `cb_height`, which `layout_block` sets from `resolve_fixed_height`. Test:
   `flex_and_grid_heights_use_box_sizing` in `crates/layout-css/tests/layout.rs`. No snapshot
   changes; no WPT test changes.
+- `abs-stretched-definite-height`: an absolute box with `top` and `bottom` and an auto height
+  got its height from the offsets only after the layout of its children, so a percentage
+  height or a flex or grid fill in it had no basis. CSS 2.1 §10.6.4 and CSS Sizing 3 §4: that
+  height is definite. `resolve_absolute` now lays out the box with that height as its
+  `height`. Test: `stretched_absolute_box_has_a_definite_height` in
+  `crates/layout-css/tests/layout.rs`. WPT: `css-flexbox/flex-abspos-inset-nested-002` now
+  passes. No snapshot changes.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2940,8 +2947,6 @@ Wrong output (fix):
   - `background-repeat` has no two-value syntax and no `space` or `round`.
   - The replaced "percentage height … no basis" log line also comes when the basis is
     indefinite.
-  - An absolute box with `top` and `bottom` and an auto height gives its children no definite
-    height.
   - Seen in the code, not tested: `page_items` clears the positioned list of the body (a
     relatively positioned body can lose its positioned descendants in paged mode); a split block
     that is a formatting context gives its `floats` list to both parts; `slice_wrapper_for_page`

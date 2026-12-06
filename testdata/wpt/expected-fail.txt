@@ -423,7 +423,6 @@ css/css-flexbox/css-flexbox-row-wrap-reverse.html 8530 pixels differ
 css/css-flexbox/css-flexbox-test1.html 12077 pixels differ
 css/css-flexbox/flex-001.htm 600 pixels differ
 css/css-flexbox/flex-004.htm 600 pixels differ
-css/css-flexbox/flex-abspos-inset-nested-002.html 90299 pixels differ
 css/css-flexbox/flex-align-content-space-around.html 25757 pixels differ
 css/css-flexbox/flex-aspect-ratio-content-box-padding-001.html 120000 pixels differ
 css/css-flexbox/flex-aspect-ratio-img-row-014.html 27008 pixels differ

@@ -539,3 +539,19 @@ fn flex_and_grid_heights_use_box_sizing() {
     assert_eq!(heights(page, rgb(0, 0, 255)), [80.0]);
     assert_eq!(heights(page, rgb(255, 255, 0)), [40.0]);
 }
+
+// CSS 2.1 §10.6.4 and CSS Sizing 3 §4: an absolute box with `top`, `bottom`
+// and an auto height has a definite height, which a percentage height of a
+// child is of.
+#[test]
+fn stretched_absolute_box_has_a_definite_height() {
+    let html = r#"<html><body style="margin:0">
+        <div style="position:relative; height:200px">
+          <div style="position:absolute; top:20px; bottom:80px; left:0; width:50px;
+                      padding-top:10px">
+            <div style="height:50%; background:rgb(255,0,0)"></div>
+          </div>
+        </div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    assert_eq!(heights(page, rgb(255, 0, 0)), [45.0]);
+}
