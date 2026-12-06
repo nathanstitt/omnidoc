@@ -11,7 +11,6 @@
 mod postscript;
 mod sampled;
 
-use std::fmt;
 use std::sync::Arc;
 
 use omnidoc_pdf::{int_value, number, Dict, Document, Object};
@@ -19,50 +18,79 @@ use omnidoc_pdf::{int_value, number, Dict, Document, Object};
 use postscript::PostScript;
 use sampled::Sampled;
 
-/// A function cannot be parsed.
-#[derive(Debug)]
-pub struct Error {
-    message: String,
-    source: Option<omnidoc_pdf::Error>,
-}
-
-impl Error {
-    pub(crate) fn new(message: impl Into<String>) -> Self {
-        Error {
-            message: message.into(),
-            source: None,
-        }
-    }
-
-    pub(crate) fn stream(context: &str, source: omnidoc_pdf::Error) -> Self {
-        Error {
-            message: format!("{context}: {source}"),
-            source: Some(source),
-        }
-    }
-
-    fn within(self, context: String) -> Self {
-        Error {
-            message: format!("{context}: {}", self.message),
-            source: self.source,
-        }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "function: {}", self.message)
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.source.as_ref().map(|e| e as _)
-    }
-}
-
-pub(crate) fn err<T>(message: impl Into<String>) -> Result<T, Error> {
-    Err(Error::new(message))
+/// A function that cannot be parsed. `kind` is the `/FunctionType`.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// Functions nested deeper than the limit, as a `/Functions` entry that
+    /// refers to its own function makes them.
+    #[error("functions nested deeper than {0}")]
+    TooDeep(usize),
+    #[error("empty function array")]
+    EmptyArray,
+    /// An element of a function array that is not a valid function.
+    #[error("function array element {index}")]
+    Element {
+        index: usize,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("object is not a dictionary, stream or array")]
+    NotFunction,
+    #[error("missing or invalid /FunctionType")]
+    NoType,
+    #[error("unsupported /FunctionType {0}")]
+    UnsupportedType(i64),
+    #[error("missing or invalid /{0} array")]
+    MissingArray(&'static str),
+    #[error("type {0} function is not a stream")]
+    NotStream(u8),
+    /// An array of the wrong length.
+    #[error("type {kind} /{key} has {len} values, want {want}")]
+    Length {
+        kind: u8,
+        key: &'static str,
+        len: usize,
+        want: usize,
+    },
+    #[error("type 0 /Domain ({domain}) or /Range ({range}) has an odd length")]
+    OddDomainRange { domain: usize, range: usize },
+    #[error("type 0 /Size[{0}] invalid")]
+    Size(usize),
+    #[error("type 0 invalid /BitsPerSample")]
+    BitsPerSample,
+    #[error("type 0 sample data too short for the samples at {0} bits")]
+    ShortSamples(usize),
+    #[error("type 2 missing or invalid /N")]
+    Exponent,
+    #[error("type 2 /C0 ({c0}) and /C1 ({c1}) lengths differ")]
+    C0C1 { c0: usize, c1: usize },
+    #[error("type 3 missing /Functions")]
+    NoFunctions,
+    /// A subfunction of a stitching function that is not valid.
+    #[error("type 3 subfunction {index}")]
+    Subfunction {
+        index: usize,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error("type 4 /Range has an odd length")]
+    OddRange,
+    /// The stream of a sampled or PostScript function does not decode.
+    #[error("type {kind} function stream")]
+    Stream {
+        kind: u8,
+        #[source]
+        source: omnidoc_pdf::Error,
+    },
+    #[error("type 4 program does not start with '{{'")]
+    NoBrace,
+    #[error("type 4 program has tokens after its end")]
+    Trailing,
+    #[error("type 4 program has unbalanced braces")]
+    Unbalanced,
+    #[error("type 4 program word {0:?} is not a number or an operator")]
+    Word(String),
 }
 
 /// The limit on the nesting of stitching functions and arrays. A
@@ -119,38 +147,38 @@ impl Function {
 
 fn parse_depth(doc: &Document, obj: &Object, depth: usize) -> Result<Function, Error> {
     if depth > MAX_FUNCTION_DEPTH {
-        return err(format!(
-            "nesting too deep (>{MAX_FUNCTION_DEPTH}); cyclic /Functions reference?"
-        ));
+        return Err(Error::TooDeep(MAX_FUNCTION_DEPTH));
     }
     let resolved = doc.resolve(obj);
     let dict = match &resolved {
         // An empty array is a nil slice in Go, and so is "not a function".
-        Object::Array(arr) if arr.is_empty() => return err("empty function array"),
+        Object::Array(arr) if arr.is_empty() => return Err(Error::EmptyArray),
         Object::Array(arr) => {
             let members = arr
                 .iter()
                 .enumerate()
-                .map(|(i, e)| {
-                    parse_depth(doc, e, depth + 1)
-                        .map_err(|e| e.within(format!("array element {i}")))
+                .map(|(index, e)| {
+                    parse_depth(doc, e, depth + 1).map_err(|e| Error::Element {
+                        index,
+                        source: Box::new(e),
+                    })
                 })
                 .collect::<Result<_, _>>()?;
             return Ok(Function::Array(members));
         }
         Object::Dict(d) => d.clone(),
         Object::Stream(s) => s.dict.clone(),
-        _ => return err("object is not a dict, stream, or array"),
+        _ => return Err(Error::NotFunction),
     };
     let Some(function_type) = doc.get_int(dict.get("FunctionType")) else {
-        return err("missing or invalid /FunctionType");
+        return Err(Error::NoType);
     };
     match function_type {
         0 => Sampled::parse(doc, &resolved).map(Function::Sampled),
         2 => Exponential::parse(doc, &dict).map(Function::Exponential),
         3 => Stitching::parse(doc, &dict, depth).map(Function::Stitching),
         4 => PostScript::parse(doc, &resolved).map(Function::PostScript),
-        other => err(format!("unsupported /FunctionType {other}")),
+        other => Err(Error::UnsupportedType(other)),
     }
 }
 
@@ -165,10 +193,9 @@ pub(crate) fn float_array(doc: &Document, o: Option<&Object>) -> Option<Vec<f64>
 pub(crate) fn require_float_array(
     doc: &Document,
     dict: &Dict,
-    key: &str,
+    key: &'static str,
 ) -> Result<Vec<f64>, Error> {
-    float_array(doc, dict.get(key))
-        .ok_or_else(|| Error::new(format!("missing or invalid /{key} array")))
+    float_array(doc, dict.get(key)).ok_or(Error::MissingArray(key))
 }
 
 /// Clamps to an interval. The ends can be in the other order.
@@ -222,22 +249,23 @@ impl Exponential {
     fn parse(doc: &Document, dict: &Dict) -> Result<Self, Error> {
         let domain = require_float_array(doc, dict, "Domain")?;
         if domain.len() < 2 {
-            return err(format!(
-                "Type 2 /Domain needs 2 values, got {}",
-                domain.len()
-            ));
+            return Err(Error::Length {
+                kind: 2,
+                key: "Domain",
+                len: domain.len(),
+                want: 2,
+            });
         }
         let Some(n) = doc.resolve_opt(dict.get("N")).as_ref().and_then(number) else {
-            return err("Type 2 missing or invalid /N");
+            return Err(Error::Exponent);
         };
         let c0 = float_array(doc, dict.get("C0")).unwrap_or_else(|| vec![0.0]);
         let c1 = float_array(doc, dict.get("C1")).unwrap_or_else(|| vec![1.0]);
         if c0.len() != c1.len() {
-            return err(format!(
-                "Type 2 /C0 ({}) and /C1 ({}) length mismatch",
-                c0.len(),
-                c1.len()
-            ));
+            return Err(Error::C0C1 {
+                c0: c0.len(),
+                c1: c1.len(),
+            });
         }
         Ok(Exponential {
             domain: [domain[0], domain[1]],
@@ -292,24 +320,28 @@ impl Stitching {
     fn parse(doc: &Document, dict: &Dict, depth: usize) -> Result<Self, Error> {
         let domain = require_float_array(doc, dict, "Domain")?;
         if domain.len() < 2 {
-            return err(format!(
-                "Type 3 /Domain needs 2 values, got {}",
-                domain.len()
-            ));
+            return Err(Error::Length {
+                kind: 3,
+                key: "Domain",
+                len: domain.len(),
+                want: 2,
+            });
         }
         let Some(fn_arr) = doc
             .get_array(dict.get("Functions"))
             .filter(|a| !a.is_empty())
         else {
-            return err("Type 3 missing /Functions");
+            return Err(Error::NoFunctions);
         };
         let k = fn_arr.len();
         let functions: Vec<Function> = fn_arr
             .iter()
             .enumerate()
-            .map(|(i, fo)| {
-                parse_depth(doc, fo, depth + 1)
-                    .map_err(|e| e.within(format!("Type 3 subfunction {i}")))
+            .map(|(index, fo)| {
+                parse_depth(doc, fo, depth + 1).map_err(|e| Error::Subfunction {
+                    index,
+                    source: Box::new(e),
+                })
             })
             .collect::<Result<_, _>>()?;
 
@@ -326,19 +358,21 @@ impl Stitching {
             require_float_array(doc, dict, "Bounds")?
         };
         if bounds.len() != k - 1 {
-            return err(format!(
-                "Type 3 /Bounds has {} values, want k-1={}",
-                bounds.len(),
-                k - 1
-            ));
+            return Err(Error::Length {
+                kind: 3,
+                key: "Bounds",
+                len: bounds.len(),
+                want: k - 1,
+            });
         }
         let encode = require_float_array(doc, dict, "Encode")?;
         if encode.len() != 2 * k {
-            return err(format!(
-                "Type 3 /Encode has {} values, want 2k={}",
-                encode.len(),
-                2 * k
-            ));
+            return Err(Error::Length {
+                kind: 3,
+                key: "Encode",
+                len: encode.len(),
+                want: 2 * k,
+            });
         }
         Ok(Stitching {
             domain: [domain[0], domain[1]],

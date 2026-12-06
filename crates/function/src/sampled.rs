@@ -1,8 +1,7 @@
 use omnidoc_pdf::{Document, Object};
 
 use crate::{
-    clamp, clamp_to_range, dict_int, err, float_array, interp, object_int, require_float_array,
-    Error,
+    clamp, clamp_to_range, dict_int, float_array, interp, object_int, require_float_array, Error,
 };
 
 /// Type 0: a table of samples with multilinear interpolation.
@@ -31,37 +30,41 @@ pub struct Sampled {
 impl Sampled {
     pub(crate) fn parse(doc: &Document, obj: &Object) -> Result<Self, Error> {
         let Object::Stream(stream) = doc.resolve(obj) else {
-            return err("Type 0 must be a stream");
+            return Err(Error::NotStream(0));
         };
         let dict = &stream.dict;
 
         let domain = require_float_array(doc, dict, "Domain")?;
         let range = require_float_array(doc, dict, "Range")?;
         if domain.len() % 2 != 0 || range.len() % 2 != 0 {
-            return err(format!(
-                "Type 0 /Domain ({}) or /Range ({}) malformed",
-                domain.len(),
-                range.len()
-            ));
+            return Err(Error::OddDomainRange {
+                domain: domain.len(),
+                range: range.len(),
+            });
         }
         let (m, n) = (domain.len() / 2, range.len() / 2);
 
-        let size_arr = doc.get_array(dict.get("Size")).filter(|a| a.len() == m);
-        let Some(size_arr) = size_arr else {
-            return err(format!("Type 0 /Size does not have m={m} entries"));
-        };
+        let size_arr = doc.get_array(dict.get("Size")).unwrap_or_default();
+        if size_arr.len() != m {
+            return Err(Error::Length {
+                kind: 0,
+                key: "Size",
+                len: size_arr.len(),
+                want: m,
+            });
+        }
         let mut size = Vec::with_capacity(m);
         for (i, e) in size_arr.iter().enumerate() {
             match object_int(doc, e).filter(|&s| s >= 1) {
                 Some(s) => size.push(s),
-                None => return err(format!("Type 0 /Size[{i}] invalid")),
+                None => return Err(Error::Size(i)),
             }
         }
 
         let bps = dict_int(doc, dict, "BitsPerSample")
             .filter(|b| matches!(b, 1 | 2 | 4 | 8 | 12 | 16 | 24 | 32));
         let Some(bps) = bps else {
-            return err("Type 0 invalid /BitsPerSample");
+            return Err(Error::BitsPerSample);
         };
         let bps = bps as usize;
 
@@ -70,24 +73,26 @@ impl Sampled {
             None => size.iter().flat_map(|&s| [0.0, (s - 1) as f64]).collect(),
         };
         if encode.len() != 2 * m {
-            return err(format!(
-                "Type 0 /Encode has {} values, want 2m={}",
-                encode.len(),
-                2 * m
-            ));
+            return Err(Error::Length {
+                kind: 0,
+                key: "Encode",
+                len: encode.len(),
+                want: 2 * m,
+            });
         }
         let decode = float_array(doc, dict.get("Decode")).unwrap_or_else(|| range.clone());
         if decode.len() != 2 * n {
-            return err(format!(
-                "Type 0 /Decode has {} values, want 2n={}",
-                decode.len(),
-                2 * n
-            ));
+            return Err(Error::Length {
+                kind: 0,
+                key: "Decode",
+                len: decode.len(),
+                want: 2 * n,
+            });
         }
 
         let (data, _) = doc
             .decoded_stream(&stream)
-            .map_err(|e| Error::stream("Type 0 decode stream", e))?;
+            .map_err(|source| Error::Stream { kind: 0, source })?;
 
         // The sample count comes from the file. Go multiplies with wraparound
         // and allocates the table before it reads; a count that the data
@@ -101,9 +106,7 @@ impl Sampled {
                     .is_some_and(|bits| bits <= data.len() as u64 * 8)
             });
         let Some(count) = count else {
-            return err(format!(
-                "Type 0 sample data too short for the samples at {bps} bits"
-            ));
+            return Err(Error::ShortSamples(bps));
         };
         let size: Vec<usize> = size.into_iter().map(|s| s as usize).collect();
 

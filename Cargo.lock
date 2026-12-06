@@ -917,6 +917,7 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "omnidoc-pdf",
+ "thiserror",
  "tracing",
 ]
 

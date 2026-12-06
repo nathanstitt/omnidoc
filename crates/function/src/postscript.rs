@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use omnidoc_pdf::{Document, Object};
 
-use crate::{clamp, clamp_to_range, err, require_float_array, Error};
+use crate::{clamp, clamp_to_range, require_float_array, Error};
 
 /// Type 4: a PostScript calculator program.
 #[derive(Debug, Clone)]
@@ -44,26 +44,26 @@ enum Word {
 impl PostScript {
     pub(crate) fn parse(doc: &Document, obj: &Object) -> Result<Self, Error> {
         let Object::Stream(stream) = doc.resolve(obj) else {
-            return err("Type 4 must be a stream");
+            return Err(Error::NotStream(4));
         };
         let dict = &stream.dict;
         let domain = require_float_array(doc, dict, "Domain")?;
         let range = require_float_array(doc, dict, "Range")?;
         if range.len() % 2 != 0 {
-            return err("Type 4 /Range malformed");
+            return Err(Error::OddRange);
         }
         let (data, _) = doc
             .decoded_stream(&stream)
-            .map_err(|e| Error::stream("Type 4 decode stream", e))?;
+            .map_err(|source| Error::Stream { kind: 4, source })?;
 
         let words = tokenize(&data);
         let mut words = words.iter();
         if !matches!(words.next(), Some(Word::LeftBrace)) {
-            return err("Type 4 parse: expected '{'");
+            return Err(Error::NoBrace);
         }
         let program = parse_block(&mut words)?;
         if words.next().is_some() {
-            return err("Type 4 trailing tokens after program");
+            return Err(Error::Trailing);
         }
         Ok(PostScript {
             domain,
@@ -194,16 +194,12 @@ fn parse_block<'a>(words: &mut impl Iterator<Item = &'a Word>) -> Result<Vec<Tok
     let mut body = Vec::new();
     loop {
         body.push(match words.next() {
-            None => return err("Type 4 parse: unbalanced braces: missing '}'"),
+            None => return Err(Error::Unbalanced),
             Some(Word::RightBrace) => return Ok(body),
             Some(Word::LeftBrace) => Token::Procedure(parse_block(words)?),
             Some(Word::Value(v)) => Token::Value(*v),
             Some(Word::Operator(op)) if OPERATORS.contains(&&**op) => Token::Operator(op.clone()),
-            Some(Word::Operator(op)) => {
-                return err(format!(
-                    "Type 4 parse: {op:?} is not a number or an operator"
-                ))
-            }
+            Some(Word::Operator(op)) => return Err(Error::Word(op.to_string())),
         });
     }
 }
