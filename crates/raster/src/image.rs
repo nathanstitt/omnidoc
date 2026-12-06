@@ -809,15 +809,10 @@ pub(crate) fn decode_image_xobject(
     Ok(base.into_pixmap())
 }
 
-/// Decodes an inline image. The abbreviated keys and colour space names
-/// (ISO 32000-1 Tables 92 and 93) become the full names first.
-pub(crate) fn decode_inline_image(
-    doc: &Document,
-    dict: &Dict,
-    data: &[u8],
-    fill: Rgba8,
-) -> Result<Pixmap, ImageError> {
-    let full_key = |k: &Name| match k.as_bytes() {
+/// The full name of an abbreviated key of an inline image (ISO 32000-1
+/// Table 92).
+fn inline_full_key(key: &Name) -> Option<&'static str> {
+    Some(match key.as_bytes() {
         b"W" => "Width",
         b"H" => "Height",
         b"BPC" => "BitsPerComponent",
@@ -827,18 +822,67 @@ pub(crate) fn decode_inline_image(
         b"DP" => "DecodeParms",
         b"IM" => "ImageMask",
         b"I" => "Interpolate",
-        _ => "",
+        _ => return None,
+    })
+}
+
+/// A filter name of an inline image with the abbreviation (ISO 32000-1
+/// Table 93) written out in full. Only an inline image may use the
+/// abbreviations, so the filter decoder knows only the full names.
+fn inline_full_filter(o: &Object) -> Object {
+    let full = |name: &Name| match name.as_bytes() {
+        b"AHx" => Name::from("ASCIIHexDecode"),
+        b"A85" => Name::from("ASCII85Decode"),
+        b"LZW" => Name::from("LZWDecode"),
+        b"Fl" => Name::from("FlateDecode"),
+        b"RL" => Name::from("RunLengthDecode"),
+        b"CCF" => Name::from("CCITTFaxDecode"),
+        b"DCT" => Name::from("DCTDecode"),
+        _ => name.clone(),
     };
+    match o {
+        Object::Name(n) => Object::Name(full(n)),
+        Object::Array(a) => Object::Array(std::sync::Arc::new(
+            a.iter()
+                .map(|e| match e {
+                    Object::Name(n) => Object::Name(full(n)),
+                    other => other.clone(),
+                })
+                .collect(),
+        )),
+        other => other.clone(),
+    }
+}
+
+/// Decodes an inline image. The abbreviated keys, colour space names and
+/// filter names (ISO 32000-1 Tables 92 and 93) become the full names first.
+pub(crate) fn decode_inline_image(
+    doc: &Document,
+    dict: &Dict,
+    data: &[u8],
+    fill: Rgba8,
+) -> Result<Pixmap, ImageError> {
     // A null value is an absent key (ISO 32000-1 7.3.9), so it does not
     // hide the same key in the other form (`/DecodeParms null /DP << >>`).
-    let mut norm: Dict = dict
-        .iter()
-        .filter(|(_, v)| !matches!(v, Object::Null))
-        .map(|(k, v)| match full_key(k) {
-            "" => (k.clone(), v.clone()),
-            full => (Name::from(full), v.clone()),
-        })
-        .collect();
+    let present = || dict.iter().filter(|(_, v)| !matches!(v, Object::Null));
+    // The abbreviated keys go in first and the other keys after them, so
+    // that a full key wins over its abbreviation (`/Width 2 /W 3` is 2 wide),
+    // whatever the order of the keys.
+    let mut norm = Dict::new();
+    for (k, v) in present() {
+        if let Some(full) = inline_full_key(k) {
+            norm.insert(Name::from(full), v.clone());
+        }
+    }
+    for (k, v) in present() {
+        if inline_full_key(k).is_none() {
+            norm.insert(k.clone(), v.clone());
+        }
+    }
+    if let Some(filter) = norm.get("Filter") {
+        let filter = inline_full_filter(filter);
+        norm.insert(Name::from("Filter"), filter);
+    }
     if let Some(Object::Name(name)) = norm.get("ColorSpace") {
         let full = match name.as_bytes() {
             b"G" => "DeviceGray",
@@ -1134,6 +1178,55 @@ mod tests {
         let pix =
             decode_inline_image(&Document::empty(), &dict, &rows_zlib, Rgba8::default()).unwrap();
         assert_eq!(pix.data, [10, 10, 10, 255, 15, 15, 15, 255]);
+    }
+
+    fn inline(entries: &[(&str, Object)], data: &[u8]) -> Result<Pixmap, ImageError> {
+        let dict: Dict = entries
+            .iter()
+            .map(|(k, v)| (Name::from(*k), v.clone()))
+            .collect();
+        decode_inline_image(&Document::empty(), &dict, data, Rgba8::default())
+    }
+
+    // Rule `filter-abbreviations-inline-only`: an inline image writes its
+    // abbreviated filter names out in full (ISO 32000-1 Table 93), the only
+    // place where they are allowed; a full key wins over its abbreviation.
+    #[test]
+    fn inline_image_abbreviations() {
+        let filters = Object::Array(std::sync::Arc::new(vec![name("AHx"), name("RL")]));
+        let pix = inline(
+            &[
+                ("W", Object::Integer(2)),
+                ("H", Object::Integer(1)),
+                ("BPC", Object::Integer(8)),
+                ("CS", name("G")),
+                ("F", filters),
+            ],
+            // Run-length: copy the 2 bytes 0x10 0x20, then the end.
+            b"01 10 20 80>",
+        )
+        .unwrap();
+        assert_eq!(pix.data, [0x10, 0x10, 0x10, 255, 0x20, 0x20, 0x20, 255]);
+
+        // The full keys say 1 x 1 gray; the abbreviations say 2 x 1 RGB, for
+        // which the one byte is short.
+        let pix = inline(
+            &[
+                ("W", Object::Integer(2)),
+                ("Width", Object::Integer(1)),
+                ("H", Object::Integer(1)),
+                ("Height", Object::Integer(1)),
+                ("BPC", Object::Integer(4)),
+                ("BitsPerComponent", Object::Integer(8)),
+                ("CS", name("RGB")),
+                ("ColorSpace", name("G")),
+                ("F", name("AHx")),
+                ("Filter", Object::Null),
+            ],
+            b"80>",
+        )
+        .unwrap();
+        assert_eq!(pix.data, [0x80, 0x80, 0x80, 255]);
     }
 
     #[test]

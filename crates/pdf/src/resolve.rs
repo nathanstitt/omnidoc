@@ -283,4 +283,20 @@ mod tests {
             assert_eq!(decode(&dict), [0, 10, 2, 5], "{dict}");
         }
     }
+
+    // Rule `filter-abbreviations-inline-only`: `/Fl` is the abbreviation of
+    // an inline image (ISO 32000-1 Table 93), not a stream filter.
+    #[test]
+    fn abbreviated_filter_is_not_a_stream_filter() {
+        let Ok(Some(ContentItem::Operand(Object::Dict(dict)))) =
+            ContentScanner::new(b"<< /Filter /Fl >>").next_item()
+        else {
+            panic!("not a dictionary");
+        };
+        let stream = Stream {
+            dict,
+            raw: ROWS_ZLIB.to_vec(),
+        };
+        assert!(Document::empty().decoded_stream(&stream).is_err());
+    }
 }

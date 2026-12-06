@@ -256,6 +256,18 @@ fn unsupported_image_filter() {
     assert!(is_image_filter("DCTDecode"));
 }
 
+// Rule `filter-abbreviations-inline-only`: the abbreviated filter names
+// (ISO 32000-1 Table 93) are for inline images only; the inline image
+// decoder writes them out in full, so this crate knows only the full names.
+#[test]
+fn abbreviated_filter_names_are_unknown() {
+    for name in ["AHx", "A85", "LZW", "Fl", "RL", "CCF"] {
+        let err = decode(b"41>", &[Stage::new(name)]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Unsupported, "{name}");
+    }
+    assert!(!is_image_filter("DCT"));
+}
+
 struct BitWriter {
     out: Vec<u8>,
     cur: u8,
@@ -333,9 +345,13 @@ fn lzw_early_change_out_of_range_is_an_error() {
 
 #[test]
 fn error_names_the_stage() {
-    let err = decode(b"zz>", &[Stage::new("RL"), Stage::new("AHx")]).unwrap_err();
+    let err = decode(
+        b"zz>",
+        &[Stage::new("RunLengthDecode"), Stage::new("ASCIIHexDecode")],
+    )
+    .unwrap_err();
     assert_eq!((err.stage(), err.kind()), (1, ErrorKind::Malformed));
-    assert_eq!(err.to_string(), "filter 1 (AHx)");
+    assert_eq!(err.to_string(), "filter 1 (ASCIIHexDecode)");
     assert_eq!(err.cause(), &StageError::HexDigit('z'));
     let source = std::error::Error::source(&err).map(ToString::to_string);
     assert_eq!(source.as_deref(), Some("invalid hex digit 'z'"));
@@ -345,12 +361,12 @@ fn error_names_the_stage() {
 fn limit_is_checked_after_each_stage() {
     let input = [129, 7].repeat(10); // 10 runs of 128 bytes
     assert_eq!(
-        decode_with_limit(&input, &[Stage::new("RL")], 1280)
+        decode_with_limit(&input, &[Stage::new("RunLengthDecode")], 1280)
             .unwrap()
             .len(),
         1280
     );
-    let err = decode_with_limit(&input, &[Stage::new("RL")], 1279).unwrap_err();
+    let err = decode_with_limit(&input, &[Stage::new("RunLengthDecode")], 1279).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::TooLarge);
 }
 

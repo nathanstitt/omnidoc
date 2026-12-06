@@ -255,24 +255,26 @@ pub fn decode_with_limit<'a>(
 
 /// Decodes one stage. `None` means that the stage gives its input back
 /// unchanged, with no copy.
+///
+/// The names are the full names. The abbreviations of ISO 32000-1 Table 93
+/// are for inline images only; the inline image decoder writes them out in
+/// full.
 fn decode_stage(data: &[u8], st: &Stage, limit: u64) -> Result<Option<Vec<u8>>, StageError> {
     match st.name.as_str() {
-        "FlateDecode" | "Fl" => {
+        "FlateDecode" => {
             let out = flate::flate_decode(data, limit)?;
             Ok(Some(predictor::apply(out, &st.params)?))
         }
-        "LZWDecode" | "LZW" => {
+        "LZWDecode" => {
             let out = lzw::lzw_decode(data, st.params.early_change.unwrap_or(1))?;
             Ok(Some(predictor::apply(out, &st.params)?))
         }
-        "ASCIIHexDecode" | "AHx" => ascii::ascii_hex_decode(data).map(Some),
-        "ASCII85Decode" | "A85" => ascii::ascii85_decode(data).map(Some),
-        "RunLengthDecode" | "RL" => Ok(Some(ascii::run_length_decode(data))),
+        "ASCIIHexDecode" => ascii::ascii_hex_decode(data).map(Some),
+        "ASCII85Decode" => ascii::ascii85_decode(data).map(Some),
+        "RunLengthDecode" => Ok(Some(ascii::run_length_decode(data))),
         // The result is packed 1-bit rows, which the image decoder reads as
         // a 1-bit DeviceGray image.
-        "CCITTFaxDecode" | "CCF" => {
-            ccitt::ccitt_decode(data, st.params.ccitt.as_ref(), limit).map(Some)
-        }
+        "CCITTFaxDecode" => ccitt::ccitt_decode(data, st.params.ccitt.as_ref(), limit).map(Some),
         name if is_image_filter(name) => Err(StageError::ImageFilter),
         _ => Err(StageError::Unsupported),
     }
@@ -281,5 +283,5 @@ fn decode_stage(data: &[u8], st: &Stage, limit: u64) -> Result<Option<Vec<u8>>, 
 /// Reports whether the named filter is an image codec that [`decode`] leaves
 /// encoded (it is decoded when the image is drawn).
 pub fn is_image_filter(name: &str) -> bool {
-    matches!(name, "DCTDecode" | "DCT" | "JPXDecode" | "JBIG2Decode")
+    matches!(name, "DCTDecode" | "JPXDecode" | "JBIG2Decode")
 }
