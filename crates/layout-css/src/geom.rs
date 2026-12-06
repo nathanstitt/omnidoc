@@ -132,11 +132,9 @@ pub(crate) fn clips(b: &BoxNode) -> bool {
     !b.style.overflow.is_empty() && b.style.overflow != "visible"
 }
 
-/// Reports whether a box has a transform. An anonymous box has the zero
-/// style: its transform is all zeros, and that is no transform.
+/// Reports whether a box has a transform.
 pub(crate) fn transformed(b: &BoxNode) -> bool {
-    let t = b.style.transform;
-    t != omnidoc_css::Transform::default() && !t.is_identity()
+    !b.style.transform.is_identity()
 }
 
 pub(crate) fn filtered(b: &BoxNode) -> bool {

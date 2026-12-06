@@ -158,6 +158,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   of its inline boxes and the origin of its transform in place; they now move with the box).
 - Layout: `caption-positioned` (a relatively positioned box in a table caption was not drawn; a
   caption is now a block formatting context that paints its positioned descendants).
+- Layout: `anon-fragment-identity` (the content of an anonymous table cell was painted under a
+  zero matrix and was not drawn; an anonymous box now has the identity transform).
 
 ## [1.1.2] — 2026-10-29
 

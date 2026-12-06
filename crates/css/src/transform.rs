@@ -9,9 +9,10 @@ use crate::varsubst::match_paren;
 /// fractions of the box (`pct_x` of the width, `pct_y` of the height), which
 /// the layout resolves.
 ///
-/// The default value is all zeros (the Go zero value), not the identity: an
-/// anonymous box has that style.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// The default value is the identity, so an anonymous box, which has the
+/// default style, has no transform (rule anon-fragment-identity; the Go zero
+/// value was all zeros).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
     pub a: f64,
     pub b: f64,
@@ -21,6 +22,12 @@ pub struct Transform {
     pub f: f64,
     pub pct_x: f64,
     pub pct_y: f64,
+}
+
+impl Default for Transform {
+    fn default() -> Transform {
+        Transform::IDENTITY
+    }
 }
 
 impl Transform {
@@ -214,6 +221,6 @@ mod tests {
         ] {
             assert!(parse_transform(bad, 16.0).is_none(), "{bad}");
         }
-        assert!(Transform::IDENTITY.is_identity() && !Transform::default().is_identity());
+        assert!(Transform::IDENTITY.is_identity() && Transform::default().is_identity());
     }
 }

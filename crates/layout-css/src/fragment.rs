@@ -209,8 +209,7 @@ impl Fragment<'_> {
     }
 
     /// The matrix of the CSS transform of the box, about the centre of the
-    /// border box. An anonymous box has the zero style, and its transform
-    /// (all zeros) is not the identity: Go has the same result.
+    /// border box; `None` for the identity (an anonymous box too).
     fn transform_matrix(&self) -> Option<Matrix> {
         let t = self.node?.style.transform;
         if t.is_identity() {

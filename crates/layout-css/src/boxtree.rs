@@ -156,9 +156,9 @@ pub struct MarkerContent {
     pub outside: bool,
 }
 
-/// One box. An anonymous box has the zero style (each value 0 or empty),
-/// but an anonymous inline, which has the style of the inline that was
-/// split.
+/// One box. An anonymous box has the default style (each value 0 or empty,
+/// and the identity transform), but an anonymous inline, which has the
+/// style of the inline that was split.
 #[derive(Debug, Clone, Default)]
 pub struct BoxNode {
     pub kind: BoxKind,

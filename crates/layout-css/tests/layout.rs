@@ -309,3 +309,22 @@ fn table_caption_keeps_positioned_descendants() {
     assert_eq!(red[0].1, 5.0);
     assert_eq!(backgrounds(page, rgb(0, 0, 255)).len(), 1);
 }
+
+// An anonymous box (here the cell around the content of a table, CSS 2.1
+// §17.2.1) has no transform: its fragment is painted with no matrix, not a
+// zero matrix that collapses its content to a point.
+#[test]
+fn anonymous_fragment_has_the_identity_transform() {
+    let html = r#"<html><body style="margin:0"><div style="display:table">
+        <div style="width:40px; height:20px; background:rgb(255,0,0)"></div>
+        </div></body></html>"#;
+    let page = &pages(html, 400.0, 0.0)[0];
+    let transforms = page
+        .items
+        .iter()
+        .filter(|it| matches!(it, Item::TransformPush(_)))
+        .count();
+    assert_eq!(transforms, 0);
+    let p = raster(page, 100, 40);
+    assert_eq!(pixel(&p, 20, 10), [255, 0, 0]);
+}

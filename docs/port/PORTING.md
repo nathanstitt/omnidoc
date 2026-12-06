@@ -570,8 +570,8 @@ Design differences from Go:
   is the node.
 - The several `Build…` functions of Go are one `build` with a media parameter.
 - There is no panic recovery around box generation.
-- `css::Transform::default()` is all zeros (the Go zero value): an anonymous box has the zero
-  style, and its dump must be equal.
+- `css::Transform::default()` is the identity (the Go zero value is all zeros), so an
+  anonymous box, which has the default style, has no transform (rule `anon-fragment-identity`).
 
 ## CSS layout engine (in progress)
 
@@ -636,11 +636,7 @@ Design differences from Go:
 - GIF, WebP and HEIF images do not decode yet (logged).
 - An SVG reference is found by its text (`.svg`, `data:image/svg`); Go reads the content.
 
-Quirks kept:
-
-- The fragment of an anonymous box has the zero style, and its transform (all zeros) is not
-  the identity. Where such a fragment is painted by `append_items` directly, Go and Rust push
-  a zero matrix.
+The Go quirks that the port first kept here are fixed (see "Fixed after the port").
 
 ## SVG filter primitives
 
@@ -2448,6 +2444,16 @@ Go defects that the port copied, then fixed. The tests are in
   `table_caption_keeps_positioned_descendants` in `crates/layout-css/tests/layout.rs`. No
   snapshot changes: the corpus has no caption with a positioned descendant, and no caption whose
   margins or floats a new formatting context changes.
+- `anon-fragment-identity`: an anonymous box has the default style, and the default
+  `css::Transform` was all zeros (the Go zero value), which is not the identity. Where the
+  fragment of such a box is painted by `append_items` directly (an anonymous table cell, a
+  block formatting context), a zero matrix was pushed and its content collapsed to a point: the
+  content of `<div style="display:table"><div>…</div></div>` was not drawn.
+  `Transform::default()` is now the identity, and `transformed` is "not the identity" (so
+  `transform: scale(0)`, also all zeros, is a transform, with its stacking context, as CSS
+  Transforms 1 §3 says). Test: `anonymous_fragment_has_the_identity_transform` in
+  `crates/layout-css/tests/layout.rs`. No snapshot changes: no anonymous cell of the corpus is
+  painted by `append_items`.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
