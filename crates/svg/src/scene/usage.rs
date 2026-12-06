@@ -5,14 +5,103 @@ use omnidoc_render::{Matrix, Path};
 use super::builder::{element_opacity, fragment_id, gradient_coord, SceneBuilder, Viewport};
 use super::{Group, Node};
 use crate::cascade::CascadeCtx;
-use crate::doc::ElId;
+use crate::doc::{Document, ElId};
 use crate::geom::{parse_length, ViewBox};
+use crate::index::DocIndex;
 use crate::style::{Overflow, Style};
 
 /// The largest depth of `use` elements in the content of `use` elements.
 pub(super) const MAX_USE_DEPTH: usize = 64;
 /// The largest number of `use` instances in one document.
 pub(super) const MAX_USE_NODES: usize = 100_000;
+
+/// The `use` elements on a circular reference, by element. SVG 2 §5.6: such
+/// a `use` is in error, so it draws nothing. The graph has an edge from an
+/// element to each child, and from a `use` to its target, because the
+/// instance of a `use` copies the whole subtree of its target. A `use` has
+/// no edge to its own children: they are not part of its instance. A `use`
+/// is on a cycle if it names itself, or if its strongly connected component
+/// (Tarjan) has more than one element. A `use` that names content with a
+/// cycle in it is not on the cycle.
+pub(super) fn cyclic_uses(doc: &Document, idx: &DocIndex) -> Vec<bool> {
+    let n = doc.elements.len();
+    let target: Vec<Option<ElId>> = doc
+        .elements
+        .iter()
+        .map(|el| {
+            if !el.is_svg() || el.local != "use" {
+                return None;
+            }
+            let t = *idx.ids.get(fragment_id(el.attr("href")?)?)?;
+            let t_el = doc.el(t);
+            (t_el.is_svg() && t_el.local != "svg").then_some(t)
+        })
+        .collect();
+    let edges = |v: ElId| -> &[ElId] {
+        let el = doc.el(v);
+        if el.is_svg() && el.local == "use" {
+            target[v].as_slice()
+        } else {
+            &el.kids
+        }
+    };
+
+    const UNSEEN: usize = usize::MAX;
+    let mut order = vec![UNSEEN; n];
+    let mut low = vec![0; n];
+    let mut on_stack = vec![false; n];
+    let mut stack = Vec::new();
+    let mut next = 0;
+    let mut cyclic = vec![false; n];
+    for root in 0..n {
+        if order[root] != UNSEEN {
+            continue;
+        }
+        // An explicit call stack of (element, index of its next edge): a
+        // recursion could overflow on a deep document.
+        let mut calls = vec![(root, 0)];
+        order[root] = next;
+        low[root] = next;
+        next += 1;
+        stack.push(root);
+        on_stack[root] = true;
+        while let Some(&(v, i)) = calls.last() {
+            if let Some(&w) = edges(v).get(i) {
+                if let Some(top) = calls.last_mut() {
+                    top.1 += 1;
+                }
+                if order[w] == UNSEEN {
+                    order[w] = next;
+                    low[w] = next;
+                    next += 1;
+                    stack.push(w);
+                    on_stack[w] = true;
+                    calls.push((w, 0));
+                } else if on_stack[w] {
+                    low[v] = low[v].min(order[w]);
+                }
+                continue;
+            }
+            calls.pop();
+            if let Some(&(parent, _)) = calls.last() {
+                low[parent] = low[parent].min(low[v]);
+            }
+            if low[v] != order[v] {
+                continue;
+            }
+            // `v` is the root of a component: the component is `v` and the
+            // elements above it on the stack.
+            let start = stack.iter().rposition(|&m| m == v).unwrap_or(0);
+            let component = stack.split_off(start);
+            let big = component.len() > 1;
+            for m in component {
+                on_stack[m] = false;
+                cyclic[m] = target[m].is_some_and(|t| big || t == m);
+            }
+        }
+    }
+    cyclic
+}
 
 impl<'a> SceneBuilder<'a> {
     /// The instance of a `use` element: a group with the transform of the
@@ -45,29 +134,17 @@ impl<'a> SceneBuilder<'a> {
             );
             return None;
         }
+        if self.cyclic_uses[id] {
+            self.warn_once_msg(
+                &format!("use-cycle:{target_name}"),
+                "svg: <use> reference is cyclic; treating as unresolved",
+            );
+            return None;
+        }
         self.use_nodes += 1;
-        for open in [el.id.as_str(), target_name] {
-            if !open.is_empty() && self.building_use.contains(open) {
-                self.warn_once_msg(
-                    &format!("use-cycle:{open}"),
-                    "svg: <use> reference is cyclic; treating as unresolved",
-                );
-                return None;
-            }
-        }
-
-        let own = (!el.id.is_empty()).then(|| el.id.clone());
-        if let Some(own) = &own {
-            self.building_use.insert(own.clone());
-        }
-        self.building_use.insert(target_name.to_string());
         self.use_depth += 1;
         let group = self.use_instance(id, target, use_site, ctx);
         self.use_depth -= 1;
-        self.building_use.remove(target_name);
-        if let Some(own) = own {
-            self.building_use.remove(&own);
-        }
         group
     }
 

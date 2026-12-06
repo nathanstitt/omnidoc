@@ -501,14 +501,41 @@ mod tests {
         assert_eq!(shapes(&doc(64)), 0);
     }
 
-    // Go quirk kept: a `use` that names a `use` draws nothing. The target
-    // is marked as open before it is built, and the target finds its own
-    // mark.
+    // Rule `svg-use-of-use`: a `use` that names a `use` draws the target of
+    // that `use`, also in a chain.
     #[test]
-    fn use_of_use_draws_nothing() {
+    fn use_of_use_draws_its_target() {
         let src = format!(
-            r##"<svg {NS}><rect id="r" width="1" height="1"/><use id="a" href="#r"/><use href="#a"/></svg>"##
+            r##"<svg {NS}><rect id="r" width="1" height="1"/><use id="a" href="#r"/><use id="b" href="#a"/><use href="#b"/></svg>"##
         );
-        assert_eq!(shapes(&src), 2);
+        assert_eq!(shapes(&src), 4);
+    }
+
+    // SVG 2 §5.6: a `use` on a circular reference is in error and draws
+    // nothing, also when the cycle goes through an ancestor of the `use`.
+    // The other content of the target is drawn one time.
+    #[test]
+    fn use_on_a_cycle_draws_nothing() {
+        let cases = [
+            (r##"<use id="a" href="#a"/>"##, 0),
+            (r##"<use id="a" href="#b"/><use id="b" href="#a"/>"##, 0),
+            (
+                r##"<g id="g"><use id="u" href="#g"/><rect width="1" height="1"/></g>"##,
+                1,
+            ),
+            (
+                r##"<g id="g"><use href="#b"/></g><use id="b" href="#g"/><rect width="1" height="1"/>"##,
+                1,
+            ),
+            // A `use` that names a group with a cycle inside it is not on
+            // the cycle: it draws the group.
+            (
+                r##"<g id="g"><use id="s" href="#s"/><rect width="1" height="1"/></g><use href="#g"/>"##,
+                2,
+            ),
+        ];
+        for (body, want) in cases {
+            assert_eq!(shapes(&format!("<svg {NS}>{body}</svg>")), want, "{body}");
+        }
     }
 }

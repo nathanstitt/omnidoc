@@ -44,7 +44,10 @@ pub(super) struct SceneBuilder<'a> {
     pub filter_memo: HashMap<String, Arc<Filter>>,
     pub building_filter: HashSet<String>,
     pub building_pattern: HashSet<String>,
+    /// The open `use` elements of a clip path, by id and by target id.
     pub building_use: HashSet<String>,
+    /// For each element: a `use` on a circular reference.
+    pub cyclic_uses: Vec<bool>,
     pub use_depth: usize,
     /// The number of `use` instances in the document: a limit against a
     /// document that multiplies its content.
@@ -122,6 +125,7 @@ impl<'a> SceneBuilder<'a> {
             building_filter: HashSet::new(),
             building_pattern: HashSet::new(),
             building_use: HashSet::new(),
+            cyclic_uses: super::usage::cyclic_uses(doc, idx),
             use_depth: 0,
             use_nodes: 0,
             marker_memo: HashMap::new(),

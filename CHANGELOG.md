@@ -168,6 +168,8 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
   painted whole on the page of its top; each part is now painted on its page).
 - Layout: `paginate-root-children-once` (a visible child of the root other than the body was
   painted on each page, one page margin lower on each; it is now on the first page only).
+- SVG: `svg-use-of-use` (a `use` that named a `use` drew nothing; only a `use` on a real
+  circular reference is now in error, also when the cycle goes through its ancestor).
 
 ## [1.1.2] — 2026-10-29
 

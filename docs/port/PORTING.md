@@ -2484,6 +2484,19 @@ Go defects that the port copied, then fixed. The tests are in
   `Frags::translate`, so each fragment of a page moves one time. Test:
   `root_child_is_on_its_page_once` in `crates/layout-css/tests/layout.rs`. No snapshot changes:
   no corpus document has a visible child of the root other than the body.
+- `svg-use-of-use`: Go marked the target of a `use` as open before it built it, so a `use` that
+  names a `use` found its own mark and drew nothing (a false cycle). SVG 2 §5.6: a `use` is in
+  error only on a circular reference, also through an ancestor (`<g id="g"><use
+  href="#g"/></g>`). `usage::cyclic_uses` now finds the `use` elements on a cycle one time per
+  document: the strongly connected components (Tarjan) of the graph of child edges and `use`
+  to target edges. Such a `use` draws nothing; a `use` that names content with a cycle in it
+  draws that content without the `use` in error. The depth and node limits stay. Tests:
+  `use_of_use_draws_its_target` and `use_on_a_cycle_draws_nothing` in `crates/svg/src/scene/mod.rs`.
+  Snapshots: `structure/use/indirect.svg` (three bars, was two) and
+  `structure/symbol/indirect-symbol-reference.svg` (the symbol is drawn, was empty);
+  `structure/use/indirect-recursive-2.svg` and `-3.svg` (the `use` of an ancestor is in error,
+  so one square, was two); `painting/marker/recursive-5.svg` (the end marker is drawn; its
+  `use` found a false cycle before).
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2534,7 +2547,7 @@ Wrong output (fix):
 
 - Raster: the `/Decode` array of an `/SMask` image is not read, and the `/Decode` of an Indexed
   image is ignored (ISO 32000-1 8.9.5.2).
-- SVG: `use` of a `use` draws nothing; `style` on a `stop` is ignored; `stop-opacity` replaces
+- SVG: `style` on a `stop` is ignored; `stop-opacity` replaces
   the alpha; mask content inherits from the wrong element; a percentage shape attribute is 0; a
   `url()` with leading white space in a mask gives a wrong id.
 - PDF content: text not under a soft mask; a pattern fill skips the graphics sink.
@@ -2582,8 +2595,6 @@ function with size-1 dimensions.
 
 SVG scene (Go quirks kept):
 
-- A `use` that names a `use` draws nothing. Go marks the target as open before it builds it,
-  and the target finds its own mark and reports a cycle.
 - The stops of a gradient read presentation attributes only: a `style` attribute and a
   stylesheet rule on a `stop` have no effect.
 - `stop-opacity` replaces the alpha of `stop-color`; it is not multiplied.
