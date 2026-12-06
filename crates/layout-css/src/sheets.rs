@@ -66,7 +66,11 @@ pub(crate) fn add_author_sheet(
         chain.pop();
     }
     if media != Media::All {
-        for r in sheet.rules.iter_mut().filter(|r| r.media == Media::All) {
+        // A rule for another media type than the sheet applies to neither.
+        sheet
+            .rules
+            .retain(|r| r.media == Media::All || r.media == media);
+        for r in sheet.rules.iter_mut() {
             r.media = media;
         }
     }

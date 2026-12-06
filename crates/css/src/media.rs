@@ -11,6 +11,14 @@ pub enum Media {
     Print,
 }
 
+impl Media {
+    /// The media type of a media query list, as in the `media` attribute of
+    /// a `<style>` or a `<link>`: as the text after `@media`.
+    pub fn from_query(query: &str) -> Media {
+        media_from_prelude(query)
+    }
+}
+
 /// The media type of the text after `@media`: the first `print`, `screen` or
 /// `all`, after `only`, `not` and `and`. Other text gives [`Media::All`], so
 /// that the block applies.

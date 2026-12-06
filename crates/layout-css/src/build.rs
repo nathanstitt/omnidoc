@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use omnidoc_css::{ComputedStyle, FontFace, Media, Origin, OriginSheet, Resolver, Stylesheet};
-use omnidoc_html::{ua_stylesheet, Child, Document, ElementRef};
+use omnidoc_html::{ua_stylesheet, Child, Document, ElementRef, SheetSource};
 use omnidoc_resource::ResourceLoader;
 
 use crate::anon::normalize;
@@ -42,43 +42,45 @@ pub(crate) const MAX_ROW_SPAN: i64 = 65534;
 /// Builds the box tree of a document for a media type. `loader` reads the
 /// linked stylesheets; with `None` they are not used.
 pub fn build(doc: &Document, loader: Option<&dyn ResourceLoader>, media: Media) -> BoxTree {
-    // The sheets in cascade order: the user agent, each <style>, each link.
+    // The sheets in cascade order: the user agent, then each `<style>` and
+    // each `<link>` in document order.
     let mut sheets = vec![OriginSheet {
         sheet: ua_stylesheet().clone(),
         origin: Origin::UserAgent,
     }];
     // Each sheet comes after the sheets that it imports.
     let mut chain = Vec::new();
-    for sheet in &doc.style_sheets {
-        add_author_sheet(
-            &mut sheets,
-            sheet.clone(),
-            None,
-            Media::All,
-            loader,
-            &mut chain,
-        );
-    }
-    if let Some(loader) = loader {
-        for reference in &doc.link_refs {
-            match loader.load(reference) {
-                Ok(resource) => {
-                    let sheet = Stylesheet::parse(&String::from_utf8_lossy(&resource.data));
-                    chain.push(reference.clone());
-                    add_author_sheet(
-                        &mut sheets,
-                        sheet,
-                        Some(reference),
-                        Media::All,
-                        Some(loader),
-                        &mut chain,
-                    );
-                    chain.pop();
+    for doc_sheet in &doc.sheets {
+        match &doc_sheet.source {
+            SheetSource::Style(sheet) => add_author_sheet(
+                &mut sheets,
+                sheet.clone(),
+                None,
+                doc_sheet.media,
+                loader,
+                &mut chain,
+            ),
+            SheetSource::Link(reference) => {
+                let Some(loader) = loader else { continue };
+                match loader.load(reference) {
+                    Ok(resource) => {
+                        let sheet = Stylesheet::parse(&String::from_utf8_lossy(&resource.data));
+                        chain.push(reference.clone());
+                        add_author_sheet(
+                            &mut sheets,
+                            sheet,
+                            Some(reference),
+                            doc_sheet.media,
+                            Some(loader),
+                            &mut chain,
+                        );
+                        chain.pop();
+                    }
+                    Err(e) => tracing::warn!(
+                        "link stylesheet {reference:?}: {} (skipped)",
+                        omnidoc_render::ErrorChain(&e)
+                    ),
                 }
-                Err(e) => tracing::warn!(
-                    "link stylesheet {reference:?}: {} (skipped)",
-                    omnidoc_render::ErrorChain(&e)
-                ),
             }
         }
     }

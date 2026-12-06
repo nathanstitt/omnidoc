@@ -14,7 +14,7 @@ use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{BufferQueue, Tokenizer, TokenizerOpts};
 use html5ever::tree_builder::{TreeBuilder, TreeBuilderOpts};
 use html5ever::{local_name, ns, TokenizerResult};
-use omnidoc_css::{SiblingIndex, Stylesheet};
+use omnidoc_css::{Media, SiblingIndex, Stylesheet};
 
 use sink::{Id, NestingCounter, RawKind, RawNode, Sink, NO_PARENT};
 
@@ -69,15 +69,31 @@ struct NodeEntry {
 /// A parsed HTML document. It is read-only.
 pub struct Document {
     nodes: Vec<NodeEntry>,
-    /// The parsed `<style>` elements, in document order (the order is a
-    /// cascade tie-breaker).
-    pub style_sheets: Vec<Stylesheet>,
-    /// The `href` of each `<link rel=stylesheet>`, not resolved.
-    pub link_refs: Vec<String>,
+    /// The `<style>` elements and the `<link rel=stylesheet>` elements, in
+    /// document order (the order is a cascade tie-breaker: CSS Cascade 4
+    /// §6.1).
+    pub sheets: Vec<DocSheet>,
     /// Each author stylesheet of the document, in document order: the
     /// `<style>` sheets and the loaded links. Box generation fills it, so
     /// that the page CSS can reach inline `<svg>` content.
     pub author_sheets: Vec<Stylesheet>,
+}
+
+/// A stylesheet of a document: the sheet of a `<style>` or the `href` of a
+/// `<link rel=stylesheet>`, and the media type of its `media` attribute.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocSheet {
+    pub source: SheetSource,
+    pub media: Media,
+}
+
+/// Where the rules of a [`DocSheet`] are.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SheetSource {
+    /// The parsed text of a `<style>`.
+    Style(Stylesheet),
+    /// The `href` of a `<link>`, not resolved.
+    Link(String),
 }
 
 /// One element of a [`Document`].
@@ -117,8 +133,7 @@ impl Document {
 
         let mut doc = Document {
             nodes: Vec::with_capacity(raw.len()),
-            style_sheets: Vec::new(),
-            link_refs: Vec::new(),
+            sheets: Vec::new(),
             author_sheets: Vec::new(),
         };
         match find_html(&raw, 0) {
@@ -194,21 +209,25 @@ impl Document {
             RawKind::Text(t) => Some(t.as_str()),
             _ => None,
         };
+        // The `media` attribute of a `<style>` and a `<link>` is a media
+        // query list; with none, the sheet is for all media.
+        let media = |el: &ElementData| el.attr("media").map_or(Media::All, Media::from_query);
         match el.tag.as_str() {
             "style" => {
                 let source: String = raw_children.iter().filter_map(text_of).collect();
                 if !source.trim().is_empty() {
-                    self.style_sheets.push(Stylesheet::parse(&source));
+                    self.sheets.push(DocSheet {
+                        source: SheetSource::Style(Stylesheet::parse(&source)),
+                        media: media(&el),
+                    });
                 }
             }
-            "link"
-                if el
-                    .attr("rel")
-                    .unwrap_or_default()
-                    .eq_ignore_ascii_case("stylesheet") =>
-            {
+            "link" if is_stylesheet_link(el.attr("rel").unwrap_or_default()) => {
                 if let Some(href) = el.attr("href").filter(|h| !h.is_empty()) {
-                    self.link_refs.push(href.to_string());
+                    self.sheets.push(DocSheet {
+                        source: SheetSource::Link(href.to_string()),
+                        media: media(&el),
+                    });
                 }
             }
             _ => {}
@@ -269,6 +288,17 @@ impl Document {
             prev = child;
         }
     }
+}
+
+/// True if a `rel` names a stylesheet that applies: its tokens (ASCII
+/// case-insensitive) have `stylesheet` and not `alternate`, which is off
+/// until a user selects it (HTML, "Link type `stylesheet`").
+fn is_stylesheet_link(rel: &str) -> bool {
+    let has = |k: &str| {
+        rel.split_ascii_whitespace()
+            .any(|t| t.eq_ignore_ascii_case(k))
+    };
+    has("stylesheet") && !has("alternate")
 }
 
 /// Reports whether an element is more than `budget` elements below the
@@ -525,10 +555,15 @@ mod tests {
              <link rel=stylesheet><link rel=\u{17F}tylesheet href=c.css>\
              <body><style>q{}</style><svg><style>r{}</style></svg>",
         );
-        assert_eq!(
-            (doc.style_sheets.len(), doc.link_refs.as_slice()),
-            (2, &["a.css".to_string()][..])
-        );
+        let kinds: Vec<&str> = doc
+            .sheets
+            .iter()
+            .map(|s| match &s.source {
+                SheetSource::Style(_) => "style",
+                SheetSource::Link(href) => href,
+            })
+            .collect();
+        assert_eq!(kinds, ["style", "a.css", "style"]);
         assert!(ua_stylesheet().rules.len() > 10);
     }
 

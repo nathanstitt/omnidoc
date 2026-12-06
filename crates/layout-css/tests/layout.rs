@@ -289,17 +289,67 @@ fn linked_sheets_import_and_resolve_urls() {
             (r.declarations[0].value.as_str(), r.media)
         })
         .collect();
+    // The link is before the `<style>` in the document, so its sheets are
+    // first (rule `html-sheet-order`).
     assert_eq!(
         sheets,
         [
-            ("red", Media::All),
-            ("blue", Media::All),
             ("red", Media::Print),
             ("url(\"css/img/x.png\")", Media::All),
+            ("red", Media::All),
+            ("blue", Media::All),
         ]
     );
     let cycles = log.iter().filter(|m| m.contains("imports itself")).count();
     assert_eq!(cycles, 3, "{log:?}");
+}
+
+// Rule `html-sheet-order`: the `<style>` and `<link rel=stylesheet>` sheets
+// are in document order (CSS Cascade 4 §6.1: the later declaration wins), and
+// the `media` attribute of each limits its rules to that media type. An
+// alternate stylesheet is off.
+#[test]
+fn style_and_link_sheets_are_in_document_order() {
+    let mut map = std::collections::HashMap::new();
+    for (name, css) in [
+        ("blue.css", "div { background: blue }"),
+        ("print.css", "div { background: red }"),
+        ("alt.css", "div { background: red }"),
+    ] {
+        let resource = omnidoc_resource::Resource {
+            data: css.as_bytes().to_vec(),
+            content_type: "text/css".into(),
+        };
+        map.insert(name.to_string(), resource);
+    }
+    let loader = omnidoc_resource::MapLoader(map);
+    let layout = |head: &str| {
+        let html = format!(
+            "<html><head>{head}</head><body style='margin:0'><div style='height:10px'></div></body></html>"
+        );
+        let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+        let tree = build(&doc, Some(&loader), Media::Screen);
+        let mut engine = Engine::new(Arc::new(FaceCache::new()), None);
+        engine.layout_paged(&tree.root, 100.0, 0.0).pages
+    };
+    let colour = |head: &str| {
+        let pages = layout(head);
+        let found: Vec<Rgba8> = [rgb(0, 0, 255), rgb(0, 128, 0), rgb(255, 0, 0)]
+            .into_iter()
+            .filter(|c| !backgrounds(&pages[0], *c).is_empty())
+            .collect();
+        found
+    };
+    let green = "<style>div { background: green }</style>";
+    let blue = "<link rel=stylesheet href=blue.css>";
+    assert_eq!(colour(&format!("{green}{blue}")), [rgb(0, 0, 255)]);
+    assert_eq!(colour(&format!("{blue}{green}")), [rgb(0, 128, 0)]);
+    let print = "<link rel=stylesheet href=print.css media=print>";
+    assert_eq!(colour(&format!("{green}{print}")), [rgb(0, 128, 0)]);
+    let print_style = "<style media='PRINT'>div { background: red }</style>";
+    assert_eq!(colour(&format!("{green}{print_style}")), [rgb(0, 128, 0)]);
+    let alternate = "<link rel='alternate stylesheet' href=alt.css>";
+    assert_eq!(colour(&format!("{green}{alternate}")), [rgb(0, 128, 0)]);
 }
 
 // CSS Grid 2 §9.1: the containing block of an absolutely positioned child
