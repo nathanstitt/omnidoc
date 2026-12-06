@@ -3316,7 +3316,18 @@ Slow paths (done, 2026-12-06):
 - Generate the third-party notices for a binary release (`cargo about`).
 
 - Give `begin_group` the opacity, blend mode and masks, so a group can be a native vello layer.
-- Sample a shading only in the exact clip, not its bounding box.
+- Done (2026-12-06): sample a shading only in the exact clip, not its bounding box. The raster
+  device keeps each clip path that is not a rectangle on the pixel axes, and `fill_shading`
+  samples only the pixels in the reach of the clip (`path_reach` in `raster/src/device.rs`:
+  the pixels whose row centre is inside the path, and those within one pixel of an edge; the
+  edges are flattened at 0.05 px). The layer is drawn one image pixel for each device pixel,
+  with nearest sampling, so a pixel that the clip does not cover is not read; the output is the
+  same. Measured (release, median of 3 runs of 20): `pdf-gen/shading-pattern.pdf` (a diamond
+  filled with an axial shading pattern) 4.1 → 3.6 ms at 300 dpi, 1.1 → 1.0 ms at 150 dpi;
+  `pdf-gen/shading-axial.pdf` (a rectangle clip) 5.7 → 5.7 ms; a generated 1920 × 1080 SVG
+  with 60 gradient circles, rounded rectangles and triangles 31.0 → 31.3 ms at 150 dpi (an SVG
+  gradient is cheap to sample; the reach costs about as much as it saves). The pages of the
+  949 corpus inputs have the same pixels at 96 dpi and at 200 dpi.
 - Done (2026-12-06): SVG writer memory. Each mask was a PNG of the full page (the raster backend
   does not crop it), and the markup of a page was held in memory (one `String` for the page,
   one for each open group) before it was written. Now a mask is cut to the bounds of its
