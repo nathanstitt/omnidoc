@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use omnidoc_resource::{LoadError, Resource, ResourceLoader};
+use omnidoc_xml::dom::XmlError;
 use omnidoc_xml::unmarshal::{attr_str, chardata, kids2};
 use omnidoc_zip::path;
 use regex::bytes::Regex;
@@ -147,6 +148,7 @@ fn parse_book(parts: HashMap<Vec<u8>, Vec<u8>>) -> Result<Book, EpubError> {
     let container = omnidoc_xml::unmarshal::root(&parts[&b"META-INF/container.xml"[..]])
         .map_err(|_| EpubError::Container)?;
     let first = kids2(&container, "rootfiles", "rootfile")
+        .map_err(|_| EpubError::Container)?
         .next()
         .ok_or(EpubError::Container)?;
     let full_path = attr_str(first, "full-path");
@@ -156,11 +158,14 @@ fn parse_book(parts: HashMap<Vec<u8>, Vec<u8>>) -> Result<Book, EpubError> {
         .ok_or_else(|| EpubError::NoPackage(opf_name.to_string()))?;
     let opf = omnidoc_xml::unmarshal::root(opf_data).map_err(EpubError::Package)?;
 
-    let titles: Vec<String> = kids2(&opf, "metadata", "title").map(chardata).collect();
-    let metas: Vec<(String, String)> = kids2(&opf, "metadata", "meta")
+    // The package document has one `metadata`, `manifest` and `spine`.
+    let package =
+        |outer, inner| kids2(&opf, outer, inner).map_err(|e| EpubError::Package(XmlError::from(e)));
+    let titles: Vec<String> = package("metadata", "title")?.map(chardata).collect();
+    let metas: Vec<(String, String)> = package("metadata", "meta")?
         .map(|m| (attr_str(m, "name"), attr_str(m, "content")))
         .collect();
-    let items: Vec<Item> = kids2(&opf, "manifest", "item")
+    let items: Vec<Item> = package("manifest", "item")?
         .map(|i| Item {
             id: attr_str(i, "id"),
             href: attr_str(i, "href"),
@@ -168,7 +173,7 @@ fn parse_book(parts: HashMap<Vec<u8>, Vec<u8>>) -> Result<Book, EpubError> {
             properties: attr_str(i, "properties"),
         })
         .collect();
-    let item_refs: Vec<(String, String)> = kids2(&opf, "spine", "itemref")
+    let item_refs: Vec<(String, String)> = package("spine", "itemref")?
         .map(|r| (attr_str(r, "idref"), attr_str(r, "linear")))
         .collect();
 
@@ -433,5 +438,63 @@ fn content_type(reference: &str) -> &'static str {
         ".gif" => "image/gif",
         ".svg" => "image/svg+xml",
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CONTAINER: &str =
+        "<container><rootfiles><rootfile full-path=\"p.opf\"/></rootfiles></container>";
+    const CHAPTER: &str = "<html><body><p>x</p></body></html>";
+
+    fn book(container: &str, opf: &str) -> Result<Book, EpubError> {
+        let parts = [
+            ("META-INF/container.xml", container),
+            ("p.opf", opf),
+            ("c.xhtml", CHAPTER),
+        ]
+        .into_iter()
+        .map(|(n, d)| (n.as_bytes().to_vec(), d.as_bytes().to_vec()))
+        .collect();
+        parse_book(parts)
+    }
+
+    fn opf(metadata: &str, manifest: &str, spine: &str) -> String {
+        format!("<package>{metadata}{manifest}{spine}</package>")
+    }
+
+    // The package document has one `metadata`, `manifest` and `spine`, and
+    // the container one `rootfiles`. A second one is an error, not a list
+    // that joins the first. The container and the package document are
+    // well-formed XML: no DOCTYPE, nothing but white space, comments and
+    // processing instructions after the root.
+    #[test]
+    fn repeated_package_elements_are_errors() {
+        let md = "<metadata><title>T</title></metadata>";
+        let mf = "<manifest><item id=\"c\" href=\"c.xhtml\" media-type=\"application/xhtml+xml\"/></manifest>";
+        let sp = "<spine><itemref idref=\"c\"/></spine>";
+        let b = book(CONTAINER, &opf(md, mf, sp)).unwrap();
+        assert_eq!((b.title.as_str(), b.chapters.len()), ("T", 1));
+        assert!(book(CONTAINER, &format!("{}<!--x--> \n", opf(md, mf, sp))).is_ok());
+
+        for bad in [
+            opf(&format!("{md}{md}"), mf, sp),
+            opf(md, &format!("{mf}{mf}"), sp),
+            opf(md, mf, &format!("{sp}{sp}")),
+            format!("<!DOCTYPE package>{}", opf(md, mf, sp)),
+            format!("{}junk", opf(md, mf, sp)),
+        ] {
+            assert!(
+                matches!(book(CONTAINER, &bad), Err(EpubError::Package(_))),
+                "{bad}"
+            );
+        }
+        let two_rootfiles = "<container><rootfiles><rootfile full-path=\"p.opf\"/></rootfiles><rootfiles/></container>";
+        assert!(matches!(
+            book(two_rootfiles, &opf(md, mf, sp)),
+            Err(EpubError::Container)
+        ));
     }
 }

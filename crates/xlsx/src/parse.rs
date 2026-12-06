@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::dom::{Element, Part, Token, Tokenizer};
 use crate::package::Package;
 use crate::unmarshal::{
-    attr_float, attr_int, attr_last, attr_str, chardata, kids, kids2, NumError,
+    attr_float, attr_int, attr_last, attr_str, chardata, kids, kids2, one, NumError, Repeated,
+    ShapeError,
 };
 use crate::{
     Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
@@ -65,17 +66,15 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         return Err(NotXlsx::WorkbookEmpty.into());
     };
 
-    let date1904 = {
-        let mut v = String::new();
-        for pr in kids(root, "workbookPr") {
-            if let Some(x) = attr_last(pr, "date1904") {
-                v = x.to_string();
-            }
-        }
-        on_off(&v)
-    };
+    // CT_Workbook has at most one `workbookPr` and `definedNames`, and one
+    // `sheets`.
+    let single = |e: Repeated| NotXlsx::Workbook(e.into());
+    let date1904 = one(root, "workbookPr")
+        .map_err(single)?
+        .and_then(|pr| attr_last(pr, "date1904"))
+        .is_some_and(on_off);
     let mut defined_names = Vec::new();
-    for dn in kids2(root, "definedNames", "definedName") {
+    for dn in kids2(root, "definedNames", "definedName").map_err(single)? {
         let local_sheet = attr_int(dn, "localSheetId").map_err(NotXlsx::WorkbookNumber)?;
         defined_names.push(DefinedName {
             name: attr_str(dn, "name"),
@@ -85,6 +84,7 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         });
     }
     let sheet_list: Vec<(String, String, String)> = kids2(root, "sheets", "sheet")
+        .map_err(single)?
         .map(|s| (attr_str(s, "name"), attr_str(s, "state"), attr_str(s, "id")))
         .collect();
 
@@ -159,7 +159,8 @@ fn part_of_type(pkg: &Package<'_>, wb_part: &str, rel_type: &str) -> Option<Vec<
 }
 
 /// The shared strings: each `si` is a plain `t` or the `t` of its rich
-/// runs, joined. A part that does not parse gives no strings.
+/// runs, joined. A part that does not parse, or with a repeated `t` (CT_Rst
+/// and CT_RElt have one), gives no strings.
 pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
     let Some(data) = data else {
         return Vec::new();
@@ -171,12 +172,18 @@ pub(crate) fn parse_shared_strings(data: Option<&[u8]>) -> Vec<String> {
         return Vec::new();
     };
     kids(root, "si")
-        .map(|si| match kids(si, "t").last() {
-            Some(t) => chardata(t),
-            None => kids(si, "r")
-                .map(|r| kids(r, "t").last().map(chardata).unwrap_or_default())
-                .collect(),
-        })
+        .map(rich_text)
+        .collect::<Result<_, _>>()
+        .unwrap_or_default()
+}
+
+/// The text of a CT_Rst: its `t`, else the `t` of each of its runs.
+pub(crate) fn rich_text(rst: &Element) -> Result<String, Repeated> {
+    if let Some(t) = one(rst, "t")? {
+        return Ok(chardata(t));
+    }
+    kids(rst, "r")
+        .map(|r| Ok(one(r, "t")?.map(chardata).unwrap_or_default()))
         .collect()
 }
 
@@ -336,13 +343,27 @@ struct FillDef {
     bg: Option<ColorDef>,
 }
 
-fn merge_fill(d: &mut FillDef, el: &Element) -> Result<(), NumError> {
-    for p in kids(el, "patternFill") {
+/// The colour child `local` that the schema allows at most once.
+fn merge_one_color(
+    def: &mut Option<ColorDef>,
+    parent: &Element,
+    local: &str,
+) -> Result<(), ShapeError> {
+    if let Some(c) = one(parent, local)? {
+        merge_color(def, c)?;
+    }
+    Ok(())
+}
+
+/// A CT_Fill: at most one `patternFill`, with at most one `fgColor` and
+/// `bgColor`.
+fn merge_fill(d: &mut FillDef, el: &Element) -> Result<(), ShapeError> {
+    if let Some(p) = one(el, "patternFill")? {
         if let Some(v) = attr_last(p, "patternType") {
             d.pattern = v.to_string();
         }
-        merge_colors(&mut d.fg, p, "fgColor")?;
-        merge_colors(&mut d.bg, p, "bgColor")?;
+        merge_one_color(&mut d.fg, p, "fgColor")?;
+        merge_one_color(&mut d.bg, p, "bgColor")?;
     }
     Ok(())
 }
@@ -372,7 +393,8 @@ struct BorderDef {
 
 const EDGE_NAMES: [&str; 5] = ["left", "right", "top", "bottom", "diagonal"];
 
-fn merge_border(d: &mut BorderDef, el: &Element) -> Result<(), NumError> {
+/// A CT_Border: at most one of each edge, each with at most one `color`.
+fn merge_border(d: &mut BorderDef, el: &Element) -> Result<(), ShapeError> {
     if let Some(v) = attr_last(el, "diagonalUp") {
         d.diagonal_up = v.to_string();
     }
@@ -380,11 +402,11 @@ fn merge_border(d: &mut BorderDef, el: &Element) -> Result<(), NumError> {
         d.diagonal_down = v.to_string();
     }
     for (edge, name) in d.edges.iter_mut().zip(EDGE_NAMES) {
-        for e in kids(el, name) {
+        if let Some(e) = one(el, name)? {
             if let Some(v) = attr_last(e, "style") {
                 edge.style = v.to_string();
             }
-            merge_colors(&mut edge.color, e, "color")?;
+            merge_one_color(&mut edge.color, e, "color")?;
         }
     }
     Ok(())
@@ -440,13 +462,14 @@ fn set_int(dst: &mut i64, el: &Element, local: &str) -> Result<(), NumError> {
     Ok(())
 }
 
-fn xf_def(el: &Element) -> Result<XfDef, NumError> {
+/// A CT_Xf: at most one `alignment` and one `protection`.
+fn xf_def(el: &Element) -> Result<XfDef, ShapeError> {
     let mut d = XfDef::default();
     set_int(&mut d.num_fmt_id, el, "numFmtId")?;
     set_int(&mut d.font_id, el, "fontId")?;
     set_int(&mut d.fill_id, el, "fillId")?;
     set_int(&mut d.border_id, el, "borderId")?;
-    for a in kids(el, "alignment") {
+    if let Some(a) = one(el, "alignment")? {
         let x = d.alignment.get_or_insert_with(AlignDef::default);
         set_str(&mut x.horizontal, a, "horizontal");
         set_str(&mut x.vertical, a, "vertical");
@@ -455,7 +478,7 @@ fn xf_def(el: &Element) -> Result<XfDef, NumError> {
         set_int(&mut x.text_rotation, a, "textRotation")?;
         set_str(&mut x.shrink_to_fit, a, "shrinkToFit");
     }
-    for p in kids(el, "protection") {
+    if let Some(p) = one(el, "protection")? {
         let x = d.protection.get_or_insert((None, None));
         if let Some(v) = attr_last(p, "locked") {
             x.0 = Some(v.to_string());
@@ -468,7 +491,8 @@ fn xf_def(el: &Element) -> Result<XfDef, NumError> {
 }
 
 /// The records of the styles part that the reader uses. [`styles_doc`]
-/// gives an error when a number in the part does not parse.
+/// gives an error when a number in the part does not parse, or when an
+/// element that CT_Stylesheet, CT_Dxf or CT_Xf allows once is repeated.
 struct StylesDoc {
     num_fmts: Vec<(i64, String)>,
     fonts: Vec<FontDef>,
@@ -480,59 +504,59 @@ struct StylesDoc {
     cell_xfs: Vec<XfDef>,
 }
 
-fn styles_doc(root: &Element) -> Result<StylesDoc, NumError> {
+fn styles_doc(root: &Element) -> Result<StylesDoc, ShapeError> {
     let mut num_fmts = Vec::new();
-    for nf in kids2(root, "numFmts", "numFmt") {
+    for nf in kids2(root, "numFmts", "numFmt")? {
         let mut id = 0;
         set_int(&mut id, nf, "numFmtId")?;
         num_fmts.push((id, attr_str(nf, "formatCode")));
     }
     let mut fonts = Vec::new();
-    for f in kids2(root, "fonts", "font") {
+    for f in kids2(root, "fonts", "font")? {
         let mut d = FontDef::default();
         merge_font(&mut d, f)?;
         fonts.push(d);
     }
     let mut fills = Vec::new();
-    for f in kids2(root, "fills", "fill") {
+    for f in kids2(root, "fills", "fill")? {
         let mut d = FillDef::default();
         merge_fill(&mut d, f)?;
         fills.push(d);
     }
     let mut borders = Vec::new();
-    for b in kids2(root, "borders", "border") {
+    for b in kids2(root, "borders", "border")? {
         let mut d = BorderDef::default();
         merge_border(&mut d, b)?;
         borders.push(d);
     }
     let mut dxfs = Vec::new();
-    for dxf in kids2(root, "dxfs", "dxf") {
+    for dxf in kids2(root, "dxfs", "dxf")? {
         let (mut font, mut fill, mut border) = (None, None, None);
-        for f in kids(dxf, "font") {
-            merge_font(font.get_or_insert_with(FontDef::default), f)?;
+        if let Some(f) = one(dxf, "font")? {
+            merge_font(font.insert(FontDef::default()), f)?;
         }
-        for f in kids(dxf, "fill") {
-            merge_fill(fill.get_or_insert_with(FillDef::default), f)?;
+        if let Some(f) = one(dxf, "fill")? {
+            merge_fill(fill.insert(FillDef::default()), f)?;
         }
-        for b in kids(dxf, "border") {
-            merge_border(border.get_or_insert_with(BorderDef::default), b)?;
+        if let Some(b) = one(dxf, "border")? {
+            merge_border(border.insert(BorderDef::default()), b)?;
         }
         dxfs.push((font, fill, border));
     }
     let mut cell_style_xf_fonts = Vec::new();
-    for xf in kids2(root, "cellStyleXfs", "xf") {
+    for xf in kids2(root, "cellStyleXfs", "xf")? {
         let mut id = 0;
         set_int(&mut id, xf, "fontId")?;
         cell_style_xf_fonts.push(id);
     }
     let mut cell_styles = Vec::new();
-    for cs in kids2(root, "cellStyles", "cellStyle") {
+    for cs in kids2(root, "cellStyles", "cellStyle")? {
         let mut xf_id = 0;
         set_int(&mut xf_id, cs, "xfId")?;
         cell_styles.push((xf_id, attr_int(cs, "builtinId")?));
     }
     let mut cell_xfs = Vec::new();
-    for xf in kids2(root, "cellXfs", "xf") {
+    for xf in kids2(root, "cellXfs", "xf")? {
         cell_xfs.push(xf_def(xf)?);
     }
     Ok(StylesDoc {
@@ -1027,6 +1051,59 @@ fn parse_merge_ref(r: &str) -> Option<Merge> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn workbook(wb: &str) -> Result<Workbook, Error> {
+        let mut w = omnidoc_zip::Writer::new();
+        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+        for (name, data) in [("[Content_Types].xml", "<Types/>"), ("xl/workbook.xml", wb)] {
+            w.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
+                .unwrap();
+        }
+        Workbook::open_bytes(&w.finish().unwrap())
+    }
+
+    // An element that the schema allows once is an error when it is
+    // repeated (CT_Workbook: `workbookPr`, `definedNames`, `sheets`); it is
+    // not read again into the same value.
+    #[test]
+    fn repeated_single_elements_are_errors() {
+        assert!(workbook("<workbook><workbookPr/><sheets/></workbook>").is_ok());
+        for wb in [
+            "<workbook><workbookPr/><workbookPr date1904=\"1\"/><sheets/></workbook>",
+            "<workbook><sheets/><sheets/></workbook>",
+            "<workbook><definedNames/><definedNames/><sheets/></workbook>",
+            "<workbook><sheets/></workbook><workbook/>",
+            "<workbook><sheets/></workbook>junk",
+        ] {
+            assert!(workbook(wb).is_err(), "{wb}");
+        }
+
+        let sst = |s: &str| parse_shared_strings(Some(s.as_bytes()));
+        assert_eq!(
+            sst("<sst><si><t>a</t></si><si><r><t>b</t></r><r><t>c</t></r></si></sst>"),
+            ["a", "bc"]
+        );
+        assert!(sst("<sst><si><t>a</t><t>b</t></si></sst>").is_empty());
+        assert!(sst("<sst><si><r><t>a</t><t>b</t></r></si></sst>").is_empty());
+
+        let styles = |s: &str| {
+            let part = Part::parse(s.as_bytes()).unwrap();
+            styles_doc(part.root().unwrap()).map(|d| d.fonts.len())
+        };
+        assert_eq!(
+            styles("<styleSheet><fonts><font/><font/></fonts></styleSheet>"),
+            Ok(2)
+        );
+        for s in [
+            "<styleSheet><fonts><font/></fonts><fonts><font/></fonts></styleSheet>",
+            "<styleSheet><fills><fill><patternFill/><patternFill/></fill></fills></styleSheet>",
+            "<styleSheet><cellXfs><xf><alignment/><alignment/></xf></cellXfs></styleSheet>",
+            "<styleSheet><borders><border><left/><left/></border></borders></styleSheet>",
+            "<styleSheet><dxfs><dxf><font/><font/></dxf></dxfs></styleSheet>",
+        ] {
+            assert!(matches!(styles(s), Err(ShapeError::Repeated(_))), "{s}");
+        }
+    }
 
     #[test]
     fn rgb_is_hex_only() {

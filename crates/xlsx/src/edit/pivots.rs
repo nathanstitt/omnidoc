@@ -10,7 +10,7 @@ use super::{
 };
 use crate::dom::{Element, Part};
 use crate::parse::{on_off, on_off_default, RawCell};
-use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2};
+use crate::unmarshal::{attr_int, attr_last, attr_str, kids, kids2, one, ShapeError};
 use crate::{parse_range, DefinedName, Error, Value};
 
 /// One pivot table: its source data, place and field layout. The cache has
@@ -222,7 +222,13 @@ impl File {
                 .raw_part_current(&cache_part)
                 .and_then(|d| unmarshal(&d));
             if let Some(root) = cache.as_ref().and_then(Part::root) {
-                for ws in kids2(root, "cacheSource", "worksheetSource") {
+                // CT_PivotCacheDefinition has one `cacheSource`, with at
+                // most one `worksheetSource`, and one `cacheFields`.
+                let ws = match one(root, "cacheSource").ok()? {
+                    Some(source) => one(source, "worksheetSource").ok()?,
+                    None => None,
+                };
+                if let Some(ws) = ws {
                     if let Some(v) = attr_last(ws, "sheet") {
                         pt.source_sheet = v.to_string();
                     }
@@ -230,7 +236,7 @@ impl File {
                         pt.source_range = v.to_string();
                     }
                 }
-                for cf in kids2(root, "cacheFields", "cacheField") {
+                for cf in kids2(root, "cacheFields", "cacheField").ok()? {
                     let name = attr_str(cf, "name");
                     // A calculated or grouping field is not a source column.
                     if on_off_default(&attr_str(cf, "databaseField"), true) {
@@ -922,10 +928,9 @@ struct DataFieldDef {
 }
 
 impl PivotDef {
-    /// An attribute that is not a number is an error of the whole read. A
-    /// repeated element is read into the same struct: an attribute it has
-    /// replaces the value, and its lists join.
-    fn read(root: &Element) -> Result<PivotDef, crate::unmarshal::NumError> {
+    /// An attribute that is not a number is an error of the whole read, and
+    /// so is a repeated element that CT_pivotTableDefinition allows once.
+    fn read(root: &Element) -> Result<PivotDef, ShapeError> {
         let int = |el: &Element, k: &str| attr_int(el, k).map(Option::unwrap_or_default);
         let mut d = PivotDef {
             name: attr_str(root, "name"),
@@ -944,7 +949,7 @@ impl PivotDef {
             show_error: attr_str(root, "showError"),
             ..Default::default()
         };
-        for loc in kids(root, "location") {
+        if let Some(loc) = one(root, "location")? {
             if let Some(v) = attr_last(loc, "ref") {
                 d.location_ref = v.to_string();
             }
@@ -961,23 +966,23 @@ impl PivotDef {
                 }
             }
         }
-        for pf in kids2(root, "pivotFields", "pivotField") {
+        for pf in kids2(root, "pivotFields", "pivotField")? {
             d.pivot_fields.push(PivotFieldDef {
                 axis: attr_str(pf, "axis"),
                 num_fmt_id: attr_int(pf, "numFmtId")?,
                 sort_type: attr_str(pf, "sortType"),
             });
         }
-        for f in kids2(root, "rowFields", "field") {
+        for f in kids2(root, "rowFields", "field")? {
             d.row_fields.push(int(f, "x")?);
         }
-        for f in kids2(root, "colFields", "field") {
+        for f in kids2(root, "colFields", "field")? {
             d.col_fields.push(int(f, "x")?);
         }
-        for f in kids2(root, "pageFields", "pageField") {
+        for f in kids2(root, "pageFields", "pageField")? {
             d.page_fields.push(int(f, "fld")?);
         }
-        for df in kids2(root, "dataFields", "dataField") {
+        for df in kids2(root, "dataFields", "dataField")? {
             d.data_fields.push(DataFieldDef {
                 name: attr_str(df, "name"),
                 fld: int(df, "fld")?,
@@ -985,7 +990,7 @@ impl PivotDef {
                 num_fmt_id: attr_int(df, "numFmtId")?,
             });
         }
-        for st in kids(root, "pivotTableStyleInfo") {
+        if let Some(st) = one(root, "pivotTableStyleInfo")? {
             if let Some(v) = attr_last(st, "name") {
                 d.style_name = v.to_string();
             }

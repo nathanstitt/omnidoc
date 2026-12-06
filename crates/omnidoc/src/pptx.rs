@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use omnidoc_xml::decoder::Decoder;
 use omnidoc_xml::dom::{Attr, Token};
-use omnidoc_xml::unmarshal::{attr_str, kids, kids2, parse_int, root};
+use omnidoc_xml::unmarshal::{attr_str, kids, kids2, one, parse_int, root, Repeated};
 use omnidoc_zip::path;
 
 use crate::frontends::{base64, escape_into};
@@ -309,10 +309,11 @@ impl Package<'_> {
             .map_or_else(|| "ppt/presentation.xml".to_string(), |r| r.target);
         let data = self.read(&main).ok_or(PptxError::NoPresentation)?;
         let doc = root(&data).map_err(PptxError::Presentation)?;
-        // `xml.Unmarshal` into int64 fields: a repeated `sldSz` is read into
-        // the same struct, and the first value that does not parse fails.
+        // CT_Presentation (ECMA-376 Part 1) has at most one `sldSz` and one
+        // `sldIdLst`; a value that does not parse fails.
+        let single = |e: Repeated| PptxError::Presentation(e.into());
         let (mut cx, mut cy) = (0i64, 0i64);
-        for sz in kids(&doc, "sldSz") {
+        if let Some(sz) = one(&doc, "sldSz").map_err(single)? {
             for a in &sz.attrs {
                 let field = match a.key.as_str() {
                     "cx" => &mut cx,
@@ -334,7 +335,7 @@ impl Package<'_> {
 
         let rels = self.rels_of(&main).unwrap_or_default();
         // `r:id` and `id` have the same local name: the later one is read.
-        for sld in kids2(&doc, "sldIdLst", "sldId") {
+        for sld in kids2(&doc, "sldIdLst", "sldId").map_err(single)? {
             let Some(rel) = rels.get(&attr_str(sld, "id")) else {
                 continue;
             };
@@ -1017,6 +1018,7 @@ fn align_attr(align: Option<Align>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use omnidoc_xml::dom::XmlError;
 
     const NS: &str = "xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"";
 
@@ -1167,6 +1169,37 @@ mod tests {
         );
         let sh = &p.slides[0].shapes[0];
         assert_eq!((sh.x_pt, sh.y_pt, sh.w_pt, sh.h_pt), (0.0, 0.0, 0.0, 0.0));
+    }
+
+    // CT_Presentation has at most one `sldSz` and one `sldIdLst`: a second
+    // one is an error, not a value read again. A presentation part with
+    // content after its root element is not well-formed XML.
+    #[test]
+    fn repeated_presentation_elements_are_errors() {
+        let pres = |body: &str| {
+            let part = format!("<p:presentation {NS}>{body}</p:presentation>");
+            let shape = text_shape("<a:p><a:r><a:t>Hi</a:t></a:r></a:p>");
+            Presentation::open_bytes(&package(&shape, &[("ppt/presentation.xml", part)]))
+        };
+        let list = "<p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst>";
+        let size = "<p:sldSz cx=\"12700\" cy=\"25400\"/>";
+        let p = pres(&format!("{list}{size}")).unwrap();
+        assert_eq!((p.slide_w_pt, p.slide_h_pt, p.slides.len()), (1.0, 2.0, 1));
+        for body in [format!("{list}{size}{size}"), format!("{list}{list}{size}")] {
+            let err = pres(&body).unwrap_err();
+            assert!(
+                matches!(&err, PptxError::Presentation(XmlError::Repeated(_))),
+                "{err:?}"
+            );
+        }
+        let trailing = format!("<p:presentation {NS}>{list}</p:presentation><x/>");
+        let shape = text_shape("<a:p><a:r><a:t>Hi</a:t></a:r></a:p>");
+        let err = Presentation::open_bytes(&package(&shape, &[("ppt/presentation.xml", trailing)]))
+            .unwrap_err();
+        assert!(
+            matches!(&err, PptxError::Presentation(XmlError::AfterRoot(_))),
+            "{err:?}"
+        );
     }
 
     // ECMA-376 Part 1 20.1.10.65 (ST_TextIndentLevelType): `lvl` is 0 to 8.

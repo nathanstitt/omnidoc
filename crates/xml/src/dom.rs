@@ -57,6 +57,16 @@ pub enum XmlError {
     /// A part has a DOCTYPE, which OOXML does not allow.
     #[error("DOCTYPE not allowed")]
     Doctype,
+    /// Text that is not white space, or CDATA, before or after the root
+    /// element (XML 1.0 §2.1).
+    #[error("text outside the root element")]
+    TextOutsideRoot,
+    /// A second element after the root element (XML 1.0 §2.1).
+    #[error("element {0:?} after the root element")]
+    AfterRoot(String),
+    /// An element that the schema allows once, repeated.
+    #[error(transparent)]
+    Repeated(#[from] crate::unmarshal::Repeated),
 }
 
 /// An attribute as written: `space` is the prefix (`r` of `r:id`).
@@ -663,14 +673,25 @@ pub struct Part {
 }
 
 impl Part {
-    /// The tree of a well-formed part. A DOCTYPE is
-    /// refused. A leading byte order mark is the encoding signature, not a
-    /// node (the tokenizer skips it), so [`Part::to_bytes`] writes no mark.
+    /// The tree of a well-formed part: at most one element at the top, and
+    /// beside it only comments, processing instructions and white space
+    /// (XML 1.0 §2.1). A DOCTYPE is refused. A leading byte order mark is
+    /// the encoding signature, not a node (the tokenizer skips it), so
+    /// [`Part::to_bytes`] writes no mark.
     pub fn parse(data: &[u8]) -> Result<Part, XmlError> {
         let mut top: Vec<Node> = Vec::new();
         let mut stack: Vec<Element> = Vec::new();
+        let mut has_root = false;
         for token in Tokenizer::new(data) {
             let node = match token? {
+                Token::Start { local, .. } if stack.is_empty() && has_root => {
+                    return Err(XmlError::AfterRoot(local));
+                }
+                Token::Text { data, cdata }
+                    if stack.is_empty() && (cdata || !crate::unmarshal::is_xml_space(&data)) =>
+                {
+                    return Err(XmlError::TextOutsideRoot);
+                }
                 Token::Start {
                     space,
                     local,
@@ -688,6 +709,7 @@ impl Part {
                     let Some(done) = stack.pop() else {
                         return Err(XmlError::UnexpectedEnd(local));
                     };
+                    has_root |= stack.is_empty();
                     Node::Element(done)
                 }
                 Token::Text { data, cdata } => Node::Text { data, cdata },
@@ -791,6 +813,31 @@ mod tests {
         assert!(matches!(
             Part::parse(b"<!DOCTYPE a><a/>"),
             Err(XmlError::Doctype)
+        ));
+    }
+
+    // XML 1.0 §2.1: a document has one root element; outside it only
+    // comments, processing instructions and white space.
+    #[test]
+    fn one_root_and_no_text_outside_it() {
+        let part = Part::parse(b"<!--c-->\n<a/>\r\n<?p?> <!--d-->").unwrap();
+        assert_eq!(part.root().map(|r| r.tag.as_str()), Some("a"));
+        assert_eq!(part.to_bytes(), b"<!--c-->\n<a/>\n<?p?> <!--d-->");
+        assert!(matches!(
+            Part::parse(b"<a/><b/>"),
+            Err(XmlError::AfterRoot(t)) if t == "b"
+        ));
+        assert!(matches!(
+            Part::parse(b"<a/>x"),
+            Err(XmlError::TextOutsideRoot)
+        ));
+        assert!(matches!(
+            Part::parse(b"x<a/>"),
+            Err(XmlError::TextOutsideRoot)
+        ));
+        assert!(matches!(
+            Part::parse(b"<a/><![CDATA[ ]]>"),
+            Err(XmlError::TextOutsideRoot)
         ));
     }
 
