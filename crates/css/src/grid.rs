@@ -413,12 +413,14 @@ pub(crate) fn parse_template_areas(s: &str) -> Option<GridAreas> {
         return None;
     }
     let mut tz = Tokenizer::new(s);
-    let mut rows: Vec<Vec<&str>> = Vec::new();
+    let mut rows: Vec<Vec<String>> = Vec::new();
     loop {
         let tok = tz.next_non_whitespace();
         match tok.kind {
             TokenKind::Eof => break,
-            TokenKind::String => rows.push(tok.text.split_whitespace().collect()),
+            TokenKind::String => {
+                rows.push(tok.value.split_whitespace().map(String::from).collect())
+            }
             _ => return None,
         }
     }
@@ -429,7 +431,7 @@ pub(crate) fn parse_template_areas(s: &str) -> Option<GridAreas> {
     // The bounding box of each name, and its count of cells.
     let mut info: BTreeMap<&str, (GridRect, i64)> = BTreeMap::new();
     for (r, row) in rows.iter().enumerate() {
-        for (c, &name) in row.iter().enumerate() {
+        for (c, name) in row.iter().map(String::as_str).enumerate() {
             if name.bytes().all(|b| b == b'.') {
                 continue;
             }

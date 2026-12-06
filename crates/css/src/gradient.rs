@@ -92,7 +92,7 @@ pub(crate) fn parse_gradient(value: &str) -> Option<Gradient> {
 }
 
 fn parse_linear_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
-    let parts = split_top_level(arg, b',');
+    let parts = split_top_level(arg);
     if parts.len() < 2 {
         return None;
     }
@@ -207,7 +207,7 @@ fn parse_color_stop_list(parts: &[&str]) -> Option<Vec<GradientStop>> {
 }
 
 fn parse_radial_gradient(arg: &str, repeating: bool) -> Option<Gradient> {
-    let parts = split_top_level(arg, b',');
+    let parts = split_top_level(arg);
     if parts.len() < 2 {
         return None;
     }

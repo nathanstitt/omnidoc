@@ -2332,6 +2332,29 @@ Go defects that the port copied, then fixed. The tests are in
   grammar (`oblique 20deg 600 12px serif` is valid). The comment of the HTML user agent sheet
   that said `bolder` and `smaller` do not parse is corrected. Test: `font_keywords` in
   `crates/css/src/apply.rs`. No snapshot changes: the corpus uses `bold` only.
+- `css-escapes-url-token`: the tokenizer of Go had no escapes and no url token: `\201C` in a
+  string was the text `\201C`, `r\65 d` was not `red`, `.\31 0px` (the class `10px`) matched
+  nothing, a `\"` ended a string, and in an unquoted `url(...)` a `/*` was a comment and a
+  quote started a string. CSS Syntax 3: the tokenizer now decodes escapes in idents, strings,
+  hashes and units (§4.3.7: up to six hex digits and one white space, or one character; zero, a
+  surrogate or a value above U+10FFFF is U+FFFD), reads `url(` with no quote as one url token
+  (§4.3.6), a newline in a string as a bad string (§4.3.5) and a URL with a quote, a `(`, white
+  space inside or a non-printable character as a bad URL (§4.3.14). A token has its decoded
+  `value` beside its source `text`. The value grammars read text, so the parser stores a
+  declaration value with each escape decoded where the tokens stay the same (an ident that
+  needs an escape keeps one, so `\31 0px` stays the ident "10px", which is not a length), and an
+  unquoted URL as a quoted one (`url(a;b.png)` is `url("a;b.png")`); a declaration with a bad
+  string or a bad URL is dropped, as no property accepts one. Property names are decoded. The
+  selector parser reads tokens (so names are decoded, and `:nth-child(2n + 1)` with white
+  space is valid; Go split it at the spaces and dropped it), and so does the `@page` selector.
+  `unquote`, `take_func` and the comma splitters are token-based, so a `,` or a `)` in a string
+  does not split; the `content`, `string-set` and margin box `content` strings are decoded.
+  Tests: `escapes_and_urls` in `crates/css/src/token.rs` and `crates/css/src/cascade.rs`,
+  `escapes_and_urls_in_declarations` in `crates/css/src/parse.rs`, `splitting` and
+  `functions` in `crates/css/src/util.rs`, `dropped_selectors` in `crates/css/src/selector.rs`,
+  `page_rules` in `crates/css/src/page.rs`, `margin_content` in
+  `crates/layout-css/src/marginbox.rs`. No snapshot changes: the corpus has no escape and no
+  unquoted URL with such characters.
 
 ### Go defects to fix after the port (audit, 2026-12-04)
 
@@ -2343,7 +2366,6 @@ rule name, and a line in `CHANGELOG.md`.
 Wrong output (fix):
 
 - CSS (found 2026-12-05):
-  - The tokenizer has no escapes and no url token.
   - Positions of 3 and 4 values are not supported.
   - The `unset` of an invalid `var()` is by property name only; a shorthand and its longhands do
     not affect each other there.

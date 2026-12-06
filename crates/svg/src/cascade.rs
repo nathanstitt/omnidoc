@@ -363,7 +363,8 @@ mod tests {
         assert_eq!(r.get("opacity"), Some("0.2"));
         assert_eq!(r.get("stroke-width"), Some("3"));
         assert_eq!(r.get("color"), Some("pink"));
-        assert_eq!(r.get("marker-start"), Some("url(#m)"));
+        // The CSS parser gives an unquoted URL as a string.
+        assert_eq!(r.get("marker-start"), Some("url(\"#m\")"));
         assert_eq!(r.get("marker-end"), Some("none"));
         assert_eq!(r.get("clip-path"), None);
     }

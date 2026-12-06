@@ -60,4 +60,5 @@ pub use stringset::StringSetEntry;
 pub use style::{white_space_flags, ComputedStyle};
 pub use text::Text;
 pub use transform::Transform;
+pub use util::unquote;
 pub use value::{Length, LengthUnit};

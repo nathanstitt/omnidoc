@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::number::{number_len, parse_number};
 
 use crate::parse::{parse_declarations, Declaration, RuleScanner, Stylesheet};
+use crate::token::{TokenKind, Tokenizer};
 use crate::util::expand_box;
 
 /// The pseudo-class of an `@page` selector.
@@ -98,23 +99,29 @@ pub(crate) fn parse_page_rule(prelude: &str, body: &str, order: i64) -> PageRule
 }
 
 /// `name`, `:pseudo` or `name:pseudo`. A pseudo-class that is not known is
-/// [`PagePseudo::None`].
+/// [`PagePseudo::None`]. The name is read with its escapes decoded.
 fn parse_page_selector(prelude: &str) -> (String, PagePseudo) {
-    let s = prelude.trim();
-    let (name, pseudo) = match s.split_once(':') {
-        Some((name, pseudo)) => (
-            name.trim(),
-            match pseudo.trim().to_ascii_lowercase().as_str() {
+    let mut tz = Tokenizer::new(prelude);
+    let mut tok = tz.next_non_whitespace();
+    let mut name = String::new();
+    if tok.kind == TokenKind::Ident {
+        name = tok.value.into_owned();
+        tok = tz.next_non_whitespace();
+    }
+    let mut pseudo = PagePseudo::None;
+    if tok.kind == TokenKind::Colon {
+        let class = tz.next_non_whitespace();
+        if class.kind == TokenKind::Ident {
+            pseudo = match class.value.to_ascii_lowercase().as_str() {
                 "first" => PagePseudo::First,
                 "left" => PagePseudo::Left,
                 "right" => PagePseudo::Right,
                 "blank" => PagePseudo::Blank,
                 _ => PagePseudo::None,
-            },
-        ),
-        None => (s, PagePseudo::None),
-    };
-    (name.to_string(), pseudo)
+            };
+        }
+    }
+    (name, pseudo)
 }
 
 /// The body of an `@page` rule: declarations, with nested margin box rules
@@ -410,5 +417,10 @@ mod tests {
         // A page name is a custom ident: case-sensitive (CSS Values 4 §4.2).
         assert_eq!(sheet.resolve_page(1, "CHAPTER", false).marks, "");
         assert!(!Stylesheet::parse("p{}").resolve_page(0, "", false).has_rule);
+        let escaped = &Stylesheet::parse("@page \\43 hapter : LEFT { }").pages[0];
+        assert_eq!(
+            (escaped.name.as_str(), escaped.pseudo),
+            ("Chapter", PagePseudo::Left)
+        );
     }
 }

@@ -594,6 +594,38 @@ mod tests {
         assert_eq!(compute_margin_box(&decls, &base).font_size_pt, 30.0);
     }
 
+    // CSS Syntax 3 §4.3.7 and §4.3.6: escapes in selectors, idents,
+    // strings and hashes, and unquoted URLs. `\31 0px` is the ident
+    // "10px", which is not a length.
+    #[test]
+    fn escapes_and_urls() {
+        let r = resolver(
+            "",
+            "p { color: r\\65 d; width: \\31 0px; content: \"\\201C\" 'a\\'b'; \
+             background-image: url(a\\)b.png); border-top-color: #\\66 00 } \
+             .\\31 0px { height: 5px } #a\\:b { margin-top: 2px } .x\\,y, q\\ r { margin-left: 3px }",
+        );
+        let cs = r.compute_root(&el("p", "a:b", "10px x,y", &[]));
+        let content: Vec<&str> = cs.content.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(
+            (cs.color, cs.width, content, cs.background_image.as_str()),
+            (RED, Length::AUTO, vec!["\u{201C}", "a'b"], "a)b.png")
+        );
+        assert_eq!(cs.border_top_color, RED);
+        assert_eq!(
+            (cs.height, cs.margin_top, cs.margin_left),
+            (
+                Length::new(5.0, LengthUnit::Px),
+                Length::new(2.0, LengthUnit::Px),
+                Length::new(3.0, LengthUnit::Px)
+            )
+        );
+        assert_eq!(
+            r.compute_root(&el("q r", "", "", &[])).margin_left.value,
+            3.0
+        );
+    }
+
     #[test]
     fn logs_and_margin_boxes() {
         let sheet = Stylesheet::parse("a > b { x: y } c > d { x: y } e[f] { x: y } @font-face { font-family: F; src: url(f); font-display: swap }");

@@ -4,7 +4,10 @@ use crate::fontface::{parse_font_face, FontFace};
 use crate::media::{media_from_prelude, Media};
 use crate::page::{parse_page_rule, PageRule};
 use crate::selector::{parse_selector_list, Selector};
-use crate::token::{TokenKind, Tokenizer};
+use std::borrow::Cow;
+
+use crate::number::number_len;
+use crate::token::{serialize_hash_name, serialize_ident, serialize_string, TokenKind, Tokenizer};
 use crate::util::has_fold_prefix;
 
 /// One `property: value` of a rule body. The value is text; the cascade
@@ -228,11 +231,13 @@ impl RuleScanner<'_> {
 
 /// The declarations of a list as text, with the comments removed: the list
 /// is split at each `;` that is not in a string, a function or a block
-/// (CSS Syntax 3 §5.4.5, "consume a list of declarations").
+/// (CSS Syntax 3 §5.4.5, "consume a list of declarations"). A declaration
+/// with a bad string or a bad URL is dropped: no property accepts one.
 fn split_declarations(body: &str) -> Vec<String> {
     let mut tz = Tokenizer::new(body);
     let mut chunks = Vec::new();
     let mut chunk = String::new();
+    let mut bad = false;
     // The closing token of each open block, innermost last.
     let mut open: Vec<&str> = Vec::new();
     loop {
@@ -240,9 +245,13 @@ fn split_declarations(body: &str) -> Vec<String> {
         match tok.kind {
             TokenKind::Eof => break,
             TokenKind::Semicolon if open.is_empty() => {
-                chunks.push(std::mem::take(&mut chunk));
+                if !std::mem::take(&mut bad) {
+                    chunks.push(std::mem::take(&mut chunk));
+                }
+                chunk.clear();
                 continue;
             }
+            TokenKind::BadString | TokenKind::BadUrl => bad = true,
             TokenKind::LParen => open.push(")"),
             TokenKind::LBrace => open.push("}"),
             TokenKind::Delim if tok.text == "[" => open.push("]"),
@@ -255,7 +264,9 @@ fn split_declarations(body: &str) -> Vec<String> {
         }
         chunk.push_str(&body[tz.start..tz.pos]);
     }
-    chunks.push(chunk);
+    if !bad {
+        chunks.push(chunk);
+    }
     chunks
 }
 
@@ -285,20 +296,84 @@ pub fn parse_declarations(body: &str) -> Vec<Declaration> {
                 continue;
             }
         }
+        let Some(value) = normalize_value(val) else {
+            continue;
+        };
+        let prop = decode_ident(prop);
         // A property name has no case, but a custom property name has:
         // `--Foo` and `--foo` are two properties.
-        let property = if crate::is_custom_property(prop) {
-            prop.to_string()
+        let property = if crate::is_custom_property(&prop) {
+            prop.into_owned()
         } else {
             prop.to_ascii_lowercase()
         };
         out.push(Declaration {
             property,
-            value: val.to_string(),
+            value,
             important,
         });
     }
     out
+}
+
+/// The name of `s` if all of it is one ident, with its escapes decoded;
+/// else `s`.
+fn decode_ident(s: &str) -> Cow<'_, str> {
+    let mut tz = Tokenizer::new(s);
+    let tok = tz.next();
+    if tok.kind == TokenKind::Ident && tz.pos == s.len() {
+        tok.value
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// A declaration value with each escape decoded where the value stays the
+/// same tokens (CSS Syntax 3 §4.3.7), so that the value grammars, which
+/// read text, see `red` for `r\65 d`; an ident, a hash and a unit keep
+/// the escapes that they need. An unquoted URL becomes a quoted one, so
+/// that the text in it is a string to the value grammars. `None` if the
+/// value has a bad string or a bad URL, which no property accepts.
+fn normalize_value(value: &str) -> Option<String> {
+    let mut tz = Tokenizer::new(value);
+    let mut out = String::with_capacity(value.len());
+    loop {
+        let tok = tz.next();
+        let source = &value[tz.start..tz.pos];
+        let escaped = source.contains('\\');
+        match tok.kind {
+            TokenKind::Eof => return Some(out),
+            TokenKind::BadString | TokenKind::BadUrl => return None,
+            TokenKind::Url => {
+                out.push_str("url(");
+                out.push_str(&serialize_string(&tok.value));
+                out.push(')');
+            }
+            TokenKind::String if escaped => out.push_str(&serialize_string(&tok.value)),
+            TokenKind::Ident if escaped => out.push_str(&serialize_ident(&tok.value)),
+            TokenKind::Hash if escaped => {
+                out.push('#');
+                out.push_str(&serialize_hash_name(&tok.value));
+            }
+            TokenKind::Dimension if escaped => {
+                out.push_str(&tok.text[..number_len(tok.text.as_bytes())]);
+                let unit = serialize_ident(&tok.unit);
+                // A unit that starts with `e` would make an exponent.
+                match unit.strip_prefix(['e', 'E']) {
+                    Some(rest) => {
+                        out.push_str(if unit.starts_with('e') {
+                            "\\65 "
+                        } else {
+                            "\\45 "
+                        });
+                        out.push_str(rest);
+                    }
+                    None => out.push_str(&unit),
+                }
+            }
+            _ => out.push_str(source),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -329,7 +404,42 @@ mod tests {
         assert_eq!(parse_declarations("a:b /* open"), [decl("a", "b", false)]);
         assert_eq!(
             parse_declarations("a:url(x!important.png)"),
-            [decl("a", "url(x!important.png)", false)]
+            [decl("a", "url(\"x!important.png\")", false)]
+        );
+    }
+
+    // CSS Syntax 3 §4.3.7 and §4.3.6: a value is kept with each escape
+    // decoded where the tokens stay the same (an ident that needs an
+    // escape keeps one), and an unquoted URL as a string. A value with a bad
+    // string or a bad URL is not valid for any property.
+    #[test]
+    fn escapes_and_urls_in_declarations() {
+        assert_eq!(
+            parse_declarations(
+                "col\\6f r: r\\65 d; content: \"\\201C\" '\\'' \"a\\\"b'\" 'c\\\\'; width: \\31 0px; \
+                 b: url(a/*b*/c) url( d\\)e ) url(\"f\") #\\66 00 1\\70 x"
+            ),
+            [
+                decl("color", "red", false),
+                decl("content", "\"\u{201C}\" \"'\" \"a\\\"b'\" \"c\\\\\"", false),
+                decl("width", "\\31 0px", false),
+                decl(
+                    "b",
+                    "url(\"a/*b*/c\") url(\"d)e\") url(\"f\") #f00 1px",
+                    false
+                ),
+            ]
+        );
+        assert_eq!(
+            parse_declarations("a: \"x\n; b: c; d: url(e f); g: h"),
+            [decl("b", "c", false), decl("g", "h", false)]
+        );
+        assert_eq!(
+            parse_declarations("content: \"a;\\\"b\"; c: \"\\a\""),
+            [
+                decl("content", "'a;\"b'", false),
+                decl("c", "\"\\a \"", false)
+            ]
         );
     }
 
@@ -342,7 +452,7 @@ mod tests {
                 "background: url(a;b.png) red; content: \"x;/*y*/\"; c: f(g; h) [i;j] {k;l}; d:e"
             ),
             [
-                decl("background", "url(a;b.png) red", false),
+                decl("background", "url(\"a;b.png\") red", false),
                 decl("content", "\"x;/*y*/\"", false),
                 decl("c", "f(g; h) [i;j] {k;l}", false),
                 decl("d", "e", false)

@@ -6,6 +6,8 @@
 //! shorthand with one component that is not valid is dropped whole, unless
 //! a comment says that Go does less.
 
+use std::borrow::Cow;
+
 use omnidoc_render::Rgba8;
 
 use crate::background::{
@@ -30,8 +32,8 @@ use crate::text::{keyword, shared, Text};
 use crate::token::{TokenKind, Tokenizer};
 use crate::transform::{parse_transform, Transform};
 use crate::util::{
-    expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level_commas,
-    unquote,
+    expand_box, has_fold_prefix, split_components, split_slash_parts, split_top_level,
+    split_top_level_commas, unquote,
 };
 use crate::value::{first_length, parse_number_or_length, Length, LengthUnit};
 
@@ -161,8 +163,8 @@ fn normalize_auto_flow(value: &str) -> Option<&'static str> {
 /// A `font-family` list with each quote and each space around a name
 /// removed. A list with no name is kept as written.
 fn clean_family_list(value: &str) -> Text {
-    let cleaned: Vec<&str> = value
-        .split(',')
+    let cleaned: Vec<Cow<'_, str>> = split_top_level(value)
+        .into_iter()
         .map(|p| unquote(p.trim()))
         .filter(|p| !p.is_empty())
         .collect();

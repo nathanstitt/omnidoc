@@ -129,6 +129,10 @@ The port first copied these Go defects; they are fixed after the port (`docs/por
 - CSS: `css-font-keywords` (`font-weight` and `font-style` accepted any value, so
   `font-style: bogus` set upright text and `font-weight: bolder` set normal; they now follow CSS
   Fonts 4, an invalid value is ignored, `bolder` is bold, and a weight above 500 is bold).
+- CSS: `css-escapes-url-token` (the tokenizer had no escapes and no url token, so
+  `content: "\201C"` showed `\201C`, `.\31 0px` matched nothing, and a comment or a quote in an
+  unquoted `url(...)` broke the value; escapes in idents, strings and hashes and the url token
+  now follow CSS Syntax 3).
 
 ## [1.1.2] — 2026-10-29
 

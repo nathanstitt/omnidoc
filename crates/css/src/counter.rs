@@ -1,6 +1,7 @@
 //! Counters and generated content. Port of Go `counter_format.go`.
 
 use crate::number::parse_integer;
+use crate::token::Tokenizer;
 use crate::util::unquote;
 
 /// One counter of `counter-reset`, `counter-increment` or `counter-set`.
@@ -78,15 +79,13 @@ pub(crate) fn parse_content(value: &str) -> Vec<ContentPart> {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'"' || b[i] == b'\'' {
-            let end = b[i + 1..]
-                .iter()
-                .position(|&c| c == b[i])
-                .map_or(b.len(), |n| i + 1 + n);
+            let mut tz = Tokenizer::new(&s[i..]);
+            let tok = tz.next();
             parts.push(ContentPart {
-                text: s[i + 1..end].to_string(),
+                text: tok.value.into_owned(),
                 ..Default::default()
             });
-            i = end + 1;
+            i += tz.pos;
             continue;
         }
         let (kind, name_len) = if starts_with(i, b"counters(") {

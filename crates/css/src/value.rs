@@ -46,7 +46,7 @@ impl Length {
 /// [`LengthUnit::Auto`]. A number that is not zero is not a length.
 pub(crate) fn parse_length(tok: &Token) -> Option<Length> {
     match tok.kind {
-        TokenKind::Dimension => match tok.unit {
+        TokenKind::Dimension => match &*tok.unit {
             "px" => Some(Length::new(tok.num, LengthUnit::Px)),
             "pt" => Some(Length::new(tok.num, LengthUnit::Pt)),
             "em" => Some(Length::new(tok.num, LengthUnit::Em)),

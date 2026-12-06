@@ -3,6 +3,7 @@
 
 use crate::dom::Node;
 use crate::number::parse_integer;
+use crate::token::{Token, TokenKind, Tokenizer};
 
 /// A specificity (ids, classes, types). The derived order compares the
 /// three in that order.
@@ -165,20 +166,55 @@ impl Unsupported {
     }
 }
 
-/// The first unsupported construct of a selector. Text in parentheses is not
-/// examined: `:nth-child(2n+1)` has a `+` that is not a combinator.
-fn unsupported_construct_in(src: &str) -> Option<Unsupported> {
+/// A token of a selector, and its source range.
+struct SelToken<'a> {
+    tok: Token<'a>,
+    start: usize,
+    end: usize,
+}
+
+/// The tokens of a selector list, split at the commas that are not in
+/// parentheses.
+fn selector_groups(src: &str) -> Vec<Vec<SelToken<'_>>> {
+    let mut tz = Tokenizer::new(src);
+    let mut groups = vec![Vec::new()];
     let mut depth = 0u32;
-    for c in src.bytes() {
-        match c {
-            b'(' => depth += 1,
-            b')' => depth = depth.saturating_sub(1),
-            _ if depth > 0 => {}
-            b'>' => return Some(Unsupported::Child),
-            b'+' => return Some(Unsupported::Adjacent),
-            b'~' => return Some(Unsupported::GeneralSibling),
-            b'[' => return Some(Unsupported::Attribute),
-            b'|' => return Some(Unsupported::Namespace),
+    loop {
+        let tok = tz.next();
+        match tok.kind {
+            TokenKind::Eof => return groups,
+            TokenKind::Comma if depth == 0 => {
+                groups.push(Vec::new());
+                continue;
+            }
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        let (start, end) = (tz.start, tz.pos);
+        if let Some(group) = groups.last_mut() {
+            group.push(SelToken { tok, start, end });
+        }
+    }
+}
+
+/// The first unsupported construct of a selector. Tokens in parentheses
+/// are not examined: `:nth-child(2n+1)` has a `+` that is not a
+/// combinator.
+fn unsupported_construct_in(tokens: &[SelToken]) -> Option<Unsupported> {
+    let mut depth = 0u32;
+    for t in tokens {
+        match t.tok.kind {
+            TokenKind::LParen => depth += 1,
+            TokenKind::RParen => depth = depth.saturating_sub(1),
+            TokenKind::Delim if depth == 0 => match t.tok.text {
+                ">" => return Some(Unsupported::Child),
+                "+" => return Some(Unsupported::Adjacent),
+                "~" => return Some(Unsupported::GeneralSibling),
+                "[" => return Some(Unsupported::Attribute),
+                "|" => return Some(Unsupported::Namespace),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -188,16 +224,20 @@ fn unsupported_construct_in(src: &str) -> Option<Unsupported> {
 /// Parses a selector list. A selector that is malformed or not supported is
 /// dropped; the others of the list stay. The second result has, for each
 /// selector that was dropped for an unsupported construct, the name of the
-/// construct and the selector text.
+/// construct and the selector text. Names are read with their escapes
+/// decoded (CSS Syntax 3 §4.3.7), so `.\31 0px` is the class `10px`.
 pub(crate) fn parse_selector_list(src: &str) -> (Vec<Selector>, Vec<(&'static str, String)>) {
     let (mut out, mut diag) = (Vec::new(), Vec::new());
-    for group in src.split(',') {
-        let group = group.trim();
-        match parse_one_selector(group) {
+    for group in selector_groups(src) {
+        match parse_one_selector(&group) {
             Some(sel) => out.push(sel),
             None => {
-                if let Some(c) = unsupported_construct_in(group) {
-                    diag.push((c.name(), group.to_string()));
+                if let Some(c) = unsupported_construct_in(&group) {
+                    let text = match (group.first(), group.last()) {
+                        (Some(first), Some(last)) => src[first.start..last.end].trim(),
+                        _ => "",
+                    };
+                    diag.push((c.name(), text.to_string()));
                 }
             }
         }
@@ -205,79 +245,70 @@ pub(crate) fn parse_selector_list(src: &str) -> (Vec<Selector>, Vec<(&'static st
     (out, diag)
 }
 
-fn parse_one_selector(src: &str) -> Option<Selector> {
+/// Parses one selector: compound selectors (`div.intro#lead`, `a:link`,
+/// `*`) with white space between them. A pseudo-element (`::name`, and
+/// `:before`, `:after`, `:first-line`, `:first-letter`) and a functional
+/// pseudo-class other than `:nth-*()` make the selector invalid.
+fn parse_one_selector(tokens: &[SelToken]) -> Option<Selector> {
     let mut parts = Vec::new();
-    for f in src.split_whitespace() {
-        if matches!(f, ">" | "+" | "~") {
-            return None;
-        }
-        parts.push(parse_simple(f)?);
-    }
-    (!parts.is_empty()).then_some(Selector { parts })
-}
-
-/// Parses one compound selector (`div.intro#lead`, `a:link`, `*`). A
-/// pseudo-element (`::name`, and `:before`, `:after`, `:first-line`,
-/// `:first-letter`) and a functional pseudo-class other than `:nth-*()` make
-/// the selector invalid.
-fn parse_simple(f: &str) -> Option<SimpleSelector> {
-    let mut ss = SimpleSelector::default();
-    if f == "*" {
-        return Some(ss);
-    }
-    if f.is_empty() || unsupported_construct_in(f).is_some() {
-        return None;
-    }
-    let bytes = f.as_bytes();
-    let is_marker = |c: u8| matches!(c, b'.' | b'#' | b':' | b'(');
-    let name_end = |from: usize| {
-        from + bytes[from..]
-            .iter()
-            .position(|&c| is_marker(c))
-            .unwrap_or(bytes.len() - from)
-    };
-    let mut i = name_end(0);
-    if &f[..i] != "*" {
-        ss.tag = f[..i].to_string();
-    }
-    while i < bytes.len() {
-        let marker = bytes[i];
-        if marker == b'(' {
-            return None; // no pseudo-class name before it
-        }
+    // The compound selector that is being read; `None` between two.
+    let mut cur: Option<SimpleSelector> = None;
+    let mut i = 0;
+    while let Some(t) = tokens.get(i) {
         i += 1;
-        if marker == b':' && bytes.get(i) == Some(&b':') {
-            return None; // a pseudo-element
+        let kind = t.tok.kind;
+        if kind == TokenKind::Whitespace {
+            parts.extend(cur.take());
+            continue;
         }
-        let start = i;
-        i = name_end(i);
-        let name = &f[start..i];
-        if name.is_empty() {
-            return None;
-        }
-        match marker {
-            b'.' => ss.classes.push(name.to_string()),
-            b'#' => ss.id = name.to_string(),
-            _ => {
-                let lower = name.to_ascii_lowercase();
+        let start = cur.is_none();
+        let ss = cur.get_or_insert_with(SimpleSelector::default);
+        match kind {
+            TokenKind::Ident if start => ss.tag = t.tok.value.to_string(),
+            TokenKind::Delim if start && t.tok.text == "*" => {}
+            TokenKind::Hash if !t.tok.value.is_empty() => ss.id = t.tok.value.to_string(),
+            TokenKind::Delim if t.tok.text == "." => {
+                let name = tokens.get(i).filter(|n| n.tok.kind == TokenKind::Ident)?;
+                i += 1;
+                ss.classes.push(name.tok.value.to_string());
+            }
+            TokenKind::Colon => {
+                let name = tokens.get(i).filter(|n| n.tok.kind == TokenKind::Ident)?;
+                i += 1;
+                let lower = name.tok.value.to_ascii_lowercase();
                 if matches!(
                     lower.as_str(),
                     "before" | "after" | "first-line" | "first-letter"
                 ) {
                     return None;
                 }
-                if bytes.get(i) == Some(&b'(') {
-                    let close = i + f[i..].find(')')?;
-                    let arg = &f[i + 1..close];
-                    i = close + 1;
-                    ss.nths.push(parse_nth_pseudo(&lower, arg)?);
+                if tokens.get(i).map(|n| n.tok.kind) != Some(TokenKind::LParen) {
+                    ss.pseudos.push(lower);
                     continue;
                 }
-                ss.pseudos.push(lower);
+                // The argument is the text of the tokens up to the
+                // matching `)` (the token at `i` is the `(`).
+                let (mut depth, mut close) = (0u32, i);
+                loop {
+                    match tokens.get(close)?.tok.kind {
+                        TokenKind::LParen => depth += 1,
+                        TokenKind::RParen => depth -= 1,
+                        _ => {}
+                    }
+                    if depth == 0 {
+                        break;
+                    }
+                    close += 1;
+                }
+                let arg: String = tokens[i + 1..close].iter().map(|n| n.tok.text).collect();
+                i = close + 1;
+                ss.nths.push(parse_nth_pseudo(&lower, &arg)?);
             }
+            _ => return None,
         }
     }
-    Some(ss)
+    parts.extend(cur);
+    (!parts.is_empty()).then_some(Selector { parts })
 }
 
 fn parse_nth_pseudo(name: &str, arg: &str) -> Option<NthTest> {
@@ -445,8 +476,10 @@ mod tests {
     // Go TestParseSelectorListDiag*, TestUnsupportedConstruct*.
     #[test]
     fn dropped_selectors() {
+        // White space in `:nth-child(2n + 1)` is valid (Go split the
+        // selector there, and dropped it).
         let (sels, diag) = parse_selector_list("a > b, p, li:nth-child(2n+1), x[y], q::before, r:not(.a), s+t, u~v, w|x, :nth-child(2n + 1)");
-        assert_eq!(sels.len(), 2);
+        assert_eq!(sels.len(), 3);
         let names: Vec<_> = diag.iter().map(|d| d.0).collect();
         assert_eq!(
             names,

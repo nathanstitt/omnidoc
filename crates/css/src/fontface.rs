@@ -56,7 +56,7 @@ pub(crate) fn parse_font_face(
 }
 
 fn parse_src_list(value: &str) -> Vec<FontSource> {
-    split_top_level(value, b',')
+    split_top_level(value)
         .into_iter()
         .filter_map(|entry| parse_src_entry(entry.trim()))
         .collect()

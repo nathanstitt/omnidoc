@@ -180,7 +180,7 @@ pub(crate) fn parse_background_image(value: &str) -> Option<(Text, Option<Box<Gr
     }
     if has_fold_prefix(v, "url(") {
         if let Some((url, _)) = take_func(&format!("url({}", &v[4..]), "url") {
-            return Some((shared(unquote(url.trim())), None));
+            return Some((shared(&unquote(url.trim())), None));
         }
     }
     parse_gradient(v).map(|g| (Text::EMPTY, Some(Box::new(g))))

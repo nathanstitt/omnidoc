@@ -3,7 +3,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use omnidoc_css::{compute_margin_box, format_counter, ComputedStyle, Declaration, MarginBoxSlot};
+use omnidoc_css::{
+    compute_margin_box, format_counter, unquote, ComputedStyle, Declaration, MarginBoxSlot,
+};
 use omnidoc_inline::{self as inline, Align, Run};
 use omnidoc_layout::{GlyphItem, Item};
 use omnidoc_render::Rgba8;
@@ -27,7 +29,7 @@ fn margin_element_name(content: &str) -> Option<String> {
 /// The components of a `content` value: strings and functions.
 fn split_content_components(s: &str) -> Vec<&str> {
     let mut out = Vec::new();
-    let (mut start, mut depth, mut quote) = (0usize, 0i32, 0u8);
+    let (mut start, mut depth, mut quote, mut escaped) = (0usize, 0i32, 0u8, false);
     let mut flush = |from: &mut usize, to: usize| {
         if to > *from {
             out.push(&s[*from..to]);
@@ -36,7 +38,12 @@ fn split_content_components(s: &str) -> Vec<&str> {
     };
     for (i, c) in s.bytes().enumerate() {
         if quote != 0 {
-            if c == quote {
+            // A backslash escapes the next character, also a quote.
+            if escaped {
+                escaped = false;
+            } else if c == b'\\' {
+                escaped = true;
+            } else if c == quote {
                 quote = 0;
                 flush(&mut start, i + 1);
             }
@@ -83,14 +90,8 @@ pub(crate) fn resolve_margin_content(
     };
     let mut out = String::new();
     for comp in split_content_components(content) {
-        let bytes = comp.as_bytes();
-        if bytes.len() >= 2 && matches!(bytes[0], b'"' | b'\'') {
-            let quoted = bytes[bytes.len() - 1] == bytes[0];
-            out.push_str(if quoted {
-                &comp[1..comp.len() - 1]
-            } else {
-                comp
-            });
+        if comp.starts_with(['"', '\'']) {
+            out.push_str(&unquote(comp));
         } else if comp.starts_with("counter(") {
             let (name, style) = args(comp, "counter(");
             let style = style.filter(|s| !s.is_empty()).unwrap_or("decimal".into());
@@ -388,6 +389,8 @@ mod tests {
         );
         assert_eq!(text("counter(page, lower-roman)"), "iii");
         assert_eq!(text("'a b'\"c\""), "a bc");
+        // Escapes in strings (CSS Syntax 3 §4.3.5).
+        assert_eq!(text("'a\\'b' \"c\\\\\" \"\\201C\""), "a'bc\\\u{201C}");
         assert_eq!(text("normal"), "");
         assert_eq!(text("counter(other) string(title)"), "");
         assert_eq!(
