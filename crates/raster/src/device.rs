@@ -1,10 +1,18 @@
 //! `vello_cpu` is deferred: paint calls are recorded in a `RenderContext` and
 //! rasterized one time in [`RasterDevice::finish`].
 //!
-//! `Device::end_group` gets the opacity, blend mode and masks only when the
-//! group closes, so a group cannot be a native vello layer (`push_layer` needs
-//! them when the layer opens). Each group is a child context that is rendered
-//! to a pixmap and drawn into its parent as an image.
+//! A group is a native vello layer (`push_layer`) with its opacity, blend
+//! mode and mask. vello clips each path of the content one at a time with
+//! each clip path that is pushed; a clip applied to the content and again to
+//! the layer is applied 2 times at its edges. So the clip goes into the
+//! layer: when a group starts, the innermost clip path is popped and given
+//! as the clip of the layer (vello intersects it with the clip paths that are
+//! still pushed), and then the other clip paths are popped. The content is
+//! clipped only by the clips that it pushes. When the group ends, the layer
+//! is popped and the clip paths are pushed again.
+//!
+//! With a mask and an opacity below 1, the opacity is multiplied into the
+//! mask: one rounding to u8 less than with the two given to vello.
 
 use std::sync::Arc;
 
@@ -19,26 +27,24 @@ use vello_cpu::{
     Image, ImageSource, Level, Mask, PixelMetadata, RenderContext, RenderSettings, Resources,
 };
 
-use crate::util::{combine_masks, full_rect, image_matrix, pixel_mask_value};
+use crate::util::{combine_masks, full_rect, image_matrix, pixel_mask_value, scale_mask};
 
 type Bounds = (i32, i32, i32, i32);
 
-/// One `save` level: the number of vello clips pushed in it, a conservative
-/// bounding box of the active clip (`None` = no clip), and the clip paths of
-/// this level that are not a rectangle on the pixel axes.
-#[derive(Clone, Default)]
-struct ClipLevel {
-    clips: u32,
-    bounds: Option<Bounds>,
-    shapes: Vec<(Arc<BezPath>, Fill)>,
+/// A clip path that is pushed in vello, with its fill rule. `axis_rect` is
+/// true for a rectangle with its sides on the pixel axes.
+struct Clip {
+    path: BezPath,
+    rule: Fill,
+    axis_rect: bool,
 }
 
-struct Group {
-    ctx: RenderContext,
-    levels: Vec<ClipLevel>,
-    alpha: f64,
-    blend: BlendMode,
-    mask: Option<Mask>,
+/// One `save` level: a conservative bounding box of the active clip
+/// (`None` = no clip), and the clip paths pushed in this level, in order.
+#[derive(Default)]
+struct ClipLevel {
+    bounds: Option<Bounds>,
+    clips: Vec<Clip>,
 }
 
 pub struct RasterDevice {
@@ -46,8 +52,9 @@ pub struct RasterDevice {
     h: u16,
     ctx: RenderContext,
     levels: Vec<ClipLevel>,
-    groups: Vec<Group>,
-    /// Contexts of closed groups, for reuse.
+    /// The `save` levels of the scope around each open group.
+    groups: Vec<Vec<ClipLevel>>,
+    /// Contexts of clip masks, for reuse.
     spare: Vec<RenderContext>,
 }
 
@@ -88,11 +95,10 @@ impl RasterDevice {
 
     /// Rasterizes the recorded paint calls. The result is premultiplied.
     ///
-    /// A group that is still open is dropped: its paint is not composited
-    /// onto the page.
+    /// A group that is still open is closed and composited.
     pub fn finish(mut self) -> Pixmap {
-        while let Some(g) = self.groups.pop() {
-            self.ctx = g.ctx;
+        while !self.groups.is_empty() {
+            self.end_group();
         }
         let data = render(&mut self.ctx).data_as_u8_slice().to_vec();
         Pixmap {
@@ -123,46 +129,23 @@ impl RasterDevice {
         self.ctx.fill_path(&bez(path));
     }
 
-    /// Fills the device rectangle with `pix` (device-size, identity placement).
-    fn draw_layer(
-        &mut self,
-        pix: vello_cpu::Pixmap,
-        alpha: f32,
-        blend: BlendMode,
-        mask: Option<Mask>,
-    ) {
-        self.draw_layer_at(pix, (0.0, 0.0), alpha, blend, mask);
-    }
-
     /// Draws `pix` with its top-left pixel at a whole device pixel, one
     /// image pixel for each device pixel.
-    fn draw_layer_at(
-        &mut self,
-        pix: vello_cpu::Pixmap,
-        origin: (f64, f64),
-        alpha: f32,
-        blend: BlendMode,
-        mask: Option<Mask>,
-    ) {
+    fn draw_layer_at(&mut self, pix: vello_cpu::Pixmap, origin: (f64, f64), blend: BlendMode) {
         let (pw, ph) = (f64::from(pix.width()), f64::from(pix.height()));
         let img = Image {
             image: ImageSource::Pixmap(Arc::new(pix)),
             sampler: ImageSampler {
                 quality: ImageQuality::Low,
-                alpha,
                 ..Default::default()
             },
         };
-        if let Some(m) = mask {
-            self.ctx.set_mask(m);
-        }
         self.ctx.set_paint(img);
         self.ctx.set_paint_transform(Affine::translate(origin));
         self.ctx.set_blend_mode(blend_mode(blend));
         self.ctx
             .fill_rect(&Rect::new(origin.0, origin.1, origin.0 + pw, origin.1 + ph));
         self.ctx.reset_paint_transform();
-        self.ctx.reset_mask();
     }
 
     /// The pixels of the rectangle at `(x0, y0)`, `bw` × `bh`, that the
@@ -171,12 +154,16 @@ impl RasterDevice {
     /// the rectangle is their bounds). A pixel is in the reach of the clip
     /// if it is in the reach of each clip path ([`path_reach`]).
     fn clip_reach(&self, x0: usize, y0: usize, bw: usize, bh: usize) -> Option<Vec<bool>> {
-        let mut shapes = self.levels.iter().flat_map(|l| l.shapes.iter());
-        let (path, rule) = shapes.next()?;
+        let mut shapes = self
+            .levels
+            .iter()
+            .flat_map(|l| &l.clips)
+            .filter(|c| !c.axis_rect);
+        let first = shapes.next()?;
         let origin = (x0 as f64, y0 as f64);
-        let mut reach = path_reach(path, *rule, origin, bw, bh);
-        for (path, rule) in shapes {
-            let more = path_reach(path, *rule, origin, bw, bh);
+        let mut reach = path_reach(&first.path, first.rule, origin, bw, bh);
+        for c in shapes {
+            let more = path_reach(&c.path, c.rule, origin, bw, bh);
             for (r, m) in reach.iter_mut().zip(more) {
                 *r &= m;
             }
@@ -573,17 +560,16 @@ impl Device for RasterDevice {
             alpha_type: ImageAlphaType::AlphaPremultiplied,
         };
         let pix = vello_cpu::Pixmap::from_parts(data, bw as u16, bh as u16, meta);
-        self.draw_layer_at(pix, (x0 as f64, y0 as f64), 1.0, blend, None);
+        self.draw_layer_at(pix, (x0 as f64, y0 as f64), blend);
     }
 
     fn push_clip(&mut self, path: &Path, rule: FillRule) {
         if path.is_empty() {
             return;
         }
-        let b = bez(path);
-        self.ctx.set_fill_rule(fill_rule(rule));
-        self.ctx.push_clip_path(&b);
-        let shape = (!is_axis_rect(path)).then(|| (Arc::new(b), fill_rule(rule)));
+        let Some(top) = self.levels.last_mut() else {
+            return;
+        };
         let pb = path.bounds().map_or((0, 0, 0, 0), |r| {
             (
                 r.min_x.floor() as i32,
@@ -592,11 +578,15 @@ impl Device for RasterDevice {
                 r.max_y.ceil() as i32,
             )
         });
-        if let Some(top) = self.levels.last_mut() {
-            top.clips += 1;
-            top.bounds = Some(intersect(top.bounds, pb));
-            top.shapes.extend(shape);
-        }
+        top.bounds = Some(intersect(top.bounds, pb));
+        let clip = Clip {
+            path: bez(path),
+            rule: fill_rule(rule),
+            axis_rect: is_axis_rect(path),
+        };
+        self.ctx.set_fill_rule(clip.rule);
+        self.ctx.push_clip_path(&clip.path);
+        top.clips.push(clip);
     }
 
     fn begin_group(
@@ -606,42 +596,61 @@ impl Device for RasterDevice {
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
+        // Not `clamp`: an alpha that is NaN composites nothing.
+        let alpha = if alpha > 0.0 { alpha.min(1.0) } else { 0.0 };
+        let mut opacity = alpha as f32;
         let mask = combine_masks(
             u32::from(self.w),
             u32::from(self.h),
             &[clip_mask, soft_mask],
         )
-        .map(|data| Mask::from_parts(data, self.w, self.h));
-        let child = self.child_ctx(self.w, self.h);
-        let ctx = std::mem::replace(&mut self.ctx, child);
-        let levels = std::mem::replace(&mut self.levels, vec![ClipLevel::default()]);
-        self.groups.push(Group {
-            ctx,
-            levels,
-            alpha,
-            blend,
-            mask,
+        .map(|mut data| {
+            if alpha < 1.0 {
+                scale_mask(&mut data, alpha);
+                opacity = 1.0;
+            }
+            Mask::from_parts(data, self.w, self.h)
         });
+        let mut clips = self.levels.iter().flat_map(|l| &l.clips).rev();
+        let layer_clip = clips.next();
+        if let Some(c) = layer_clip {
+            self.ctx.pop_clip();
+            self.ctx.set_fill_rule(c.rule);
+        }
+        self.ctx.push_layer(
+            layer_clip.map(|c| &c.path),
+            Some(blend_mode(blend)),
+            Some(opacity),
+            mask,
+            None,
+        );
+        for _ in clips {
+            self.ctx.pop_clip();
+        }
+        let levels = std::mem::replace(&mut self.levels, vec![ClipLevel::default()]);
+        self.groups.push(levels);
     }
 
     fn end_group(&mut self) {
-        let Some(g) = self.groups.pop() else { return };
-        let mut child = std::mem::replace(&mut self.ctx, g.ctx);
-        self.levels = g.levels;
-        if g.alpha > 0.0 {
-            let pix = render(&mut child);
-            // The clips of the parent are still pushed, so the outer clip applies.
-            self.draw_layer(pix, g.alpha.min(1.0) as f32, g.blend, g.mask);
+        let Some(levels) = self.groups.pop() else {
+            return;
+        };
+        for _ in self.levels.iter().flat_map(|l| &l.clips) {
+            self.ctx.pop_clip();
         }
-        self.spare.push(child);
+        self.ctx.pop_layer();
+        self.levels = levels;
+        for c in self.levels.iter().flat_map(|l| &l.clips) {
+            self.ctx.set_fill_rule(c.rule);
+            self.ctx.push_clip_path(&c.path);
+        }
     }
 
     fn save(&mut self) {
         let bounds = self.levels.last().and_then(|l| l.bounds);
         self.levels.push(ClipLevel {
-            clips: 0,
             bounds,
-            shapes: Vec::new(),
+            clips: Vec::new(),
         });
     }
 
@@ -655,7 +664,7 @@ impl Device for RasterDevice {
             // A restore on the base level removes the clip.
             self.levels.last_mut().map(std::mem::take)
         };
-        for _ in 0..level.map_or(0, |l| l.clips) {
+        for _ in level.iter().flat_map(|l| &l.clips) {
             self.ctx.pop_clip();
         }
     }
@@ -848,9 +857,11 @@ mod tests {
             dev.save();
             dev.push_clip(&clip, FillRule::NonZero);
             if !reach {
-                // The same clip, with no shape: the bounds only.
+                // The same clip, as a rectangle: the bounds only.
                 if let Some(top) = dev.levels.last_mut() {
-                    top.shapes.clear();
+                    for c in &mut top.clips {
+                        c.axis_rect = true;
+                    }
                 }
             }
             dev.fill_shading(&shader, Matrix::IDENTITY, BlendMode::Normal);

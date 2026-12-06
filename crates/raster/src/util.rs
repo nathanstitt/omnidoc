@@ -31,6 +31,15 @@ pub(crate) fn combine_masks(w: u32, h: u32, masks: &[Option<&GroupMask>]) -> Opt
     out
 }
 
+/// Multiplies each coverage of `data` by `alpha` (in `[0,1]`), rounded to
+/// the nearest value.
+pub(crate) fn scale_mask(data: &mut [u8], alpha: f64) {
+    let table: [u8; 256] = std::array::from_fn(|v| (v as f64 * alpha).round() as u8);
+    for v in data {
+        *v = table[usize::from(*v)];
+    }
+}
+
 fn mul_mask(buf: &mut [u8], w: u32, h: u32, m: &AlphaMask) {
     let r = m.rect;
     let mw = r.width() as usize;
@@ -67,5 +76,20 @@ pub(crate) fn full_rect(w: u32, h: u32) -> IRect {
         min_y: 0,
         max_x: w as i32,
         max_y: h as i32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_mask_rounds_to_nearest() {
+        let mut data = [0, 1, 2, 3, 128, 255];
+        scale_mask(&mut data, 0.5);
+        assert_eq!(data, [0, 1, 1, 2, 64, 128]);
+        let mut data = [7, 255];
+        scale_mask(&mut data, 1.0);
+        assert_eq!(data, [7, 255]);
     }
 }

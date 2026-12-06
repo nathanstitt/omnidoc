@@ -258,6 +258,92 @@ fn group_save_restore_cannot_corrupt_outer_clip() {
     );
 }
 
+/// A group under clips is clipped one time: its edges are those of the same
+/// content painted with no group. (A clip applied to each path of the
+/// content and again to the group would make the edges lighter.)
+#[test]
+fn group_under_clips_is_clipped_once() {
+    let paint = |group: bool| {
+        let mut dev = new_test_device(100, 100);
+        dev.save();
+        dev.push_clip(&circle_path(50.0, 50.0, 40.3), FillRule::NonZero);
+        dev.save();
+        dev.push_clip(&circle_path(62.7, 47.1, 30.6), FillRule::EvenOdd);
+        if group {
+            dev.begin_group(1.0, BlendMode::Normal, None, None);
+        }
+        // Two paths that do not overlap, so that each clip edge is
+        // painted one time with no group too.
+        dev.fill(&rect_path(0.0, 0.0, 55.0, 100.0), &fill(RED));
+        dev.fill(&rect_path(55.0, 0.0, 100.0, 100.0), &fill(RED));
+        if group {
+            dev.end_group();
+        }
+        dev.restore();
+        dev.restore();
+        dev.finish()
+    };
+    let (direct, grouped) = (paint(false), paint(true));
+    let largest = direct
+        .data
+        .iter()
+        .zip(&grouped.data)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max();
+    assert!(largest <= Some(2), "largest channel difference {largest:?}");
+}
+
+/// The clips of the scope around a group apply again after it, and a
+/// restore after the group removes them.
+#[test]
+fn clips_apply_again_after_a_group() {
+    let mut dev = new_test_device(100, 100);
+    dev.save();
+    dev.push_clip(&rect_path(10.0, 10.0, 30.0, 30.0), FillRule::NonZero);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.save();
+    dev.push_clip(&rect_path(0.0, 0.0, 50.0, 50.0), FillRule::NonZero);
+    dev.end_group();
+    dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(RED));
+    dev.restore();
+    dev.fill(&rect_path(50.0, 50.0, 100.0, 100.0), &fill(BLUE));
+    let img = dev.finish();
+    assert_eq!(at(&img, 20, 20), RED);
+    assert!(is_white(at(&img, 40, 40)), "the outer clip applies");
+    assert_eq!(at(&img, 70, 70), BLUE, "the restore removes the clip");
+}
+
+#[test]
+fn open_group_is_composited_at_finish() {
+    let mut dev = new_test_device(100, 100);
+    dev.begin_group(0.5, BlendMode::Normal, None, None);
+    dev.fill(&rect_path(10.0, 10.0, 50.0, 50.0), &fill(BLACK));
+    let c = at(&dev.finish(), 20, 20);
+    assert!((126..=129).contains(&c.r), "{c:?}");
+}
+
+/// With a mask, the opacity applies too.
+#[test]
+fn group_mask_and_opacity() {
+    let mut dev = new_test_device(100, 100);
+    let mut mask = AlphaMask::new(IRect {
+        min_x: 0,
+        min_y: 0,
+        max_x: 100,
+        max_y: 100,
+    });
+    for row in mask.data.chunks_exact_mut(100) {
+        row[..50].fill(255);
+    }
+    dev.begin_group(0.5, BlendMode::Normal, None, Some(&Arc::new(mask)));
+    dev.fill(&rect_path(0.0, 0.0, 100.0, 100.0), &fill(BLACK));
+    dev.end_group();
+    let img = dev.finish();
+    let c = at(&img, 25, 50);
+    assert!((126..=129).contains(&c.r), "{c:?}");
+    assert!(is_white(at(&img, 75, 50)));
+}
+
 // --- Clip masks ---
 
 fn circle_path(cx: f64, cy: f64, r: f64) -> Path {
