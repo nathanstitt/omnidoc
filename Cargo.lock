@@ -994,6 +994,7 @@ name = "omnidoc-inline"
 version = "0.0.0"
 dependencies = [
  "harfrust",
+ "icu_properties",
  "omnidoc-font",
  "omnidoc-layout-font",
  "omnidoc-render",

@@ -14,5 +14,9 @@ harfrust = "0.16"
 unicode-bidi = "0.3"
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 
+[dev-dependencies]
+# The data of the table generator (`tests/unicode_tables.rs`).
+icu_properties = "2.4"
+
 [lints]
 workspace = true
