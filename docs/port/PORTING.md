@@ -3532,7 +3532,8 @@ Slow paths (done, 2026-12-06):
 
 - No pull request until the port is complete (owner decision, 2026-12-01). The work stays on one
   local branch with a commit for each leaf.
-- Generate the third-party notices for a binary release (`cargo about`).
+- Done (2026-12-06): the third-party notices of a binary release (`cargo about`): each release
+  archive holds `THIRD-PARTY-LICENSES.html` (see `docs/DEPENDENCIES.md`).
 
 - Done (2026-12-06, owner approval): `begin_group` takes the opacity, blend mode and masks, and
   `end_group` takes nothing, so a group is a native vello layer (`push_layer`). Before, each

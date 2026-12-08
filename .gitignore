@@ -8,6 +8,9 @@
 # Scratch render output; regenerate, never commit.
 /out/
 
+# Written by cargo about in CI and in the release build.
+/THIRD-PARTY-LICENSES.html
+
 # Editor / OS cruft
 .DS_Store
 .idea/
