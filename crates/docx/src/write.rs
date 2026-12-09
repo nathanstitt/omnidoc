@@ -876,7 +876,8 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
         }
         b.push_str("</w:tabs>");
     }
-    if p.spacing_before.is_some() || p.spacing_after.is_some() || p.line.is_some() {
+    let write_line_rule = p.line.is_some() || p.line_rule != LineRule::Auto;
+    if p.spacing_before.is_some() || p.spacing_after.is_some() || write_line_rule {
         b.push_str("<w:spacing");
         if let Some(v) = p.spacing_before {
             let _ = write!(b, " w:before=\"{}\"", v.0);
@@ -885,12 +886,15 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
             let _ = write!(b, " w:after=\"{}\"", v.0);
         }
         if let Some(v) = p.line {
+            let _ = write!(b, " w:line=\"{}\"", v.0);
+        }
+        if write_line_rule {
             let rule = match p.line_rule {
                 LineRule::Exact => "exact",
                 LineRule::AtLeast => "atLeast",
                 LineRule::Auto => "auto",
             };
-            let _ = write!(b, " w:line=\"{}\" w:lineRule=\"{rule}\"", v.0);
+            let _ = write!(b, " w:lineRule=\"{rule}\"");
         }
         b.push_str("/>");
     }
@@ -1386,6 +1390,24 @@ mod tests {
             footnotes: Some(note(0)),
             endnotes: Some(note(0)),
             ..Document::default()
+        }
+    }
+
+    #[test]
+    fn line_rule_roundtrips_without_a_line_height() {
+        for rule in [LineRule::Exact, LineRule::AtLeast] {
+            let doc = Document {
+                body: vec![Block::Paragraph(Paragraph {
+                    props: ParagraphProps {
+                        line_rule: rule,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                })],
+                ..Default::default()
+            };
+            let reopened = Document::open_bytes(&doc.to_bytes().unwrap()).unwrap();
+            assert_eq!(doc.body, reopened.body);
         }
     }
 
