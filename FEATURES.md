@@ -1487,9 +1487,10 @@ read+write vocabulary for the tinycld text adoption path):
   consumer can apply its own palette; the writer prefers it over remapping the resolved RGBA.
 - **`VerbatimChar`** character style in `default_styles()` — the pandoc/HTML-export inline-code
   synonym of `CodeChar` that other tools recognize on read.
-- **`RunContent::NoteSep`** — the reserved footnote/endnote separator notes (ids -1/0) round-trip.
-  `<w:separator/>` and `<w:continuationSeparator/>` both write AND parse back, so a content-less
-  separator run is a Parse∘Write fixed point rather than being culled.
+- Footnotes and endnotes preserve each explicit `w:type` by note ID, including
+  `separator`, `continuationSeparator`, `continuationNotice`, and `normal`. A note that
+  omitted the attribute keeps it omitted. `RunContent::NoteSep` preserves the
+  `<w:separator/>` and `<w:continuationSeparator/>` marks inside the note body.
 - **val-less `<w:u>` fix** — a bare `<w:u w:color=../>`, Word's shorthand for single underline, now
   reads as underline-ON, not underline-off.
 
