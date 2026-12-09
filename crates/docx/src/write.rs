@@ -648,7 +648,11 @@ impl<'d> DocWriter<'d> {
     fn notes_xml(&mut self, n: &Notes, root: &str, element: &str) -> Result<String, Error> {
         let mut sb = part_open(root);
         for (id, blocks) in &n.by_id {
-            let _ = write!(sb, "<w:{element} w:id=\"{id}\">");
+            let _ = write!(sb, "<w:{element} w:id=\"{id}\"");
+            if let Some(kind) = n.types_by_id.get(id) {
+                let _ = write!(sb, " w:type=\"{}\"", escape::attr(kind));
+            }
+            sb.push('>');
             self.blocks(&mut sb, blocks)?;
             let _ = write!(sb, "</w:{element}>");
         }
@@ -1377,6 +1381,7 @@ mod tests {
             .collect();
         let note = |id| Notes {
             by_id: BTreeMap::from([(id, Vec::new())]),
+            ..Default::default()
         };
         Document {
             body: vec![Block::Paragraph(Paragraph {

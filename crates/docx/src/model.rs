@@ -292,7 +292,7 @@ pub enum RunContent {
     EndnoteRef(i64),
     /// A comment reference; the run shows nothing.
     CommentRef(i64),
-    /// The separator of the reserved notes (ids -1 and 0).
+    /// A separator mark in a note body.
     NoteSep(NoteSep),
 }
 
@@ -483,6 +483,9 @@ pub struct HeaderFooter {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Notes {
     pub by_id: BTreeMap<i64, Vec<Block>>,
+    /// The explicit `w:type` of each typed note, keyed by `w:id`.
+    /// An absent attribute denotes a normal note.
+    pub types_by_id: BTreeMap<i64, String>,
 }
 
 impl Notes {
