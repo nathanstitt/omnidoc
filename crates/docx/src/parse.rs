@@ -1264,7 +1264,13 @@ fn parse_notes(data: &[u8], element: &str) -> Result<Notes> {
         if is_w(&s) && s.name.local == element {
             let mut blocks = Vec::new();
             r.fill_blocks(element, &mut blocks)?;
-            notes.by_id.insert(w_int(&s, "id").unwrap_or(0), blocks);
+            let id = w_int(&s, "id").unwrap_or(0);
+            notes.by_id.insert(id, blocks);
+            if let Some(kind) = w_attr(&s, "type") {
+                notes.types_by_id.insert(id, kind.to_string());
+            } else {
+                notes.types_by_id.remove(&id);
+            }
         }
     }
     Ok(notes)
@@ -1488,6 +1494,39 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_types_roundtrip_independently_of_ids() {
+        let cases = [
+            (-1, None),
+            (0, Some("normal")),
+            (17, Some("separator")),
+            (42, Some("continuationSeparator")),
+            (5, Some("continuationNotice")),
+        ];
+        for element in ["footnote", "endnote"] {
+            let mut xml = format!("<w:{element}s xmlns:w=\"{W_NS}\">");
+            for (id, kind) in cases {
+                let attr = kind.map_or(String::new(), |v| format!(" w:type=\"{v}\""));
+                xml += &format!("<w:{element} w:id=\"{id}\"{attr}><w:p/></w:{element}>");
+            }
+            xml += &format!("</w:{element}s>");
+            let notes = parse_notes(xml.as_bytes(), element).unwrap();
+            for (id, kind) in cases {
+                assert!(notes.note(id).is_some());
+                assert_eq!(notes.types_by_id.get(&id).map(String::as_str), kind);
+            }
+            let mut doc = Document::default();
+            if element == "footnote" {
+                doc.footnotes = Some(notes);
+            } else {
+                doc.endnotes = Some(notes);
+            }
+            let back = Document::open_bytes(&doc.to_bytes().unwrap()).unwrap();
+            assert_eq!(back.footnotes, doc.footnotes);
+            assert_eq!(back.endnotes, doc.endnotes);
+        }
+    }
 
     fn first_line(ind: &str) -> Option<i64> {
         let xml = format!(

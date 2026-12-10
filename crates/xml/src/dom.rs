@@ -249,7 +249,11 @@ impl<'a> Tokenizer<'a> {
                 }
                 Event::Empty(_) => unreachable!("empty elements are expanded"),
                 Event::Text(t) => {
-                    self.text.get_or_insert_with(String::new).push_str(&t);
+                    // Normalize literal line ends before appending any
+                    // character references, whose values must stay exact.
+                    self.text
+                        .get_or_insert_with(String::new)
+                        .push_str(&t.xml10_content());
                     continue;
                 }
                 Event::GeneralRef(r) => {
@@ -302,7 +306,7 @@ impl Iterator for Tokenizer<'_> {
         }
         let next = self.raw_next();
         if let Some(text) = self.text.take() {
-            let text = checked(normalize_newlines(text));
+            let text = checked(text);
             if text.is_err() {
                 self.done = true;
             } else {
@@ -632,7 +636,7 @@ impl Node {
                 out.push_str(data);
                 out.push_str("]]>");
             }
-            Node::Text { data, .. } => Escape::DOM.escape_into(out, data),
+            Node::Text { data, .. } => Escape::DOM_TEXT.escape_into(out, data),
             Node::Comment(c) => {
                 out.push_str("<!--");
                 out.push_str(c);
@@ -790,6 +794,16 @@ pub fn namespace_uri<'a>(ancestors: &[&'a Element], prefix: &str) -> &'a str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn literal_and_referenced_line_ends() {
+        let p = Part::parse(b"<a>\r\n&#13;\n\r&#10;</a>").unwrap();
+        let text = "\n\r\n\n\n";
+        assert_eq!(p.root().unwrap().text(), text);
+        let saved = p.to_bytes();
+        assert_eq!(saved, b"<a>\n&#13;\n\n\n</a>");
+        assert_eq!(Part::parse(&saved).unwrap().root().unwrap().text(), text);
+    }
 
     #[test]
     fn tokens_and_tree() {
