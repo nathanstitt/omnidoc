@@ -39,19 +39,20 @@ pub struct Escape {
 }
 
 impl Escape {
-    /// XML character data: `&`, `<`, `>`; the characters that XML does
-    /// not allow are removed. The OOXML writers.
+    /// XML character data. A character reference preserves a carriage
+    /// return through XML 1.0 line-end normalization.
     pub(crate) const XML_TEXT: Escape = Escape {
         quot: None,
         apos: None,
-        cr: None,
+        cr: Some("&#13;"),
         invalid: Invalid::Drop,
     };
 
-    /// An XML attribute value in double quotes: [`Escape::XML_TEXT`] and
-    /// `"` as `&quot;`. The OOXML and EPUB writers.
+    /// An OOXML or EPUB attribute value in double quotes. The writers
+    /// escape `"` as `&quot;` and keep literal carriage returns.
     pub(crate) const XML_ATTR: Escape = Escape {
         quot: Some("&quot;"),
+        cr: None,
         ..Escape::XML_TEXT
     };
 
@@ -67,6 +68,11 @@ impl Escape {
     pub(crate) const DOM: Escape = Escape {
         invalid: Invalid::Replace,
         ..Escape::XML_QUOTES
+    };
+
+    pub(crate) const DOM_TEXT: Escape = Escape {
+        cr: Self::XML_TEXT.cr,
+        ..Self::DOM
     };
 
     /// Markup text: `&`, `<`, `>`, and each other character is kept. The
@@ -176,7 +182,7 @@ mod tests {
     #[test]
     fn rules() {
         let cases = [
-            (Escape::XML_TEXT, "a&amp;b&lt;c&gt;d\"e'f\rghi\té"),
+            (Escape::XML_TEXT, "a&amp;b&lt;c&gt;d\"e'f&#13;ghi\té"),
             (Escape::XML_ATTR, "a&amp;b&lt;c&gt;d&quot;e'f\rghi\té"),
             (
                 Escape::XML_QUOTES,
