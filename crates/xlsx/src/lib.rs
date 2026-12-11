@@ -251,6 +251,8 @@ pub struct DefinedName {
     /// `None` for a workbook name.
     pub local_sheet: Option<i64>,
     pub hidden: bool,
+    /// Additional attributes by qualified XML name, including extension attributes.
+    pub extra_attributes: BTreeMap<String, String>,
 }
 
 /// The view state of a sheet.

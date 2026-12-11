@@ -33,6 +33,10 @@ impl<'a> Decoder<'a> {
         next
     }
 
+    pub(crate) fn event_range(&self) -> std::ops::Range<usize> {
+        self.tokens.event_range()
+    }
+
     fn next_checked(&mut self) -> Result<Option<Token>, XmlError> {
         let Some(token) = self.tokens.next() else {
             if self.depth > 0 {

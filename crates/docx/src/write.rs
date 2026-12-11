@@ -303,10 +303,20 @@ impl<'d> DocWriter<'d> {
             ),
         ];
         if let Some(st) = &doc.styles {
-            parts.push(("word/styles.xml".into(), self.styles_xml(st).into_bytes()));
+            let data = match &doc.source_formatting.styles {
+                Some(source) if crate::parse::parse_styles(source)?.eq(st) => source.clone(),
+                _ => self.styles_xml(st).into_bytes(),
+            };
+            let name = self.part_target(REL_STYLES, "word/styles.xml");
+            parts.push((name.into(), data));
         }
         if let Some(num) = &doc.numbering {
-            parts.push(("word/numbering.xml".into(), numbering_xml(num).into_bytes()));
+            let data = match &doc.source_formatting.numbering {
+                Some(source) if crate::parse::parse_numbering(source)?.eq(num) => source.clone(),
+                _ => numbering_xml(num).into_bytes(),
+            };
+            let name = self.part_target(REL_NUMBERING, "word/numbering.xml");
+            parts.push((name.into(), data));
         }
         if let Some(n) = &doc.footnotes {
             let p = self.notes_xml(n, "footnotes", "footnote")?;
@@ -327,6 +337,9 @@ impl<'d> DocWriter<'d> {
         for fp in footers {
             let p = self.hdr_ftr_xml(&doc.footers[&fp.rel_id], "ftr")?;
             parts.push((fp.name, p.into_bytes()));
+        }
+        for (name, part) in &doc.layout_parts {
+            parts.push((name.clone(), part.data.clone()));
         }
         for (name, data) in &doc.media {
             parts.push((name.clone(), data.clone()));
@@ -365,6 +378,13 @@ impl<'d> DocWriter<'d> {
         sb
     }
 
+    fn part_target<'a>(&'a self, kind: &str, fallback: &'a str) -> &'a str {
+        self.rels
+            .values()
+            .find(|rel| rel.kind == kind && !rel.external)
+            .map_or(fallback, |rel| rel.target.as_str())
+    }
+
     fn content_types_xml(&self, headers: &[HfPart], footers: &[HfPart]) -> String {
         let doc = self.doc;
         let mut sb = String::from(XML_HEAD);
@@ -392,10 +412,16 @@ impl<'d> DocWriter<'d> {
         };
         over("word/document.xml", "document.main+xml");
         if doc.styles.is_some() {
-            over("word/styles.xml", "styles+xml");
+            over(
+                &escape::attr(self.part_target(REL_STYLES, "word/styles.xml")),
+                "styles+xml",
+            );
         }
         if doc.numbering.is_some() {
-            over("word/numbering.xml", "numbering+xml");
+            over(
+                &escape::attr(self.part_target(REL_NUMBERING, "word/numbering.xml")),
+                "numbering+xml",
+            );
         }
         if doc.footnotes.is_some() {
             over("word/footnotes.xml", "footnotes+xml");
@@ -411,6 +437,14 @@ impl<'d> DocWriter<'d> {
         }
         for fp in footers {
             over(&fp.name, "footer+xml");
+        }
+        for (name, part) in &doc.layout_parts {
+            let _ = writeln!(
+                sb,
+                "<Override PartName=\"/{}\" ContentType=\"{}\"/>",
+                escape::attr(name),
+                escape::attr(&part.content_type)
+            );
         }
         sb.push_str("</Types>\n");
         sb
@@ -711,6 +745,7 @@ fn run(sb: &mut String, r: &Run, in_delete: bool) {
     sb.push_str("<w:r>");
     rpr(sb, &r.props, true);
     match &r.content {
+        RunContent::AlternateContent(xml) => sb.push_str(&xml.0),
         RunContent::NoteSep(NoteSep::Separator) => sb.push_str("<w:separator/>"),
         RunContent::NoteSep(NoteSep::Continuation) => sb.push_str("<w:continuationSeparator/>"),
         RunContent::Text(t) => run_text(sb, t, in_delete),
@@ -971,6 +1006,7 @@ fn frame_pr(sb: &mut String, f: &FramePr) {
 /// Word's US Letter page, as the reader does.
 fn sect_pr(sb: &mut String, s: &SectionProps) {
     let zero = SectionProps {
+        break_type: String::new(),
         page_w: Twips(0),
         page_h: Twips(0),
         margin_top: Twips(0),
@@ -1000,6 +1036,9 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
             escape::attr(&s.footer_ref_default)
         );
     }
+    if !s.break_type.is_empty() {
+        let _ = write!(sb, "<w:type w:val=\"{}\"/>", escape::attr(&s.break_type));
+    }
     let _ = write!(
         sb,
         "<w:pgSz w:w=\"{}\" w:h=\"{}\"/><w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\"",
@@ -1020,6 +1059,9 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
 
 fn tbl_pr(sb: &mut String, p: &TableProps) {
     let mut b = String::new();
+    if !p.style_id.is_empty() {
+        let _ = write!(b, "<w:tblStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
+    }
     match p.width {
         Some(TableWidth::Dxa(w)) => {
             let _ = write!(b, "<w:tblW w:w=\"{}\" w:type=\"dxa\"/>", w.0);
@@ -1139,30 +1181,34 @@ fn shd(sb: &mut String, fill: Option<Color>) {
     }
 }
 
+fn numbering_level(sb: &mut String, ilvl: i64, lvl: &NumLevel) {
+    let _ = write!(sb, "<w:lvl w:ilvl=\"{ilvl}\">");
+    if let Some(start) = lvl.start {
+        let _ = write!(sb, "<w:start w:val=\"{start}\"/>");
+    }
+    let _ = write!(sb, "<w:numFmt w:val=\"{}\"/>", num_fmt_val(lvl.format));
+    if !lvl.text.is_empty() {
+        let _ = write!(sb, "<w:lvlText w:val=\"{}\"/>", escape::attr(&lvl.text));
+    }
+    if lvl.indent_left.is_some() || lvl.hanging.is_some() {
+        sb.push_str("<w:pPr><w:ind");
+        if let Some(v) = lvl.indent_left {
+            let _ = write!(sb, " w:left=\"{}\"", v.0);
+        }
+        if let Some(v) = lvl.hanging {
+            let _ = write!(sb, " w:hanging=\"{}\"", v.0);
+        }
+        sb.push_str("/></w:pPr>");
+    }
+    sb.push_str("</w:lvl>");
+}
+
 fn numbering_xml(num: &Numbering) -> String {
     let mut sb = part_open("numbering");
     for (abs_id, levels) in &num.abstract_nums {
         let _ = write!(sb, "<w:abstractNum w:abstractNumId=\"{abs_id}\">");
         for (ilvl, lvl) in levels {
-            let _ = write!(sb, "<w:lvl w:ilvl=\"{ilvl}\">");
-            if let Some(start) = lvl.start {
-                let _ = write!(sb, "<w:start w:val=\"{start}\"/>");
-            }
-            let _ = write!(sb, "<w:numFmt w:val=\"{}\"/>", num_fmt_val(lvl.format));
-            if !lvl.text.is_empty() {
-                let _ = write!(sb, "<w:lvlText w:val=\"{}\"/>", escape::attr(&lvl.text));
-            }
-            if lvl.indent_left.is_some() || lvl.hanging.is_some() {
-                sb.push_str("<w:pPr><w:ind");
-                if let Some(v) = lvl.indent_left {
-                    let _ = write!(sb, " w:left=\"{}\"", v.0);
-                }
-                if let Some(v) = lvl.hanging {
-                    let _ = write!(sb, " w:hanging=\"{}\"", v.0);
-                }
-                sb.push_str("/></w:pPr>");
-            }
-            sb.push_str("</w:lvl>");
+            numbering_level(&mut sb, *ilvl, lvl);
         }
         sb.push_str("</w:abstractNum>");
     }
@@ -1175,6 +1221,9 @@ fn numbering_xml(num: &Numbering) -> String {
             let _ = write!(sb, "<w:lvlOverride w:ilvl=\"{ilvl}\">");
             if let Some(start) = ov.start {
                 let _ = write!(sb, "<w:startOverride w:val=\"{start}\"/>");
+            }
+            if let Some(level) = &ov.level {
+                numbering_level(&mut sb, *ilvl, level);
             }
             sb.push_str("</w:lvlOverride>");
         }

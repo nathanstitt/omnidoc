@@ -53,6 +53,31 @@ pub(crate) fn on_off_default(v: &str, default: bool) -> bool {
     }
 }
 
+/// Keep the editor's tolerant read of a malformed sheet scope, while the
+/// workbook reader reports the numeric error.
+pub(crate) fn read_defined_name(el: &Element) -> (DefinedName, Result<Option<i64>, NumError>) {
+    let mut name = DefinedName {
+        refers_to: chardata(el).trim().to_string(),
+        ..Default::default()
+    };
+    let mut scope = Ok(None);
+    for attr in &el.attrs {
+        match (attr.space.as_str(), attr.key.as_str()) {
+            ("", "name") => name.name.clone_from(&attr.value),
+            ("", "hidden") => name.hidden = on_off(&attr.value),
+            ("", "localSheetId") => {
+                name.local_sheet = attr.value.parse().ok();
+                scope = crate::unmarshal::parse_int(&attr.value).map(Some);
+            }
+            _ => {
+                name.extra_attributes
+                    .insert(attr.full_key(), attr.value.clone());
+            }
+        }
+    }
+    (name, scope)
+}
+
 pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
     let mut wb_part = "xl/workbook.xml".to_string();
     if let Some(rel) = pkg.first_rel_of_type("/", REL_OFFICE_DOCUMENT) {
@@ -75,13 +100,9 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         .is_some_and(on_off);
     let mut defined_names = Vec::new();
     for dn in kids2(root, "definedNames", "definedName").map_err(single)? {
-        let local_sheet = attr_int(dn, "localSheetId").map_err(NotXlsx::WorkbookNumber)?;
-        defined_names.push(DefinedName {
-            name: attr_str(dn, "name"),
-            refers_to: chardata(dn).trim().to_string(),
-            local_sheet,
-            hidden: on_off(&attr_str(dn, "hidden")),
-        });
+        let (mut name, scope) = read_defined_name(dn);
+        name.local_sheet = scope.map_err(NotXlsx::WorkbookNumber)?;
+        defined_names.push(name);
     }
     let sheet_list: Vec<(String, String, String)> = kids2(root, "sheets", "sheet")
         .map_err(single)?

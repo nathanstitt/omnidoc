@@ -216,6 +216,7 @@ fn start_token(start: &BytesStart<'_>) -> Result<Token, XmlError> {
 /// CDATA section is its own token. The iterator ends after an error.
 pub struct Tokenizer<'a> {
     reader: Reader<&'a [u8]>,
+    event_start: usize,
     /// Text read before a token that ends it.
     text: Option<String>,
     pending: Option<Result<Token, XmlError>>,
@@ -230,14 +231,20 @@ impl<'a> Tokenizer<'a> {
         config.check_end_names = true;
         Tokenizer {
             reader,
+            event_start: 0,
             text: None,
             pending: None,
             done: false,
         }
     }
 
+    pub(crate) fn event_range(&self) -> std::ops::Range<usize> {
+        self.event_start..self.reader.buffer_position() as usize
+    }
+
     fn raw_next(&mut self) -> Option<Result<Token, XmlError>> {
         loop {
+            self.event_start = self.reader.buffer_position() as usize;
             let event = match self.reader.read_event() {
                 Ok(e) => e,
                 Err(e) => return Some(Err(e.into())),

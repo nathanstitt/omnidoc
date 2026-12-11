@@ -33,6 +33,10 @@ pub struct Document {
     pub body: Vec<Block>,
     /// `None` when the package has no styles part.
     pub styles: Option<Styles>,
+    /// Original formatting parts, used while their respective models are unchanged.
+    pub source_formatting: SourceFormatting,
+    /// Theme, settings and font table parts referenced by the main document.
+    pub layout_parts: BTreeMap<String, LayoutPart>,
     pub numbering: Option<Numbering>,
     /// The relationships of the main part by id: internal targets are part
     /// names, external targets are as written.
@@ -51,6 +55,19 @@ pub struct Document {
     pub section: SectionProps,
     /// Each section in document order.
     pub sections: Vec<SectionProps>,
+}
+
+/// Complete formatting XML, including properties outside the layout model.
+#[derive(Debug, Clone, Default)]
+pub struct SourceFormatting {
+    pub(crate) styles: Option<Vec<u8>>,
+    pub(crate) numbering: Option<Vec<u8>>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LayoutPart {
+    pub content_type: String,
+    pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -208,6 +225,7 @@ pub enum VMerge {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TableProps {
+    pub style_id: String,
     pub borders: BoxBorders,
     pub shading: Option<Color>,
     /// `w:tblW`; `None` when not set (or 0).
@@ -285,6 +303,8 @@ pub struct Run {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunContent {
+    /// Markup compatibility choices (e.g. grouped shapes) preserved for Office.
+    AlternateContent(AlternateContent),
     /// The `w:t` and `w:delText` text, with `w:tab` as a tab.
     Text(String),
     Break(BreakKind),
@@ -295,6 +315,10 @@ pub enum RunContent {
     /// A separator mark in a note body.
     NoteSep(NoteSep),
 }
+
+/// A self-contained mc:AlternateContent subtree read from a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlternateContent(pub(crate) String);
 
 impl Default for RunContent {
     fn default() -> Self {
@@ -441,6 +465,9 @@ pub struct RunPropsChange {
 /// The page geometry of a `w:sectPr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionProps {
+    /// How this section starts relative to the preceding section.
+    /// An omitted type defaults to "nextPage".
+    pub break_type: String,
     pub page_w: Twips,
     pub page_h: Twips,
     pub margin_top: Twips,
@@ -459,6 +486,7 @@ impl Default for SectionProps {
     /// US Letter with 1 inch margins, Word's default.
     fn default() -> Self {
         SectionProps {
+            break_type: String::new(),
             page_w: Twips(12240),
             page_h: Twips(15840),
             margin_top: Twips(1440),
@@ -528,6 +556,9 @@ impl Numbering {
     /// The level of (`num_id`, `ilvl`).
     pub fn level(&self, num_id: i64, ilvl: i64) -> Option<&NumLevel> {
         let inst = self.instances.get(&num_id)?;
+        if let Some(level) = inst.overrides.get(&ilvl).and_then(|o| o.level.as_ref()) {
+            return Some(level);
+        }
         self.abstract_nums.get(&inst.abstract_id?)?.get(&ilvl)
     }
 
@@ -540,11 +571,7 @@ impl Numbering {
         if let Some(start) = inst.overrides.get(&ilvl).and_then(|o| o.start) {
             return start;
         }
-        inst.abstract_id
-            .and_then(|id| self.abstract_nums.get(&id))
-            .and_then(|levels| levels.get(&ilvl))
-            .and_then(|l| l.start)
-            .unwrap_or(1)
+        self.level(num_id, ilvl).and_then(|l| l.start).unwrap_or(1)
     }
 }
 
@@ -557,6 +584,8 @@ pub struct NumInstance {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LevelOverride {
+    /// Replacement numbering level for this list instance.
+    pub level: Option<NumLevel>,
     pub start: Option<i64>,
 }
 

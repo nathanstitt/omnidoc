@@ -3,19 +3,19 @@
 //!
 //! The model comes from `omnidoc-docx`. Each paragraph is a block with an
 //! inline formatting context; a run of numbered paragraphs is a list; a
-//! table is a CSS table. The page size and the margins of the last section
+//! table is a CSS table. The page size and the margins of each section
 //! go to the layout as an `@page` rule, and the default header and footer
 //! as running elements.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use omnidoc_css::{format_counter, ComputedStyle, Length, LengthUnit, Stylesheet};
 use omnidoc_docx::{
     Block, Border, BoxBorders, BreakKind, CellProps, CellVAlign, Color, Document as Docx, Drawing,
     HeaderFooter, Justify, LineRule, NumFmt, NumLevel, Numbering, ParaChild, Paragraph,
-    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, Table, TableProps,
-    TableWidth, Twips, VMerge, VertAlign, Wrap,
+    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, SectionProps, Table,
+    TableProps, TableWidth, Twips, VMerge, VertAlign, Wrap,
 };
 use omnidoc_layout_css::{
     BoxKind, BoxNode, DisplayKind, FloatKind, FormattingContext, MarkerContent, ReplacedContent,
@@ -476,12 +476,16 @@ struct Lower<'d> {
 
 /// The last value of each level of each list.
 #[derive(Default)]
-struct ListCounter(BTreeMap<i64, BTreeMap<i64, i64>>);
+struct ListCounter {
+    levels: BTreeMap<i64, BTreeMap<i64, i64>>,
+    /// A startOverride takes effect on the first use of its instance and level.
+    applied_starts: BTreeSet<(i64, i64)>,
+}
 
 impl ListCounter {
-    fn next(&mut self, num_id: i64, ilvl: i64, start: i64) -> i64 {
-        let m = self.0.entry(num_id).or_default();
-        let v = match m.get(&ilvl) {
+    fn next(&mut self, abstract_id: i64, ilvl: i64, start: i64, restart: bool) -> i64 {
+        let m = self.levels.entry(abstract_id).or_default();
+        let v = match m.get(&ilvl).filter(|_| !restart) {
             None => start,
             // The number stays at the largest value it can hold; it does
             // not wrap to a negative number.
@@ -657,7 +661,16 @@ impl Lower<'_> {
             }
             NumFmt::None => String::new(),
             _ => {
-                let v = ctr.next(num_id, pp.ilvl, num.start_at(num_id, pp.ilvl));
+                // Changing the level's label format can continue the same
+                // abstract list. Only an explicit startOverride restarts it.
+                let instance = &num.instances[&num_id];
+                let abstract_id = instance.abstract_id.unwrap_or(num_id);
+                let restart = instance
+                    .overrides
+                    .get(&pp.ilvl)
+                    .is_some_and(|o| o.start.is_some())
+                    && ctr.applied_starts.insert((num_id, pp.ilvl));
+                let v = ctr.next(abstract_id, pp.ilvl, num.start_at(num_id, pp.ilvl), restart);
                 format_marker(lvl, v)
             }
         }
@@ -885,23 +898,58 @@ fn cell_style(p: &CellProps) -> ComputedStyle {
     cs
 }
 
-/// The box tree of a document: the root and the body, with the blocks of the body.
-pub(crate) fn lower(doc: &Docx, r: &Resolver<'_>) -> BoxNode {
+/// A paragraph's section properties end the section containing that
+/// paragraph. The break type on the *following* section says how it starts.
+pub(crate) fn lower_sections<'a>(
+    doc: &'a Docx,
+    r: &Resolver<'_>,
+) -> Vec<(&'a SectionProps, BoxNode)> {
     let lw = Lower {
         r,
         num: doc.numbering.as_ref(),
         rels: Some(&doc.rels),
     };
-    let mut body = block_box(block_style(), FormattingContext::Block);
-    body.children = lw.blocks(&doc.body, &mut ListCounter::default());
-    let mut root = block_box(block_style(), FormattingContext::Block);
-    root.children.push(body);
-    root
+    let ends = doc
+        .body
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| match b {
+            Block::Paragraph(p) => p.props.sect_pr.as_deref().map(|s| (i + 1, s)),
+            _ => None,
+        })
+        .chain(std::iter::once((doc.body.len(), &doc.section)));
+    let mut ctr = ListCounter::default();
+    let mut groups: Vec<(&SectionProps, BoxNode)> = Vec::new();
+    let mut start = 0;
+    for (end, section) in ends {
+        let blocks = lw.blocks(&doc.body[start..end], &mut ctr);
+        start = end;
+        if let Some((prev, root)) = groups.last_mut() {
+            if matches!(section.break_type.as_str(), "continuous" | "nextColumn")
+                && section.page_w == prev.page_w
+                && section.page_h == prev.page_h
+            {
+                root.children[0].children.extend(blocks);
+                continue;
+            }
+        }
+        let mut body = block_box(block_style(), FormattingContext::Block);
+        body.children = blocks;
+        let mut root = block_box(block_style(), FormattingContext::Block);
+        root.children.push(body);
+        groups.push((section, root));
+    }
+    groups
 }
 
 /// The default header and footer of the section, as
 /// running elements.
-pub(crate) fn lower_running(doc: &Docx, r: &Resolver<'_>) -> BTreeMap<String, BoxNode> {
+pub(crate) fn lower_running(
+    doc: &Docx,
+    r: &Resolver<'_>,
+    header: &str,
+    footer: &str,
+) -> BTreeMap<String, BoxNode> {
     let lw = Lower {
         r,
         num: doc.numbering.as_ref(),
@@ -913,11 +961,10 @@ pub(crate) fn lower_running(doc: &Docx, r: &Resolver<'_>) -> BTreeMap<String, Bo
         b
     };
     let mut out = BTreeMap::new();
-    let s = &doc.section;
-    if let Some(hf) = doc.headers.get(&s.header_ref_default) {
+    if let Some(hf) = doc.headers.get(header) {
         out.insert(RUNNING_HEADER.to_string(), running(hf));
     }
-    if let Some(hf) = doc.footers.get(&s.footer_ref_default) {
+    if let Some(hf) = doc.footers.get(footer) {
         out.insert(RUNNING_FOOTER.to_string(), running(hf));
     }
     out
@@ -943,8 +990,7 @@ pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
 /// An `@page` rule with the size and the margins of the
 /// section, and the running header and footer. Points are written as px,
 /// which the layout reads as the same unit.
-pub(crate) fn page_sheet(doc: &Docx, header: bool, footer: bool) -> Stylesheet {
-    let s = &doc.section;
+pub(crate) fn page_sheet(s: &SectionProps, header: bool, footer: bool) -> Stylesheet {
     let px = |t: Twips| format!("{}px", t.points());
     let mut boxes = String::new();
     if header {
@@ -978,9 +1024,9 @@ mod tests {
     #[test]
     fn list_counter_does_not_wrap() {
         let mut c = ListCounter::default();
-        assert_eq!(c.next(1, 0, i64::MAX - 1), i64::MAX - 1);
-        assert_eq!(c.next(1, 0, 0), i64::MAX);
-        assert_eq!(c.next(1, 0, 0), i64::MAX);
+        assert_eq!(c.next(1, 0, i64::MAX - 1, false), i64::MAX - 1);
+        assert_eq!(c.next(1, 0, 0, false), i64::MAX);
+        assert_eq!(c.next(1, 0, 0, false), i64::MAX);
     }
 
     // A grid span that takes the column past `i64::MAX` ends the row for the

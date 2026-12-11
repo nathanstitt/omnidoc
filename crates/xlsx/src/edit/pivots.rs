@@ -632,13 +632,24 @@ impl File {
     /// Puts these names in place of the defined names of the workbook.
     pub fn set_defined_names(&mut self, names: &[DefinedName]) -> Result<(), Error> {
         let wb = self.root_mut(WORKBOOK)?;
-        wb.remove_child_named("definedNames");
         if names.is_empty() {
+            wb.remove_child_named("definedNames");
             return Ok(());
         }
+        let container_prefix = wb.child("definedNames").unwrap_or(wb).space.clone();
         let dn = wb.ensure_child_in_order("definedNames", WORKBOOK_ORDER);
+        dn.space.clone_from(&container_prefix);
+        dn.children.retain(
+            |node| !matches!(node, crate::dom::Node::Element(el) if el.tag == "definedName"),
+        );
         for n in names {
             let el = dn.create_element("definedName");
+            el.space.clone_from(&container_prefix);
+            for (key, value) in &n.extra_attributes {
+                if !matches!(key.as_str(), "name" | "localSheetId" | "hidden") {
+                    el.create_attr(key, value);
+                }
+            }
             el.create_attr("name", &n.name);
             if let Some(ls) = n.local_sheet {
                 el.create_attr("localSheetId", &ls.to_string());
@@ -662,15 +673,7 @@ impl File {
             return Vec::new();
         };
         dn.children_named("definedName")
-            .map(|el| DefinedName {
-                name: el.attr_or("name", "").to_string(),
-                refers_to: el.text().trim().to_string(),
-                hidden: on_off(el.attr_or("hidden", "")),
-                local_sheet: match el.attr_or("localSheetId", "") {
-                    "" => None,
-                    ls => ls.parse().ok(),
-                },
-            })
+            .map(|el| crate::parse::read_defined_name(el).0)
             .collect()
     }
 }
@@ -1055,6 +1058,46 @@ impl SheetEdit<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_a_range_preserves_attributes_on_each_defined_name() {
+        let mut file = File::new();
+        let wb = format!(
+            r#"<workbook {SPREADSHEET_MAIN_XNS}><sheets/>
+            <definedNames xmlns:ext="urn:producer">
+              <definedName name="Rate" comment="A &amp; B" function="1" ext:name="metadata">1</definedName>
+              <definedName name="_xlnm.Print_Area" localSheetId="0" hidden="1" publishToServer="0" shortcutKey="P">Sheet1!$A$1</definedName>
+            </definedNames></workbook>"#
+        );
+        file.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        let mut names = file.defined_names();
+        let saved = file.save().unwrap();
+        assert_eq!(
+            crate::Workbook::open_bytes(&saved).unwrap().defined_names,
+            names
+        );
+        assert_eq!(names[0].name, "Rate");
+        assert_eq!(names[0].extra_attributes["ext:name"], "metadata");
+        assert_eq!(names[0].extra_attributes["comment"], "A & B");
+        assert_eq!(names[0].extra_attributes["function"], "1");
+        assert_eq!(names[1].extra_attributes["publishToServer"], "0");
+        assert_eq!(names[1].extra_attributes["shortcutKey"], "P");
+        assert!(names[1].hidden);
+        assert_eq!(names[1].local_sheet, Some(0));
+        names[0].refers_to = "2".into();
+        file.set_defined_names(&names).unwrap();
+        let mut reopened = File::edit(file.save().unwrap()).unwrap();
+        assert_eq!(reopened.defined_names(), names);
+        assert_eq!(
+            reopened
+                .root(WORKBOOK)
+                .unwrap()
+                .child("definedNames")
+                .unwrap()
+                .attr("xmlns:ext"),
+            Some("urn:producer")
+        );
+    }
 
     // Each layout is a date layout: written in its own form, the reference
     // date reads back.

@@ -694,7 +694,14 @@ fn build_numbering(ordered_lists: i64) -> docx::Numbering {
             BULLET_NUM_ID + i,
             docx::NumInstance {
                 abstract_id: Some(1),
-                overrides: [(0, docx::LevelOverride { start: Some(1) })].into(),
+                overrides: [(
+                    0,
+                    docx::LevelOverride {
+                        start: Some(1),
+                        level: None,
+                    },
+                )]
+                .into(),
             },
         );
     }
