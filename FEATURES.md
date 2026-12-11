@@ -780,6 +780,11 @@ bullet's design rationale is in its PR:
   synthesized `@page` stylesheet.
 - **DOCX fidelity**: lists/numbering, tables, images, headers/footers, and multi-section documents.
   Lowering lets most of these reuse the CSS engine's existing vocabulary.
+- Native DOCX pagination applies the page size and margins of each Next Page section.
+  Default headers and footers carry forward when the next section inherits them.
+- DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
+  font table parts, table style IDs, and run-level markup compatibility choices such as
+  grouped shapes with tracked text. Numbered list instances support replacement levels.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 
@@ -1418,6 +1423,8 @@ PR 3/3:
   `r:id` the editor writes (sheet, pivot cache, legacy drawing, hyperlink) reuses the bound
   prefix, transitional or strict, or declares one; `set_comment` never writes `legacyDrawing`
   with an unbound `r:` prefix.
+- Defined names retain their additional XML attributes when a named range is read,
+  edited and written back, including comments, function flags and extension attributes.
 - `File::move_sheet` and `File::delete_sheet` keep sheet-local defined names on their sheet: `localSheetId`
   follows the move, and a deleted sheet's local names go, as in Excel. Every `workbookView`'s
   `activeTab` and `firstSheet` follow the same way. A deleted active tab passes, as in Excel, to the
@@ -1487,9 +1494,10 @@ read+write vocabulary for the tinycld text adoption path):
   consumer can apply its own palette; the writer prefers it over remapping the resolved RGBA.
 - **`VerbatimChar`** character style in `default_styles()` — the pandoc/HTML-export inline-code
   synonym of `CodeChar` that other tools recognize on read.
-- **`RunContent::NoteSep`** — the reserved footnote/endnote separator notes (ids -1/0) round-trip.
-  `<w:separator/>` and `<w:continuationSeparator/>` both write AND parse back, so a content-less
-  separator run is a Parse∘Write fixed point rather than being culled.
+- Footnotes and endnotes preserve each explicit `w:type` by note ID, including
+  `separator`, `continuationSeparator`, `continuationNotice`, and `normal`. A note that
+  omitted the attribute keeps it omitted. `RunContent::NoteSep` preserves the
+  `<w:separator/>` and `<w:continuationSeparator/>` marks inside the note body.
 - **val-less `<w:u>` fix** — a bare `<w:u w:color=../>`, Word's shorthand for single underline, now
   reads as underline-ON, not underline-off.
 

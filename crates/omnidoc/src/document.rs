@@ -1035,30 +1035,60 @@ fn layout_or_empty_page(w: f64, h: f64, layout: impl FnOnce() -> Pages) -> Pages
 /// its section with the bundled fonts only.
 fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     let resolver = crate::docx::Resolver::new(doc);
-    let root = crate::docx::lower(doc, &resolver);
-    let running = crate::docx::lower_running(doc, &resolver);
     let loader = Arc::new(crate::docx::media_loader(doc));
-    let s = &doc.section;
-    let (w, h) = (s.page_w.points(), s.page_h.points());
-    let cfg = PagedConfig {
-        paged: true,
-        fallback_w: w,
-        fallback_h: h,
-        explicit_size: false,
-        pages: crate::docx::page_sheet(
-            doc,
-            running.contains_key(crate::docx::RUNNING_HEADER),
-            running.contains_key(crate::docx::RUNNING_FOOTER),
-        ),
-        running: Some(&running),
-    };
-    let pages = layout_or_empty_page(w, h, || {
-        Engine::new(Arc::new(FaceCache::new()), Some(&*loader)).layout_paged_doc(&root, &cfg)
-    });
+    let faces = Arc::new(FaceCache::new());
+    let mut pages = Pages::default();
+    let mut combined: Option<BoxNode> = None;
+    let (mut header, mut footer) = ("", "");
+    for (s, mut root) in crate::docx::lower_sections(doc, &resolver) {
+        if !s.header_ref_default.is_empty() {
+            header = &s.header_ref_default;
+        }
+        if !s.footer_ref_default.is_empty() {
+            footer = &s.footer_ref_default;
+        }
+        let running = crate::docx::lower_running(doc, &resolver, header, footer);
+        let (w, h) = (s.page_w.points(), s.page_h.points());
+        let cfg = PagedConfig {
+            paged: true,
+            fallback_w: w,
+            fallback_h: h,
+            explicit_size: false,
+            pages: crate::docx::page_sheet(
+                s,
+                running.contains_key(crate::docx::RUNNING_HEADER),
+                running.contains_key(crate::docx::RUNNING_FOOTER),
+            ),
+            running: Some(&running),
+        };
+        if let Some(previous) = pages.pages.last() {
+            let next_is_odd = pages.pages.len().is_multiple_of(2);
+            if (next_is_odd && s.break_type == "evenPage")
+                || (!next_is_odd && s.break_type == "oddPage")
+            {
+                pages.pages.push(omnidoc_layout::Page {
+                    width_pt: previous.width_pt,
+                    height_pt: previous.height_pt,
+                    items: Vec::new(),
+                });
+            }
+        }
+        let section = layout_or_empty_page(w, h, || {
+            Engine::new(faces.clone(), Some(&*loader)).layout_paged_doc(&root, &cfg)
+        });
+        pages.pages.extend(section.pages);
+        if let Some(all) = &mut combined {
+            all.children[0]
+                .children
+                .append(&mut root.children[0].children);
+        } else {
+            combined = Some(root);
+        }
+    }
     Document {
         renderer: Renderer::Reflow {
             pages,
-            root: Some(Box::new(root)),
+            root: combined.map(Box::new),
             loader: Some(loader),
         },
         format: Format::Docx,
@@ -1107,6 +1137,79 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docx_section_breaks_place_each_marker_on_its_own_page() {
+        use omnidoc_docx::{
+            Block, Document as Docx, ParaChild, Paragraph, ParagraphProps, Run, RunContent,
+            SectionProps,
+        };
+        let portrait = SectionProps::default();
+        let landscape = SectionProps {
+            page_w: portrait.page_h,
+            page_h: portrait.page_w,
+            ..portrait.clone()
+        };
+        for (first, last, kind, expected_text) in [
+            (&portrait, &landscape, "", vec!["FIRST", "SECOND"]),
+            (&landscape, &portrait, "nextPage", vec!["FIRST", "SECOND"]),
+            (&portrait, &portrait, "", vec!["FIRST", "SECOND"]),
+            (&portrait, &portrait, "continuous", vec!["FIRSTSECOND"]),
+            (&portrait, &portrait, "oddPage", vec!["FIRST", "", "SECOND"]),
+        ] {
+            let paragraph = |text: &str, section| {
+                Block::Paragraph(Paragraph {
+                    content: vec![ParaChild::Run(Run {
+                        content: RunContent::Text(text.into()),
+                        ..Default::default()
+                    })],
+                    props: ParagraphProps {
+                        sect_pr: section,
+                        ..Default::default()
+                    },
+                })
+            };
+            let source = Docx {
+                body: vec![
+                    paragraph("FIRST", Some(Box::new(first.clone()))),
+                    paragraph("SECOND", None),
+                ],
+                section: SectionProps {
+                    break_type: kind.into(),
+                    ..last.clone()
+                },
+                ..Default::default()
+            };
+            let doc = Document::open_bytes_as(
+                Format::Docx,
+                source.to_bytes().unwrap(),
+                OpenOptions::new().bundled_fonts(),
+            )
+            .unwrap();
+            let Renderer::Reflow { pages, .. } = doc.renderer else {
+                panic!("expected reflow pages")
+            };
+            assert_eq!(pages.pages.len(), expected_text.len(), "{kind}");
+            for (i, (page, expected)) in pages.pages.iter().zip(expected_text).enumerate() {
+                let s = if i + 1 == pages.pages.len() {
+                    last
+                } else {
+                    first
+                };
+                assert_eq!(
+                    (page.width_pt, page.height_pt),
+                    (s.page_w.points(), s.page_h.points())
+                );
+                let mut text = String::new();
+                for item in &page.items {
+                    if let omnidoc_layout::Item::Glyph(g) = item {
+                        text.extend(g.runes.as_slice());
+                    }
+                }
+                assert_eq!(text, expected, "{kind}, page {i}");
+            }
+        }
+    }
 
     // A layout panic of each format (DOCX and HTML use this guard) gives one
     // empty page and a log event, not a silent empty page.

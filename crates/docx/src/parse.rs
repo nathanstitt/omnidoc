@@ -36,13 +36,47 @@ pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
     let styles = pkg.part_by_type(&main, &format!("{REL}styles"), "word/styles.xml");
     if let Some(data) = pkg.part(&styles) {
         doc.styles = Some(parse_styles(&data)?);
+        doc.source_formatting.styles = Some(data);
     }
     let numbering = pkg.part_by_type(&main, &format!("{REL}numbering"), "word/numbering.xml");
     if let Some(data) = pkg.part(&numbering) {
         doc.numbering = Some(parse_numbering(&data)?);
+        doc.source_formatting.numbering = Some(data);
     }
     doc.rels = pkg.all_rels(&main);
     doc.media = pkg.parts_with_prefix("word/media/");
+    // A document has at most one main theme, settings part and font table.
+    for (kind, content_type) in [
+        (
+            "theme",
+            "application/vnd.openxmlformats-officedocument.theme+xml",
+        ),
+        (
+            "settings",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
+        ),
+        (
+            "fontTable",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml",
+        ),
+    ] {
+        let Some(rel) = doc
+            .rels
+            .values()
+            .find(|rel| !rel.external && rel.kind.strip_prefix(REL) == Some(kind))
+        else {
+            continue;
+        };
+        if let Some(data) = pkg.part(&rel.target) {
+            doc.layout_parts.insert(
+                rel.target.clone(),
+                LayoutPart {
+                    data,
+                    content_type: content_type.into(),
+                },
+            );
+        }
+    }
     for (id, rel) in &doc.rels {
         let (root, map) = match rel.kind.strip_prefix(REL) {
             Some("header") => ("hdr", &mut doc.headers),
@@ -711,6 +745,7 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             match s.name.local.as_str() {
+                "type" => sect.break_type = w_val(s).into(),
                 "pgSz" => {
                     if let Some(v) = w_twips(s, "w") {
                         sect.page_w = v;
@@ -778,6 +813,20 @@ impl<'a> Reader<'a> {
                 }
                 _ => continue,
             };
+            if s.name.space == "http://schemas.openxmlformats.org/markup-compatibility/2006"
+                && s.name.local == "AlternateContent"
+            {
+                flush(&mut out, &mut text, &props);
+                let xml = self
+                    .dec
+                    .capture_element()
+                    .map_err(|e| malformed("AlternateContent", e))?;
+                out.push(Run {
+                    props: props.clone(),
+                    content: RunContent::AlternateContent(AlternateContent(xml)),
+                });
+                continue;
+            }
             if !is_w(&s) {
                 self.skip("r")?;
                 continue;
@@ -974,6 +1023,7 @@ impl<'a> Reader<'a> {
                 return Ok(false);
             }
             match s.name.local.as_str() {
+                "tblStyle" => props.style_id = w_val(s).to_owned(),
                 "tblW" => props.width = table_width(s),
                 "jc" => props.justify = justify(w_val(s)),
                 "tblBorders" => {
@@ -1264,7 +1314,13 @@ fn parse_notes(data: &[u8], element: &str) -> Result<Notes> {
         if is_w(&s) && s.name.local == element {
             let mut blocks = Vec::new();
             r.fill_blocks(element, &mut blocks)?;
-            notes.by_id.insert(w_int(&s, "id").unwrap_or(0), blocks);
+            let id = w_int(&s, "id").unwrap_or(0);
+            notes.by_id.insert(id, blocks);
+            if let Some(kind) = w_attr(&s, "type") {
+                notes.types_by_id.insert(id, kind.to_string());
+            } else {
+                notes.types_by_id.remove(&id);
+            }
         }
     }
     Ok(notes)
@@ -1289,7 +1345,7 @@ fn parse_comments(data: &[u8]) -> Result<BTreeMap<i64, Comment>> {
     Ok(out)
 }
 
-fn parse_styles(data: &[u8]) -> Result<Styles> {
+pub(crate) fn parse_styles(data: &[u8]) -> Result<Styles> {
     let mut r = Reader::new(data);
     let mut styles = Styles::default();
     while let Some(s) = r.next_start("styles")? {
@@ -1365,7 +1421,7 @@ fn parse_styles(data: &[u8]) -> Result<Styles> {
     Ok(styles)
 }
 
-fn parse_numbering(data: &[u8]) -> Result<Numbering> {
+pub(crate) fn parse_numbering(data: &[u8]) -> Result<Numbering> {
     let mut r = Reader::new(data);
     let mut n = Numbering::default();
     while let Some(s) = r.next_start("numbering")? {
@@ -1405,10 +1461,15 @@ fn parse_numbering(data: &[u8]) -> Result<Numbering> {
                         "lvlOverride" => {
                             let ilvl = w_int(s, "ilvl").unwrap_or(0);
                             let mut ov = LevelOverride::default();
-                            r.children("lvlOverride", |_, s| {
-                                if is_w(s) && s.name.local == "startOverride" {
-                                    if let Some(v) = w_int(s, "val") {
-                                        ov.start = Some(v);
+                            r.children("lvlOverride", |r, s| {
+                                if is_w(s) {
+                                    match s.name.local.as_str() {
+                                        "startOverride" => ov.start = w_int(s, "val"),
+                                        "lvl" if w_int(s, "ilvl").unwrap_or(ilvl) == ilvl => {
+                                            ov.level = Some(r.parse_lvl()?);
+                                            return Ok(true);
+                                        }
+                                        _ => {}
                                     }
                                 }
                                 Ok(false)
@@ -1488,6 +1549,39 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_types_roundtrip_independently_of_ids() {
+        let cases = [
+            (-1, None),
+            (0, Some("normal")),
+            (17, Some("separator")),
+            (42, Some("continuationSeparator")),
+            (5, Some("continuationNotice")),
+        ];
+        for element in ["footnote", "endnote"] {
+            let mut xml = format!("<w:{element}s xmlns:w=\"{W_NS}\">");
+            for (id, kind) in cases {
+                let attr = kind.map_or(String::new(), |v| format!(" w:type=\"{v}\""));
+                xml += &format!("<w:{element} w:id=\"{id}\"{attr}><w:p/></w:{element}>");
+            }
+            xml += &format!("</w:{element}s>");
+            let notes = parse_notes(xml.as_bytes(), element).unwrap();
+            for (id, kind) in cases {
+                assert!(notes.note(id).is_some());
+                assert_eq!(notes.types_by_id.get(&id).map(String::as_str), kind);
+            }
+            let mut doc = Document::default();
+            if element == "footnote" {
+                doc.footnotes = Some(notes);
+            } else {
+                doc.endnotes = Some(notes);
+            }
+            let back = Document::open_bytes(&doc.to_bytes().unwrap()).unwrap();
+            assert_eq!(back.footnotes, doc.footnotes);
+            assert_eq!(back.endnotes, doc.endnotes);
+        }
+    }
 
     fn first_line(ind: &str) -> Option<i64> {
         let xml = format!(

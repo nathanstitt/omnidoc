@@ -66,6 +66,7 @@ pub enum NsToken {
 
 pub struct NsDecoder<'a> {
     dec: Decoder<'a>,
+    data: &'a [u8],
     /// The prefix bindings in force; the default namespace is the prefix "".
     ns: HashMap<String, String>,
     /// For each open element, the bindings that it replaced.
@@ -76,6 +77,7 @@ impl<'a> NsDecoder<'a> {
     pub fn new(data: &'a [u8]) -> Self {
         NsDecoder {
             dec: Decoder::new(data),
+            data,
             ns: HashMap::new(),
             saved: Vec::new(),
         }
@@ -153,6 +155,45 @@ impl<'a> NsDecoder<'a> {
         }
     }
 
+    /// Copies the last start element and its descendants as standalone XML.
+    /// Prefixes used in attribute values (such as mc:Choice Requires) also
+    /// need their inherited declarations when the fragment moves to a new part.
+    pub fn capture_element(&mut self) -> Result<String, XmlError> {
+        use std::fmt::Write;
+        let range = self.dec.event_range();
+        let start = &self.data[range.clone()];
+        let name_end = start
+            .iter()
+            .position(|b| b.is_ascii_whitespace() || matches!(b, b'/' | b'>'))
+            .unwrap_or(start.len());
+        let mut xml = String::from_utf8_lossy(&start[..name_end]).into_owned();
+        let mut inherited: Vec<_> = self
+            .ns
+            .iter()
+            .filter(|(prefix, _)| {
+                !self
+                    .saved
+                    .last()
+                    .is_some_and(|local| local.iter().any(|(p, _)| p == *prefix))
+            })
+            .collect();
+        inherited.sort_unstable_by_key(|(prefix, _)| *prefix);
+        for (prefix, uri) in inherited {
+            xml.push_str(" xmlns");
+            if !prefix.is_empty() {
+                xml.push(':');
+                xml.push_str(prefix);
+            }
+            let _ = write!(xml, "=\"{}\"", crate::escape::attr(uri));
+        }
+        self.skip()?;
+        let end = self.dec.event_range().end;
+        xml.push_str(&String::from_utf8_lossy(
+            &self.data[range.start + name_end..end],
+        ));
+        Ok(xml)
+    }
+
     fn translate(&self, space: String, local: String, element: bool) -> Name {
         let space = if space == "xmlns" || (space.is_empty() && (!element || local == "xmlns")) {
             space
@@ -187,6 +228,25 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn capture_preserves_inherited_and_shadowed_prefixes() {
+        let data = br#"<a xmlns:p="parent" xmlns:q="Q">before<p:b xmlns:p="local" Requires="q"><q:c/></p:b>after<p:d/></a>"#;
+        let mut reader = NsDecoder::new(data);
+        reader.next_token().unwrap(); // a
+        reader.next_token().unwrap(); // before
+        reader.next_token().unwrap(); // b
+        assert_eq!(
+            reader.capture_element().unwrap(),
+            r#"<p:b xmlns:q="Q" xmlns:p="local" Requires="q"><q:c/></p:b>"#
+        );
+        assert_eq!(reader.next_token().unwrap(), NsToken::Text("after".into()));
+        reader.next_token().unwrap(); // d
+        assert_eq!(
+            reader.capture_element().unwrap(),
+            r#"<p:d xmlns:p="parent" xmlns:q="Q"/>"#
+        );
     }
 
     #[test]
