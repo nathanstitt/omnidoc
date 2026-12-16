@@ -4,6 +4,7 @@
 # Build output
 /target/
 /dist/
+/node_modules/
 
 # Scratch render output; regenerate, never commit.
 /out/
