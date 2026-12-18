@@ -20,6 +20,7 @@ pub use edit::{
 };
 
 mod autofilter;
+mod cells;
 mod cf;
 mod colwidth;
 mod comments;
@@ -38,6 +39,15 @@ mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+pub use cells::Cells;
+
+/// The cap on the cells of the used range of one sheet (its rows times its
+/// columns): a full BIFF8 sheet is 65536 × 256 cells. A sheet is converted
+/// with a cell for each place of its range, so a larger range gives
+/// [`Error::GridTooLarge`]: a small hostile file cannot make a conversion
+/// of millions of empty cells.
+pub const MAX_GRID_CELLS: usize = 1 << 23;
 
 pub use autofilter::{
     AutoFilter, ColorFilter, CustomFilter, CustomFilters, DateGroupItem, DynamicFilter,
@@ -92,6 +102,12 @@ pub enum Error {
     /// A sheet position outside the sheet list.
     #[error("sheet index {index} outside the {count} sheets")]
     SheetIndex { index: i64, count: usize },
+    /// The used range of a sheet has more than [`MAX_GRID_CELLS`] cells.
+    #[error(
+        "used range of {rows}x{cols} cells is more than the limit of {} cells",
+        MAX_GRID_CELLS
+    )]
+    GridTooLarge { rows: usize, cols: usize },
     /// A cell reference or range that is not valid.
     #[error(transparent)]
     Ref(#[from] BadRef),
@@ -310,7 +326,7 @@ pub enum Visibility {
     VeryHidden,
 }
 
-/// One worksheet: its used range as a dense grid.
+/// One worksheet: its used range, with the sheet facts.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -320,8 +336,9 @@ pub enum Visibility {
 pub struct Sheet {
     pub name: String,
     pub visibility: Visibility,
-    /// The used range, row-major, each row of the same length.
-    pub cells: Vec<Vec<Cell>>,
+    /// The used range: the cells of the file, and the blank cells of the
+    /// rest (see [`Cells`]).
+    pub cells: Cells,
     /// The merged ranges in file order.
     pub merges: Vec<Merge>,
     /// The tab colour as `RRGGBB`, or "".
@@ -390,11 +407,6 @@ impl Default for Cell {
 
 impl Cell {
     /// An empty cell of the style `style`: no text, value or formula.
-    ///
-    /// The readers make the padding cells of a grid with it, not with
-    /// `Cell { style, ..Cell::default() }`: that form makes a default cell
-    /// with a new style and drops the style at once, which was most of the
-    /// time of a sheet of millions of padding cells.
     pub fn styled(style_id: i64, style: Arc<Style>) -> Cell {
         Cell {
             text: String::new(),

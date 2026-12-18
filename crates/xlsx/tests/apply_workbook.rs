@@ -6,8 +6,24 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use omnidoc_xlsx::{
-    Cell, DateTime, File, Fill, Font, Merge, Sheet, Style, Value, Visibility, Workbook,
+    Cell, Cells, DateTime, File, Fill, Font, Merge, Sheet, Style, Value, Visibility, Workbook,
 };
+
+/// The cell at a place of the range, by 0-based row and column.
+trait At {
+    fn at(&self, row: usize, col: usize) -> &Cell;
+    fn at_mut(&mut self, row: usize, col: usize) -> &mut Cell;
+}
+
+impl At for Cells {
+    fn at(&self, row: usize, col: usize) -> &Cell {
+        self.get(row, col).unwrap()
+    }
+
+    fn at_mut(&mut self, row: usize, col: usize) -> &mut Cell {
+        self.get_mut(row, col).unwrap()
+    }
+}
 
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
@@ -182,7 +198,7 @@ fn string_cell(text: &str) -> Cell {
 fn sheet_of(name: &str, texts: &[&str]) -> Sheet {
     Sheet {
         name: name.into(),
-        cells: vec![texts.iter().map(|t| string_cell(t)).collect()],
+        cells: Cells::from_rows(vec![texts.iter().map(|t| string_cell(t)).collect()]),
         default_row_height: 15.0,
         default_col_width: 8.43,
         ..Sheet::default()
@@ -199,8 +215,8 @@ fn saved_from(book: &Workbook) -> Vec<u8> {
 fn values(sheet: &Sheet) -> Vec<Vec<Value>> {
     sheet
         .cells
-        .iter()
-        .map(|row| row.iter().map(|c| c.value.clone()).collect())
+        .iter_rows()
+        .map(|row| row.map(|c| c.value.clone()).collect())
         .collect()
 }
 
@@ -276,12 +292,7 @@ fn one_changed_cell_dirties_one_sheet() {
     let mut checked = 0;
     for (name, bytes) in fixtures() {
         let mut book = Workbook::open_bytes(&bytes).unwrap();
-        let Some(cell) = book
-            .sheets
-            .first_mut()
-            .and_then(|s| s.cells.first_mut())
-            .and_then(|row| row.first_mut())
-        else {
+        let Some(cell) = book.sheets.first_mut().and_then(|s| s.cells.get_mut(0, 0)) else {
             continue;
         };
         cell.value = Value::String("changed by the test".into());
@@ -304,7 +315,7 @@ fn one_changed_cell_dirties_one_sheet() {
         }
         let reread = Workbook::open_bytes(&saved).unwrap();
         assert_eq!(
-            reread.sheets[0].cells[0][0].value,
+            reread.sheets[0].cells.at(0, 0).value,
             Value::String("changed by the test".into()),
             "{name}"
         );
@@ -322,19 +333,19 @@ fn a_changed_shared_formula_master_keeps_its_members() {
     // BC2 is the master of `BC2:BC33`; BC3 and BC33 are members.
     let (master, member, last) = ((1, 54), (2, 54), (32, 54));
     let cells = &mut book.sheets[0].cells;
-    assert_eq!(cells[master.0][master.1].formula, "SUM(C2:BB2)");
-    assert_eq!(cells[member.0][member.1].formula, "SUM(C3:BB3)");
-    let member_value = cells[member.0][member.1].value.clone();
-    cells[master.0][master.1].formula = "SUM(C2:BA2)".into();
+    assert_eq!(cells.at(master.0, master.1).formula, "SUM(C2:BB2)");
+    assert_eq!(cells.at(member.0, member.1).formula, "SUM(C3:BB3)");
+    let member_value = cells.at(member.0, member.1).value.clone();
+    cells.at_mut(master.0, master.1).formula = "SUM(C2:BA2)".into();
 
     let mut file = File::edit(bytes).unwrap();
     file.apply_workbook(&book).unwrap();
     let reread = Workbook::open_bytes(&file.save().unwrap()).unwrap();
     let cells = &reread.sheets[0].cells;
-    assert_eq!(cells[master.0][master.1].formula, "SUM(C2:BA2)");
-    assert_eq!(cells[member.0][member.1].formula, "SUM(C3:BB3)");
-    assert_eq!(cells[member.0][member.1].value, member_value);
-    assert_eq!(cells[last.0][last.1].formula, "SUM(C33:BB33)");
+    assert_eq!(cells.at(master.0, master.1).formula, "SUM(C2:BA2)");
+    assert_eq!(cells.at(member.0, member.1).formula, "SUM(C3:BB3)");
+    assert_eq!(cells.at(member.0, member.1).value, member_value);
+    assert_eq!(cells.at(last.0, last.1).formula, "SUM(C33:BB33)");
 }
 
 /// The golden workbook is a fixture of the JSON form, not a consistent file.
@@ -352,11 +363,14 @@ fn golden_workbook() -> Workbook {
     let plain = Arc::new(Style {
         num_fmt_id: 0,
         num_fmt: String::new(),
-        ..(*book.sheets[0].cells[0][0].style).clone()
+        ..(*book.sheets[0].cells.at(0, 0).style).clone()
     });
     let sheet = &mut book.sheets[0];
-    sheet.cells[0].pop();
-    for cell in &mut sheet.cells[0] {
+    // The golden sheet has one row; its last cell is the empty padding cell.
+    let cols = sheet.cells.cols() - 1;
+    sheet.cells.truncate(1, cols);
+    for col in 0..cols {
+        let cell = sheet.cells.at_mut(0, col);
         if !matches!(cell.value, Value::Date { .. }) {
             cell.style = Arc::clone(&plain);
         }
@@ -364,9 +378,9 @@ fn golden_workbook() -> Workbook {
     // The code `m/d/yy` is not a builtin code of the editor: it is a custom format.
     let date_style = Arc::new(Style {
         num_fmt_id: 164,
-        ..(*sheet.cells[0][3].style).clone()
+        ..(*sheet.cells.at(0, 3).style).clone()
     });
-    sheet.cells[0][3].style = Arc::clone(&date_style);
+    sheet.cells.at_mut(0, 3).style = Arc::clone(&date_style);
     sheet
         .row_styles
         .values_mut()
@@ -381,7 +395,7 @@ fn golden_workbook() -> Workbook {
             })
         });
     }
-    sheet.cells[0][3].value = Value::Date {
+    sheet.cells.at_mut(0, 3).value = Value::Date {
         serial: 43831.0,
         time: DateTime::new(2024, 1, 2, 0, 0, 0, 0).unwrap(),
     };
@@ -398,11 +412,16 @@ fn golden_workbook() -> Workbook {
     other.hide_grid_lines = true;
     other.frozen_cols = 2;
     other.default_col_width = 10.0;
-    other.cells[0].push(Cell {
-        value: Value::Number(2.0),
-        formula: "1+1".into(),
-        ..plain_cell()
-    });
+    let col = other.cells.cols();
+    other.cells.insert(
+        0,
+        col,
+        Cell {
+            value: Value::Number(2.0),
+            formula: "1+1".into(),
+            ..plain_cell()
+        },
+    );
     book.sheets.push(other);
     book
 }
@@ -416,7 +435,7 @@ fn without_derived(mut book: Workbook) -> Workbook {
             .iter_mut()
             .flat_map(|c| c.rules.iter_mut())
             .for_each(|r| r.raw.clear());
-        for cell in sheet.cells.iter_mut().flatten() {
+        for cell in sheet.cells.cells_mut() {
             cell.text.clear();
             cell.style_id = 0;
         }
@@ -443,15 +462,15 @@ fn a_new_file_holds_the_model() {
         assert_eq!(values(got), values(want), "{name}: the values");
         let formulas = |s: &Sheet| -> Vec<Vec<String>> {
             s.cells
-                .iter()
-                .map(|r| r.iter().map(|c| c.formula.clone()).collect())
+                .iter_rows()
+                .map(|r| r.map(|c| c.formula.clone()).collect())
                 .collect()
         };
         assert_eq!(formulas(got), formulas(want), "{name}: the formulas");
         let styles = |s: &Sheet| -> Vec<Vec<Arc<Style>>> {
             s.cells
-                .iter()
-                .map(|r| r.iter().map(|c| Arc::clone(&c.style)).collect())
+                .iter_rows()
+                .map(|r| r.map(|c| Arc::clone(&c.style)).collect())
                 .collect()
         };
         for (g, w) in styles(got)
@@ -580,8 +599,8 @@ fn bold_style() -> Arc<Style> {
 
 fn book_with_style(style: &Arc<Style>, style_id: i64) -> Workbook {
     let mut sheet = sheet_of("Sheet1", &["a"]);
-    sheet.cells[0][0].style = Arc::clone(style);
-    sheet.cells[0][0].style_id = style_id;
+    sheet.cells.at_mut(0, 0).style = Arc::clone(style);
+    sheet.cells.at_mut(0, 0).style_id = style_id;
     Workbook {
         sheets: vec![sheet],
         ..book_base()
@@ -595,8 +614,8 @@ fn a_changed_style_writes_an_xf() {
     let saved = saved_from(&book_with_style(&bold_style(), 7));
     assert!(differing(&blank, &saved).contains(&"xl/styles.xml".to_string()));
     let back = Workbook::open_bytes(&saved).unwrap();
-    assert_eq!(*back.sheets[0].cells[0][0].style, *bold_style());
-    assert_ne!(back.sheets[0].cells[0][0].style_id, 0);
+    assert_eq!(*back.sheets[0].cells.at(0, 0).style, *bold_style());
+    assert_ne!(back.sheets[0].cells.at(0, 0).style_id, 0);
 }
 
 /// W5, twin: a style that the cell already has keeps its xf, whatever
@@ -605,7 +624,10 @@ fn a_changed_style_writes_an_xf() {
 #[test]
 fn an_equal_style_keeps_the_style_id() {
     let saved = saved_from(&book_with_style(&bold_style(), 7));
-    let id = Workbook::open_bytes(&saved).unwrap().sheets[0].cells[0][0].style_id;
+    let id = Workbook::open_bytes(&saved).unwrap().sheets[0]
+        .cells
+        .at(0, 0)
+        .style_id;
 
     let mut file = File::edit(saved.clone()).unwrap();
     file.apply_workbook(&book_with_style(&bold_style(), 99))
@@ -613,7 +635,10 @@ fn an_equal_style_keeps_the_style_id() {
     let again = file.save().unwrap();
     assert!(differing(&saved, &again).is_empty());
     assert_eq!(
-        Workbook::open_bytes(&again).unwrap().sheets[0].cells[0][0].style_id,
+        Workbook::open_bytes(&again).unwrap().sheets[0]
+            .cells
+            .at(0, 0)
+            .style_id,
         id
     );
 
@@ -623,7 +648,10 @@ fn an_equal_style_keeps_the_style_id() {
     file.apply_workbook(&book).unwrap();
     let plain = file.save().unwrap();
     assert_eq!(
-        *Workbook::open_bytes(&plain).unwrap().sheets[0].cells[0][0].style,
+        *Workbook::open_bytes(&plain).unwrap().sheets[0]
+            .cells
+            .at(0, 0)
+            .style,
         *plain_style()
     );
     let mut file = File::edit(plain.clone()).unwrap();
@@ -668,7 +696,7 @@ fn each_kind_of_value_is_written() {
         },
         plain_cell(),
     ];
-    sheet.cells = vec![std::mem::take(&mut cells)];
+    sheet.cells = Cells::from_rows(vec![std::mem::take(&mut cells)]);
     let book = Workbook {
         sheets: vec![sheet],
         ..book_base()
@@ -676,7 +704,7 @@ fn each_kind_of_value_is_written() {
     let mut file = File::new();
     file.apply_workbook(&book).unwrap();
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
-    let got = &back.sheets[0].cells[0];
+    let got: Vec<&Cell> = back.sheets[0].cells.row(0).collect();
     assert_eq!(got[0].value, Value::String("text".into()));
     assert_eq!(got[1].value, Value::Number(-12.25));
     assert_eq!(got[2].value, Value::Bool(true));
@@ -688,13 +716,14 @@ fn each_kind_of_value_is_written() {
 
     // A value and a formula go: the cell is empty again.
     let mut cleared = book.clone();
-    for cell in &mut cleared.sheets[0].cells[0] {
+    for col in 0..cleared.sheets[0].cells.cols() {
+        let cell = cleared.sheets[0].cells.at_mut(0, col);
         cell.value = Value::Empty;
         cell.formula.clear();
     }
     file.apply_workbook(&cleared).unwrap();
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
-    for cell in back.sheets[0].cells.iter().flatten() {
+    for cell in back.sheets[0].cells.iter_rows().flatten() {
         assert_eq!(cell.value, Value::Empty);
         assert_eq!(cell.formula, "");
     }
@@ -711,10 +740,15 @@ fn warnings(file: &mut File, book: &Workbook) -> Vec<String> {
 #[test]
 fn an_error_value_with_no_formula_round_trips() {
     let mut sheet = sheet_of("Sheet1", &["old"]);
-    sheet.cells[0].push(Cell {
-        value: Value::Error("#N/A".into()),
-        ..plain_cell()
-    });
+    let col = sheet.cells.cols();
+    sheet.cells.insert(
+        0,
+        col,
+        Cell {
+            value: Value::Error("#N/A".into()),
+            ..plain_cell()
+        },
+    );
     let book = Workbook {
         sheets: vec![sheet],
         ..book_base()
@@ -729,10 +763,10 @@ fn an_error_value_with_no_formula_round_trips() {
     let saved = file.save().unwrap();
     let back = Workbook::open_bytes(&saved).unwrap();
     assert_eq!(
-        back.sheets[0].cells[0][1].value,
+        back.sheets[0].cells.at(0, 1).value,
         Value::Error("#N/A".into())
     );
-    assert_eq!(back.sheets[0].cells[0][1].formula, "");
+    assert_eq!(back.sheets[0].cells.at(0, 1).formula, "");
 
     // The twin: the file that holds it does not change.
     let mut again = File::edit(saved.clone()).unwrap();
@@ -754,7 +788,7 @@ fn set_error_replaces_a_number() {
     }
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
     assert_eq!(
-        back.sheets[0].cells[0][0].value,
+        back.sheets[0].cells.at(0, 0).value,
         Value::Error("#DIV/0!".into())
     );
 }
@@ -885,7 +919,7 @@ fn a_reorder_keeps_each_part_with_its_sheet() {
 
     // The twin: a changed cell of a moved sheet changes its own part.
     let mut changed = book.clone();
-    changed.sheets[2].cells[0][0].value = Value::String("changed".into());
+    changed.sheets[2].cells.at_mut(0, 0).value = Value::String("changed".into());
     let mut file = File::edit(bytes.clone()).unwrap();
     file.apply_workbook(&changed).unwrap();
     let saved = file.save().unwrap();
@@ -901,7 +935,7 @@ fn a_reorder_keeps_each_part_with_its_sheet() {
     let back = Workbook::open_bytes(&saved).unwrap();
     assert_eq!(back.sheets[2].name, "Tabelle1");
     assert_eq!(
-        back.sheets[2].cells[0][0].value,
+        back.sheets[2].cells.at(0, 0).value,
         Value::String("changed".into())
     );
 }
@@ -947,7 +981,7 @@ fn an_invalid_sheet_list_changes_nothing() {
         for (sheet, name) in book.sheets.iter_mut().zip(&names) {
             sheet.name = (*name).into();
         }
-        book.sheets[0].cells[0][0].value = Value::String("changed".into());
+        book.sheets[0].cells.at_mut(0, 0).value = Value::String("changed".into());
         let mut file = File::edit(bytes.clone()).unwrap();
         assert!(file.apply_workbook(&book).is_err(), "{names:?}");
         let saved = file.save().unwrap();
@@ -990,8 +1024,8 @@ fn a_changed_cached_value_keeps_an_array_formula() {
         t.replace("<f>A1:A2*2</f>", array)
     });
     let mut book = Workbook::open_bytes(&source).unwrap();
-    assert_eq!(book.sheets[0].cells[4][1].formula, "A1:A2*2");
-    book.sheets[0].cells[4][1].value = Value::Number(3.0);
+    assert_eq!(book.sheets[0].cells.at(4, 1).formula, "A1:A2*2");
+    book.sheets[0].cells.at_mut(4, 1).value = Value::Number(3.0);
 
     let mut file = File::edit(source.clone()).unwrap();
     file.apply_workbook(&book).unwrap();
@@ -1000,8 +1034,8 @@ fn a_changed_cached_value_keeps_an_array_formula() {
     assert!(text.contains(&format!("{array}<v>3</v>")), "{text}");
     // The twin: the value changed.
     let back = Workbook::open_bytes(&saved).unwrap();
-    assert_eq!(back.sheets[0].cells[4][1].value, Value::Number(3.0));
-    assert_eq!(back.sheets[0].cells[4][1].formula, "A1:A2*2");
+    assert_eq!(back.sheets[0].cells.at(4, 1).value, Value::Number(3.0));
+    assert_eq!(back.sheets[0].cells.at(4, 1).formula, "A1:A2*2");
 }
 
 fn yellow() -> Style {
@@ -1031,25 +1065,24 @@ fn a_cell_that_the_model_drops_loses_its_style() {
     }
     let source = file.save().unwrap();
     let read = Workbook::open_bytes(&source).unwrap();
-    assert_eq!(*read.sheets[0].cells[1][1].style, yellow());
+    assert_eq!(*read.sheets[0].cells.at(1, 1).style, yellow());
 
     // The twin: a model that keeps the cell keeps its fill.
     let mut kept = read.clone();
-    kept.sheets[0].cells[1][1].value = Value::Empty;
+    kept.sheets[0].cells.at_mut(1, 1).value = Value::Empty;
     let mut file = File::edit(source.clone()).unwrap();
     file.apply_workbook(&kept).unwrap();
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
-    assert_eq!(back.sheets[0].cells[1][1].value, Value::Empty);
-    assert_eq!(*back.sheets[0].cells[1][1].style, yellow());
+    assert_eq!(back.sheets[0].cells.at(1, 1).value, Value::Empty);
+    assert_eq!(*back.sheets[0].cells.at(1, 1).style, yellow());
 
     let mut book = read;
-    book.sheets[0].cells.truncate(1);
-    book.sheets[0].cells[0].truncate(1);
+    book.sheets[0].cells.truncate(1, 1);
     let mut file = File::edit(source).unwrap();
     file.apply_workbook(&book).unwrap();
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
     assert_eq!(values(&back.sheets[0]), values(&book.sheets[0]));
-    assert_eq!(back.sheets[0].cells.len(), 1);
+    assert_eq!(back.sheets[0].cells.rows(), 1);
 }
 
 /// M1: an error value must be an error code of Excel.
@@ -1105,7 +1138,7 @@ fn a_cached_date_of_a_formula_follows_its_time() {
     file.sheet("Sheet1").unwrap().set_date(1, 1, first).unwrap();
     let source = file.save().unwrap();
     let mut book = Workbook::open_bytes(&source).unwrap();
-    let cell = &mut book.sheets[0].cells[0][0];
+    let cell = book.sheets[0].cells.at_mut(0, 0);
     assert!(matches!(cell.value, Value::Date { time, .. } if time == first));
     cell.formula = "DATE(2024,1,2)".into();
     cell.value = Value::Date {
@@ -1115,7 +1148,7 @@ fn a_cached_date_of_a_formula_follows_its_time() {
     let mut file = File::edit(source).unwrap();
     file.apply_workbook(&book).unwrap();
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
-    let got = &back.sheets[0].cells[0][0];
+    let got = &back.sheets[0].cells.at(0, 0);
     assert_eq!(got.formula, "DATE(2024,1,2)");
     assert!(
         matches!(got.value, Value::Date { time, .. } if time == when),

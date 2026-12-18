@@ -23,11 +23,10 @@ mod styles;
 mod workbook;
 pub use omnidoc_xlsx::Workbook;
 
-/// The cap on the cells (rows × columns of the used range) of the grid of
-/// one sheet. A full BIFF8 sheet is 65536 × 256 cells; a larger used range
-/// gives [`Error::TooLarge`], so a small hostile file cannot make the
-/// reader allocate gigabytes.
-pub const MAX_GRID_CELLS: usize = 1 << 23;
+/// The cap on the cells (rows × columns of the used range) of one sheet,
+/// the same as the cap of the xlsx reader. A full BIFF8 sheet is 65536 ×
+/// 256 cells; a larger used range gives [`Error::GridTooLarge`].
+pub const MAX_GRID_CELLS: usize = omnidoc_xlsx::MAX_GRID_CELLS;
 
 /// The cap on the size of a file that [`open`] reads.
 pub const MAX_FILE_SIZE: u64 = 256 << 20;

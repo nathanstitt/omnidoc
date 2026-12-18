@@ -90,9 +90,9 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
         }
     }
     b.extend_from_slice(b"<table>\n");
-    for (r, row) in s.cells.iter().enumerate() {
+    for (r, row) in s.cells.iter_rows().enumerate() {
         b.extend_from_slice(b"<tr>");
-        for (c, cell) in row.iter().enumerate() {
+        for (c, cell) in row.enumerate() {
             if covered.contains(&(r, c)) {
                 continue;
             }
@@ -159,11 +159,11 @@ mod tests {
         style.fill.pattern = "solid".into();
         style.fill.fg.rgb = "000000\"><script>x</script>".into();
         let sheet = Sheet {
-            cells: vec![vec![Cell {
+            cells: omnidoc_xlsx::Cells::from_rows(vec![vec![Cell {
                 text: "a".into(),
                 style: Arc::new(style),
                 ..Cell::default()
-            }]],
+            }]]),
             ..Sheet::default()
         };
         let mut html = Vec::new();

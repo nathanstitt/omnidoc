@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use omnidoc_xlsx::{numfmt, Cell, Merge, Sheet, Value};
+use omnidoc_xlsx::{numfmt, Cell, Cells, Merge, Sheet, Value};
 
 use crate::record::{self as rec, le16, le32, le64, Cursor, Record, RecordReader};
 use crate::workbook::{BoundSheet, WbParser};
@@ -408,30 +408,27 @@ impl SheetParser<'_, '_> {
                 cols: max_col + 1,
             });
         }
-        let mut grid: Vec<Vec<Cell>> = (0..=max_row)
-            .map(|i| {
-                let row_xf = self.row_xfs.get(&i);
-                (0..=max_col)
-                    .map(|j| {
-                        let mut xf = row_xf
-                            .or_else(|| self.col_xfs.get(&j))
-                            .copied()
-                            .unwrap_or(DEFAULT_XF);
-                        if xf >= st.resolved.len() {
-                            xf = 0;
-                        }
-                        Cell::styled(xf as i64, st.style_for(xf))
-                    })
-                    .collect()
-            })
-            .collect();
+        // A cell with no record has the style of its row, else of its
+        // column, else the default xf.
+        let blank = |xf: usize| {
+            let xf = if xf < st.resolved.len() { xf } else { 0 };
+            Cell::styled(xf as i64, st.style_for(xf))
+        };
+        let mut grid = Cells::new(max_row + 1, max_col + 1, blank(DEFAULT_XF));
+        for (&j, &xf) in self.col_xfs.iter().filter(|(j, _)| **j <= max_col) {
+            grid.set_col_blank(j, blank(xf));
+        }
+        for (&i, &xf) in self.row_xfs.iter().filter(|(i, _)| **i <= max_row) {
+            grid.set_row_blank(i, blank(xf));
+        }
         for c in self.cells {
             let (value, text) = self.w.value(c.xf, c.value);
-            grid[c.row][c.col] = Cell {
+            let cell = Cell {
                 text,
                 value,
                 ..Cell::styled(c.xf as i64, st.style_for(c.xf))
             };
+            grid.insert(c.row, c.col, cell);
         }
         s.cells = grid;
         Ok(())
@@ -507,7 +504,7 @@ mod tests {
 
     fn a1(cells: &[Vec<u8>]) -> String {
         let wb = crate::workbook::parse_workbook(&workbook(cells)).unwrap();
-        wb.sheets[0].cells[0][0].text.clone()
+        wb.sheets[0].cells.get(0, 0).unwrap().text.clone()
     }
 
     #[test]
@@ -540,7 +537,34 @@ mod tests {
         ]))
         .unwrap();
         let cells = &wb.sheets[0].cells;
-        assert_eq!(cells[0][0].text, "");
-        assert_eq!(cells[1][0].text, "");
+        assert_eq!(cells.get(0, 0).unwrap().text, "");
+        assert_eq!(cells.get(1, 0).unwrap().text, "");
+    }
+
+    /// A BLANK record at (`row`, `col`).
+    fn blank_at(row: u16, col: u16) -> Vec<u8> {
+        let [r0, r1] = row.to_le_bytes();
+        let [c0, c1] = col.to_le_bytes();
+        record(rec::BLANK, &[r0, r1, c0, c1, 0, 0])
+    }
+
+    // The reader keeps the cells of the file and one blank cell for the
+    // rest, not a cell for each place of the used range. A file of 11 KB
+    // (the fuzz target xls_reader) had a range of 6.2 million cells.
+    #[test]
+    fn a_sparse_sheet_keeps_its_cells_and_one_blank() {
+        let wb = crate::workbook::parse_workbook(&workbook(&[blank_at(0, 0), blank_at(2999, 199)]))
+            .unwrap();
+        let cells = &wb.sheets[0].cells;
+        assert_eq!((cells.rows(), cells.cols()), (3000, 200));
+        assert!(
+            cells.stored_len() <= 2,
+            "{} cells stored",
+            cells.stored_len()
+        );
+        let blank = cells
+            .get(1, 1)
+            .map(|c| std::sync::Arc::strong_count(&c.style));
+        assert!(blank < Some(10), "the blank style is held {blank:?} times");
     }
 }

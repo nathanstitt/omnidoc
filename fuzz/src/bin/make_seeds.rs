@@ -473,7 +473,7 @@ mod tests {
         let reduced = reduce_xlsx(&full, 10).unwrap();
         let book = Workbook::open_bytes(&reduced).unwrap();
         let sheet = &book.sheets[0];
-        assert_eq!(sheet.cells.len(), 10);
+        assert_eq!(sheet.cells.rows(), 10);
         assert_eq!(sheet.merges.len(), 1);
         assert_eq!((sheet.merges[0].row, sheet.merges[0].col_span), (1, 2));
         assert!(reduced.len() < full.len() / 2, "{} bytes", reduced.len());
@@ -497,7 +497,7 @@ mod tests {
         let full = workbook(5);
         let reduced = reduce_xlsx(&full, 10).unwrap();
         let book = Workbook::open_bytes(&reduced).unwrap();
-        assert_eq!(book.sheets[0].cells.len(), 5);
+        assert_eq!(book.sheets[0].cells.rows(), 5);
         assert_eq!(book.sheets[0].merges.len(), 2);
     }
 

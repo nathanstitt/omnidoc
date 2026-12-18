@@ -466,14 +466,14 @@ fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
         let cell = usize::try_from(pos.0 - 1)
             .ok()
             .zip(usize::try_from(pos.1 - 1).ok())
-            .and_then(|(r, c)| sheet.cells.get(r)?.get(c));
+            .and_then(|(r, c)| sheet.cells.get(r, c));
         (cell, current.get(&pos).unwrap_or(&empty))
     };
 
     // The positions of the model, and the cells of the file outside it.
     let mut positions: Vec<(i64, i64)> = Vec::new();
-    for (r, row) in sheet.cells.iter().enumerate() {
-        positions.extend((0..row.len()).map(|c| (r as i64 + 1, c as i64 + 1)));
+    for r in 0..sheet.cells.rows() {
+        positions.extend((0..sheet.cells.cols()).map(|c| (r as i64 + 1, c as i64 + 1)));
     }
     let mut outside: Vec<(i64, i64)> = current
         .keys()

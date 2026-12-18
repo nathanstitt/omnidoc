@@ -10,8 +10,8 @@ use crate::unmarshal::{
     ShapeError,
 };
 use crate::{
-    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
-    Protection, Sheet, Style, Visibility, Workbook,
+    Alignment, Border, Cell, Cells, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
+    Protection, Sheet, Style, Visibility, Workbook, MAX_GRID_CELLS,
 };
 
 const REL_OFFICE_DOCUMENT: &str =
@@ -126,7 +126,7 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         let Some(data) = pkg.read(&rel.target) else {
             continue;
         };
-        let mut sheet = parse_sheet(&data, &shared, &styles, date1904);
+        let mut sheet = parse_sheet(&data, &shared, &styles, date1904)?;
         sheet.name = name;
         sheet.visibility = match state.as_str() {
             "hidden" => Visibility::Hidden,
@@ -718,14 +718,15 @@ pub(crate) struct RawCell {
     pub shared_si: Option<i64>,
 }
 
-/// One worksheet into a dense grid, with the sheet facts.
-/// A part that is not well-formed gives what was read before the error.
+/// One worksheet, with the sheet facts. A part that is not well-formed
+/// gives what was read before the error; a used range of more than
+/// [`MAX_GRID_CELLS`] cells is an error.
 pub(crate) fn parse_sheet(
     data: &[u8],
     shared: &[String],
     styles: &StyleTable,
     date1904: bool,
-) -> Sheet {
+) -> Result<Sheet, Error> {
     let mut sheet = Sheet::default();
     let mut cells: Vec<(usize, usize, RawCell)> = Vec::new();
     // The last row and column of a cell, when there is one.
@@ -862,22 +863,21 @@ pub(crate) fn parse_sheet(
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
     let Some((max_row, max_col)) = extent else {
-        return sheet;
+        return Ok(sheet);
     };
+    let (rows, cols) = (max_row + 1, max_col + 1);
+    if rows.saturating_mul(cols) > MAX_GRID_CELLS {
+        return Err(Error::GridTooLarge { rows, cols });
+    }
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
-    let (rows, cols) = (max_row + 1, max_col + 1);
-    let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(rows);
-    for i in 0..rows {
-        let row_xf = row_xfs.get(&i).copied();
-        grid.push(
-            (0..cols)
-                .map(|j| {
-                    let xf = row_xf.or_else(|| col_styles.get(&j).copied()).unwrap_or(0);
-                    Cell::styled(xf, styles.style_for(xf))
-                })
-                .collect(),
-        );
+    let blank = |xf: i64| Cell::styled(xf, styles.style_for(xf));
+    let mut grid = Cells::new(rows, cols, blank(0));
+    for (&j, &xf) in col_styles.iter().filter(|(j, _)| **j < cols) {
+        grid.set_col_blank(j, blank(xf));
+    }
+    for (&i, &xf) in row_xfs.iter().filter(|(i, _)| **i < rows) {
+        grid.set_row_blank(i, blank(xf));
     }
     for (row, col, mut c) in cells {
         let master = c.shared_si.and_then(|si| shared_masters.get(&si));
@@ -886,16 +886,17 @@ pub(crate) fn parse_sheet(
             let (dr, dc) = (row as i64 - *m_row as i64, col as i64 - *m_col as i64);
             c.formula = crate::formula::shift_formula(src, dr, dc);
         }
-        grid[row][col] = Cell {
+        let cell = Cell {
             text: crate::value::display_value(&c, shared, styles, date1904),
             value: crate::value::typed_value(&c, shared, styles, date1904),
             style_id: c.style_idx,
             style: styles.style_for(c.style_idx),
             formula: c.formula,
         };
+        grid.insert(row, col, cell);
     }
     sheet.cells = grid;
-    sheet
+    Ok(sheet)
 }
 
 /// A one-based number of the file, 1 to `max`, as a zero-based index;
@@ -1217,5 +1218,55 @@ mod tests {
             &mut col_styles,
         );
         assert_eq!(sheet.col_widths.keys().collect::<Vec<_>>(), [&16_383]);
+    }
+
+    /// A sheet whose two cells are at A1 and at row `rows`, column 200.
+    fn far_apart(rows: usize) -> Vec<u8> {
+        format!(
+            "<worksheet><cols><col min=\"5\" max=\"5\" style=\"1\"/></cols><sheetData>\
+             <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>a</t></is></c></row>\
+             <row r=\"3\" s=\"1\" customFormat=\"1\"/>\
+             <row r=\"{rows}\"><c r=\"GR{rows}\"/></row></sheetData></worksheet>"
+        )
+        .into_bytes()
+    }
+
+    // The reader keeps the cells of the file, and one blank cell for each
+    // row or column style and for the rest: not a cell for each place of
+    // the used range. An xls file of 11 KB had a range of 6 million cells.
+    #[test]
+    fn a_sparse_sheet_keeps_its_cells_and_its_blanks() {
+        let styles = StyleTable::default();
+        let sheet = parse_sheet(&far_apart(3000), &[], &styles, false).unwrap();
+        let cells = &sheet.cells;
+        assert_eq!((cells.rows(), cells.cols()), (3000, 200));
+        assert_eq!(cells.get(0, 0).map(|c| c.text.as_str()), Some("a"));
+        let style_ids = |r: usize| cells.row(r).take(6).map(|c| c.style_id).collect::<Vec<_>>();
+        assert_eq!(style_ids(1), [0, 0, 0, 0, 1, 0]);
+        assert_eq!(style_ids(2), [1, 1, 1, 1, 1, 1]);
+        assert!(
+            cells.stored_len() <= 2,
+            "{} cells stored",
+            cells.stored_len()
+        );
+        let blank = cells.get(1, 1).map(|c| Arc::strong_count(&c.style));
+        assert!(blank < Some(10), "the blank style is held {blank:?} times");
+    }
+
+    // The same cap on the used range as the xls reader.
+    #[test]
+    fn a_used_range_over_the_cap_is_an_error() {
+        let styles = StyleTable::default();
+        let res = parse_sheet(&far_apart(50_000), &[], &styles, false);
+        assert!(
+            matches!(
+                res,
+                Err(Error::GridTooLarge {
+                    rows: 50_000,
+                    cols: 200
+                })
+            ),
+            "{res:?}"
+        );
     }
 }
