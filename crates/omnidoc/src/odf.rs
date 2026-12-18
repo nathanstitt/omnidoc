@@ -26,6 +26,10 @@ use crate::frontends::{base64 as to_base64, escape_into};
 /// The cap on one decompressed part.
 pub(crate) const MAX_PART_SIZE: usize = 256 << 20;
 
+/// The cap on `META-INF/manifest.xml`, as in detection: a manifest is
+/// small.
+const MAX_MANIFEST_SIZE: usize = 1 << 20;
+
 /// The cap on the decompressed bytes of all the parts that are read.
 pub(crate) const MAX_TOTAL_PART_BYTES: usize = 512 << 20;
 
@@ -133,6 +137,10 @@ pub(crate) enum OdfError {
     /// `content.xml` is larger than [`MAX_PART_SIZE`].
     #[error("content.xml is larger than {MAX_PART_SIZE} bytes")]
     TooLarge,
+    /// `content.xml` would take the parts read past the budget (the
+    /// value) of the package.
+    #[error("the parts of the ODF file are larger than {0} bytes in all")]
+    Budget(usize),
 }
 
 /// The HTML of a package, and the page size of a presentation.
@@ -146,17 +154,26 @@ pub(crate) struct OdfHtml {
 /// presentation.
 pub(crate) fn to_html(data: &[u8], format: Format) -> Result<OdfHtml, OdfError> {
     let mut pkg = Package::open(data)?;
+    convert_package(&mut pkg, format, Caps::default())
+}
+
+/// [`to_html`] of an open package, with the caps `caps`.
+fn convert_package(pkg: &mut Package, format: Format, caps: Caps) -> Result<OdfHtml, OdfError> {
     // A manifest that cannot be read leaves the check to content.xml:
     // encrypted bytes are not XML.
-    if let Ok(manifest) = pkg.read(b"META-INF/manifest.xml") {
-        if content_is_encrypted(&manifest) {
-            return Err(OdfError::Encrypted);
-        }
+    match pkg.read_limited(b"META-INF/manifest.xml", MAX_MANIFEST_SIZE) {
+        Ok(manifest) if is_encrypted(&manifest) => return Err(OdfError::Encrypted),
+        Ok(_) | Err(PartError::Missing) => {}
+        Err(e) => tracing::warn!(
+            "odf: skipping META-INF/manifest.xml: {}; the check for encryption is not made",
+            e.reason()
+        ),
     }
     let content = match pkg.read(b"content.xml") {
         Ok(c) => c,
         Err(PartError::Missing) => return Err(OdfError::NoContent),
-        Err(PartError::TooLarge | PartError::Budget) => return Err(OdfError::TooLarge),
+        Err(PartError::TooLarge(_)) => return Err(OdfError::TooLarge),
+        Err(PartError::Budget(budget)) => return Err(OdfError::Budget(budget)),
         Err(PartError::Zip(e)) => return Err(OdfError::Zip(e)),
     };
     let mut styles = Styles::default();
@@ -165,7 +182,7 @@ pub(crate) fn to_html(data: &[u8], format: Format) -> Result<OdfHtml, OdfError> 
         Err(PartError::Missing) => {}
         Err(e) => tracing::warn!("odf: skipping styles.xml: {}", e.reason()),
     }
-    let mut c = Converter::new(&mut pkg, format, styles, Caps::default());
+    let mut c = Converter::new(pkg, format, styles, caps);
     c.run(&content)?;
     let page_size_pt = c.page_size();
     Ok(OdfHtml {
@@ -182,16 +199,20 @@ struct Package<'a> {
     index: HashMap<Vec<u8>, usize>,
     /// The decompressed bytes read so far.
     total: usize,
+    /// The cap on `total`: [`MAX_TOTAL_PART_BYTES`], which the tests make
+    /// small.
+    budget: usize,
 }
 
 /// Why a part was not read.
 #[derive(Debug)]
 enum PartError {
     Missing,
-    /// The part is larger than [`MAX_PART_SIZE`].
-    TooLarge,
-    /// The part would take the total past [`MAX_TOTAL_PART_BYTES`].
-    Budget,
+    /// The part is larger than its cap (the value).
+    TooLarge(usize),
+    /// The part would take the total past the budget (the value) of the
+    /// package.
+    Budget(usize),
     Zip(omnidoc_zip::Error),
 }
 
@@ -200,9 +221,9 @@ impl PartError {
     fn reason(&self) -> String {
         match self {
             PartError::Missing => "not in the package".into(),
-            PartError::TooLarge => format!("larger than {MAX_PART_SIZE} bytes"),
-            PartError::Budget => {
-                format!("the parts read are larger than {MAX_TOTAL_PART_BYTES} bytes in all")
+            PartError::TooLarge(cap) => format!("larger than {cap} bytes"),
+            PartError::Budget(budget) => {
+                format!("the parts read are larger than {budget} bytes in all")
             }
             PartError::Zip(e) => e.to_string(),
         }
@@ -221,29 +242,33 @@ impl<'a> Package<'a> {
             zip,
             index,
             total: 0,
+            budget: MAX_TOTAL_PART_BYTES,
         })
     }
 
-    /// The bytes of the part `name`. The declared size and the bytes read
-    /// are both checked against the caps: a header can give a false size.
+    /// The bytes of the part `name`, at most [`MAX_PART_SIZE`].
     fn read(&mut self, name: &[u8]) -> Result<Vec<u8>, PartError> {
+        self.read_limited(name, MAX_PART_SIZE)
+    }
+
+    /// The bytes of the part `name`, at most `cap`. The declared size and
+    /// the bytes read are both checked against the caps: a header can give
+    /// a false size.
+    fn read_limited(&mut self, name: &[u8], cap: usize) -> Result<Vec<u8>, PartError> {
         let f = self
             .index
             .get(name)
             .and_then(|&i| self.zip.files.get(i))
             .ok_or(PartError::Missing)?;
-        if f.uncompressed_size > MAX_PART_SIZE as u64 {
-            return Err(PartError::TooLarge);
+        if f.uncompressed_size > cap as u64 {
+            return Err(PartError::TooLarge(cap));
         }
-        let b = self
-            .zip
-            .read(f, MAX_PART_SIZE as u64 + 1)
-            .map_err(PartError::Zip)?;
-        if b.len() > MAX_PART_SIZE {
-            return Err(PartError::TooLarge);
+        let b = self.zip.read(f, cap as u64 + 1).map_err(PartError::Zip)?;
+        if b.len() > cap {
+            return Err(PartError::TooLarge(cap));
         }
-        if self.total + b.len() > MAX_TOTAL_PART_BYTES {
-            return Err(PartError::Budget);
+        if self.total + b.len() > self.budget {
+            return Err(PartError::Budget(self.budget));
         }
         self.total += b.len();
         Ok(b)
@@ -251,9 +276,10 @@ impl<'a> Package<'a> {
 }
 
 /// Whether the manifest gives encryption data for `content.xml` (ODF 1.3
-/// Part 2, 4.8). A manifest that is not well-formed gives what was read
-/// before the error.
-fn content_is_encrypted(manifest: &[u8]) -> bool {
+/// Part 2, 4.8), or for `encrypted-package`, which holds the whole package
+/// of an ODF 1.4 file that is encrypted as a whole. A manifest that is not
+/// well-formed gives what was read before the error.
+fn is_encrypted(manifest: &[u8]) -> bool {
     let mut dec = NsDecoder::new(manifest);
     let mut entry: Option<String> = None;
     while let Ok(Some(tok)) = dec.token() {
@@ -263,7 +289,7 @@ fn content_is_encrypted(manifest: &[u8]) -> bool {
             }
             NsToken::Start(el) if is(&el.name, MANIFEST, "encryption-data") => {
                 let name = entry.as_deref().map(|p| p.trim_start_matches(['.', '/']));
-                if name == Some("content.xml") {
+                if matches!(name, Some("content.xml" | "encrypted-package")) {
                     return true;
                 }
             }
@@ -2649,17 +2675,86 @@ mod tests {
         assert_eq!(length_px("cm"), None);
     }
 
+    /// A manifest with encryption data for `content.xml`, padded with
+    /// `pad` spaces.
+    fn encrypted_manifest(pad: usize) -> String {
+        format!(
+            r#"<manifest:manifest xmlns:manifest="{MANIFEST}"><manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data/></manifest:file-entry>{}</manifest:manifest>"#,
+            " ".repeat(pad)
+        )
+    }
+
+    /// The manifest is read with the cap of detection (1 MiB): a larger
+    /// one is skipped with a line, and the check for encryption is not
+    /// made. The twin under the cap is read.
     #[test]
-    fn manifest_encryption_is_for_content_only() {
+    fn the_manifest_has_a_cap() {
+        let content = content("", "<text:p>Text</text:p>");
+        let run = |manifest: &str| {
+            let data = package(&[
+                ("META-INF/manifest.xml", manifest.as_bytes()),
+                ("content.xml", content.as_bytes()),
+            ]);
+            omnidoc_testlog::messages(|| {
+                let mut pkg = Package::open(&data).unwrap();
+                convert_package(&mut pkg, Format::Odt, Caps::default())
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+        };
+        let small = encrypted_manifest(0);
+        let large = encrypted_manifest(MAX_MANIFEST_SIZE + 1 - small.len());
+        assert_eq!(large.len(), MAX_MANIFEST_SIZE + 1);
+        let (result, log) = run(&large);
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            log,
+            ["odf: skipping META-INF/manifest.xml: larger than 1048576 bytes; the check for encryption is not made"]
+        );
+        let (result, log) = run(&encrypted_manifest(MAX_MANIFEST_SIZE - small.len()));
+        assert_eq!(result, Err("the ODF file is encrypted".to_string()));
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// The budget of the parts gives its own error for `content.xml`, not
+    /// the error of a part that is too large.
+    #[test]
+    fn the_budget_has_its_own_error() {
+        let content = content("", "<text:p>Text</text:p>");
+        let data = package(&[("content.xml", content.as_bytes())]);
+        let mut pkg = Package::open(&data).unwrap();
+        pkg.budget = content.len() - 1;
+        let err = convert_package(&mut pkg, Format::Odt, Caps::default())
+            .err()
+            .map(|e| e.to_string());
+        assert_eq!(
+            err.as_deref(),
+            Some(
+                format!(
+                    "the parts of the ODF file are larger than {} bytes in all",
+                    content.len() - 1
+                )
+                .as_str()
+            )
+        );
+        // The twin: a budget of the size of the part reads it.
+        let mut pkg = Package::open(&data).unwrap();
+        pkg.budget = content.len();
+        assert!(convert_package(&mut pkg, Format::Odt, Caps::default()).is_ok());
+    }
+
+    #[test]
+    fn manifest_encryption_is_for_content_or_the_package() {
         let manifest = |path: &str| {
             format!(
                 r#"<manifest:manifest xmlns:manifest="{MANIFEST}"><manifest:file-entry manifest:full-path="{path}"><manifest:encryption-data/></manifest:file-entry></manifest:manifest>"#
             )
         };
-        assert!(content_is_encrypted(manifest("content.xml").as_bytes()));
-        assert!(content_is_encrypted(manifest("./content.xml").as_bytes()));
-        assert!(!content_is_encrypted(manifest("Pictures/a.png").as_bytes()));
-        assert!(!content_is_encrypted(b"<not xml"));
+        assert!(is_encrypted(manifest("content.xml").as_bytes()));
+        assert!(is_encrypted(manifest("./content.xml").as_bytes()));
+        assert!(is_encrypted(manifest("encrypted-package").as_bytes()));
+        assert!(!is_encrypted(manifest("Pictures/a.png").as_bytes()));
+        assert!(!is_encrypted(b"<not xml"));
     }
 
     fn sheet(body: &str) -> String {

@@ -278,6 +278,29 @@ fn an_encrypted_package_is_refused() {
     assert_eq!(text, "Open\n");
 }
 
+/// ODF 1.4 can encrypt the whole package: the zip then holds one entry
+/// `encrypted-package` with encryption data and no plain `content.xml`.
+#[test]
+fn a_package_encrypted_as_a_whole_is_refused() {
+    let manifest = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.4">"#,
+        r#"<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>"#,
+        r#"<manifest:file-entry manifest:full-path="encrypted-package" manifest:media-type="application/octet-stream" manifest:size="9000">"#,
+        r#"<manifest:encryption-data><manifest:algorithm manifest:algorithm-name="http://www.w3.org/2009/xmlenc11#aes256-gcm" manifest:initialisation-vector="AAAA"/>"#,
+        r#"</manifest:encryption-data></manifest:file-entry>"#,
+        r#"</manifest:manifest>"#,
+    );
+    let data = package(
+        ODT,
+        &[
+            ("META-INF/manifest.xml", manifest.as_bytes()),
+            ("encrypted-package", b"\x93\x01\xfe encrypted bytes"),
+        ],
+    );
+    assert_eq!(open_error(data), "read ODF: the ODF file is encrypted");
+}
+
 #[test]
 fn a_package_with_no_content_is_refused() {
     let data = package(ODT, &[("META-INF/manifest.xml", MANIFEST.as_bytes())]);
