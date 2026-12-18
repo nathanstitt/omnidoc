@@ -14,7 +14,7 @@ use omnidoc_css::{format_counter, ComputedStyle, Length, LengthUnit, Stylesheet}
 use omnidoc_docx::{
     Block, Border, BoxBorders, BreakKind, CellProps, CellVAlign, Color, Document as Docx, Drawing,
     HeaderFooter, Justify, LineRule, NumFmt, NumLevel, Numbering, ParaChild, Paragraph,
-    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, SectionProps, Table,
+    ParagraphProps, Relationship, RevisionKind, RunContent, RunProps, SectionProps, Story, Table,
     TableProps, TableWidth, Twips, VMerge, VertAlign, Wrap,
 };
 use omnidoc_layout_css::{
@@ -394,10 +394,26 @@ fn hard_break_box(para: &ComputedStyle) -> BoxNode {
     text_box("\n", cs)
 }
 
-/// An inline image; `src` is the relationship id, which
-/// [`media_loader`] resolves. The size attributes are in points, which the
-/// layout reads as its unit.
-fn drawing_box(dr: &Drawing, para: &ComputedStyle) -> BoxNode {
+/// The key of an image in [`media_loader`]: the relationship id `rel_id`
+/// of the part `story`. Each part has its own ids (ECMA-376 Part 2, 9.3),
+/// so the same id in a header and in the main part can name two media.
+/// The main part keys by the id alone, which the HTML writer shows as the
+/// `src` of the image.
+fn media_key(story: &Story, rel_id: &str) -> String {
+    match story {
+        Story::Body => rel_id.to_string(),
+        Story::Header(id) => format!("hdr:{id}/{rel_id}"),
+        Story::Footer(id) => format!("ftr:{id}/{rel_id}"),
+        Story::Footnotes => format!("footnotes/{rel_id}"),
+        Story::Endnotes => format!("endnotes/{rel_id}"),
+        Story::Comments => format!("comments/{rel_id}"),
+    }
+}
+
+/// An inline image; `src` is the [`media_key`] that [`media_loader`]
+/// resolves. The size attributes are in points, which the layout reads as
+/// its unit.
+fn drawing_box(dr: &Drawing, src: String, para: &ComputedStyle) -> BoxNode {
     let mut cs = para.clone();
     cs.display = "inline-block".into();
     cs.margin_left = Length::default();
@@ -405,7 +421,7 @@ fn drawing_box(dr: &Drawing, para: &ComputedStyle) -> BoxNode {
     cs.margin_top = Length::default();
     cs.margin_bottom = Length::default();
     cs.text_indent = Length::default();
-    let mut attrs = BTreeMap::from([("src".to_string(), dr.rel_id.clone())]);
+    let mut attrs = BTreeMap::from([("src".to_string(), src)]);
     const EMU_PER_PT: i64 = 12700;
     if dr.width_emu > 0 {
         attrs.insert("width".into(), (dr.width_emu / EMU_PER_PT).to_string());
@@ -472,6 +488,8 @@ struct Lower<'d> {
     r: &'d Resolver<'d>,
     num: Option<&'d Numbering>,
     rels: Option<&'d Rels>,
+    /// The part of the blocks: its relationships name their images.
+    story: Story,
 }
 
 /// The last value of each level of each list.
@@ -556,7 +574,8 @@ impl Lower<'_> {
                 }
                 ParaChild::Drawing(d) => {
                     let fk = drawing_float(d);
-                    let mut b = drawing_box(d, &cur.style);
+                    let src = media_key(&self.story, &d.rel_id);
+                    let mut b = drawing_box(d, src, &cur.style);
                     if fk == FloatKind::None {
                         cur.children.push(b);
                     } else {
@@ -912,6 +931,7 @@ pub(crate) fn lower_sections<'a>(
         r,
         num: doc.numbering.as_ref(),
         rels: Some(&doc.rels),
+        story: Story::Body,
     };
     let ends = doc
         .body
@@ -954,38 +974,63 @@ pub(crate) fn lower_running(
     header: &str,
     footer: &str,
 ) -> BTreeMap<String, BoxNode> {
-    let lw = Lower {
-        r,
-        num: doc.numbering.as_ref(),
-        rels: None,
-    };
-    let running = |hf: &HeaderFooter| {
+    let running = |hf: &HeaderFooter, story: Story| {
+        let lw = Lower {
+            r,
+            num: doc.numbering.as_ref(),
+            rels: None,
+            story,
+        };
         let mut b = block_box(ComputedStyle::initial(), FormattingContext::Block);
         b.children = lw.blocks(&hf.blocks, &mut ListCounter::default());
         b
     };
     let mut out = BTreeMap::new();
     if let Some(hf) = doc.headers.get(header) {
-        out.insert(RUNNING_HEADER.to_string(), running(hf));
+        let story = Story::Header(header.to_string());
+        out.insert(RUNNING_HEADER.to_string(), running(hf, story));
     }
     if let Some(hf) = doc.footers.get(footer) {
-        out.insert(RUNNING_FOOTER.to_string(), running(hf));
+        let story = Story::Footer(footer.to_string());
+        out.insert(RUNNING_FOOTER.to_string(), running(hf, story));
     }
     out
 }
 
-/// The media of each internal relationship, by its id.
+/// The relationships of each part that has blocks: the main part, the
+/// headers, the footers, the notes and the comments.
+fn part_rels(doc: &Docx) -> Vec<(Story, &Rels)> {
+    let mut parts = vec![(Story::Body, &doc.rels)];
+    for (id, hf) in &doc.headers {
+        parts.push((Story::Header(id.clone()), &hf.rels));
+    }
+    for (id, hf) in &doc.footers {
+        parts.push((Story::Footer(id.clone()), &hf.rels));
+    }
+    if let Some(n) = &doc.footnotes {
+        parts.push((Story::Footnotes, &n.rels));
+    }
+    if let Some(n) = &doc.endnotes {
+        parts.push((Story::Endnotes, &n.rels));
+    }
+    parts.push((Story::Comments, &doc.comment_rels));
+    parts
+}
+
+/// The media of each internal relationship of each part, by its
+/// [`media_key`]. A key of the main part that is not an XML id (only a
+/// crafted file has one) can be equal to a key of another part; the first
+/// part in [`part_rels`] keeps it.
 pub(crate) fn media_loader(doc: &Docx) -> MapLoader {
     let mut m = HashMap::new();
-    for (id, rel) in doc.rels.iter().filter(|(_, r)| !r.external) {
-        if let Some(data) = doc.media.get(&rel.target) {
-            m.insert(
-                id.clone(),
-                Resource {
+    for (story, rels) in part_rels(doc) {
+        for (id, rel) in rels.iter().filter(|(_, r)| !r.external) {
+            if let Some(data) = doc.media.get(&rel.target) {
+                m.entry(media_key(&story, id)).or_insert_with(|| Resource {
                     data: data.clone(),
                     content_type: String::new(),
-                },
-            );
+                });
+            }
         }
     }
     MapLoader(m)
@@ -1022,6 +1067,88 @@ pub(crate) fn page_sheet(s: &SectionProps, header: bool, footer: bool) -> Styles
 mod tests {
     use super::*;
     use omnidoc_docx::{TableCell, TableRow};
+
+    /// The `src` of each image box in `boxes`.
+    fn image_srcs(boxes: &[BoxNode], out: &mut Vec<String>) {
+        for b in boxes {
+            if let Some(src) = b.replaced.as_ref().and_then(|c| c.attrs.get("src")) {
+                out.push(src.clone());
+            }
+            image_srcs(&b.children, out);
+        }
+    }
+
+    fn image_paragraph(rel_id: String) -> Block {
+        Block::Paragraph(Paragraph {
+            content: vec![ParaChild::Drawing(Drawing {
+                rel_id,
+                ..Drawing::default()
+            })],
+            ..Paragraph::default()
+        })
+    }
+
+    // An image in a footnote, an endnote or a comment names an id of the
+    // relationships of its own part. The id that the main part also has
+    // loads the media of the note or comment part, not that of the main
+    // part.
+    #[test]
+    fn the_images_of_notes_and_comments_load_by_their_own_part() {
+        use omnidoc_docx::{Comment, Notes};
+        use omnidoc_resource::ResourceLoader;
+        let mut doc = Docx::default();
+        let body_id = doc.add_image("body.png", b"body".to_vec());
+        doc.footnotes = Some(Notes::default());
+        doc.endnotes = Some(Notes::default());
+        doc.comments = Some(BTreeMap::new());
+        for (story, name) in [
+            (Story::Footnotes, "footnote.png"),
+            (Story::Endnotes, "endnote.png"),
+            (Story::Comments, "comment.png"),
+        ] {
+            let id = doc
+                .add_image_in(&story, name, name.as_bytes().to_vec())
+                .unwrap();
+            assert_eq!(id, body_id);
+            let para = vec![image_paragraph(id)];
+            match story {
+                Story::Footnotes => {
+                    doc.footnotes.as_mut().unwrap().by_id.insert(1, para);
+                }
+                Story::Endnotes => {
+                    doc.endnotes.as_mut().unwrap().by_id.insert(1, para);
+                }
+                _ => {
+                    let c = Comment {
+                        body: para,
+                        ..Comment::default()
+                    };
+                    doc.comments.as_mut().unwrap().insert(0, c);
+                }
+            }
+        }
+        let r = Resolver::new(&doc);
+        let loader = media_loader(&doc);
+        let parts = [
+            (Story::Footnotes, &doc.footnotes.as_ref().unwrap().by_id[&1]),
+            (Story::Endnotes, &doc.endnotes.as_ref().unwrap().by_id[&1]),
+            (Story::Comments, &doc.comments.as_ref().unwrap()[&0].body),
+        ];
+        let wants: [&[u8]; 3] = [b"footnote.png", b"endnote.png", b"comment.png"];
+        for ((story, blocks), want) in parts.into_iter().zip(wants) {
+            let lw = Lower {
+                r: &r,
+                num: doc.numbering.as_ref(),
+                rels: None,
+                story: story.clone(),
+            };
+            let mut srcs = Vec::new();
+            image_srcs(&lw.blocks(blocks, &mut ListCounter::default()), &mut srcs);
+            assert_eq!(srcs.len(), 1, "{story:?}");
+            let got = loader.load(&srcs[0]).map(|res| res.data);
+            assert_eq!(got.ok().as_deref(), Some(want), "{story:?}");
+        }
+    }
 
     // A list number at the largest value stays there; it does not wrap to
     // a negative number.
