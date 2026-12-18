@@ -102,12 +102,14 @@ pub enum Error {
     /// A sheet position outside the sheet list.
     #[error("sheet index {index} outside the {count} sheets")]
     SheetIndex { index: i64, count: usize },
-    /// The used range of a sheet has more than [`MAX_GRID_CELLS`] cells.
-    #[error(
-        "used range of {rows}x{cols} cells is more than the limit of {} cells",
-        MAX_GRID_CELLS
-    )]
-    GridTooLarge { rows: usize, cols: usize },
+    /// The used range of a sheet has more cells than `limit`: the reader
+    /// cap [`MAX_GRID_CELLS`], or a smaller cell budget of the caller.
+    #[error("used range of {rows}x{cols} cells is more than the limit of {limit} cells")]
+    GridTooLarge {
+        rows: usize,
+        cols: usize,
+        limit: usize,
+    },
     /// A cell reference or range that is not valid.
     #[error(transparent)]
     Ref(#[from] BadRef),

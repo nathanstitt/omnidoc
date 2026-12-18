@@ -9,19 +9,61 @@ use crate::error::{Error, Repr};
 use crate::frontends::escape_into;
 
 /// The HTML of a workbook, before the HTML pipeline. `names` selects the
-/// sheets (see `select_sheets`).
-pub(crate) fn workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+/// sheets (see `select_sheets`); `budget` is the most cells that the sheets
+/// may lay out (see `OpenOptions::sheet_cell_budget`).
+pub(crate) fn workbook_html(
+    data: &[u8],
+    names: &[String],
+    budget: usize,
+) -> Result<Vec<u8>, Error> {
     let wb = Workbook::open_bytes(data).map_err(Repr::Xlsx)?;
     let sheets = select_sheets(&wb, names)?;
+    if let Some((rows, cols)) = over_budget(&sheets, budget) {
+        let limit = budget;
+        return Err(Repr::Xlsx(omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }).into());
+    }
     Ok(workbook_to_html(&sheets))
 }
 
 /// The HTML of a legacy workbook, before the HTML pipeline. The .xls reader
 /// gives the model of the .xlsx reader, so the rest is the XLSX frontend.
-pub(crate) fn xls_workbook_html(data: &[u8], names: &[String]) -> Result<Vec<u8>, Error> {
+pub(crate) fn xls_workbook_html(
+    data: &[u8],
+    names: &[String],
+    budget: usize,
+) -> Result<Vec<u8>, Error> {
     let wb = omnidoc_xls::open_bytes(data).map_err(Repr::Xls)?;
     let sheets = select_sheets(&wb, names)?;
+    if let Some((rows, cols)) = over_budget(&sheets, budget) {
+        let limit = budget;
+        return Err(Repr::Xls(omnidoc_xls::Error::GridTooLarge { rows, cols, limit }).into());
+    }
     Ok(workbook_to_html(&sheets))
+}
+
+/// The used range (rows, columns) of the sheet at which the laid-out cells
+/// of `sheets`, summed in order, pass `budget`; `None` within the budget.
+/// Each place of a used range is a table cell of the layout, blank or not.
+/// The count stops at that sheet and makes no HTML.
+fn over_budget(sheets: &[&Sheet], budget: usize) -> Option<(usize, usize)> {
+    first_over_budget(
+        sheets.iter().map(|s| (s.cells.rows(), s.cells.cols())),
+        budget,
+    )
+}
+
+fn first_over_budget(
+    sizes: impl IntoIterator<Item = (usize, usize)>,
+    budget: usize,
+) -> Option<(usize, usize)> {
+    let mut total: usize = 0;
+    for (rows, cols) in sizes {
+        total = total.saturating_add(rows.saturating_mul(cols));
+        if total > budget {
+            return Some((rows, cols));
+        }
+    }
+    None
 }
 
 /// The visible sheets, or the named sheets in the order
@@ -152,6 +194,26 @@ mod tests {
     use omnidoc_xlsx::Style;
 
     use super::*;
+
+    // The count sums the sheets and stops at the sheet that passes the
+    // budget: it reads no sheet after it.
+    #[test]
+    fn the_cell_count_stops_at_the_budget() {
+        let sizes = [(10, 10), (5, 30), (1, 1)];
+        assert_eq!(first_over_budget(sizes, 251), None);
+        assert_eq!(first_over_budget(sizes, 250), Some((1, 1)));
+        let mut read = 0;
+        let counted = sizes.iter().map(|&s| {
+            read += 1;
+            s
+        });
+        assert_eq!(first_over_budget(counted, 249), Some((5, 30)));
+        assert_eq!(read, 2);
+        assert_eq!(
+            first_over_budget([(usize::MAX, 2)], usize::MAX - 1),
+            Some((usize::MAX, 2))
+        );
+    }
 
     #[test]
     fn style_attribute_is_escaped() {

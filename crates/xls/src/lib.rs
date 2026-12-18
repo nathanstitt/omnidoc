@@ -61,12 +61,14 @@ pub enum Error {
     /// The record stream is broken.
     #[error("corrupt workbook")]
     Corrupt(#[source] Corrupt),
-    /// The used range of a sheet has more than [`MAX_GRID_CELLS`] cells.
-    #[error(
-        "used range of {rows}x{cols} cells is more than the limit of {} cells",
-        MAX_GRID_CELLS
-    )]
-    GridTooLarge { rows: usize, cols: usize },
+    /// The used range of a sheet has more cells than `limit`: the reader
+    /// cap [`MAX_GRID_CELLS`], or a smaller cell budget of the caller.
+    #[error("used range of {rows}x{cols} cells is more than the limit of {limit} cells")]
+    GridTooLarge {
+        rows: usize,
+        cols: usize,
+        limit: usize,
+    },
     /// The file is larger than [`MAX_FILE_SIZE`].
     #[error("{} is {size} bytes, more than the limit of {} bytes", path.display(), MAX_FILE_SIZE)]
     FileTooLarge { path: std::path::PathBuf, size: u64 },

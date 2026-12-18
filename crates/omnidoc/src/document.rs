@@ -46,6 +46,8 @@ pub struct OpenOptions {
     media: Media,
     /// The sheets of an XLSX input (see [`OpenOptions::sheets`]).
     sheets: Vec<String>,
+    /// See [`OpenOptions::sheet_cell_budget`].
+    sheet_cell_budget: usize,
     /// The size options in the order of the calls: a frontend that puts a
     /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
@@ -72,6 +74,7 @@ impl Default for OpenOptions {
             doc_font_dir: None,
             media: Media::Screen,
             sheets: Vec::new(),
+            sheet_cell_budget: omnidoc_xlsx::MAX_GRID_CELLS,
             size_calls: Vec::new(),
         }
     }
@@ -173,6 +176,17 @@ impl OpenOptions {
         if !names.is_empty() {
             self.sheets = names;
         }
+        self
+    }
+
+    /// The most cells that the sheets of an XLSX or XLS input may lay out,
+    /// summed over the rendered sheets. Each place of the used range of a
+    /// sheet is a table cell with a border, so the cost of the layout
+    /// follows this count, not the count of cells with content. Over the
+    /// budget, the open fails with the `GridTooLarge` error of the reader.
+    /// The default is the reader cap, `omnidoc_xlsx::MAX_GRID_CELLS`.
+    pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
+        self.sheet_cell_budget = cells;
         self
     }
 
@@ -941,9 +955,9 @@ pub(crate) fn open_detected(
                 with_dir(opts, dir)
             };
             let html = if format == Format::Xlsx {
-                crate::xlsx::workbook_html(&data, &opts.sheets)?
+                crate::xlsx::workbook_html(&data, &opts.sheets, opts.sheet_cell_budget)?
             } else {
-                crate::xlsx::xls_workbook_html(&data, &opts.sheets)?
+                crate::xlsx::xls_workbook_html(&data, &opts.sheets, opts.sheet_cell_budget)?
             };
             html_document(&html, opts).map(|d| d.with_format(format))
         }

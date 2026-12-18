@@ -27,10 +27,25 @@ pub const WRITERS: [Format; 15] = [
 /// the result. An `Err` is a correct answer for hostile input; only a panic,
 /// a hang or a memory blow-up is a finding.
 pub fn open_and_write(format: Format, to: Format, data: &[u8]) {
-    let Ok(doc) = Document::open_bytes_as(format, data.to_vec(), OpenOptions::new()) else {
+    let Ok(doc) = Document::open_bytes_as(format, data.to_vec(), open_options()) else {
         return;
     };
     let _ = doc.write(&mut std::io::sink(), to, &ConvertOptions::default());
+}
+
+/// The most cells that the sheets of one input may lay out in the fuzz
+/// targets.
+const SHEET_CELL_BUDGET: usize = 50_000;
+
+/// The options of each open: the defaults, with a sheet cell budget of
+/// `SHEET_CELL_BUDGET`. Each place of the used range of a sheet is a
+/// bordered table cell, so a file of 11 KB with one cell at row 25857 laid
+/// out 310 284 cells and took 231 s for one run in the fuzz build; the cost
+/// is linear in the cells, with no fault in the code. Over the budget the
+/// open fails with `GridTooLarge`, which is code that the default does not
+/// run.
+fn open_options() -> OpenOptions {
+    OpenOptions::new().sheet_cell_budget(SHEET_CELL_BUDGET)
 }
 
 /// The worker path: detect the format, then run the writer that byte 0
@@ -40,7 +55,7 @@ pub fn convert_write(data: &[u8]) {
         return;
     };
     let to = WRITERS[usize::from(*selector) % WRITERS.len()];
-    let Ok(doc) = Document::open_bytes(rest.to_vec(), OpenOptions::new()) else {
+    let Ok(doc) = Document::open_bytes(rest.to_vec(), open_options()) else {
         return;
     };
     let _ = doc.write(&mut std::io::sink(), to, &convert_options());

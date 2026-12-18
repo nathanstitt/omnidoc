@@ -867,7 +867,11 @@ pub(crate) fn parse_sheet(
     };
     let (rows, cols) = (max_row + 1, max_col + 1);
     if rows.saturating_mul(cols) > MAX_GRID_CELLS {
-        return Err(Error::GridTooLarge { rows, cols });
+        return Err(Error::GridTooLarge {
+            rows,
+            cols,
+            limit: MAX_GRID_CELLS,
+        });
     }
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
@@ -1263,7 +1267,8 @@ mod tests {
                 res,
                 Err(Error::GridTooLarge {
                     rows: 50_000,
-                    cols: 200
+                    cols: 200,
+                    limit: MAX_GRID_CELLS,
                 })
             ),
             "{res:?}"

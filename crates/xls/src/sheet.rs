@@ -406,6 +406,7 @@ impl SheetParser<'_, '_> {
             return Err(Error::GridTooLarge {
                 rows: max_row + 1,
                 cols: max_col + 1,
+                limit: MAX_GRID_CELLS,
             });
         }
         // A cell with no record has the style of its row, else of its

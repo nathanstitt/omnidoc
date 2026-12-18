@@ -4,7 +4,14 @@ cargo-fuzz targets for each parser that a host runs on untrusted files. This
 directory is its own Cargo workspace (the root workspace excludes it), because
 `libfuzzer-sys` is C++ and needs a nightly toolchain.
 
-Targets send bytes only: no file, no network, `OpenOptions::new()`.
+Targets send bytes only: no file, no network. The `open_*` targets and
+`convert_write` open with `OpenOptions::new().sheet_cell_budget(50_000)`: the
+sheets of an XLSX or XLS input may lay out at most 50 000 cells, and a larger
+input fails the open with `GridTooLarge`. Each place of the used range of a
+sheet is a bordered table cell, so an 11 KB .xls with one cell at row 25857
+laid out 310 284 cells and took 231 s for one run in the fuzz build. The cost
+is linear in the cells, with no fault in the code. The default budget is the
+reader cap, `MAX_GRID_CELLS` (8 388 608 cells).
 
 | Target | Calls | Dictionary |
 | --- | --- | --- |
@@ -14,7 +21,7 @@ Targets send bytes only: no file, no network, `OpenOptions::new()`.
 | `open_rtf` | same | `rtf.dict` |
 | `open_html`, `open_svg`, `open_epub`, `open_md`, `open_txt` | same (`open_txt` opens as plain text and writes Markdown) | `html.dict` |
 | `open_csv`, `open_tsv`, `open_png`, `open_jpeg`, `open_webp`, `open_heic` | same | none |
-| `convert_write` | `Document::open_bytes` (format detection), then the writer that byte 0 selects (`b % 15`); the image writers fit the page in 512 x 512 pixels | none |
+| `convert_write` | `Document::open_bytes` (format detection), then the writer that byte 0 selects (`b % 15`); the image writers fit the page in 512 x 512 pixels (a page at the default 150 dpi took 3 to 7 s to encode in the fuzz build); the sheet cell budget is 50 000, as for the `open_*` targets | none |
 | `docx_reader` | `omnidoc_docx::Document::open_bytes`, then `to_bytes` | `ooxml.dict` |
 | `xlsx_reader` | `omnidoc_xlsx::Workbook::open_bytes` | `ooxml.dict` |
 | `xlsx_edit_save` | `omnidoc_xlsx::File::edit`, then `save` | `ooxml.dict` |

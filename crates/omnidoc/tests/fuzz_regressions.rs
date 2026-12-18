@@ -48,6 +48,21 @@ fn open_pdf_inputs_write_text() {
     }
 }
 
+// An .xls of 11 KB with a cell at row 25857: its used range is 310 284
+// bordered cells, which took 231 s in the fuzz build. The fuzz targets set
+// a sheet cell budget of 50 000 cells, so the open fails at once.
+#[test]
+fn open_xls_inputs_over_the_fuzz_cell_budget_do_not_open() {
+    let files = inputs("open_xls");
+    assert_eq!(files.len(), 1);
+    for file in files {
+        let opts = OpenOptions::new().sheet_cell_budget(50_000);
+        let res = Document::open_bytes_as(Format::Xls, std::fs::read(&file).unwrap(), opts);
+        let err = res.err().expect("over the budget");
+        assert!(format!("{err:?}").contains("GridTooLarge"), "{err:?}");
+    }
+}
+
 // A lossless WebP of 44 bytes and 13319 x 9633 pixels. Its open took 45 s
 // in the fuzz build when the layout decoded the pixels to get the size.
 #[test]
