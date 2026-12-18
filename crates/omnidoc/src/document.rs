@@ -1004,8 +1004,20 @@ pub(crate) fn open_detected(
                 format: Format::Svg,
             })
         }
-        // The ODF reader is not built yet.
-        Format::Odt | Format::Ods | Format::Odp => Err(Repr::UnsupportedInput(format).into()),
+        Format::Odt | Format::Ods | Format::Odp => {
+            let odf = crate::odf::to_html(&data, format).map_err(Repr::Odf)?;
+            let opts = if dir.is_empty() {
+                opts
+            } else {
+                with_dir(opts, dir)
+            };
+            // The page size of a presentation; a size of the caller wins.
+            let opts = match odf.page_size_pt {
+                Some((w, h)) => opts.with_page_size_first(w, h),
+                None => opts,
+            };
+            html_document(&odf.html, opts).map(|d| d.with_format(format))
+        }
         Format::Unknown => Err(Repr::Undetected.into()),
     }
 }
@@ -1141,12 +1153,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn odf_input_is_unsupported_until_the_reader_exists() {
+    fn odf_input_that_is_not_a_zip_is_a_read_error() {
         for format in [Format::Odt, Format::Ods, Format::Odp] {
             let err = Document::open_bytes_as(format, b"x".to_vec(), OpenOptions::default())
                 .err()
-                .map(|e| e.kind());
-            assert_eq!(err, Some(crate::ErrorKind::UnsupportedFormat), "{format}");
+                .map(|e| (e.kind(), e.to_string()));
+            assert_eq!(
+                err,
+                Some((crate::ErrorKind::Other, "read ODF".to_string())),
+                "{format}"
+            );
         }
     }
 
