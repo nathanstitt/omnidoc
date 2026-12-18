@@ -1,6 +1,7 @@
 //! Writes seed files for the formats that `testdata/` holds no file of
-//! (rtf, pptx, epub, csv, tsv), by converting fixed `testdata/` files with
-//! the writers of omnidoc. The file lists are sorted, so the output is the
+//! (rtf, pptx, epub, csv, tsv), and for more WebP seeds than `testdata/`
+//! holds (one file), by converting fixed `testdata/` files with the writers
+//! of omnidoc. The file lists are sorted, so the output is the
 //! same on each run.
 //!
 //! Usage: `make_seeds <repo root> <corpus dir>`
@@ -24,14 +25,50 @@ fn main() -> ExitCode {
     let corpus = Path::new(corpus);
     let docx = sources(&root.join("testdata"), "docx");
     let xlsx = sources(&root.join("testdata"), "xlsx");
+    let png = sources(&root.join("testdata"), "png");
+    let jpeg = sources(&root.join("testdata"), "jpg");
+    let svg = sources(&root.join("testdata"), "svg");
+    // The tag keeps the file names of the jobs for one target apart.
     let jobs = [
-        (&docx, Format::Docx, Format::Rtf, "open_rtf", "rtf"),
-        (&docx, Format::Docx, Format::Pptx, "open_pptx", "pptx"),
-        (&docx, Format::Docx, Format::Epub, "open_epub", "epub"),
-        (&xlsx, Format::Xlsx, Format::Csv, "open_csv", "csv"),
-        (&xlsx, Format::Xlsx, Format::Tsv, "open_tsv", "tsv"),
+        (&docx, Format::Docx, Format::Rtf, "open_rtf", "rtf", "docx"),
+        (
+            &docx,
+            Format::Docx,
+            Format::Pptx,
+            "open_pptx",
+            "pptx",
+            "docx",
+        ),
+        (
+            &docx,
+            Format::Docx,
+            Format::Epub,
+            "open_epub",
+            "epub",
+            "docx",
+        ),
+        (&xlsx, Format::Xlsx, Format::Csv, "open_csv", "csv", "xlsx"),
+        (&xlsx, Format::Xlsx, Format::Tsv, "open_tsv", "tsv", "xlsx"),
+        (&png, Format::Png, Format::WebP, "open_webp", "webp", "png"),
+        (
+            &jpeg,
+            Format::Jpeg,
+            Format::WebP,
+            "open_webp",
+            "webp",
+            "jpg",
+        ),
+        (&svg, Format::Svg, Format::WebP, "open_webp", "webp", "svg"),
+        (
+            &docx,
+            Format::Docx,
+            Format::WebP,
+            "open_webp",
+            "webp",
+            "docx",
+        ),
     ];
-    for (files, from, to, target, ext) in jobs {
+    for (files, from, to, target, ext, tag) in jobs {
         let dir = corpus.join(target);
         if let Err(err) = fs::create_dir_all(&dir) {
             eprintln!("{}: {err}", dir.display());
@@ -41,7 +78,7 @@ fn main() -> ExitCode {
         for (i, file) in files.iter().enumerate() {
             match seed(file, from, to) {
                 Ok(bytes) => {
-                    let out = dir.join(format!("seed-{i:03}.{ext}"));
+                    let out = dir.join(format!("seed-{tag}-{i:03}.{ext}"));
                     if let Err(err) = fs::write(&out, bytes) {
                         eprintln!("{}: {err}", out.display());
                         return ExitCode::FAILURE;

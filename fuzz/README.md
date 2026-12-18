@@ -33,6 +33,12 @@ cargo +nightly fuzz run open_docx corpus/open_docx -- -runs=0   # replay the see
 cargo +nightly fuzz run open_pdf corpus/open_pdf -- -dict=dict/pdf.dict -timeout=30 -rss_limit_mb=2048
 ```
 
+The `open_webp` corpus has the one WebP file of `testdata/` and WebP files that
+`make_seeds` writes with the WebP writer of omnidoc (lossless only). The
+`open_heic` corpus has one seed, the one HEIC file of `testdata/`. omnidoc cannot
+write HEIC, and the repository has no generator of HEIF containers (only of raw
+HEVC streams, which are not containers), so more HEIC seeds need a new builder.
+
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the
 target calls (see the fuzz plan), not a file here.

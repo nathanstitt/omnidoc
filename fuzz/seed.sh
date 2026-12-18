@@ -49,6 +49,7 @@ fill open_txt txt
 fill open_svg svg
 fill open_png png
 fill open_jpeg jpg jpeg
+# `make_seeds` adds more WebP files below, from the WebP writer of omnidoc.
 fill open_webp webp
 # The `.hevc` files under testdata/gen/heif are raw HEVC streams, not HEIF
 # containers, so only `.heic` files go here.
