@@ -8,6 +8,11 @@ use crate::Style;
 
 /// One `conditionalFormatting` block: its ranges and its rules.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct ConditionalFormatting {
     /// The `sqref` ranges (`A1:B4`).
     pub ranges: Vec<String>,
@@ -18,6 +23,11 @@ pub struct ConditionalFormatting {
 /// with no typed fields (data bars, colour scales, icon sets) can be
 /// written back unchanged.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct CfRule {
     /// The rule type (`cellIs`, `containsText`, `expression`, …).
     pub rule_type: String,
@@ -29,6 +39,7 @@ pub struct CfRule {
     pub stop_if_true: bool,
     /// The differential format of the rule.
     pub style: Option<Arc<Style>>,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64"))]
     pub raw: Vec<u8>,
 }
 

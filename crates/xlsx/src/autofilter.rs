@@ -9,18 +9,29 @@ use crate::Style;
 
 /// A sheet's `autoFilter`: the range and the criteria of its columns.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct AutoFilter {
     /// The range in A1 form, with no `$`.
     pub r#ref: String,
     pub columns: Vec<FilterColumn>,
     /// The children that have no typed fields (`sortState`, `extLst`), as
     /// written.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::list"))]
     pub extra: Vec<Vec<u8>>,
 }
 
 /// One `filterColumn`. At most one kind of filter is set. `raw` is the
 /// element as written.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct FilterColumn {
     /// The zero-based offset from the first column of the range.
     pub col_id: i64,
@@ -36,11 +47,17 @@ pub struct FilterColumn {
     pub dynamic: Option<DynamicFilter>,
     pub color: Option<ColorFilter>,
     pub icon: Option<IconFilter>,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64"))]
     pub raw: Vec<u8>,
 }
 
 /// A `dateGroupItem`: a date prefix that matches each cell in the period.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct DateGroupItem {
     pub year: i64,
     pub month: i64,
@@ -55,6 +72,11 @@ pub struct DateGroupItem {
 /// `customFilters`: one or two comparisons, joined by AND when `and` is
 /// set, else by OR.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct CustomFilters {
     pub and: bool,
     pub filters: Vec<CustomFilter>,
@@ -62,6 +84,11 @@ pub struct CustomFilters {
 
 /// One comparison. The operator is `equal` when the file gives none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct CustomFilter {
     pub operator: String,
     pub val: String,
@@ -69,24 +96,43 @@ pub struct CustomFilter {
 
 /// `top10`: the top (or bottom) `val` items, or `val` percent.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Top10Filter {
     pub bottom: bool,
     pub percent: bool,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub val: f64,
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub filter_val: Option<f64>,
 }
 
 /// `dynamicFilter` (`aboveAverage`, `today`, `Q1`, …).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct DynamicFilter {
     pub filter_type: String,
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub val: Option<f64>,
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub max_val: Option<f64>,
 }
 
 /// `colorFilter`: cells whose fill (or font) colour is the colour of
 /// `style`.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct ColorFilter {
     pub font_color: bool,
     pub style: Option<Arc<Style>>,
@@ -95,6 +141,11 @@ pub struct ColorFilter {
 /// `iconFilter`: cells that show the icon of the set; `None` matches cells
 /// with no icon.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct IconFilter {
     pub icon_set: String,
     pub icon_id: Option<i64>,

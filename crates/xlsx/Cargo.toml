@@ -10,6 +10,15 @@ description = "SpreadsheetML (.xlsx) workbooks: read and edit. Port of Go pkg/xl
 omnidoc-zip = { path = "../zip" }
 omnidoc-xml = { path = "../xml" }
 thiserror = "2.0.21"
+serde = { version = "1", features = ["derive", "rc"], optional = true }
+base64 = { version = "0.22", optional = true }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+# The JSON form of the model, for a host that sends it across a process.
+serde = ["dep:serde", "dep:base64"]
 
 [lints]
 workspace = true

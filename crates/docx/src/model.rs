@@ -1,11 +1,19 @@
 //! The document model: the body, the styles, the numbering, the notes and
 //! the other parts. A property that can be absent is an `Option`; a value
 //! that is one of several kinds is an enum.
+//!
+//! With the feature `serde`, each public type has a JSON form: camelCase
+//! field names, enums tagged with `"type"` (a variant with a value keeps it
+//! in `"value"`), and byte fields as base64 text. A field that is missing
+//! is an error, except an `Option` field, which reads as `None`; a key that
+//! the type does not have is an error, in a struct and in an enum object.
+//! `tests/serde_golden.json` pins the form.
 
 use std::collections::BTreeMap;
 
 /// The WordprocessingML length unit: 1/20 point, 1/1440 inch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Twips(pub i64);
 
 impl Twips {
@@ -20,6 +28,11 @@ impl Twips {
 
 /// An RRGGBB colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Color {
     pub r: u8,
     pub g: u8,
@@ -28,7 +41,12 @@ pub struct Color {
 
 /// A parsed document. After the read it is not changed, except
 /// `extra_parts`, which a caller may change to carry its own data.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Document {
     pub body: Vec<Block>,
     /// `None` when the package has no styles part.
@@ -42,6 +60,7 @@ pub struct Document {
     /// names, external targets are as written.
     pub rels: BTreeMap<String, Relationship>,
     /// The `word/media/` parts by part name.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::map"))]
     pub media: BTreeMap<String, Vec<u8>>,
     /// The header and footer parts by relationship id.
     pub headers: BTreeMap<String, HeaderFooter>,
@@ -50,6 +69,7 @@ pub struct Document {
     pub endnotes: Option<Notes>,
     pub comments: Option<BTreeMap<i64, Comment>>,
     /// The `customXml/` parts, kept as they are for a writer.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::map"))]
     pub extra_parts: BTreeMap<String, Vec<u8>>,
     /// The last (body) section; US Letter when the document has none.
     pub section: SectionProps,
@@ -58,19 +78,43 @@ pub struct Document {
 }
 
 /// Complete formatting XML, including properties outside the layout model.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct SourceFormatting {
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, with = "crate::serde_bytes_b64::opt")
+    )]
     pub(crate) styles: Option<Vec<u8>>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, with = "crate::serde_bytes_b64::opt")
+    )]
     pub(crate) numbering: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct LayoutPart {
     pub content_type: String,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64"))]
     pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Comment {
     pub id: i64,
     pub author: String,
@@ -80,6 +124,11 @@ pub struct Comment {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Relationship {
     pub id: String,
     pub target: String,
@@ -89,12 +138,27 @@ pub struct Relationship {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum Block {
     Paragraph(Paragraph),
     Table(Table),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Paragraph {
     pub props: ParagraphProps,
     pub content: Vec<ParaChild>,
@@ -102,6 +166,16 @@ pub struct Paragraph {
 
 /// One inline member of a paragraph.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum ParaChild {
     Run(Run),
     Hyperlink(Hyperlink),
@@ -117,6 +191,11 @@ pub enum ParaChild {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Revision {
     pub kind: RevisionKind,
     pub id: i64,
@@ -126,6 +205,16 @@ pub struct Revision {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum RevisionKind {
     Insert,
     Delete,
@@ -134,6 +223,11 @@ pub enum RevisionKind {
 /// The identity of a revision with no content: a cell mark, a property
 /// change.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct RevisionMark {
     pub id: i64,
     pub author: String,
@@ -141,6 +235,11 @@ pub struct RevisionMark {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Hyperlink {
     /// The `r:id` of an external target, or "".
     pub rel_id: String,
@@ -153,6 +252,11 @@ pub struct Hyperlink {
 
 /// An image (`w:drawing` with an `a:blip`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Drawing {
     pub rel_id: String,
     /// 914400 EMU are one inch.
@@ -169,6 +273,16 @@ pub struct Drawing {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum Wrap {
     Square,
     TopAndBottom,
@@ -178,6 +292,11 @@ pub enum Wrap {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Table {
     /// The `w:gridCol` widths.
     pub grid: Vec<Twips>,
@@ -186,12 +305,22 @@ pub struct Table {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct TableRow {
     pub cells: Vec<TableCell>,
     pub props: RowProps,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct TableCell {
     pub blocks: Vec<Block>,
     /// `w:gridSpan`, 1 at least.
@@ -216,6 +345,16 @@ impl Default for TableCell {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum VMerge {
     #[default]
     None,
@@ -224,6 +363,11 @@ pub enum VMerge {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct TableProps {
     pub style_id: String,
     pub borders: BoxBorders,
@@ -237,6 +381,16 @@ pub struct TableProps {
 
 /// The width of a table (`w:tblW`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum TableWidth {
     /// `type="dxa"` (and a type that is not `pct`).
     Dxa(Twips),
@@ -245,12 +399,22 @@ pub enum TableWidth {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct RowProps {
     pub is_header: bool,
     pub height: Twips,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct CellProps {
     pub borders: BoxBorders,
     pub shading: Option<Color>,
@@ -261,12 +425,27 @@ pub struct CellProps {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct CellPropsChange {
     pub mark: RevisionMark,
     pub previous: CellProps,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum CellVAlign {
     #[default]
     Top,
@@ -275,6 +454,11 @@ pub enum CellVAlign {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct BoxBorders {
     pub top: Border,
     pub bottom: Border,
@@ -283,6 +467,11 @@ pub struct BoxBorders {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Border {
     /// `val="nil"` or `"none"`.
     pub none: bool,
@@ -296,12 +485,27 @@ pub struct Border {
 /// A `w:r`. The reader makes one run for the text between two breaks or
 /// references, and one run for each break or reference.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Run {
     pub props: RunProps,
     pub content: RunContent,
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum RunContent {
     /// Markup compatibility choices (e.g. grouped shapes) preserved for Office.
     AlternateContent(AlternateContent),
@@ -318,6 +522,7 @@ pub enum RunContent {
 
 /// A self-contained mc:AlternateContent subtree read from a run.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AlternateContent(pub(crate) String);
 
 impl Default for RunContent {
@@ -337,12 +542,32 @@ impl Run {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum NoteSep {
     Separator,
     Continuation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum BreakKind {
     Line,
     Page,
@@ -350,6 +575,16 @@ pub enum BreakKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum Justify {
     #[default]
     Left,
@@ -359,6 +594,16 @@ pub enum Justify {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum VertAlign {
     #[default]
     Baseline,
@@ -368,6 +613,16 @@ pub enum VertAlign {
 
 /// How `w:spacing w:line` is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum LineRule {
     /// A multiple of the natural line height, in 1/240 line.
     #[default]
@@ -378,6 +633,11 @@ pub enum LineRule {
 
 /// The paragraph properties as written (`w:pPr`); `None` is not set.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct ParagraphProps {
     pub style_id: String,
     pub justify: Option<Justify>,
@@ -403,6 +663,11 @@ pub struct ParagraphProps {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct ParaPropsChange {
     pub mark: RevisionMark,
     pub previous: ParagraphProps,
@@ -410,6 +675,11 @@ pub struct ParaPropsChange {
 
 /// A text frame (`w:framePr`), most often a drop cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct FramePr {
     pub drop_cap: String,
     pub lines: i64,
@@ -422,6 +692,11 @@ pub struct FramePr {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct TabStop {
     pub pos: Twips,
     /// "left" (or ""), "center", "right", "decimal", "clear".
@@ -430,6 +705,11 @@ pub struct TabStop {
 
 /// The run properties as written (`w:rPr`); `None` is not set.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct RunProps {
     pub bold: Option<bool>,
     pub italic: Option<bool>,
@@ -457,6 +737,11 @@ pub struct RunProps {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct RunPropsChange {
     pub mark: RevisionMark,
     pub previous: RunProps,
@@ -464,6 +749,11 @@ pub struct RunPropsChange {
 
 /// The page geometry of a `w:sectPr`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct SectionProps {
     /// How this section starts relative to the preceding section.
     /// An omitted type defaults to "nextPage".
@@ -503,12 +793,22 @@ impl Default for SectionProps {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct HeaderFooter {
     pub blocks: Vec<Block>,
 }
 
 /// A footnotes or endnotes part.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Notes {
     pub by_id: BTreeMap<i64, Vec<Block>>,
     /// The explicit `w:type` of each typed note, keyed by `w:id`.
@@ -524,6 +824,11 @@ impl Notes {
 
 /// The style table (`word/styles.xml`).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Styles {
     pub doc_default_run: RunProps,
     pub doc_default_para: ParagraphProps,
@@ -533,6 +838,11 @@ pub struct Styles {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Style {
     pub id: String,
     pub name: String,
@@ -545,6 +855,11 @@ pub struct Style {
 
 /// The list definitions (`word/numbering.xml`).
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Numbering {
     /// The levels of each `w:abstractNum`, by `ilvl`.
     pub abstract_nums: BTreeMap<i64, BTreeMap<i64, NumLevel>>,
@@ -576,6 +891,11 @@ impl Numbering {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct NumInstance {
     /// `None` when the instance names none.
     pub abstract_id: Option<i64>,
@@ -583,6 +903,11 @@ pub struct NumInstance {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct LevelOverride {
     /// Replacement numbering level for this list instance.
     pub level: Option<NumLevel>,
@@ -590,6 +915,11 @@ pub struct LevelOverride {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct NumLevel {
     pub format: NumFmt,
     /// The `w:lvlText` pattern ("%1.", "•").
@@ -600,6 +930,16 @@ pub struct NumLevel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
+)]
 pub enum NumFmt {
     #[default]
     Decimal,

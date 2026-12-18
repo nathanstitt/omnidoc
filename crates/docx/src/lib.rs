@@ -9,6 +9,8 @@
 mod model;
 mod package;
 mod parse;
+#[cfg(feature = "serde")]
+mod serde_bytes_b64;
 mod write;
 
 pub use model::*;

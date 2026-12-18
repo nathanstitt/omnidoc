@@ -15,6 +15,11 @@ pub(crate) fn is_hyperlink_rel(rel_type: &str) -> bool {
 
 /// One cell (or range) hyperlink.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Hyperlink {
     /// The cell or range (`B7`, `A1:C1`), with no `$`.
     pub r#ref: String,

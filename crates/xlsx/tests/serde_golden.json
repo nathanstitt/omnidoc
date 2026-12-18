@@ -1,0 +1,961 @@
+{
+  "sheets": [
+    {
+      "name": "Data",
+      "visibility": {
+        "type": "hidden"
+      },
+      "cells": [
+        [
+          {
+            "text": "a",
+            "value": {
+              "type": "string",
+              "value": "a"
+            },
+            "formula": "",
+            "styleId": 1,
+            "style": {
+              "font": {
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 11.5,
+                "name": "Calibri",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "solid",
+                "fg": {
+                  "rgb": "FFCC00",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 14,
+              "numFmt": "m/d/yy",
+              "protection": null
+            }
+          },
+          {
+            "text": "2.5",
+            "value": {
+              "type": "number",
+              "value": 2.5
+            },
+            "formula": "",
+            "styleId": 1,
+            "style": {
+              "font": {
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 11.5,
+                "name": "Calibri",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "solid",
+                "fg": {
+                  "rgb": "FFCC00",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 14,
+              "numFmt": "m/d/yy",
+              "protection": null
+            }
+          },
+          {
+            "text": "TRUE",
+            "value": {
+              "type": "bool",
+              "value": true
+            },
+            "formula": "",
+            "styleId": 1,
+            "style": {
+              "font": {
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 11.5,
+                "name": "Calibri",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "solid",
+                "fg": {
+                  "rgb": "FFCC00",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 14,
+              "numFmt": "m/d/yy",
+              "protection": null
+            }
+          },
+          {
+            "text": "1/2/24",
+            "value": {
+              "type": "date",
+              "value": {
+                "serial": 45293.0,
+                "time": {
+                  "ext": 63839750400,
+                  "nsec": 0
+                }
+              }
+            },
+            "formula": "",
+            "styleId": 1,
+            "style": {
+              "font": {
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 11.5,
+                "name": "Calibri",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "solid",
+                "fg": {
+                  "rgb": "FFCC00",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 14,
+              "numFmt": "m/d/yy",
+              "protection": null
+            }
+          },
+          {
+            "text": "#N/A",
+            "value": {
+              "type": "error",
+              "value": "#N/A"
+            },
+            "formula": "",
+            "styleId": 1,
+            "style": {
+              "font": {
+                "bold": true,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 11.5,
+                "name": "Calibri",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "solid",
+                "fg": {
+                  "rgb": "FFCC00",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 14,
+              "numFmt": "m/d/yy",
+              "protection": null
+            }
+          },
+          {
+            "text": "",
+            "value": {
+              "type": "empty"
+            },
+            "formula": "",
+            "styleId": 0,
+            "style": {
+              "font": {
+                "bold": false,
+                "italic": false,
+                "strike": false,
+                "underline": "",
+                "size": 0.0,
+                "name": "",
+                "color": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "fill": {
+                "pattern": "",
+                "fg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                },
+                "bg": {
+                  "rgb": "",
+                  "indexed": null,
+                  "theme": null,
+                  "tint": 0.0,
+                  "auto": false
+                }
+              },
+              "alignment": {
+                "horizontal": "",
+                "vertical": "",
+                "wrapText": false,
+                "indent": 0,
+                "textRotation": 0,
+                "shrinkToFit": false
+              },
+              "border": {
+                "top": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "right": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "bottom": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "left": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonal": {
+                  "style": "",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "diagonalUp": false,
+                "diagonalDown": false
+              },
+              "numFmtId": 0,
+              "numFmt": "",
+              "protection": null
+            }
+          }
+        ]
+      ],
+      "merges": [
+        {
+          "row": 0,
+          "col": 0,
+          "rowSpan": 1,
+          "colSpan": 2
+        }
+      ],
+      "tabColorRgb": "00FF00",
+      "frozenRows": 1,
+      "frozenCols": 0,
+      "hideGridLines": false,
+      "rowHeights": {
+        "2": 30.0
+      },
+      "rowStyles": {
+        "2": {
+          "font": {
+            "bold": true,
+            "italic": false,
+            "strike": false,
+            "underline": "",
+            "size": 11.5,
+            "name": "Calibri",
+            "color": {
+              "rgb": "",
+              "indexed": null,
+              "theme": null,
+              "tint": 0.0,
+              "auto": false
+            }
+          },
+          "fill": {
+            "pattern": "solid",
+            "fg": {
+              "rgb": "FFCC00",
+              "indexed": null,
+              "theme": null,
+              "tint": 0.0,
+              "auto": false
+            },
+            "bg": {
+              "rgb": "",
+              "indexed": null,
+              "theme": null,
+              "tint": 0.0,
+              "auto": false
+            }
+          },
+          "alignment": {
+            "horizontal": "",
+            "vertical": "",
+            "wrapText": false,
+            "indent": 0,
+            "textRotation": 0,
+            "shrinkToFit": false
+          },
+          "border": {
+            "top": {
+              "style": "",
+              "color": {
+                "rgb": "",
+                "indexed": null,
+                "theme": null,
+                "tint": 0.0,
+                "auto": false
+              }
+            },
+            "right": {
+              "style": "",
+              "color": {
+                "rgb": "",
+                "indexed": null,
+                "theme": null,
+                "tint": 0.0,
+                "auto": false
+              }
+            },
+            "bottom": {
+              "style": "",
+              "color": {
+                "rgb": "",
+                "indexed": null,
+                "theme": null,
+                "tint": 0.0,
+                "auto": false
+              }
+            },
+            "left": {
+              "style": "",
+              "color": {
+                "rgb": "",
+                "indexed": null,
+                "theme": null,
+                "tint": 0.0,
+                "auto": false
+              }
+            },
+            "diagonal": {
+              "style": "",
+              "color": {
+                "rgb": "",
+                "indexed": null,
+                "theme": null,
+                "tint": 0.0,
+                "auto": false
+              }
+            },
+            "diagonalUp": false,
+            "diagonalDown": false
+          },
+          "numFmtId": 14,
+          "numFmt": "m/d/yy",
+          "protection": null
+        }
+      },
+      "colWidths": {
+        "1": 12.5
+      },
+      "hiddenRows": [
+        4
+      ],
+      "hiddenCols": [
+        3
+      ],
+      "defaultRowHeight": 0.0,
+      "defaultColWidth": 8.43,
+      "condFmts": [
+        {
+          "ranges": [
+            "A1:B2"
+          ],
+          "rules": [
+            {
+              "ruleType": "cellIs",
+              "operator": "",
+              "formulas": [],
+              "text": "",
+              "priority": 1,
+              "stopIfTrue": false,
+              "style": {
+                "font": {
+                  "bold": true,
+                  "italic": false,
+                  "strike": false,
+                  "underline": "",
+                  "size": 11.5,
+                  "name": "Calibri",
+                  "color": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "fill": {
+                  "pattern": "solid",
+                  "fg": {
+                    "rgb": "FFCC00",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  },
+                  "bg": {
+                    "rgb": "",
+                    "indexed": null,
+                    "theme": null,
+                    "tint": 0.0,
+                    "auto": false
+                  }
+                },
+                "alignment": {
+                  "horizontal": "",
+                  "vertical": "",
+                  "wrapText": false,
+                  "indent": 0,
+                  "textRotation": 0,
+                  "shrinkToFit": false
+                },
+                "border": {
+                  "top": {
+                    "style": "",
+                    "color": {
+                      "rgb": "",
+                      "indexed": null,
+                      "theme": null,
+                      "tint": 0.0,
+                      "auto": false
+                    }
+                  },
+                  "right": {
+                    "style": "",
+                    "color": {
+                      "rgb": "",
+                      "indexed": null,
+                      "theme": null,
+                      "tint": 0.0,
+                      "auto": false
+                    }
+                  },
+                  "bottom": {
+                    "style": "",
+                    "color": {
+                      "rgb": "",
+                      "indexed": null,
+                      "theme": null,
+                      "tint": 0.0,
+                      "auto": false
+                    }
+                  },
+                  "left": {
+                    "style": "",
+                    "color": {
+                      "rgb": "",
+                      "indexed": null,
+                      "theme": null,
+                      "tint": 0.0,
+                      "auto": false
+                    }
+                  },
+                  "diagonal": {
+                    "style": "",
+                    "color": {
+                      "rgb": "",
+                      "indexed": null,
+                      "theme": null,
+                      "tint": 0.0,
+                      "auto": false
+                    }
+                  },
+                  "diagonalUp": false,
+                  "diagonalDown": false
+                },
+                "numFmtId": 14,
+                "numFmt": "m/d/yy",
+                "protection": null
+              },
+              "raw": "PGMvPv8="
+            }
+          ]
+        }
+      ],
+      "comments": [
+        {
+          "row": 1,
+          "col": 1,
+          "author": "Ada",
+          "text": "note"
+        }
+      ],
+      "autoFilter": {
+        "ref": "A1:B2",
+        "columns": [],
+        "extra": [
+          "AAE=",
+          "/g=="
+        ]
+      },
+      "hyperlinks": [
+        {
+          "ref": "A1",
+          "url": "https://example.com/",
+          "location": "",
+          "display": "",
+          "tooltip": ""
+        }
+      ]
+    }
+  ],
+  "date1904": true,
+  "definedNames": [
+    {
+      "name": "Total",
+      "refersTo": "Data!$A$1",
+      "localSheet": 0,
+      "hidden": false,
+      "extraAttributes": {}
+    }
+  ],
+  "defaultFont": {
+    "bold": false,
+    "italic": false,
+    "strike": false,
+    "underline": "",
+    "size": 11.0,
+    "name": "Calibri",
+    "color": {
+      "rgb": "",
+      "indexed": null,
+      "theme": null,
+      "tint": 0.0,
+      "auto": false
+    }
+  }
+}

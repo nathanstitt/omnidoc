@@ -785,6 +785,18 @@ bullet's design rationale is in its PR:
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.
+- **JSON form of the models** (feature `serde` of `omnidoc-docx` and `omnidoc-xlsx`, off by
+  default): `Document` and `Workbook`, and each type in them, derive `Serialize` and
+  `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a
+  value keeps it in `"value"`), a byte field is base64 text, an integer map key is a JSON
+  string, and an `Arc<Style>` is written as a value (two cells that shared one style read back
+  with two equal `Arc`s). A key that the type does not have is an error, in a struct and in an
+  enum object. A missing field is an error, except an `Option` field, which reads as `None`.
+  A finite float is a JSON number; NaN and the two infinities are the texts `"NaN"`,
+  `"Infinity"` and `"-Infinity"`, and the reader refuses any other text in a float field. A
+  Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
+  float can change by 1 ULP (`JSON.parse` of JavaScript is exact).
+  `crates/docx/tests/serde_golden.json` and `crates/xlsx/tests/serde_golden.json` pin the form.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 
