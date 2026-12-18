@@ -12,6 +12,7 @@
 //! with the count, at the end of the document.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use omnidoc_xml::escape;
 use omnidoc_xml::ns::{Name, NsDecoder, NsToken, StartElement};
@@ -52,6 +53,11 @@ const MAX_SPACES: usize = 1000;
 /// each `text:s` gives one space.
 const MAX_EXPANDED_SPACES: usize = 1 << 20;
 
+/// The cap on the bytes of the `data:` URLs of the pictures in the HTML of
+/// one document. A picture is read once, but each frame that names it
+/// writes it again.
+const MAX_PICTURE_BYTES: usize = 512 << 20;
+
 /// The caps of one conversion: the constants of this module, which the
 /// tests make small.
 #[derive(Clone, Copy)]
@@ -62,6 +68,8 @@ struct Caps {
     repeated_bytes: usize,
     /// [`MAX_EXPANDED_SPACES`].
     spaces: usize,
+    /// [`MAX_PICTURE_BYTES`].
+    pictures: usize,
 }
 
 impl Default for Caps {
@@ -70,6 +78,7 @@ impl Default for Caps {
             cells: MAX_EXPANDED_CELLS,
             repeated_bytes: MAX_REPEATED_BYTES,
             spaces: MAX_EXPANDED_SPACES,
+            pictures: MAX_PICTURE_BYTES,
         }
     }
 }
@@ -830,6 +839,11 @@ struct Converter<'p, 'a> {
     declarations: usize,
     /// The elements skipped by [`MAX_CONTEXTS`].
     deep_contexts: usize,
+    /// The `data:` URL of each picture read, by its part name, or why it
+    /// cannot be shown.
+    pictures: HashMap<String, Result<Rc<str>, String>>,
+    /// The bytes of the `data:` URLs written, for the cap `caps.pictures`.
+    picture_bytes: usize,
 }
 
 impl<'p, 'a> Converter<'p, 'a> {
@@ -880,6 +894,8 @@ impl<'p, 'a> Converter<'p, 'a> {
             speaker_notes: 0,
             declarations: 0,
             deep_contexts: 0,
+            pictures: HashMap::new(),
+            picture_bytes: 0,
         }
     }
 
@@ -1679,37 +1695,61 @@ impl<'p, 'a> Converter<'p, 'a> {
             self.binary.clear();
             return Some(Open::Image);
         }
+        // The name is quoted and escaped: a new line in it cannot start a
+        // false log line.
+        let quoted = format!("{href:?}");
         match self.picture(&href) {
-            Ok((mime, data)) => self.give_image(mime, &data),
-            // The name is quoted and escaped: a new line in it cannot
-            // start a false log line.
-            Err(reason) => self.frame_failure(PicKind::Image, format!("{href:?}: {reason}")),
+            Ok(url) => self.give_image(&url, &quoted),
+            Err(reason) => self.frame_failure(PicKind::Image, format!("{quoted}: {reason}")),
         }
         self.skip_element(SkipKind::Silent);
         None
     }
 
-    /// The MIME type and the bytes of the picture `href`, or why not.
-    fn picture(&mut self, href: &str) -> Result<(&'static str, Vec<u8>), String> {
+    /// The `data:` URL of the picture `href`, or why not. Each part is
+    /// read once: a picture that many frames name is decompressed once
+    /// and counts once against the budget of the package.
+    fn picture(&mut self, href: &str) -> Result<Rc<str>, String> {
         let external = href.contains(':') || href.starts_with('/');
         let name = path::clean(href);
         if external || name == ".." || name.starts_with("../") {
             return Err("not in the package".into());
         }
+        if let Some(known) = self.pictures.get(&name) {
+            return known.clone();
+        }
+        let url = self.read_picture(&name);
+        self.pictures.insert(name, url.clone());
+        url
+    }
+
+    fn read_picture(&mut self, name: &str) -> Result<Rc<str>, String> {
         let mut data = self.pkg.read(name.as_bytes());
         if matches!(data, Err(PartError::Missing)) {
-            if let Some(decoded) = percent_decode(&name).filter(|d| *d != name) {
+            if let Some(decoded) = percent_decode(name).filter(|d| d != name) {
                 data = self.pkg.read(path::clean(&decoded).as_bytes());
             }
         }
         let data = data.map_err(|e| e.reason())?;
         let mime = picture_mime(&data).ok_or("not a PNG, JPEG, GIF or SVG picture")?;
-        Ok((mime, data))
+        Ok(format!("data:{mime};base64,{}", to_base64(&data)).into())
     }
 
-    /// Writes an `img` with the picture as a `data:` URL, at the size of
-    /// its frame.
-    fn give_image(&mut self, mime: &str, data: &[u8]) {
+    /// Writes an `img` of the `data:` URL `url`, at the size of its frame.
+    /// A picture past the cap of the document is not written: `name` is
+    /// for its line.
+    fn give_image(&mut self, url: &str, name: &str) {
+        if self.picture_bytes.saturating_add(url.len()) > self.caps.pictures {
+            self.frame_failure(
+                PicKind::Image,
+                format!(
+                    "{name}: the pictures of the document are larger than {} bytes in all",
+                    self.caps.pictures
+                ),
+            );
+            return;
+        }
+        self.picture_bytes += url.len();
         let mut style = String::new();
         let in_frame = self.opens.last() == Some(&Open::Frame);
         if let Some(f) = self.frames.last_mut().filter(|_| in_frame) {
@@ -1726,10 +1766,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         } else {
             format!(" style=\"{style}\"")
         };
-        self.write(&format!(
-            "<img src=\"data:{mime};base64,{}\" alt=\"\"{style}>",
-            to_base64(data)
-        ));
+        self.write(&format!("<img src=\"{url}\" alt=\"\"{style}>"));
     }
 
     fn end(&mut self, open: Open) {
@@ -1812,7 +1849,10 @@ impl<'p, 'a> Converter<'p, 'a> {
                 let data = base64::engine::general_purpose::STANDARD.decode(text.as_bytes());
                 let mime = data.as_deref().ok().and_then(picture_mime);
                 match (data, mime) {
-                    (Ok(d), Some(mime)) => self.give_image(mime, &d),
+                    (Ok(d), Some(mime)) => {
+                        let url = format!("data:{mime};base64,{}", to_base64(&d));
+                        self.give_image(&url, "(embedded data)");
+                    }
                     (Err(_), _) => {
                         self.frame_failure(PicKind::Image, "(embedded data): not base64".into())
                     }
@@ -2284,6 +2324,51 @@ mod tests {
         assert_eq!(log.len(), 1, "{log:?}");
         let (html, log) = convert(Format::Odt, &content("", table), &[], 6);
         assert!(html.contains("<td><p>6</p>"), "{html}");
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// A picture that many frames name is read once, so it counts once
+    /// against the budget of the package.
+    #[test]
+    fn a_picture_is_read_once() {
+        let frame = r#"<text:p><draw:frame><draw:image xlink:href="Pictures/p.png"/></draw:frame></text:p>"#;
+        let content = content("", &frame.repeat(3));
+        let data = package(&[("content.xml", content.as_bytes()), ("Pictures/p.png", PNG)]);
+        let mut pkg = Package::open(&data).unwrap();
+        let bytes = pkg.read(b"content.xml").unwrap();
+        let mut c = Converter::new(&mut pkg, Format::Odt, Styles::default(), Caps::default());
+        c.run(&bytes).unwrap();
+        let html = String::from_utf8(c.finish()).unwrap();
+        assert_eq!(html.matches("<img").count(), 3, "{html}");
+        assert_eq!(pkg.total, content.len() + PNG.len());
+    }
+
+    /// The `data:` URLs of the pictures have a cap for each document: a
+    /// picture that does not fit is skipped with the counted line. The
+    /// twin at the cap gives each picture.
+    #[test]
+    fn the_pictures_have_a_cap() {
+        let url = format!("data:image/png;base64,{}", to_base64(PNG));
+        let frame = r#"<text:p><draw:frame><draw:image xlink:href="Pictures/p.png"/></draw:frame></text:p>"#;
+        let content = content("", &frame.repeat(3));
+        let parts: &[(&str, &[u8])] = &[("Pictures/p.png", PNG)];
+        let cap = 2 * url.len() + url.len() / 2;
+        let caps = Caps {
+            pictures: cap,
+            ..Caps::default()
+        };
+        let (html, log) = convert_caps(Format::Odt, &content, parts, caps);
+        assert_eq!(html.matches("<img").count(), 2, "{html}");
+        assert_eq!(
+            log,
+            [format!("odf: skipping 1 draw:image (pictures that cannot be shown), the first: \"Pictures/p.png\": the pictures of the document are larger than {cap} bytes in all")]
+        );
+        let caps = Caps {
+            pictures: 3 * url.len(),
+            ..Caps::default()
+        };
+        let (html, log) = convert_caps(Format::Odt, &content, parts, caps);
+        assert_eq!(html.matches("<img").count(), 3, "{html}");
         assert_eq!(log, Vec::<String>::new());
     }
 
