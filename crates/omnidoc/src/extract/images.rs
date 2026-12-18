@@ -275,26 +275,96 @@ fn invert(m: Matrix) -> Option<Matrix> {
     })
 }
 
-/// The `data:` URI of the image: a PNG, or a JPEG of quality 90 for an opaque image if it
-/// is less than half the size of the PNG.
+/// The colors of an image, which set the PNG color type of its `data:` URI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Colors {
+    /// Opaque, each pixel black or white (a scan).
+    Bilevel,
+    /// Opaque, each pixel a gray.
+    Gray,
+    Rgb,
+    Rgba,
+}
+
+fn colors(img: &Pixmap) -> Colors {
+    const BLACK: u32 = u32::from_ne_bytes([0, 0, 0, 255]);
+    const WHITE: u32 = u32::MAX;
+    let (pixels, _) = img.data.as_chunks::<4>();
+    // A scan is all black and white: one test for each pixel.
+    let first_other = pixels.iter().position(|p| {
+        let v = u32::from_ne_bytes(*p);
+        v != BLACK && v != WHITE
+    });
+    let Some(first_other) = first_other else {
+        return Colors::Bilevel;
+    };
+    let mut gray = true;
+    for &[r, g, b, a] in &pixels[first_other..] {
+        if a != 255 {
+            return Colors::Rgba;
+        }
+        gray &= r == g && g == b;
+    }
+    if gray {
+        Colors::Gray
+    } else {
+        Colors::Rgb
+    }
+}
+
+/// The rows of a bilevel image, 1 bit for each pixel (1 is white), each
+/// row padded to a byte.
+fn pack_bits(img: &Pixmap) -> Vec<u8> {
+    let w = img.width as usize;
+    let row_bytes = w.div_ceil(8);
+    let mut out = vec![0u8; row_bytes * img.height as usize];
+    if w == 0 {
+        return out;
+    }
+    let (pixels, _) = img.data.as_chunks::<4>();
+    for (row, px) in out.chunks_exact_mut(row_bytes).zip(pixels.chunks_exact(w)) {
+        for (x, p) in px.iter().enumerate() {
+            if p[0] == 255 {
+                row[x / 8] |= 0x80 >> (x % 8);
+            }
+        }
+    }
+    out
+}
+
+/// The `data:` URI of the image: a PNG, or a JPEG of quality 90 for an
+/// opaque image if it is less than half the size of the PNG. A gray image is
+/// a gray PNG, and a bilevel image (a scan) a PNG of 1 bit for each pixel,
+/// with no JPEG trial: JPEG blurs its edges. An RGB encoding of a scan has 24
+/// times its data, and made a scanned PDF slow to open.
 fn data_uri(img: &Pixmap) -> Option<String> {
-    let opaque = img.data.chunks_exact(4).all(|p| p[3] == 255);
-    let rgb: Vec<u8> = if opaque {
+    let colors = colors(img);
+    let channels = |n: usize| -> Vec<u8> {
         img.data
             .chunks_exact(4)
-            .flat_map(|p| [p[0], p[1], p[2]])
+            .flat_map(|p| p[..n].iter().copied())
             .collect()
-    } else {
-        Vec::new()
     };
-    let png = encode_png(img, opaque.then_some(rgb.as_slice()))?;
+    let (color, depth, samples) = match colors {
+        Colors::Bilevel => (
+            png::ColorType::Grayscale,
+            png::BitDepth::One,
+            pack_bits(img),
+        ),
+        Colors::Gray => (png::ColorType::Grayscale, png::BitDepth::Eight, channels(1)),
+        Colors::Rgb => (png::ColorType::Rgb, png::BitDepth::Eight, channels(3)),
+        Colors::Rgba => (png::ColorType::Rgba, png::BitDepth::Eight, img.data.clone()),
+    };
     let mut mime = "image/png";
-    let mut data = png;
-    if opaque {
-        if let Some(jpeg) = encode_jpeg(img.width, img.height, &rgb) {
-            if prefers_jpeg(jpeg.len(), data.len()) {
-                (mime, data) = ("image/jpeg", jpeg);
-            }
+    let mut data = encode_png(img.width, img.height, color, depth, &samples)?;
+    let jpeg_color = match colors {
+        Colors::Gray => Some(image::ExtendedColorType::L8),
+        Colors::Rgb => Some(image::ExtendedColorType::Rgb8),
+        Colors::Bilevel | Colors::Rgba => None,
+    };
+    if let Some(jpeg) = jpeg_color.and_then(|c| encode_jpeg(img.width, img.height, &samples, c)) {
+        if prefers_jpeg(jpeg.len(), data.len()) {
+            (mime, data) = ("image/jpeg", jpeg);
         }
     }
     Some(format!(
@@ -309,25 +379,27 @@ fn prefers_jpeg(jpeg: usize, png: usize) -> bool {
     jpeg < png / 2
 }
 
-fn encode_png(img: &Pixmap, rgb: Option<&[u8]>) -> Option<Vec<u8>> {
+fn encode_png(
+    w: u32,
+    h: u32,
+    color: png::ColorType,
+    depth: png::BitDepth,
+    samples: &[u8],
+) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, img.width, img.height);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_color(if rgb.is_some() {
-        png::ColorType::Rgb
-    } else {
-        png::ColorType::Rgba
-    });
+    let mut enc = png::Encoder::new(&mut out, w, h);
+    enc.set_depth(depth);
+    enc.set_color(color);
     let mut writer = enc.write_header().ok()?;
-    writer.write_image_data(rgb.unwrap_or(&img.data)).ok()?;
+    writer.write_image_data(samples).ok()?;
     writer.finish().ok()?;
     Some(out)
 }
 
-fn encode_jpeg(w: u32, h: u32, rgb: &[u8]) -> Option<Vec<u8>> {
+fn encode_jpeg(w: u32, h: u32, samples: &[u8], color: image::ExtendedColorType) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90);
-    enc.encode(rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    enc.encode(samples, w, h, color).ok()?;
     Some(out)
 }
 
@@ -631,5 +703,60 @@ mod tests {
         assert!(data_uri(&alpha)
             .unwrap()
             .starts_with("data:image/png;base64,"));
+    }
+
+    /// The PNG of a `data:` URI: its color type, bit depth, and its pixels
+    /// as RGBA.
+    fn png_of(uri: &str) -> (png::ColorType, png::BitDepth, Vec<u8>) {
+        let res = omnidoc_resource::load_data_url(uri).unwrap();
+        assert_eq!(res.content_type, "image/png");
+        let reader = png::Decoder::new(std::io::Cursor::new(res.data.as_slice()));
+        let info = reader.read_info().unwrap().info().clone();
+        let pix = omnidoc_layout_css::decode_image_bytes(&res.data, "image/png")
+            .unwrap()
+            .data;
+        (info.color_type, info.bit_depth, pix)
+    }
+
+    /// An opaque image of the gray levels `levels`, in turn.
+    fn gray(w: u32, h: u32, levels: &[u8]) -> Pixmap {
+        let mut img = Pixmap::new(w, h, AlphaKind::Straight);
+        for (p, v) in img.data.chunks_exact_mut(4).zip(levels.iter().cycle()) {
+            p.copy_from_slice(&[*v, *v, *v, 255]);
+        }
+        img
+    }
+
+    #[test]
+    fn a_bilevel_image_is_a_one_bit_png() {
+        // A scan (a JBIG2 or CCITT page) is black and white. As RGB its PNG
+        // and the JPEG trial took 24 times the data of the 1-bit image.
+        let scan = gray(13, 5, &[0, 255, 255, 0, 0, 0, 255]);
+        let (ct, depth, pix) = png_of(&data_uri(&scan).unwrap());
+        assert_eq!((ct, depth), (png::ColorType::Grayscale, png::BitDepth::One));
+        assert_eq!(pix, scan.data);
+    }
+
+    #[test]
+    fn colors_look_past_the_black_and_white_pixels() {
+        let mut img = gray(4, 1, &[0, 255]);
+        assert_eq!(colors(&img), Colors::Bilevel);
+        img.data[8..12].copy_from_slice(&[7, 7, 7, 255]);
+        assert_eq!(colors(&img), Colors::Gray);
+        img.data[12..16].copy_from_slice(&[7, 8, 7, 255]);
+        assert_eq!(colors(&img), Colors::Rgb);
+        img.data[15] = 0;
+        assert_eq!(colors(&img), Colors::Rgba);
+    }
+
+    #[test]
+    fn a_gray_image_is_a_gray_png() {
+        let ramp = gray(9, 3, &[0, 40, 80, 120, 160, 200, 255]);
+        let (ct, depth, pix) = png_of(&data_uri(&ramp).unwrap());
+        assert_eq!(
+            (ct, depth),
+            (png::ColorType::Grayscale, png::BitDepth::Eight)
+        );
+        assert_eq!(pix, ramp.data);
     }
 }
