@@ -1,15 +1,18 @@
 //! The OpenDocument reader (odt, ods, odp). It reads `content.xml` of a
 //! package as one stream of tokens and builds HTML, as the PPTX, RTF and
 //! XLSX frontends do; the HTML pipeline lays the result out. From
-//! `styles.xml` it reads only the list styles (a numbered or a bulleted
-//! level). The manifest refuses an encrypted package. The pictures that
-//! the body names become `data:` URLs.
+//! `styles.xml` it reads the list styles (a numbered or a bulleted level),
+//! the outline style, the page layouts of the master pages, and, for a
+//! text document, the headers and footers of the master pages that the
+//! body uses (a second pass over the part, after the body). The manifest
+//! refuses an encrypted package. The pictures that the body names become
+//! `data:` URLs.
 //!
 //! The styles of runs and paragraphs (fonts, colours, sizes) are not read.
-//! Comments, tracked deletions and pictures that cannot be shown are left
-//! out. Each such case gives a `tracing` WARN line that names the ODF
-//! element; comments and tracked deletions give one line for each kind,
-//! with the count, at the end of the document.
+//! Comments, tracked deletions, hidden sections and pictures that cannot
+//! be shown are left out. Each such case gives a `tracing` WARN line that
+//! names the ODF element: one line for each kind, with the count, at the
+//! end of the document.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -177,13 +180,22 @@ fn convert_package(pkg: &mut Package, format: Format, caps: Caps) -> Result<OdfH
         Err(PartError::Zip(e)) => return Err(OdfError::Zip(e)),
     };
     let mut styles = Styles::default();
-    match pkg.read(b"styles.xml") {
-        Ok(s) => read_styles(&s, &mut styles),
-        Err(PartError::Missing) => {}
-        Err(e) => tracing::warn!("odf: skipping styles.xml: {}", e.reason()),
-    }
+    let styles_xml = match pkg.read(b"styles.xml") {
+        Ok(s) => {
+            read_styles(&s, &mut styles);
+            Some(s)
+        }
+        Err(PartError::Missing) => None,
+        Err(e) => {
+            tracing::warn!("odf: skipping styles.xml: {}", e.reason());
+            None
+        }
+    };
     let mut c = Converter::new(pkg, format, styles, caps);
     c.run(&content)?;
+    if let Some(s) = &styles_xml {
+        c.run_masters(s);
+    }
     let page_size_pt = c.page_size();
     Ok(OdfHtml {
         html: c.finish(),
@@ -335,9 +347,37 @@ struct Styles {
     /// The size in points of each page layout that has a valid width and
     /// height.
     layouts: HashMap<String, (f64, f64)>,
+    /// The names of the master pages, in the order of `styles.xml`.
+    master_order: Vec<String>,
+    /// The master page that each paragraph or table style starts
+    /// (`style:master-page-name`).
+    style_masters: HashMap<String, String>,
+    /// The levels of the outline style that have a number format.
+    outline_numbered: HashSet<usize>,
 }
 
 impl Styles {
+    /// The master page of a document that names none: "Standard" (the
+    /// default page style of LibreOffice and of OpenOffice), else the
+    /// first master page.
+    fn default_master(&self) -> Option<String> {
+        let standard = self.master_order.iter().find(|m| *m == "Standard");
+        standard.or(self.master_order.first()).cloned()
+    }
+
+    /// Records the master page that a `style:style` starts, if it names
+    /// one.
+    fn take_master(&mut self, el: &StartElement) {
+        let name = el.attr_in("name", &[STYLE]);
+        let master = el
+            .attr_in("master-page-name", &[STYLE])
+            .filter(|m| !m.is_empty());
+        if let (Some(name), Some(master)) = (name, master) {
+            self.style_masters
+                .insert(name.to_string(), master.to_string());
+        }
+    }
+
     /// Reads a list style element of the list style `current`: a level, or
     /// a paragraph or text style.
     fn take(&mut self, el: &StartElement, current: Option<&str>) {
@@ -379,24 +419,44 @@ impl Styles {
     }
 }
 
-/// Reads the list styles of `office:styles` in `styles.xml`: the body
+/// Reads the list styles, the master pages of paragraph and table styles
+/// and the outline style of `office:styles` in `styles.xml`: the body
 /// cannot name the automatic styles of `styles.xml` (ODF 1.3 Part 3,
-/// 3.15.3). A part that is not well-formed keeps the styles before the
-/// error, with a log line.
+/// 3.15.3). Also the master pages and their page layouts. A part that is
+/// not well-formed keeps the styles before the error, with a log line.
 fn read_styles(data: &[u8], styles: &mut Styles) {
     let mut dec = NsDecoder::new(data);
     let mut current: Option<String> = None;
     let mut in_styles = false;
+    let mut in_outline = false;
     let mut layout: Option<String> = None;
     loop {
         match dec.token() {
             Ok(Some(NsToken::Start(el))) => {
+                if in_styles && is(&el.name, STYLE, "style") {
+                    styles.take_master(&el);
+                }
                 if is(&el.name, STYLE, "master-page") {
-                    if let (Some(name), Some(layout)) = (
-                        el.attr_in("name", &[STYLE]),
-                        el.attr_in("page-layout-name", &[STYLE]),
-                    ) {
+                    let name = el.attr_in("name", &[STYLE]);
+                    if let Some(name) = name {
+                        styles.master_order.push(name.to_string());
+                    }
+                    if let (Some(name), Some(layout)) =
+                        (name, el.attr_in("page-layout-name", &[STYLE]))
+                    {
                         styles.masters.insert(name.to_string(), layout.to_string());
+                    }
+                } else if is(&el.name, TEXT, "outline-style") {
+                    in_outline = in_styles;
+                } else if in_outline && is(&el.name, TEXT, "outline-level-style") {
+                    let level = el
+                        .attr_in("level", &[TEXT])
+                        .and_then(|l| l.trim().parse::<usize>().ok());
+                    let numbered = el
+                        .attr_in("num-format", &[STYLE])
+                        .is_some_and(|f| !f.is_empty());
+                    if let (Some(level), true) = (level, numbered) {
+                        styles.outline_numbered.insert(level);
                     }
                 } else if is(&el.name, STYLE, "page-layout") {
                     layout = el.attr_in("name", &[STYLE]).map(str::to_string);
@@ -422,6 +482,7 @@ fn read_styles(data: &[u8], styles: &mut Styles) {
             }
             Ok(Some(NsToken::End(name))) if is(&name, OFFICE, "styles") => in_styles = false,
             Ok(Some(NsToken::End(name))) if is(&name, TEXT, "list-style") => current = None,
+            Ok(Some(NsToken::End(name))) if is(&name, TEXT, "outline-style") => in_outline = false,
             Ok(Some(NsToken::End(name))) if is(&name, STYLE, "page-layout") => layout = None,
             Ok(Some(_)) => {}
             Ok(None) => return,
@@ -646,6 +707,22 @@ enum Open {
     Cell,
     /// A `style:style`.
     StyleDef,
+    /// A `style:master-page` of `styles.xml`.
+    Master,
+    /// A header or a footer of a master page that the document uses.
+    Region {
+        footer: bool,
+        rank: u8,
+    },
+}
+
+/// The HTML of a header or a footer of a master page.
+struct Region {
+    master: String,
+    footer: bool,
+    /// 0 for the first page, 1 for each page, 2 for the left pages.
+    rank: u8,
+    html: Vec<u8>,
 }
 
 const HEADINGS: [(&str, &str); 6] = [
@@ -875,6 +952,25 @@ struct Converter<'p, 'a> {
     pictures: HashMap<String, Result<Rc<str>, String>>,
     /// The bytes of the `data:` URLs written, for the cap `caps.pictures`.
     picture_bytes: usize,
+    /// The pass over the master pages of `styles.xml` is running.
+    styles_pass: bool,
+    /// The master page of the styles pass, when the document uses it.
+    master: Option<String>,
+    /// The master pages that a text document uses, in the order of use.
+    used_masters: Vec<String>,
+    /// A paragraph, heading or table of the body was started.
+    first_block_seen: bool,
+    /// The headers and footers of the used master pages.
+    regions: Vec<Region>,
+    /// The sections with `text:display="none"` that were skipped.
+    hidden_sections: usize,
+    /// The sections with `text:display="condition"` that were given.
+    condition_sections: usize,
+    /// The headings that the outline style numbers, given with no number.
+    outline_unnumbered: usize,
+    /// The heading that is open is counted in `outline_unnumbered`; a
+    /// `text:number` in it gives its number.
+    outline_pending: bool,
 }
 
 impl<'p, 'a> Converter<'p, 'a> {
@@ -928,6 +1024,15 @@ impl<'p, 'a> Converter<'p, 'a> {
             deep_contexts: 0,
             pictures: HashMap::new(),
             picture_bytes: 0,
+            styles_pass: false,
+            master: None,
+            used_masters: Vec::new(),
+            first_block_seen: false,
+            regions: Vec::new(),
+            hidden_sections: 0,
+            condition_sections: 0,
+            outline_unnumbered: 0,
+            outline_pending: false,
         }
     }
 
@@ -1019,7 +1124,11 @@ impl<'p, 'a> Converter<'p, 'a> {
 
     fn start(&mut self, el: &StartElement) {
         if !self.in_body {
-            let open = self.start_prelude(el);
+            let open = if self.styles_pass {
+                self.start_master(el)
+            } else {
+                self.start_prelude(el)
+            };
             self.opens.push(open);
             return;
         }
@@ -1090,16 +1199,49 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.skip_element(SkipKind::TrackedChanges);
                 return;
             }
-            (TEXT, "p") => self.para("<p>", "</p>"),
+            (TEXT, "p") => {
+                self.note_master(el, TEXT);
+                self.outline_pending = false;
+                self.para("<p>", "</p>")
+            }
             (TEXT, "h") => {
+                self.note_master(el, TEXT);
                 let level = el
                     .attr_in("outline-level", &[TEXT])
                     .and_then(|l| l.trim().parse::<usize>().ok())
-                    .unwrap_or(1)
-                    .clamp(1, 6);
-                let (start, end) = HEADINGS[level - 1];
+                    .unwrap_or(1);
+                // A heading in a list has the number of the list; a list
+                // header has no number.
+                self.outline_pending = self.cur().lists.is_empty()
+                    && el.attr_in("is-list-header", &[TEXT]) != Some("true")
+                    && self.styles.outline_numbered.contains(&level);
+                if self.outline_pending {
+                    self.outline_unnumbered = self.outline_unnumbered.saturating_add(1);
+                }
+                let (start, end) = HEADINGS[level.clamp(1, 6) - 1];
                 self.para(start, end)
             }
+            // A stored number of a heading is its text: the heading is
+            // numbered.
+            (TEXT, "number") => {
+                if self.outline_pending {
+                    self.outline_unnumbered = self.outline_unnumbered.saturating_sub(1);
+                    self.outline_pending = false;
+                }
+                Open::Nothing
+            }
+            (TEXT, "section") => match el.attr_in("display", &[TEXT]) {
+                Some("none") => {
+                    self.hidden_sections = self.hidden_sections.saturating_add(1);
+                    self.skip_element(SkipKind::Silent);
+                    return;
+                }
+                Some("condition") => {
+                    self.condition_sections = self.condition_sections.saturating_add(1);
+                    Open::Nothing
+                }
+                _ => Open::Nothing,
+            },
             (TEXT, "s") => {
                 let n = el
                     .attr_in("c", &[TEXT])
@@ -1160,6 +1302,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                     self.skip_element(SkipKind::Silent);
                     return;
                 }
+                self.note_master(el, TABLE);
                 self.table_start(el);
                 Open::Table
             }
@@ -1253,6 +1396,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             return Open::ListStyle;
         }
         if is(&el.name, STYLE, "style") {
+            self.styles.take_master(el);
             // A table style is not a text style: it gives no line.
             self.table_style = el
                 .attr_in("name", &[STYLE])
@@ -1272,6 +1416,142 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         self.styles.take(el, self.list_style.as_deref());
         Open::Nothing
+    }
+
+    /// Records the master page that a paragraph, heading or table of the
+    /// body (not of a cell, box or note) starts. The first of them starts
+    /// the first page: with no master page of its own, it uses the default
+    /// one. `space` is the namespace of its `style-name`.
+    fn note_master(&mut self, el: &StartElement, space: &str) {
+        if self.format != Format::Odt || self.styles_pass || self.ctx.len() != 1 {
+            return;
+        }
+        let named = el
+            .attr_in("style-name", &[space])
+            .and_then(|s| self.styles.style_masters.get(s))
+            .cloned();
+        let master = match named {
+            Some(m) => Some(m),
+            None if !self.first_block_seen => self.styles.default_master(),
+            None => None,
+        };
+        self.first_block_seen = true;
+        if let Some(m) = master {
+            if !self.used_masters.contains(&m) {
+                self.used_masters.push(m);
+            }
+        }
+    }
+
+    /// Reads the headers and footers of the master pages that the text
+    /// document uses, from `styles` (`styles.xml`), after the body. An
+    /// error of the part was logged when its styles were read: the header
+    /// or footer open at the error is dropped, the others are kept.
+    fn run_masters(&mut self, styles: &[u8]) {
+        if self.format != Format::Odt {
+            return;
+        }
+        // A body with no paragraph still has a first page.
+        if !self.first_block_seen {
+            self.first_block_seen = true;
+            self.used_masters.extend(self.styles.default_master());
+        }
+        if self.used_masters.is_empty() {
+            return;
+        }
+        self.styles_pass = true;
+        self.in_body = false;
+        self.depth = 0;
+        self.skip = None;
+        self.opens.clear();
+        if self.run(styles).is_err() {
+            self.ctx.truncate(1);
+            self.in_body = false;
+            self.skip = None;
+            self.opens.clear();
+        }
+        self.styles_pass = false;
+    }
+
+    /// The elements of `styles.xml` in the pass over the master pages: a
+    /// header or a footer of a used master page opens a region, which is
+    /// read as a body. One with `style:display="false"` is not shown.
+    fn start_master(&mut self, el: &StartElement) -> Open {
+        if is(&el.name, STYLE, "master-page") {
+            self.master = el
+                .attr_in("name", &[STYLE])
+                .filter(|n| self.used_masters.iter().any(|m| m == n))
+                .map(str::to_string);
+            return Open::Master;
+        }
+        let rank = match el.name.local.as_str() {
+            "header-first" | "footer-first" => 0,
+            "header" | "footer" => 1,
+            "header-left" | "footer-left" => 2,
+            _ => return Open::Nothing,
+        };
+        if el.name.space != STYLE
+            || self.master.is_none()
+            || self.opens.last() != Some(&Open::Master)
+            || el.attr_in("display", &[STYLE]) == Some("false")
+        {
+            return Open::Nothing;
+        }
+        self.ctx.push(Ctx::default());
+        self.in_body = true;
+        Open::Region {
+            footer: el.name.local.starts_with("footer"),
+            rank,
+        }
+    }
+
+    /// The end of a header or a footer: its HTML is kept, once.
+    fn end_region(&mut self, footer: bool, rank: u8) {
+        let ctx = self.pop_ctx();
+        self.in_body = false;
+        let Some(master) = self.master.clone() else {
+            return;
+        };
+        if is_blank(&ctx.out) {
+            return;
+        }
+        let same = self
+            .regions
+            .iter()
+            .any(|r| r.master == master && r.footer == footer && r.html == ctx.out);
+        if !same {
+            self.regions.push(Region {
+                master,
+                footer,
+                rank,
+                html: ctx.out,
+            });
+        }
+    }
+
+    /// The headers (or the footers) of the used master pages, in the order
+    /// of use: for each, the first page, each page, then the left pages.
+    fn regions_html(&self, footer: bool) -> Vec<u8> {
+        let (open, close) = if footer {
+            ("<footer>\n", "</footer>\n")
+        } else {
+            ("<header>\n", "</header>\n")
+        };
+        let mut b = Vec::new();
+        for m in &self.used_masters {
+            let mut of: Vec<&Region> = self
+                .regions
+                .iter()
+                .filter(|r| r.footer == footer && r.master == *m)
+                .collect();
+            of.sort_by_key(|r| r.rank);
+            for r in of {
+                b.extend_from_slice(open.as_bytes());
+                b.extend_from_slice(&r.html);
+                b.extend_from_slice(close.as_bytes());
+            }
+        }
+        b
     }
 
     /// Writes `n` of the space or tab `c` in a span that keeps them; a span
@@ -1914,6 +2194,8 @@ impl<'p, 'a> Converter<'p, 'a> {
             Open::Row => self.end_row(),
             Open::Cell => self.end_cell(),
             Open::StyleDef => self.table_style = None,
+            Open::Master => self.master = None,
+            Open::Region { footer, rank } => self.end_region(footer, rank),
         }
     }
 
@@ -1961,6 +2243,24 @@ impl<'p, 'a> Converter<'p, 'a> {
         if let Some(first) = first_object {
             tracing::warn!(
                 "odf: skipping {objects} embedded object(s) with no picture, the first: {first}"
+            );
+        }
+        if self.hidden_sections > 0 {
+            tracing::warn!(
+                "odf: skipping {} text:section with text:display=\"none\" (hidden sections)",
+                self.hidden_sections
+            );
+        }
+        if self.condition_sections > 0 {
+            tracing::warn!(
+                "odf: giving {} text:section with text:display=\"condition\"; the condition is not evaluated",
+                self.condition_sections
+            );
+        }
+        if self.outline_unnumbered > 0 {
+            tracing::warn!(
+                "odf: skipping the outline numbering of {} text:h (the headings are given with no number)",
+                self.outline_unnumbered
             );
         }
         if self.deep_contexts > 0 {
@@ -2011,6 +2311,9 @@ impl<'p, 'a> Converter<'p, 'a> {
             b"th, td { border: 1px solid #d0d7de; padding: 4px 8px; vertical-align: top; }\n",
         );
         b.extend_from_slice(b"</style>\n</head>\n<body>\n");
+        // A header or footer is given once for the document, not on each
+        // page: the HTML has no running content of ODF.
+        b.extend_from_slice(&self.regions_html(false));
         b.extend_from_slice(&root.out);
         self.notes.append(&mut self.open_notes);
         if !self.notes.is_empty() {
@@ -2041,6 +2344,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             }
             b.extend_from_slice(b"</ol>\n</section>\n");
         }
+        b.extend_from_slice(&self.regions_html(true));
         b.extend_from_slice(b"</body>\n</html>\n");
         b
     }
@@ -2112,14 +2416,8 @@ mod tests {
         let data = package(&all);
         omnidoc_testlog::messages(|| {
             let mut pkg = Package::open(&data).unwrap();
-            let content = pkg.read(b"content.xml").unwrap();
-            let mut styles = Styles::default();
-            if let Ok(s) = pkg.read(b"styles.xml") {
-                read_styles(&s, &mut styles);
-            }
-            let mut c = Converter::new(&mut pkg, format, styles, caps);
-            c.run(&content).unwrap();
-            let html = String::from_utf8(c.finish()).unwrap();
+            let odf = convert_package(&mut pkg, format, caps).unwrap();
+            let html = String::from_utf8(odf.html).unwrap();
             let start = html.find("<body>\n").unwrap() + 7;
             let end = html.find("</body>").unwrap();
             html[start..end].to_string()
@@ -2583,6 +2881,139 @@ mod tests {
             log,
             ["odf: skipping text:span and the content nested deeper than 256 elements"]
         );
+    }
+
+    /// The `styles.xml` of the tests of headers and footers.
+    fn master_styles() -> String {
+        format!(
+            concat!(
+                r#"<office:document-styles {}><office:styles>"#,
+                r#"<style:style style:name="Break" style:family="paragraph" style:master-page-name="Other"/>"#,
+                r#"</office:styles><office:master-styles>"#,
+                r#"<style:master-page style:name="Standard" style:page-layout-name="pm1">"#,
+                r#"<style:header><text:p>Head <text:page-number>1</text:page-number></text:p></style:header>"#,
+                r#"<style:header-left style:display="false"><text:p>Hidden left</text:p></style:header-left>"#,
+                r#"<style:header-first><text:p>First head</text:p></style:header-first>"#,
+                r#"<style:footer><text:p>Foot</text:p></style:footer>"#,
+                r#"<style:footer-left><text:p>Foot</text:p></style:footer-left>"#,
+                r#"</style:master-page>"#,
+                r#"<style:master-page style:name="Other"><style:header><text:p>Other head</text:p></style:header><style:footer/></style:master-page>"#,
+                r#"<style:master-page style:name="Unused"><style:header><text:p>Unused head</text:p></style:header></style:master-page>"#,
+                r#"</office:master-styles></office:document-styles>"#,
+            ),
+            NS
+        )
+    }
+
+    /// A text document gives the headers and footers of the master pages
+    /// that it uses: the headers before the body, the footers after it,
+    /// once for each document. The first page uses the master page of the
+    /// first paragraph, else "Standard".
+    #[test]
+    fn headers_and_footers_of_the_used_master_pages() {
+        let styles_xml = master_styles();
+        let parts: &[(&str, &[u8])] = &[("styles.xml", styles_xml.as_bytes())];
+        let auto = r#"<style:style style:name="P9" style:family="paragraph" style:master-page-name="Other"/>"#;
+        let text = |body: &str| {
+            let (html, log) = convert(Format::Odt, &content(auto, body), parts, MAX_EXPANDED_CELLS);
+            assert_eq!(
+                log,
+                ["odf: the styles of text and paragraphs (fonts, colours, sizes) are not read"]
+            );
+            html
+        };
+        assert_eq!(
+            text(r#"<text:p>One</text:p><text:p text:style-name="Break">Two</text:p>"#),
+            concat!(
+                "<header>\n<p>First head</p>\n</header>\n<header>\n<p>Head 1</p>\n</header>\n",
+                "<header>\n<p>Other head</p>\n</header>\n",
+                "<p>One</p>\n<p>Two</p>\n",
+                "<footer>\n<p>Foot</p>\n</footer>\n",
+            )
+        );
+        // The first paragraph names the master page of the automatic
+        // styles: "Standard" is not used.
+        assert_eq!(
+            text(r#"<text:p text:style-name="P9">One</text:p>"#),
+            "<header>\n<p>Other head</p>\n</header>\n<p>One</p>\n"
+        );
+        // The twin with no styles.xml has no header and no footer.
+        let (html, _) = convert(
+            Format::Odt,
+            &content(auto, "<text:p>One</text:p>"),
+            &[],
+            MAX_EXPANDED_CELLS,
+        );
+        assert_eq!(html, "<p>One</p>\n");
+    }
+
+    /// A section with `text:display="none"` is hidden: it is skipped, with
+    /// one counted line. A section with a condition is given, with a
+    /// line: the condition is not evaluated. The twin of a plain section
+    /// is given with no line.
+    #[test]
+    fn hidden_sections_are_skipped() {
+        let (html, log) = body(
+            "",
+            concat!(
+                r#"<text:section text:name="A"><text:p>Shown</text:p></text:section>"#,
+                r#"<text:section text:name="B" text:display="none"><text:p>Hidden</text:p></text:section>"#,
+                r#"<text:section text:name="C" text:display="none"><text:p>Hidden too</text:p></text:section>"#,
+                r#"<text:section text:name="D" text:display="condition" text:condition="ooow:x"><text:p>Maybe</text:p></text:section>"#,
+            ),
+        );
+        assert_eq!(html, "<p>Shown</p>\n<p>Maybe</p>\n");
+        assert_eq!(
+            log,
+            [
+                "odf: skipping 2 text:section with text:display=\"none\" (hidden sections)",
+                "odf: giving 1 text:section with text:display=\"condition\"; the condition is not evaluated",
+            ]
+        );
+        let (html, log) = body(
+            "",
+            r#"<text:section text:name="A" text:display="true"><text:p>Shown</text:p></text:section>"#,
+        );
+        assert_eq!(html, "<p>Shown</p>\n");
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// A heading at a level of the outline style that has a number format
+    /// is given with no number, with one counted line. A heading with a
+    /// stored `text:number`, a heading in a list (the list numbers it) and
+    /// a heading of a level with no number format count nothing.
+    #[test]
+    fn outline_numbering_is_counted() {
+        let styles_xml = format!(
+            concat!(
+                r#"<office:document-styles {}><office:styles><text:outline-style style:name="Outline">"#,
+                r#"<text:outline-level-style text:level="1" style:num-format="1"/>"#,
+                r#"<text:outline-level-style text:level="2" style:num-format=""/>"#,
+                r#"</text:outline-style></office:styles></office:document-styles>"#,
+            ),
+            NS
+        );
+        let parts: &[(&str, &[u8])] = &[("styles.xml", styles_xml.as_bytes())];
+        let body = concat!(
+            r#"<text:h text:outline-level="1">A</text:h>"#,
+            r#"<text:h text:outline-level="2">B</text:h>"#,
+            r#"<text:h text:outline-level="1"><text:number>2.</text:number>C</text:h>"#,
+            r#"<text:h text:outline-level="1" text:is-list-header="true">D</text:h>"#,
+            r#"<text:list><text:list-item><text:h text:outline-level="1">E</text:h></text:list-item></text:list>"#,
+            r#"<text:h text:outline-level="1">F</text:h>"#,
+        );
+        let (html, log) = convert(Format::Odt, &content("", body), parts, MAX_EXPANDED_CELLS);
+        assert!(
+            html.starts_with("<h1>A</h1>\n<h2>B</h2>\n<h1>2.C</h1>\n<h1>D</h1>\n"),
+            "{html}"
+        );
+        assert_eq!(
+            log,
+            ["odf: skipping the outline numbering of 2 text:h (the headings are given with no number)"]
+        );
+        // The twin with no outline style has no line.
+        let (_, log) = convert(Format::Odt, &content("", body), &[], MAX_EXPANDED_CELLS);
+        assert_eq!(log, Vec::<String>::new());
     }
 
     /// Each nested row, cell, box and note is copied into its parent at

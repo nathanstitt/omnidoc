@@ -310,6 +310,29 @@ fn a_package_with_no_content_is_refused() {
     );
 }
 
+/// The header and the footer of the master page of a text document are
+/// in the text output: the header before the body, the footer after it.
+#[test]
+fn headers_and_footers_give_their_text() {
+    let styles = format!(
+        concat!(
+            r#"<office:document-styles {}><office:master-styles>"#,
+            r#"<style:master-page style:name="Standard" style:page-layout-name="pm1">"#,
+            r#"<style:header><text:p>Company report</text:p></style:header>"#,
+            r#"<style:footer><text:p>Page <text:page-number>1</text:page-number></text:p></style:footer>"#,
+            r#"</style:master-page></office:master-styles></office:document-styles>"#,
+        ),
+        NS
+    );
+    let data = odt(
+        &content("", "<text:p>Body text</text:p>"),
+        &[("styles.xml", styles.as_bytes())],
+    );
+    let (text, log) = output(data, Format::Text);
+    assert_eq!(text, "Company report\n\nBody text\n\nPage 1\n");
+    assert_eq!(log, Vec::<String>::new());
+}
+
 #[test]
 fn fields_give_their_text() {
     let body = concat!(
