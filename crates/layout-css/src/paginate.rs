@@ -106,12 +106,23 @@ impl PagedConfig<'_> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PageBucket {
     pub top: f64,
+    /// The Y where the flow of the page starts, if it is below `top`: a
+    /// page that starts with the copy of a repeated table header has the
+    /// copy above the split line (see `SplitResult::lifted`). The page of
+    /// a float or a positioned box comes from this line.
+    pub flow_top: Option<f64>,
     pub blocks: Vec<FragId>,
     /// The footnote bodies at the foot of the page, in order; the first can
     /// be the rest of a note of the page before.
     pub notes: Vec<FragId>,
     /// The first note continues from the page before.
     pub continued: bool,
+}
+
+impl PageBucket {
+    fn flow_top(&self) -> f64 {
+        self.flow_top.unwrap_or(self.top)
+    }
 }
 
 /// The positioned fragments of one page, of the root and of the body.
@@ -191,7 +202,7 @@ fn box_text(b: &BoxNode, out: &mut String) {
 fn page_for_y(y: f64, buckets: &[PageBucket]) -> usize {
     buckets
         .iter()
-        .take_while(|b| b.top <= y)
+        .take_while(|b| b.flow_top() <= y)
         .count()
         .saturating_sub(1)
 }
@@ -613,8 +624,10 @@ impl<'a> Engine<'a> {
                 cur.notes.extend(head_notes);
                 // The top edge of the tail is at the page top.
                 let top = self.fr(tail).y;
+                let flow_top = (res.lifted > 0.0).then_some(top + res.lifted);
                 let next = PageBucket {
                     top,
+                    flow_top,
                     ..PageBucket::default()
                 };
                 self.close_page(&mut buckets, &mut cur, next, page_h);

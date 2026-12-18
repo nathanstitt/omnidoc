@@ -83,6 +83,9 @@ fn y_bands(
 pub(crate) struct SplitResult {
     pub head: Option<FragId>,
     pub tail: Option<FragId>,
+    /// How far the top of the tail is above the split line: the height of
+    /// the copy of a repeated table header (see `repeat_header`), or 0.
+    pub lifted: f64,
 }
 
 impl SplitResult {
@@ -527,10 +530,11 @@ impl<'a> Engine<'a> {
         if k >= inflow.len() {
             return SplitResult::fits(parent);
         }
-        let mut child = None;
+        let (mut child, mut lifted) = (None, 0.0);
         if self.line_splittable(inflow[k]) {
             let sub = self.split_any_block_for_page(inflow[k], page_bottom, widows, orphans);
             child = sub.parts();
+            lifted = sub.lifted;
         }
         if k == 0 && child.is_none() {
             return SplitResult::moves(parent);
@@ -544,13 +548,12 @@ impl<'a> Engine<'a> {
             tail.children[0] = child_tail;
         }
         head.h = self.last_child_bottom(&head.children) - py;
+        // The first child is the highest: the tail starts with it, lifted
+        // as it is.
         tail.y = self.first_child_top(&tail.children);
         tail.h = py + ph - tail.y;
         self.distribute_out_of_flow(parent, &mut head, &mut tail, page_bottom);
-        SplitResult {
-            head: Some(self.frags.push(head)),
-            tail: Some(self.frags.push(tail)),
-        }
+        self.push_parts(head, tail, lifted)
     }
 
     /// Splits a block of lines, with the `widows` and `orphans` limits.
@@ -600,10 +603,7 @@ impl<'a> Engine<'a> {
             .iter()
             .partition(|&&c| self.fr(c).y < split_y);
         tail.h = ed.pt + (n - k) as f64 * lh + ed.pb + ed.bb;
-        SplitResult {
-            head: Some(self.frags.push(head)),
-            tail: Some(self.frags.push(tail)),
-        }
+        self.push_parts(head, tail, 0.0)
     }
 
     /// The bands of the in-flow children of a fragment (the rows of a
@@ -660,10 +660,7 @@ impl<'a> Engine<'a> {
             return SplitResult::moves(id);
         }
         let (head, tail) = self.split_at_band(id, bands[k].0, bands[k - 1].1);
-        SplitResult {
-            head: Some(self.frags.push(head)),
-            tail: Some(self.frags.push(tail)),
-        }
+        self.push_parts(head, tail, 0.0)
     }
 
     /// Splits a table between two rows, or through the cells of the row at
@@ -695,8 +692,8 @@ impl<'a> Engine<'a> {
         let (mut head, mut tail) = self.split_at_band(table, split_y, rows[k - 1].1);
         (head.collapsed, tail.collapsed) =
             split_collapsed_borders(&self.fr(table).collapsed, split_y);
-        self.repeat_header_on_tail(table, &mut tail, split_y);
-        self.table_parts(head, tail)
+        let lifted = self.repeat_header_on_tail(table, &mut tail, split_y);
+        self.push_parts(head, tail, lifted)
     }
 
     /// The border facts of a table if its split can visit only the rows of
@@ -799,13 +796,15 @@ impl<'a> Engine<'a> {
         tail.y = split_y;
         tail.h = y + h - split_y;
         let mut parts = self.split_sorted_borders(table, sorted, split_y, &mut head, &mut tail);
-        let header = self.repeat_sorted_header(table, &head, &mut tail, split_y, &mut parts.1);
-        self.sorted_parts(head, tail, parts, (0, header))
+        let (header, lifted) =
+            self.repeat_sorted_header(table, &head, &mut tail, split_y, &mut parts.1);
+        self.sorted_parts(head, tail, parts, (0, header), lifted)
     }
 
     /// `repeat_header` for a sorted table: the header rows and their
     /// borders are at the top of the head. Gives the count of the rows put
-    /// on the tail, and counts the border copies in `tail_sorted`.
+    /// on the tail and their height, and counts the border copies in
+    /// `tail_sorted`.
     fn repeat_sorted_header(
         &mut self,
         table: FragId,
@@ -813,10 +812,10 @@ impl<'a> Engine<'a> {
         tail: &mut Fragment<'a>,
         split_y: f64,
         tail_sorted: &mut SortedTable,
-    ) -> usize {
+    ) -> (usize, f64) {
         let (table_y, bottom) = (self.fr(table).y, self.fr(table).header_bottom);
         if bottom <= table_y || split_y <= bottom + 0.5 {
-            return 0;
+            return (0, 0.0);
         }
         let header = TableHeader {
             table_y,
@@ -826,9 +825,9 @@ impl<'a> Engine<'a> {
             sorted: true,
         };
         let borders = tail.collapsed.len();
-        let rows = self.repeat_header(&header, tail, split_y);
+        let repeated = self.repeat_header(&header, tail, split_y);
         tail_sorted.header_borders += tail.collapsed.len() - borders;
-        rows
+        repeated
     }
 
     /// `split_table_row_through_cells` for a sorted table: the children
@@ -882,8 +881,10 @@ impl<'a> Engine<'a> {
         tail.h = y + h - tail.y;
         (head.children, tail.children) = (head_cells, tail_cells);
         let mut parts = self.split_sorted_borders(table, sorted, page_bottom, &mut head, &mut tail);
-        let header = self.repeat_sorted_header(table, &head, &mut tail, page_bottom, &mut parts.1);
-        Some(self.sorted_parts(head, tail, parts, (head_new, tail_new + header)))
+        let (header, lifted) =
+            self.repeat_sorted_header(table, &head, &mut tail, page_bottom, &mut parts.1);
+        let new = (head_new, tail_new + header);
+        Some(self.sorted_parts(head, tail, parts, new, lifted))
     }
 
     /// The two copies of a split table with no children and no borders:
@@ -954,6 +955,7 @@ impl<'a> Engine<'a> {
         tail: Fragment<'a>,
         (head_sorted, tail_sorted): (SortedTable, SortedTable),
         (head_new, tail_new): (usize, usize),
+        lifted: f64,
     ) -> SplitResult {
         let in_order = |e: &Self, f: &Fragment<'a>, new: usize| {
             let first = &f.children[..(new + 1).min(f.children.len())];
@@ -962,7 +964,7 @@ impl<'a> Engine<'a> {
         };
         let head_sorted = in_order(self, &head, head_new).then_some(head_sorted);
         let tail_sorted = in_order(self, &tail, tail_new).then_some(tail_sorted);
-        let res = self.table_parts(head, tail);
+        let res = self.push_parts(head, tail, lifted);
         if let Some((head, tail)) = res.parts() {
             self.sorted_tables.insert(head, head_sorted);
             self.sorted_tables.insert(tail, tail_sorted);
@@ -970,10 +972,13 @@ impl<'a> Engine<'a> {
         res
     }
 
-    fn table_parts(&mut self, head: Fragment<'a>, tail: Fragment<'a>) -> SplitResult {
+    /// The result of a split into `head` and `tail` (see
+    /// `SplitResult::lifted`).
+    fn push_parts(&mut self, head: Fragment<'a>, tail: Fragment<'a>, lifted: f64) -> SplitResult {
         SplitResult {
             head: Some(self.frags.push(head)),
             tail: Some(self.frags.push(tail)),
+            lifted,
         }
     }
 
@@ -1016,13 +1021,19 @@ impl<'a> Engine<'a> {
         (head.collapsed, tail.collapsed) =
             split_collapsed_borders(&self.fr(table).collapsed, page_bottom);
         self.distribute_out_of_flow(table, &mut head, &mut tail, page_bottom);
-        self.repeat_header_on_tail(table, &mut tail, page_bottom);
-        Some(self.table_parts(head, tail))
+        let lifted = self.repeat_header_on_tail(table, &mut tail, page_bottom);
+        Some(self.push_parts(head, tail, lifted))
     }
 
     /// Puts a copy of the header rows of a table at the top of its tail
     /// (see `repeat_header`), from the children and borders of the table.
-    fn repeat_header_on_tail(&mut self, table: FragId, tail: &mut Fragment<'a>, split_y: f64) {
+    /// Gives the height of the copy.
+    fn repeat_header_on_tail(
+        &mut self,
+        table: FragId,
+        tail: &mut Fragment<'a>,
+        split_y: f64,
+    ) -> f64 {
         let f = self.fr(table);
         let header = TableHeader {
             table_y: f.y,
@@ -1031,11 +1042,12 @@ impl<'a> Engine<'a> {
             borders: f.collapsed.iter().cloned().collect(),
             sorted: false,
         };
-        self.repeat_header(&header, tail, split_y);
+        self.repeat_header(&header, tail, split_y).1
     }
 
     /// Puts a copy of the header rows of a table at the top of its tail,
-    /// and gives the count of the rows put there. The copy goes above the
+    /// and gives the count of the rows put there and their height (the
+    /// `lifted` of the split). The copy goes above the
     /// top of the tail, and the top of the tail moves up by the height of
     /// the header: the rows of the tail do not move, so a split of a long
     /// table does not move all of its rest. The page of the tail starts at
@@ -1047,10 +1059,10 @@ impl<'a> Engine<'a> {
         header: &TableHeader,
         tail: &mut Fragment<'a>,
         split_y: f64,
-    ) -> usize {
+    ) -> (usize, f64) {
         let header_bottom = header.bottom;
         if header_bottom <= header.table_y || split_y <= header_bottom + 0.5 {
-            return 0;
+            return (0, 0.0);
         }
         let is_caption = |e: &Engine, c: FragId| e.display_is(c, &[DisplayKind::TableCaption]);
         // The children of the header, and the caption on top. In a sorted
@@ -1085,7 +1097,7 @@ impl<'a> Engine<'a> {
             repeated.push(clone);
         }
         if repeated.is_empty() {
-            return 0;
+            return (0, 0.0);
         }
         let count = repeated.len();
         repeated.append(&mut tail.children);
@@ -1113,7 +1125,7 @@ impl<'a> Engine<'a> {
         tail.y = copy_top;
         tail.h += header_h;
         tail.header_bottom = copy_top + header_h;
-        count
+        (count, header_h)
     }
 
     /// A copy of a fragment and of its subtree. A fragment that is in more

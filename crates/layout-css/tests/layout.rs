@@ -1344,6 +1344,36 @@ fn a_long_footnote_continues_on_the_next_page() {
     assert!(backgrounds(&pages[2], rgb(0, 255, 0)).is_empty());
 }
 
+// The copy of a repeated table header goes above the flow of the next page,
+// but the page starts at the split line: a positioned box or a float whose
+// top is just above the line stays on the page before it.
+#[test]
+fn a_box_just_above_a_table_split_stays_on_its_page() {
+    // Rows of 20 pt from y=0 (the header is the first): the page of 300 pt
+    // ends at the bottom of the row at 280, and the split line is at 300.
+    let rows = "<tr><td></td></tr>".repeat(40);
+    let html = format!(
+        "<html><head><style>table {{ border-spacing: 0 }} td, th {{ padding: 0; height: 20px }}\
+         </style></head><body style='margin:0'>\
+         <div style='position:absolute; top:290px; left:300px; width:10px; height:5px; \
+         background:rgb(255,0,0)'></div>\
+         <div style='float:right; width:10px; height:5px; margin-top:285px; \
+         background:rgb(0,0,255)'></div>\
+         <table style='width:100px'><thead><tr><th></th></tr></thead><tbody>{rows}</tbody>\
+         </table></body></html>"
+    );
+    let pages = pages(&html, 400.0, 300.0);
+    let count = |color| {
+        pages
+            .iter()
+            .map(|p| backgrounds(p, color).len())
+            .collect::<Vec<_>>()
+    };
+    let first = |v: Vec<usize>| v.iter().position(|n| *n > 0);
+    assert_eq!(first(count(rgb(255, 0, 0))), Some(0), "the positioned box");
+    assert_eq!(first(count(rgb(0, 0, 255))), Some(0), "the float");
+}
+
 /// A lossless WebP file of 44 bytes with 13319 x 9633 pixels, from the fuzz
 /// target open_webp. Its decode took 45 s in the fuzz build.
 const WEBP_128_MPX: [u8; 44] = [
