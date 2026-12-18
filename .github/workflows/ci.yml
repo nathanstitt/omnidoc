@@ -126,3 +126,41 @@ jobs:
         with:
           name: third-party-licenses
           path: THIRD-PARTY-LICENSES.html
+
+  # The fuzz targets (fuzz/) are their own Cargo workspace, so the other jobs do
+  # not build them, and a target can stop building without a failure. This job
+  # builds them, and replays the seeds of each target once (-runs=0): it finds
+  # rot, and a seed that now crashes. It does not search for new inputs. The
+  # run time depends on the seeds, not on a time budget.
+  fuzz:
+    name: Fuzz seeds
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@nightly
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+
+      - name: Seed corpora
+        run: fuzz/seed.sh
+
+      - name: Build targets
+        run: cargo +nightly fuzz build
+
+      - name: Replay seeds
+        # Not `cargo fuzz list`: it also names make_seeds, which is no fuzz target.
+        run: |
+          for f in fuzz/fuzz_targets/*.rs; do
+            t=$(basename "$f" .rs)
+            echo "::group::$t"
+            cargo +nightly fuzz run "$t" "fuzz/corpus/$t" -- -runs=0 -timeout=30 -rss_limit_mb=2048
+            echo "::endgroup::"
+          done

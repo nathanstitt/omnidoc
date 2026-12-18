@@ -32,6 +32,10 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   output. These matter beyond fidelity: a stack overflow and an out-of-memory abort the process,
   and `catch_unwind` cannot catch them, so the per-page panic guard depends on
   them. Every one was found by fuzzing, not by reading the code.
+- **Fuzz targets** (`fuzz/`, its own Cargo workspace): 23 cargo-fuzz targets, one for each parser that a
+  host runs on untrusted files (`Document::open_bytes_as` for each input format, format detection with each
+  writer, and the DOCX, XLSX, XLS and HTML reader crates), with seeds from `testdata/` (`fuzz/seed.sh`) and
+  dictionaries. The CI job `fuzz` builds them and replays the seeds. See [docs/TESTING.md](docs/TESTING.md).
 - **Every raster allocation is bounded** (`MAX_PIXELS` in `crates/raster`, 2^27 px): the page canvas and every image
   decoded onto it both take their dimensions from the file, so both are capped. The page path
   compares in `f64` (which cannot wrap); the image path compares by **division**, so a large
@@ -1930,8 +1934,8 @@ read+write vocabulary for the tinycld text adoption path):
 - **Safe on hostile input**: `Scene::parse` survives arbitrary bytes through XML parsing, the
   cascade, and scene building. A `<text>` position list whose recorded character range outlives
   the characters after a trailing space is stripped does not cause an index panic, and a
-  `closepath` followed by numbers does not repeat forever (no hang). The Go fuzz targets are not
-  ported as fuzz targets.
+  `closepath` followed by numbers does not repeat forever (no hang). The `open_svg` fuzz target
+  (`fuzz/`) runs this path.
 - **Bounded HTML nesting** (`crates/html`, `MAX_NESTING_DEPTH` 510): the nesting is counted on the
   tokens that go to the `html5ever` tree builder, in one pass, and a deeper document gives
   `ParseError::TooDeeplyNested` rather than a tree. More than 512 open elements

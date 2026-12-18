@@ -60,6 +60,14 @@ or workbook model across a process pipe and to JavaScript.
 
 Planned, not added yet: `wuff`, `moxcms`, `rayon`.
 
+Fuzz only, in `fuzz/` (a separate Cargo workspace: the library build and the release archives do
+not contain these crates):
+
+| Crate | Licence | Used by | Reason |
+| --- | --- | --- | --- |
+| `libfuzzer-sys` | MIT OR Apache-2.0 (the libFuzzer C++ code that it builds is Apache-2.0 WITH LLVM-exception) | `fuzz` | The entry point of each cargo-fuzz target. C++, so it is allowed only here, outside the library build |
+| `arbitrary` | MIT OR Apache-2.0 | `fuzz` (through `libfuzzer-sys`) | Its dependency. The targets do not use it directly |
+
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
 Type 1 and standalone CFF itself); `cssparser`, `selectors`, `lightningcss` (MPL-2.0); `heic` (AGPL); `tiny-skia` (slower
 and coarser antialiasing than `vello_cpu` on the recorded corpus); `hayro-ccitt` and `weezl` (the

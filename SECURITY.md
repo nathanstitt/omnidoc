@@ -56,8 +56,21 @@ look for weak points, look at these edges:
 - `std::panic::catch_unwind` around the layout and the paint of each page. A panic
   stops only that page, not the batch.
 
-The workspace has no `unsafe` code. There are no fuzz targets in the Rust workspace
-yet.
+The workspace has no `unsafe` code.
+
+The workspace has 23 cargo-fuzz targets in `fuzz/` (its own Cargo workspace, because
+`libfuzzer-sys` is C++ and needs a nightly toolchain). There is one target for each
+parser that a host runs on untrusted files: `Document::open_bytes_as` for each input
+format, format detection with each writer (`convert_write`), and the reader crates for
+DOCX, XLSX, XLS and HTML. A target gets bytes only: no file and no network. Seeds come
+from `testdata/` with `fuzz/seed.sh`. See [fuzz/README.md](fuzz/README.md).
+
+The CI job `fuzz` builds each target and replays its seeds once. This finds a target that
+no longer builds, and a seed that now crashes. It does not search for new inputs.
+
+When a run finds a crash, the input becomes a regression test in the crate whose API the
+target calls (not a file in `fuzz/`), together with the fix. See "Fuzz targets" in
+[docs/TESTING.md](docs/TESTING.md).
 
 A dependency is checked for its licence and for native code, not for its behaviour on
 hostile input. If you find a defect in a dependency, report it here and to its
