@@ -71,6 +71,12 @@ pub enum Error {
     /// A sheet of this name exists.
     #[error("sheet {0:?} already exists")]
     SheetExists(String),
+    /// A sheet name that Excel refuses, and why.
+    #[error("sheet name {name:?} is not valid: {reason}")]
+    SheetName { name: String, reason: &'static str },
+    /// An error value that is not an error code of Excel.
+    #[error("{0:?} is not an error code")]
+    ErrorCode(String),
     /// An edit would leave no visible sheet.
     #[error("a workbook must keep at least one visible sheet")]
     LastVisibleSheet,

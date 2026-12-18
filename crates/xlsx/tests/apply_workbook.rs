@@ -92,8 +92,18 @@ fn attr_after(text: &str, from: usize, key: &str) -> (String, usize) {
 fn first_sheet_part(bytes: &[u8]) -> String {
     let book = part_text(bytes, "xl/workbook.xml");
     let at = book.find("<sheet ").unwrap();
-    let end = at + book[at..].find('>').unwrap();
-    let tag = &book[at..end];
+    let (name, _) = attr_after(&book, at, "name");
+    sheet_part(bytes, &name)
+}
+
+/// The part of the sheet with the name.
+fn sheet_part(bytes: &[u8], name: &str) -> String {
+    let book = part_text(bytes, "xl/workbook.xml");
+    let tag = book
+        .match_indices("<sheet ")
+        .map(|(at, _)| &book[at..at + book[at..].find('>').unwrap()])
+        .find(|tag| attr_after(tag, 0, "name").0 == name)
+        .unwrap();
     let (rid, _) = attr_after(tag, 0, ":id");
     let rels = part_text(bytes, "xl/_rels/workbook.xml.rels");
     let mut from = 0;
@@ -487,7 +497,8 @@ fn a_file_that_holds_the_model_does_not_change() {
 }
 
 /// W4: sheets are added, removed, renamed and moved. A sheet is matched by
-/// its position, so the order of the file follows the model.
+/// its name, else by its position among the sheets with no name match, and
+/// the order of the file follows the model.
 #[test]
 fn sheets_are_added_removed_renamed_and_moved() {
     let mut file = File::new();
@@ -786,8 +797,166 @@ fn a_changed_row_height_dirties_its_sheet_only() {
     assert_eq!(differing(&bytes, &saved), [first_sheet_part(&bytes)]);
     let back = Workbook::open_bytes(&saved).unwrap();
     assert_eq!(back.sheets[0].row_heights, book.sheets[0].row_heights);
-    // A hidden column also gets the default width.
     assert_eq!(back.sheets[0].col_widths.get(&0), Some(&21.0));
     assert_eq!(back.sheets[0].hidden_cols, book.sheets[0].hidden_cols);
     assert_eq!(back.sheets[0].merges, book.sheets[0].merges);
+}
+
+fn pivot_sample() -> Vec<u8> {
+    std::fs::read(testdata().join("external/xlsx/ExcelPivotTableSample.xlsx")).unwrap()
+}
+
+/// The relationships part of a sheet part, as text.
+fn sheet_rels(bytes: &[u8], part: &str) -> String {
+    let (dir, file) = part.rsplit_once('/').unwrap();
+    part_text(bytes, &format!("{dir}/_rels/{file}.rels"))
+}
+
+/// Each sheet of the pivot sample keeps its part, and with it the table or
+/// pivot table that the model does not hold.
+fn assert_parts_stay(source: &[u8], saved: &[u8], names: &[&str]) {
+    let wanted = [
+        ("Tabelle1", "xl/worksheets/sheet1.xml", "tables/table1.xml"),
+        (
+            "Tabelle2",
+            "xl/worksheets/sheet2.xml",
+            "pivotTables/pivotTable1.xml",
+        ),
+        (
+            "Tabelle3",
+            "xl/worksheets/sheet3.xml",
+            "pivotTables/pivotTable2.xml",
+        ),
+    ];
+    let (before, after) = (contents(source), contents(saved));
+    for (name, part, target) in wanted.iter().filter(|w| names.contains(&w.0)) {
+        assert_eq!(sheet_part(saved, name), *part, "the part of {name}");
+        assert!(sheet_rels(saved, part).contains(target), "{name}: {target}");
+        assert_eq!(before[*part], after[*part], "the content of {part}");
+    }
+}
+
+/// C1: a model with no first sheet deletes it, and the other sheets keep
+/// their parts.
+#[test]
+fn deleting_the_first_sheet_keeps_the_other_parts() {
+    let bytes = pivot_sample();
+    let mut book = Workbook::open_bytes(&bytes).unwrap();
+    book.sheets.remove(0);
+    let mut file = File::edit(bytes.clone()).unwrap();
+    let result = file.apply_workbook(&book);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(file.sheet_names(), ["Tabelle2", "Tabelle3"]);
+    let saved = file.save().unwrap();
+    assert_parts_stay(&bytes, &saved, &["Tabelle2", "Tabelle3"]);
+    assert!(!contents(&saved).contains_key("xl/worksheets/sheet1.xml"));
+}
+
+/// C2: a model with the sheets in another order moves them, and each sheet
+/// keeps its part with its bytes, its table and its pivot table.
+#[test]
+fn a_reorder_keeps_each_part_with_its_sheet() {
+    let bytes = pivot_sample();
+    let mut book = Workbook::open_bytes(&bytes).unwrap();
+    book.sheets.reverse();
+    let mut file = File::edit(bytes.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert_eq!(file.sheet_names(), ["Tabelle3", "Tabelle2", "Tabelle1"]);
+    let saved = file.save().unwrap();
+    assert_parts_stay(&bytes, &saved, &["Tabelle1", "Tabelle2", "Tabelle3"]);
+    assert_eq!(differing(&bytes, &saved), ["xl/workbook.xml"]);
+    let raw = |b: &[u8]| -> BTreeMap<String, Vec<u8>> {
+        entries(b).into_iter().map(|(n, e)| (n, e.raw)).collect()
+    };
+    for part in ["sheet1", "sheet2", "sheet3"] {
+        let part = format!("xl/worksheets/{part}.xml");
+        assert_eq!(raw(&bytes)[&part], raw(&saved)[&part], "{part}");
+    }
+
+    // The twin: a changed cell of a moved sheet changes its own part.
+    let mut changed = book.clone();
+    changed.sheets[2].cells[0][0].value = Value::String("changed".into());
+    let mut file = File::edit(bytes.clone()).unwrap();
+    file.apply_workbook(&changed).unwrap();
+    let saved = file.save().unwrap();
+    let parts = differing(&bytes, &saved);
+    assert!(
+        parts.contains(&"xl/worksheets/sheet1.xml".to_string()),
+        "{parts:?}"
+    );
+    assert!(
+        !parts.contains(&"xl/worksheets/sheet2.xml".to_string()),
+        "{parts:?}"
+    );
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(back.sheets[2].name, "Tabelle1");
+    assert_eq!(
+        back.sheets[2].cells[0][0].value,
+        Value::String("changed".into())
+    );
+}
+
+/// The twin of C2: a sheet that the model renames is matched by its
+/// position among the sheets with no name match, and keeps its part.
+#[test]
+fn a_renamed_sheet_keeps_its_part() {
+    let bytes = pivot_sample();
+    let mut book = Workbook::open_bytes(&bytes).unwrap();
+    book.sheets[1].name = "Pivot".into();
+    book.sheets.swap(0, 2);
+    let mut file = File::edit(bytes.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert_eq!(file.sheet_names(), ["Tabelle3", "Pivot", "Tabelle1"]);
+    let saved = file.save().unwrap();
+    assert_eq!(sheet_part(&saved, "Pivot"), "xl/worksheets/sheet2.xml");
+    assert!(sheet_rels(&saved, "xl/worksheets/sheet2.xml").contains("pivotTable1.xml"));
+    assert_parts_stay(&bytes, &saved, &["Tabelle1", "Tabelle3"]);
+}
+
+/// M5: a model whose sheet names a file cannot hold is refused before the
+/// first change.
+#[test]
+fn an_invalid_sheet_list_changes_nothing() {
+    let bytes = pivot_sample();
+    let read = Workbook::open_bytes(&bytes).unwrap();
+    let long = "x".repeat(32);
+    let bad: Vec<Vec<&str>> = vec![
+        vec!["Tabelle1", "Tabelle1"],
+        vec!["Tabelle1", "TABELLE1"],
+        vec!["Neu", "a/b"],
+        vec!["Neu", "a[1]"],
+        vec!["Neu", ""],
+        vec!["Neu", &long],
+        vec!["Neu", "'quoted"],
+        vec!["Neu", "History"],
+    ];
+    for names in bad {
+        let mut book = read.clone();
+        // The first sheet is renamed and so would change first.
+        book.sheets.truncate(names.len());
+        for (sheet, name) in book.sheets.iter_mut().zip(&names) {
+            sheet.name = (*name).into();
+        }
+        book.sheets[0].cells[0][0].value = Value::String("changed".into());
+        let mut file = File::edit(bytes.clone()).unwrap();
+        assert!(file.apply_workbook(&book).is_err(), "{names:?}");
+        let saved = file.save().unwrap();
+        assert!(differing(&bytes, &saved).is_empty(), "{names:?}");
+    }
+
+    // A model with no visible sheet.
+    let mut book = read.clone();
+    for sheet in &mut book.sheets {
+        sheet.visibility = Visibility::Hidden;
+    }
+    let mut file = File::edit(bytes.clone()).unwrap();
+    assert!(file.apply_workbook(&book).is_err());
+    assert!(differing(&bytes, &file.save().unwrap()).is_empty());
+
+    // The twin: a name of 31 characters is valid.
+    let mut book = read;
+    book.sheets[0].name = "y".repeat(31);
+    let mut file = File::edit(bytes.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert_eq!(file.sheet_names()[0], "y".repeat(31));
 }

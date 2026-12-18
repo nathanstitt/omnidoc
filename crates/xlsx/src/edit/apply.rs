@@ -14,24 +14,37 @@ use super::features::WORKBOOK_ORDER;
 use super::sheet::{CellData, SheetEdit};
 use super::{File, WORKBOOK};
 use crate::parse::{int_or_limit, on_off, parse_ref, MAX_SHEET_COLS};
-use crate::{Cell, Error, Merge, Range, Sheet, Value, Workbook};
+use crate::{Cell, Error, Merge, Range, Sheet, Value, Visibility, Workbook};
 
 impl File {
-    /// Makes the file hold `workbook`: each sheet, cell, size, style and feature of the model. It reads each item first and
-    /// changes only what differs, so a sheet that the model does not change keeps its stored bytes at `save`.
+    /// Makes the file hold `workbook`: each sheet, cell, size, style and
+    /// feature of the model. It reads each item first and changes only what
+    /// differs, so a sheet that the model does not change keeps its stored
+    /// bytes at `save`.
     ///
-    /// A sheet of the model matches the sheet of the file at the same position, so the
-    /// order of the file follows the model. A sheet that the file has and the model has not is
-    /// deleted, and a sheet that only the model has is added. The pivot tables of the file stay as they are.
+    /// A sheet of the model matches the sheet of the file with the same name;
+    /// the sheets left over on both sides match by position, and such a
+    /// sheet is renamed. A sheet that only the file has is deleted, a sheet
+    /// that only the model has is added, and the order of the file follows
+    /// the model. So the data that the model does not hold (tables, pivot
+    /// tables, drawings, charts, images, data validation, protection, page
+    /// setup) stays with the sheet of its name.
     ///
-    /// A case that the editor cannot write is logged as a `tracing` WARN event and skipped: a model
-    /// with no sheet, a default font that differs, and a default row height of 0 on a sheet
-    /// that has one.
+    /// A case that the editor cannot write is logged as a `tracing` WARN
+    /// event and skipped: a model with no sheet, a default font that
+    /// differs, a default row height of 0 on a sheet that has one, and a
+    /// default column width of 0.
+    ///
+    /// A sheet list that a file cannot hold (a name that is not valid, two
+    /// names that differ only in case, no visible sheet) is an error before
+    /// the first change. After another error, the file can be partly
+    /// changed: the caller must drop it.
     pub fn apply_workbook(&mut self, workbook: &Workbook) -> Result<(), Error> {
         if workbook.sheets.is_empty() {
             tracing::warn!("apply_workbook: the model has no sheet, so the file is left as it is");
             return Ok(());
         }
+        check_sheet_list(&workbook.sheets)?;
         self.apply_date_system(workbook.date1904)?;
         self.apply_sheet_list(&workbook.sheets)?;
         for sheet in &workbook.sheets {
@@ -63,57 +76,122 @@ impl File {
         Ok(())
     }
 
-    /// The sheets of the file are the sheets of the model, by position.
+    /// The sheets of the file become the sheets of the model. A sheet keeps
+    /// its part (and with it the tables, drawings and pivot tables that the
+    /// model does not hold) when the model has a sheet of its name; the
+    /// sheets left over on both sides match by position, as renames.
     fn apply_sheet_list(&mut self, sheets: &[Sheet]) -> Result<(), Error> {
         let current = self.sheet_names();
-        let keep = current.len().min(sheets.len());
-        let mut taken: HashSet<String> = current.iter().cloned().collect();
-        // A name that another sheet holds goes through a temporary name, so
-        // that two sheets can swap their names.
-        let mut pending = Vec::new();
-        for (i, (old, sheet)) in current.iter().zip(sheets).enumerate().take(keep) {
-            if *old == sheet.name {
-                continue;
-            }
-            if taken.contains(&sheet.name) {
-                let mut n = i;
-                let temp = loop {
-                    let t = format!("omnidoc-apply-{n}");
-                    if !taken.contains(&t) {
-                        break t;
-                    }
-                    n += 1;
-                };
-                taken.insert(temp.clone());
-                self.sheet(old)?.set_name(&temp)?;
-                pending.push((temp, sheet.name.clone()));
-            } else {
-                self.sheet(old)?.set_name(&sheet.name)?;
-                taken.insert(sheet.name.clone());
-            }
-        }
-        for (temp, name) in pending {
-            self.sheet(&temp)?.set_name(&name)?;
-        }
-        for sheet in &sheets[keep..] {
-            self.add_sheet(&sheet.name)?;
-        }
-        // A sheet is shown before another is hidden: the last visible sheet
-        // cannot be hidden.
-        for show in [true, false] {
-            for sheet in sheets {
-                let mut edit = self.sheet(&sheet.name)?;
-                let shown = sheet.visibility == crate::Visibility::Visible;
-                if shown == show && edit.visibility() != sheet.visibility {
-                    edit.set_visibility(sheet.visibility)?;
+        let matched = match_sheets(&current, sheets);
+        let is_shown = |s: &Sheet| s.visibility == Visibility::Visible;
+        // A sheet is shown and a sheet is added before a sheet is deleted or
+        // hidden, so the file always keeps a visible sheet.
+        for (sheet, file) in sheets.iter().zip(&matched) {
+            if let Some(f) = file {
+                let mut edit = self.sheet(&current[*f])?;
+                if is_shown(sheet) && edit.visibility() != Visibility::Visible {
+                    edit.set_visibility(Visibility::Visible)?;
                 }
             }
         }
-        for name in self.sheet_names().into_iter().skip(sheets.len()) {
-            self.delete_sheet(&name)?;
+        for (sheet, file) in sheets.iter().zip(&matched) {
+            if file.is_none() {
+                self.add_sheet(&sheet.name)?;
+            }
+        }
+        // The extra sheets go before a rename, so a rename never meets the
+        // name of a sheet that goes.
+        for (i, name) in current.iter().enumerate() {
+            if !matched.contains(&Some(i)) {
+                self.delete_sheet(name)?;
+            }
+        }
+        for (sheet, file) in sheets.iter().zip(&matched) {
+            if let Some(f) = file {
+                self.sheet(&current[*f])?.set_name(&sheet.name)?;
+            }
+        }
+        for sheet in sheets.iter().filter(|s| !is_shown(s)) {
+            let mut edit = self.sheet(&sheet.name)?;
+            if edit.visibility() != sheet.visibility {
+                edit.set_visibility(sheet.visibility)?;
+            }
+        }
+        for (i, sheet) in sheets.iter().enumerate() {
+            if self.sheet_names().get(i) != Some(&sheet.name) {
+                self.move_sheet(&sheet.name, i as i64)?;
+            }
         }
         Ok(())
     }
+}
+
+/// For each sheet of the model, the position of the file sheet that it
+/// matches: the sheet of the same name, else of the same name in another
+/// case, else the next sheet of the file that has no match (a rename).
+fn match_sheets(current: &[String], sheets: &[Sheet]) -> Vec<Option<usize>> {
+    let mut matched: Vec<Option<usize>> = vec![None; sheets.len()];
+    let mut used = vec![false; current.len()];
+    let exact = |a: &str, b: &str| a == b;
+    let any_case = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+    for same in [&exact as &dyn Fn(&str, &str) -> bool, &any_case] {
+        for (m, sheet) in sheets.iter().enumerate() {
+            if matched[m].is_some() {
+                continue;
+            }
+            if let Some(f) =
+                (0..current.len()).find(|&f| !used[f] && same(&current[f], &sheet.name))
+            {
+                (matched[m], used[f]) = (Some(f), true);
+            }
+        }
+    }
+    let mut rest = (0..current.len()).filter(|&f| !used[f]);
+    for slot in matched.iter_mut().filter(|m| m.is_none()) {
+        *slot = rest.next();
+    }
+    matched
+}
+
+/// The characters that a sheet name cannot hold.
+const SHEET_NAME_FORBIDDEN: &[char] = &['[', ']', ':', '*', '?', '/', '\\'];
+
+/// The sheet list of a model is one that a file can hold: each name is a
+/// valid name, no two names differ only in case, and a sheet is visible.
+fn check_sheet_list(sheets: &[Sheet]) -> Result<(), Error> {
+    let mut seen: HashSet<String> = HashSet::new();
+    for sheet in sheets {
+        let name = &sheet.name;
+        let refuse = |reason| {
+            Err(Error::SheetName {
+                name: name.clone(),
+                reason,
+            })
+        };
+        if name.is_empty() {
+            return refuse("it is empty");
+        }
+        if name.chars().count() > 31 {
+            return refuse("it is longer than 31 characters");
+        }
+        if name.contains(SHEET_NAME_FORBIDDEN) {
+            return refuse("it holds one of [ ] : * ? / \\");
+        }
+        if name.starts_with('\'') || name.ends_with('\'') {
+            return refuse("it starts or ends with an apostrophe");
+        }
+        let lower = name.to_lowercase();
+        if lower == "history" {
+            return refuse("Excel keeps the name History");
+        }
+        if !seen.insert(lower) {
+            return Err(Error::SheetExists(name.clone()));
+        }
+    }
+    if !sheets.iter().any(|s| s.visibility == Visibility::Visible) {
+        return Err(Error::LastVisibleSheet);
+    }
+    Ok(())
 }
 
 fn apply_sheet(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
