@@ -1,0 +1,49 @@
+//! The inputs that the fuzz targets of `omnidoc` found, replayed with the
+//! call of the target. A file is `<target>-<n>.bin`; each must open and
+//! write, or give an `Err`, never panic.
+
+use std::path::{Path, PathBuf};
+
+use omnidoc::{ConvertOptions, Document, Format, OpenOptions};
+
+/// The regression files of `target`, in name order.
+fn inputs(target: &str) -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
+    let prefix = format!("{target}-");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".bin"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+/// The body of an `open_*` target: open `data` as `format`; when that
+/// works, write the text of the document.
+fn open_and_write(format: Format, data: Vec<u8>) {
+    let Ok(doc) = Document::open_bytes_as(format, data, OpenOptions::new()) else {
+        return;
+    };
+    let _ = doc.write(
+        &mut std::io::sink(),
+        Format::Text,
+        &ConvertOptions::default(),
+    );
+}
+
+// Variants of a scanned page (a JBIG2 image of 2550 x 3305 pixels at one
+// bit) that took 5 s to 30 s in the fuzz build before the one-bit image
+// fixes of the raster and image extraction code.
+#[test]
+fn open_pdf_inputs_write_text() {
+    let files = inputs("open_pdf");
+    assert_eq!(files.len(), 3);
+    for file in files {
+        open_and_write(Format::Pdf, std::fs::read(&file).unwrap());
+    }
+}
