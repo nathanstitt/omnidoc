@@ -331,6 +331,24 @@ fn a_new_image_gets_an_id_that_no_kept_drawing_has() {
     assert_eq!(ids.len(), 3, "{ids:?} in {body}");
 }
 
+/// A host that copies an image copies its kept frame: the writer gives the
+/// copy a new id, so that no two drawings of the part have one id.
+#[test]
+fn a_copied_image_gets_its_own_id() {
+    let (body, _) = edited(|doc| {
+        let copy = Block::Paragraph(Paragraph {
+            content: vec![ParaChild::Drawing(image(doc).clone())],
+            ..Paragraph::default()
+        });
+        doc.body.push(copy);
+    });
+    let mut ids = docpr_ids(&body);
+    assert_eq!(ids.len(), 3, "{body}");
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), 3, "{ids:?} in {body}");
+}
+
 /// The reviewer's case: a paragraph added to a document with first and even
 /// headers and footers keeps every section reference and setting.
 #[test]

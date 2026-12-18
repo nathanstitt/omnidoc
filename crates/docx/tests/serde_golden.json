@@ -56,8 +56,7 @@
               "content": {
                 "type": "text",
                 "value": "Hello"
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -100,11 +99,9 @@
                   "content": {
                     "type": "text",
                     "value": "link"
-                  },
-                  "kept": null
+                  }
                 }
-              ],
-              "kept": null
+              ]
             }
           },
           {
@@ -145,8 +142,7 @@
                     "wrap": null,
                     "alignH": "",
                     "description": "",
-                    "title": "",
-                    "kept": null
+                    "title": ""
                   }
                 }
               }
@@ -224,8 +220,7 @@
               "content": {
                 "type": "alternateContent",
                 "value": "<mc:AlternateContent/>"
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -257,8 +252,7 @@
                 "value": {
                   "type": "page"
                 }
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -290,8 +284,7 @@
                 "value": {
                   "type": "continuation"
                 }
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -321,8 +314,7 @@
               "content": {
                 "type": "footnoteRef",
                 "value": 1
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -352,8 +344,7 @@
               "content": {
                 "type": "endnoteRef",
                 "value": 2
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -383,8 +374,7 @@
               "content": {
                 "type": "commentRef",
                 "value": 3
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -414,8 +404,7 @@
               "content": {
                 "type": "unknown",
                 "value": "<w:lastRenderedPageBreak/>"
-              },
-              "kept": null
+              }
             }
           },
           {
@@ -463,16 +452,13 @@
                     "content": {
                       "type": "text",
                       "value": "gone"
-                    },
-                    "kept": null
+                    }
                   }
                 }
-              ],
-              "kept": null
+              ]
             }
           }
-        ],
-        "kept": null
+        ]
       }
     },
     {
@@ -525,15 +511,13 @@
                   "change": null
                 },
                 "ins": null,
-                "del": null,
-                "kept": null
+                "del": null
               }
             ],
             "props": {
               "isHeader": false,
               "height": 0
-            },
-            "kept": null
+            }
           }
         ],
         "props": {
@@ -573,8 +557,7 @@
             "type": "left"
           },
           "layoutFixed": false
-        },
-        "kept": null
+        }
       }
     },
     {
@@ -754,8 +737,7 @@
               "change": null,
               "sectPr": null
             },
-            "content": [],
-            "kept": null
+            "content": []
           }
         }
       ]
@@ -790,8 +772,7 @@
     "footer": 720,
     "gutter": 0,
     "headerRefDefault": "",
-    "footerRefDefault": "",
-    "kept": null
+    "footerRefDefault": ""
   },
   "sections": []
 }

@@ -275,6 +275,10 @@ pub struct Paragraph {
     pub props: ParagraphProps,
     pub content: Vec<ParaChild>,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -320,6 +324,10 @@ pub struct Revision {
     pub date: String,
     pub content: Vec<ParaChild>,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -368,6 +376,10 @@ pub struct Hyperlink {
     pub target: String,
     pub runs: Vec<Run>,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -394,6 +406,10 @@ pub struct Drawing {
     /// The frame as read and the markup of its run (read mode
     /// `keep_unknown`): a writer keeps the frame while the fields above do
     /// not change, and sets its size, image and alt text when they do.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -428,6 +444,10 @@ pub struct Table {
     pub rows: Vec<TableRow>,
     pub props: TableProps,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -441,6 +461,10 @@ pub struct TableRow {
     pub cells: Vec<TableCell>,
     pub props: RowProps,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -459,6 +483,10 @@ pub struct TableCell {
     pub ins: Option<RevisionMark>,
     pub del: Option<RevisionMark>,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -626,6 +654,10 @@ pub struct Run {
     pub props: RunProps,
     pub content: RunContent,
     /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 
@@ -909,6 +941,10 @@ pub struct SectionProps {
     pub footer_ref_default: String,
     /// The markup that the model does not read (read mode `keep_unknown`):
     /// the other references, the columns, the grid and the rest.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub kept: Option<Box<Kept>>,
 }
 

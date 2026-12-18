@@ -281,6 +281,9 @@ struct DocWriter<'d> {
     link_rel: BTreeMap<String, String>,
     next_rel: u64,
     drawings: i64,
+    /// The `docPr` ids of the kept frames written so far: a host that copies
+    /// an image copies its frame, and the copy needs an id of its own.
+    frame_ids: BTreeSet<i64>,
     /// What the part that the writer writes now loses of its source: the
     /// names of the elements and the kinds of markup.
     lost: BTreeSet<String>,
@@ -318,9 +321,30 @@ impl<'d> DocWriter<'d> {
             link_rel: BTreeMap::new(),
             next_rel: next_rel_num(doc.rels.keys()),
             drawings: keep::max_drawing_id(doc),
+            frame_ids: BTreeSet::new(),
             lost: BTreeSet::new(),
             notes: Vec::new(),
             bindings: root_bindings(doc),
+        }
+    }
+
+    /// `xml` of a kept frame, with a new `docPr` id above all the ids that
+    /// the writer knows when an earlier frame has its id.
+    fn unique_frame_id(&mut self, xml: String) -> String {
+        let Some(id) = keep::docpr_ids(&xml).next() else {
+            return xml;
+        };
+        if self.frame_ids.insert(id) {
+            return xml;
+        }
+        let new = self.drawings + 1;
+        match keep::set_attr(&xml, "", "wp:docPr", "id", &new.to_string()) {
+            Some(changed) => {
+                self.drawings = new;
+                self.frame_ids.insert(new);
+                changed
+            }
+            None => xml,
         }
     }
 
@@ -789,6 +813,7 @@ impl<'d> DocWriter<'d> {
         }
         if let Some(frame) = &k.frame {
             if let Some(xml) = frame_xml(frame, dr) {
+                let xml = self.unique_frame_id(xml);
                 sb.push_str(&xml);
                 sb.push_str("</w:r>");
                 return Ok(());
