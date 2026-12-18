@@ -112,9 +112,30 @@ impl Cells {
         self.col_blanks.retain(|&c, _| c < cols);
     }
 
+    /// The blank cell of each row that has one, by row.
+    pub fn row_blanks(&self) -> impl Iterator<Item = (usize, &Cell)> + '_ {
+        self.row_blanks.iter().map(|(&r, cell)| (r, cell))
+    }
+
+    /// The blank cell of each column that has one, by column.
+    pub fn col_blanks(&self) -> impl Iterator<Item = (usize, &Cell)> + '_ {
+        self.col_blanks.iter().map(|(&c, cell)| (c, cell))
+    }
+
+    /// The blank cell of the places that neither a row nor a column gives
+    /// one.
+    pub fn default_blank(&self) -> &Cell {
+        &self.blank
+    }
+
     /// Each cell that the range keeps, to change: the cells of the file,
     /// then the blank cell of each row and column, then the default blank
-    /// cell. A change of a blank cell changes each place that takes it.
+    /// cell. A change of a blank cell changes each place of the model that
+    /// takes it. `File::apply_workbook` writes the blank cell of a column as
+    /// the style of the column; it does not write the blank cell of a row
+    /// (the row style is `Sheet::row_styles`) or the default blank cell, and
+    /// logs a WARN line when one of them has a style that the file would
+    /// not give.
     pub fn cells_mut(&mut self) -> impl Iterator<Item = &mut Cell> + '_ {
         self.stored
             .values_mut()

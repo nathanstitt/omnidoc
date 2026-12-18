@@ -11,7 +11,7 @@ use crate::unmarshal::{
 };
 use crate::{
     Alignment, Border, Cell, Cells, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
-    Protection, Sheet, Style, Visibility, Workbook, MAX_GRID_CELLS,
+    Protection, Sheet, Style, Visibility, Workbook,
 };
 
 const REL_OFFICE_DOCUMENT: &str =
@@ -719,8 +719,8 @@ pub(crate) struct RawCell {
 }
 
 /// One worksheet, with the sheet facts. A part that is not well-formed
-/// gives what was read before the error; a used range of more than
-/// [`MAX_GRID_CELLS`] cells is an error.
+/// gives what was read before the error. The used range has no cap: the
+/// cells are sparse (see [`Cells`]).
 pub(crate) fn parse_sheet(
     data: &[u8],
     shared: &[String],
@@ -866,13 +866,6 @@ pub(crate) fn parse_sheet(
         return Ok(sheet);
     };
     let (rows, cols) = (max_row + 1, max_col + 1);
-    if rows.saturating_mul(cols) > MAX_GRID_CELLS {
-        return Err(Error::GridTooLarge {
-            rows,
-            cols,
-            limit: MAX_GRID_CELLS,
-        });
-    }
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
     let blank = |xf: i64| Cell::styled(xf, styles.style_for(xf));
@@ -1257,21 +1250,20 @@ mod tests {
         assert!(blank < Some(10), "the blank style is held {blank:?} times");
     }
 
-    // The same cap on the used range as the xls reader.
+    // The reader has no cap on the used range: the sheet is sparse, so a
+    // cell at the last place of a sheet is one cell. The caller of the
+    // reader caps the range that it lays out (`OpenOptions::
+    // sheet_cell_budget` of omnidoc).
     #[test]
-    fn a_used_range_over_the_cap_is_an_error() {
+    fn a_cell_at_the_last_place_of_a_sheet_is_one_cell() {
         let styles = StyleTable::default();
-        let res = parse_sheet(&far_apart(50_000), &[], &styles, false);
-        assert!(
-            matches!(
-                res,
-                Err(Error::GridTooLarge {
-                    rows: 50_000,
-                    cols: 200,
-                    limit: MAX_GRID_CELLS,
-                })
-            ),
-            "{res:?}"
-        );
+        let xml = "<worksheet><sheetData><row r=\"1048576\">\
+                   <c r=\"XFD1048576\" t=\"inlineStr\"><is><t>z</t></is></c>\
+                   </row></sheetData></worksheet>";
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false).unwrap();
+        let cells = &sheet.cells;
+        assert_eq!((cells.rows(), cells.cols()), (1_048_576, 16_384));
+        assert_eq!(cells.stored_len(), 1);
+        assert_eq!(cells.get(1_048_575, 16_383).unwrap().text, "z");
     }
 }

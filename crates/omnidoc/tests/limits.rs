@@ -62,8 +62,8 @@ fn far_apart_xlsx() -> Vec<u8> {
 }
 
 /// The sheet cell budget counts the laid-out cells of a sheet, not its
-/// cells with content: over the budget, the open fails with the error of
-/// the reader cap, and the layout does not run.
+/// cells with content: over the budget, the open fails with the
+/// `GridTooLarge` error of the reader, and the layout does not run.
 #[test]
 fn a_sheet_over_the_cell_budget_does_not_open() {
     let open = |budget| {
@@ -76,4 +76,31 @@ fn a_sheet_over_the_cell_budget_does_not_open() {
     let err = open(1999).err().expect("over the budget");
     assert_eq!(grid_too_large(&err), Some((100, 20, 1999)), "{err:?}");
     assert!(open(2000).is_ok());
+}
+
+/// A sheet of one cell at XFD1048576, the last place of a sheet.
+fn last_place_xlsx() -> Vec<u8> {
+    let mut file = omnidoc_xlsx::File::new();
+    let mut sheet = file.sheet("Sheet1").unwrap();
+    sheet.set_string(1_048_576, 16_384, "z").unwrap();
+    file.save().unwrap()
+}
+
+/// The reader opens a sheet of one cell at the last place (it is sparse),
+/// and the omnidoc open fails it under the default budget: its range is
+/// 2^34 cells to lay out.
+#[test]
+fn a_cell_at_the_last_place_opens_in_the_reader_but_not_in_omnidoc() {
+    let data = last_place_xlsx();
+    let wb = omnidoc_xlsx::Workbook::open_bytes(&data).expect("the reader opens it");
+    assert_eq!(wb.sheets[0].cells.stored_len(), 1);
+    let err = Document::open_bytes_as(Format::Xlsx, data, OpenOptions::new())
+        .err()
+        .expect("over the default budget");
+    let limit = omnidoc_xlsx::MAX_GRID_CELLS;
+    assert_eq!(
+        grid_too_large(&err),
+        Some((1_048_576, 16_384, limit)),
+        "{err:?}"
+    );
 }

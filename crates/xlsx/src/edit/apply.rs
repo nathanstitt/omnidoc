@@ -30,10 +30,20 @@ impl File {
     /// tables, drawings, charts, images, data validation, protection, page
     /// setup) stays with the sheet of its name.
     ///
+    /// The cells that the model stores ([`crate::Cells`]) are written; a
+    /// cell of the file that the model does not store gets the blank cell of
+    /// its place, and a cell of the file outside the range is removed. A
+    /// blank place where the file has no cell gets no cell: the blank cell
+    /// of a column is written as the style of the column (in the range of
+    /// the model), and the blank cell of a row comes from `row_styles`. So
+    /// the work follows the cells, not the used range.
+    ///
     /// A case that the editor cannot write is logged as a `tracing` WARN
     /// event and skipped: a model with no sheet, a default font that
-    /// differs, a default row height of 0 on a sheet that has one, and a
-    /// default column width of 0.
+    /// differs, a default row height of 0 on a sheet that has one, a
+    /// default column width of 0, a blank cell of a row whose style
+    /// `row_styles` does not give, and a default blank cell whose style is
+    /// not xf 0 of the file.
     ///
     /// A sheet list that a file cannot hold (a name that is not valid, two
     /// names that differ only in case, no visible sheet) is an error before
@@ -198,6 +208,7 @@ fn apply_sheet(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
     apply_view(se, sheet)?;
     apply_sizes(se, sheet)?;
     apply_cells(se, sheet)?;
+    warn_unwritten_blanks(se, sheet);
     apply_features(se, sheet)
 }
 
@@ -390,7 +401,80 @@ fn apply_cols(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<
             }
         }
     }
+    apply_col_styles(se, sheet, layout)
+}
+
+/// The blank cell of a column of the model is the style of the column. The
+/// model states the columns of its range only: a column style of the file
+/// past the range stays (the reader gives no blank cell there).
+fn apply_col_styles(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<(), Error> {
+    let range = sheet.cells.cols();
+    let wanted: BTreeMap<i64, &Cell> = sheet
+        .cells
+        .col_blanks()
+        .filter(|(c, _)| *c < range)
+        .map(|(c, cell)| (c as i64 + 1, cell))
+        .collect();
+    let mut cols: BTreeSet<i64> = layout
+        .cols
+        .iter()
+        .filter(|(c, f)| f.style.is_some() && **c <= range as i64)
+        .map(|(c, _)| *c)
+        .collect();
+    cols.extend(wanted.keys());
+    let base = style_of(se, 0);
+    for col in cols {
+        let cur = layout
+            .cols
+            .get(&col)
+            .and_then(|f| f.style)
+            .map_or_else(|| base.clone(), |xf| style_of(se, xf));
+        let want = wanted.get(&col).map_or(&base, |cell| &cell.style);
+        if **want == *cur {
+            continue;
+        }
+        if **want == *base {
+            se.clear_col_style(col)?;
+        } else {
+            se.set_col_style(col, want)?;
+        }
+    }
     Ok(())
+}
+
+/// Logs the blank cells of the model that the file cannot hold: a blank
+/// cell of a row is the row style, which is `Sheet::row_styles`, and the
+/// default blank cell is xf 0 of the file. The blank places keep the style
+/// of their row or column.
+/// A blank cell with no style (`Style::default()`, as `Cells::from_rows`
+/// gives) states nothing.
+fn warn_unwritten_blanks(se: &mut SheetEdit<'_>, sheet: &Sheet) {
+    let base = style_of(se, 0);
+    let unstated = crate::Style::default();
+    let odd = |style: &crate::Style| *style != *base && *style != unstated;
+    let odd_rows: Vec<usize> = sheet
+        .cells
+        .row_blanks()
+        .filter(|(r, cell)| match sheet.row_styles.get(r) {
+            Some(style) => **style != *cell.style,
+            None => odd(&cell.style),
+        })
+        .map(|(r, _)| r)
+        .collect();
+    if let Some(first) = odd_rows.first() {
+        tracing::warn!(
+            "apply_workbook: sheet {}: the blank cell of row {} ({} rows in all) has a style that row_styles does not give, so it is not written",
+            se.name(),
+            first + 1,
+            odd_rows.len()
+        );
+    }
+    if odd(&sheet.cells.default_blank().style) {
+        tracing::warn!(
+            "apply_workbook: sheet {}: the default blank cell has a style that differs from xf 0 of the file, so it is not written",
+            se.name()
+        );
+    }
 }
 
 fn style_of(se: &mut SheetEdit<'_>, xf: i64) -> std::sync::Arc<crate::Style> {
@@ -470,17 +554,25 @@ fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
         (cell, current.get(&pos).unwrap_or(&empty))
     };
 
-    // The positions of the model, and the cells of the file outside it.
-    let mut positions: Vec<(i64, i64)> = Vec::new();
-    for r in 0..sheet.cells.rows() {
-        positions.extend((0..sheet.cells.cols()).map(|c| (r as i64 + 1, c as i64 + 1)));
-    }
-    let mut outside: Vec<(i64, i64)> = current
-        .keys()
-        .copied()
-        .filter(|pos| wanted(*pos).0.is_none())
+    // The cells of the model and the cells of the file in its range, then
+    // the cells of the file outside it. A blank place of the model that the
+    // file has no cell at is not visited: it takes the style of its row or
+    // column, and the range can hold 2^34 places.
+    let mut inside: BTreeSet<(i64, i64)> = sheet
+        .cells
+        .stored()
+        .map(|(r, c, _)| (r as i64 + 1, c as i64 + 1))
         .collect();
+    let mut outside: Vec<(i64, i64)> = Vec::new();
+    for pos in current.keys().copied() {
+        if wanted(pos).0.is_some() {
+            inside.insert(pos);
+        } else {
+            outside.push(pos);
+        }
+    }
     outside.sort_unstable();
+    let mut positions: Vec<(i64, i64)> = inside.into_iter().collect();
     positions.extend(outside);
 
     // A change of the formula of a shared formula master leaves its members

@@ -180,11 +180,16 @@ impl OpenOptions {
     }
 
     /// The most cells that the sheets of an XLSX or XLS input may lay out,
-    /// summed over the rendered sheets. Each place of the used range of a
-    /// sheet is a table cell with a border, so the cost of the layout
-    /// follows this count, not the count of cells with content. Over the
-    /// budget, the open fails with the `GridTooLarge` error of the reader.
-    /// The default is the reader cap, `omnidoc_xlsx::MAX_GRID_CELLS`.
+    /// summed over the rendered sheets. The frontend writes each place of
+    /// the used range of a sheet as a `td`, and its CSS gives each `td` a
+    /// border (`th, td { border: 1px solid … }`), so the count is the count
+    /// of the laid-out cells (less the places that a merge covers), not
+    /// the count of cells with content. The readers have no cap on a used
+    /// range, as their cells are sparse: this budget is the guard. Over the
+    /// budget, the open fails with the `GridTooLarge` error of the reader
+    /// (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`), with the range of
+    /// the sheet that passed the budget and the budget as `limit`. The
+    /// default is `omnidoc_xlsx::MAX_GRID_CELLS`.
     pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
         self.sheet_cell_budget = cells;
         self

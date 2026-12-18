@@ -1268,3 +1268,127 @@ fn a_custom_format_row_with_no_style_does_not_change() {
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
     assert_eq!(back.sheets[0].row_styles, styled.sheets[0].row_styles);
 }
+
+/// A blank place of the model (a place that `Cells` does not store) is not
+/// written as a cell where the file has none. The first part records that
+/// rule in the output: a styled default blank cell writes no cell and is a
+/// WARN line, as each thing that the editor cannot write. The second part is
+/// the case that the rule bounds: a sheet with one cell at XFD1048576 has a
+/// range of 2^34 places, the readers have no cap on the range, and the
+/// apply of its read model changes nothing.
+#[test]
+fn a_blank_place_of_the_model_is_not_written() {
+    let mut sheet = sheet_of("Sheet1", &[]);
+    let bold = Cell {
+        style: bold_style(),
+        ..plain_cell()
+    };
+    sheet.cells = Cells::new(3, 3, bold);
+    sheet.cells.insert(1, 1, string_cell("b"));
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    };
+    let mut file = File::new();
+    let lines = warnings(&mut file, &book);
+    let places: Vec<(i64, i64)> = file
+        .sheet("Sheet1")
+        .unwrap()
+        .cells()
+        .into_iter()
+        .map(|(r, c, _)| (r, c))
+        .collect();
+    assert_eq!(places, [(2, 2)]);
+    assert!(
+        lines.iter().any(|l| l.contains("default blank cell")),
+        "{lines:?}"
+    );
+
+    // The model that the reader gives of a sheet with a far cell changes
+    // nothing.
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_string(1, 1, "a").unwrap();
+        sheet.set_string(1_048_576, 16_384, "z").unwrap();
+    }
+    let source = file.save().unwrap();
+    let book = Workbook::open_bytes(&source).unwrap();
+    let cells = &book.sheets[0].cells;
+    assert_eq!((cells.rows(), cells.cols()), (1_048_576, 16_384));
+    let mut file = File::edit(source.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert!(differing(&source, &file.save().unwrap()).is_empty());
+}
+
+/// A sheet of 3 x 3 places with cells at A1 and C3 and the blank cell of
+/// column B in yellow.
+fn book_with_a_yellow_column() -> Workbook {
+    let mut sheet = sheet_of("Sheet1", &[]);
+    sheet.cells = Cells::new(3, 3, plain_cell());
+    sheet.cells.insert(0, 0, string_cell("a"));
+    sheet.cells.insert(2, 2, string_cell("c"));
+    let yellow_cell = Cell {
+        style: Arc::new(yellow()),
+        ..plain_cell()
+    };
+    sheet.cells.set_col_blank(1, yellow_cell);
+    Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    }
+}
+
+/// The blank cell of a column is the style of the column: the file gets a
+/// `col` style, and the blank places of the column read back with it.
+#[test]
+fn the_blank_cell_of_a_column_is_written_as_a_column_style() {
+    let book = book_with_a_yellow_column();
+    let mut file = File::new();
+    let lines = warnings(&mut file, &book);
+    assert!(lines.is_empty(), "{lines:?}");
+    let saved = file.save().unwrap();
+    let back = Workbook::open_bytes(&saved).unwrap();
+    for row in 0..3 {
+        assert_eq!(
+            *back.sheets[0].cells.at(row, 1).style,
+            yellow(),
+            "row {row}"
+        );
+    }
+    assert_eq!(back.sheets[0].cells.stored_len(), 2);
+    assert_eq!(values(&back.sheets[0]), values(&book.sheets[0]));
+
+    // The twin: the read model changes nothing, and a model with no column
+    // style removes the style of a column in its range.
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&back).unwrap();
+    assert!(differing(&saved, &file.save().unwrap()).is_empty());
+    let mut plain = back.clone();
+    let blank = plain_cell();
+    plain.sheets[0].cells.set_col_blank(1, blank);
+    let mut file = File::edit(saved).unwrap();
+    file.apply_workbook(&plain).unwrap();
+    let again = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(*again.sheets[0].cells.at(1, 1).style, *plain_style());
+}
+
+/// The blank cell of a row that `row_styles` does not give is not written;
+/// it is a WARN line.
+#[test]
+fn a_row_blank_cell_with_no_row_style_is_a_warning() {
+    let mut book = book_with_a_yellow_column();
+    let bold = Cell {
+        style: bold_style(),
+        ..plain_cell()
+    };
+    book.sheets[0].cells.set_row_blank(1, bold);
+    let mut file = File::new();
+    let lines = warnings(&mut file, &book);
+    assert!(
+        lines.iter().any(|l| l.contains("blank cell of row 2")),
+        "{lines:?}"
+    );
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert!(back.sheets[0].row_styles.is_empty());
+}

@@ -94,7 +94,7 @@ pub(super) fn check_row(row: i64) -> Result<(), Error> {
 }
 
 /// A column of the sheet: 1 to 16384.
-fn check_col(col: i64) -> Result<(), Error> {
+pub(super) fn check_col(col: i64) -> Result<(), Error> {
     if (1..=MAX_SHEET_COLS).contains(&col) {
         Ok(())
     } else {
@@ -553,6 +553,47 @@ impl<'a> SheetEdit<'a> {
             let el = found_mut(cols, i);
             el.remove_attr("width");
             el.remove_attr("customWidth");
+            if is_default_col(el, "") {
+                cols.remove_at(i);
+            }
+        }
+        if cols.elements().next().is_none() {
+            root.remove_at(ci);
+        }
+        Ok(())
+    }
+
+    /// Gives a column the xf `idx`. A `col` range that covers the column
+    /// is split.
+    pub(super) fn set_col_style_index(&mut self, col: i64, idx: i64) -> Result<(), Error> {
+        check_col(col)?;
+        let root = self.doc_mut()?;
+        let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
+        let el = match isolate_col(cols, col) {
+            Some(i) => found_mut(cols, i),
+            None => {
+                let mut el = Element::new("col");
+                el.create_attr("min", &col.to_string());
+                el.create_attr("max", &col.to_string());
+                insert_col_sorted(cols, el)
+            }
+        };
+        el.create_attr("style", &idx.to_string());
+        Ok(())
+    }
+
+    /// Removes the style of a column. A column out of the sheet is an
+    /// error.
+    pub fn clear_col_style(&mut self, col: i64) -> Result<(), Error> {
+        check_col(col)?;
+        let root = self.doc_mut()?;
+        let Some(ci) = root.index_of("cols") else {
+            return Ok(());
+        };
+        let cols = found_mut(root, ci);
+        if let Some(i) = isolate_col(cols, col) {
+            let el = found_mut(cols, i);
+            el.remove_attr("style");
             if is_default_col(el, "") {
                 cols.remove_at(i);
             }

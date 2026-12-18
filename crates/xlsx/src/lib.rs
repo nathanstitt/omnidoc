@@ -42,11 +42,13 @@ use std::sync::Arc;
 
 pub use cells::Cells;
 
-/// The cap on the cells of the used range of one sheet (its rows times its
-/// columns): a full BIFF8 sheet is 65536 × 256 cells. A sheet is converted
-/// with a cell for each place of its range, so a larger range gives
-/// [`Error::GridTooLarge`]: a small hostile file cannot make a conversion
-/// of millions of empty cells.
+/// A cap on the cells of the used ranges of the sheets that a caller lays
+/// out (rows times columns): a full BIFF8 sheet is 65536 × 256 cells. The
+/// reader does not use it, as [`Cells`] is sparse: a sheet of one cell at
+/// XFD1048576 opens as one cell. A caller that makes a cell for each place
+/// of a range (omnidoc lays out each as a table cell) caps the ranges with
+/// it, and gives [`Error::GridTooLarge`] over the cap: a small hostile file
+/// cannot make a conversion of millions of empty cells.
 pub const MAX_GRID_CELLS: usize = 1 << 23;
 
 pub use autofilter::{
@@ -102,9 +104,11 @@ pub enum Error {
     /// A sheet position outside the sheet list.
     #[error("sheet index {index} outside the {count} sheets")]
     SheetIndex { index: i64, count: usize },
-    /// The used range of a sheet has more cells than `limit`: the reader
-    /// cap [`MAX_GRID_CELLS`], or a smaller cell budget of the caller.
-    #[error("used range of {rows}x{cols} cells is more than the limit of {limit} cells")]
+    /// The used range of a sheet (`rows` × `cols`) takes the cells of the
+    /// sheets past `limit`, the cell budget of the caller (by default
+    /// [`MAX_GRID_CELLS`]). The reader does not give it; a caller that caps
+    /// the cells it lays out does.
+    #[error("used range of {rows}x{cols} cells takes the sheets past the limit of {limit} cells")]
     GridTooLarge {
         rows: usize,
         cols: usize,

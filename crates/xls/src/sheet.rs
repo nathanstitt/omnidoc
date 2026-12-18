@@ -6,7 +6,7 @@ use omnidoc_xlsx::{numfmt, Cell, Cells, Merge, Sheet, Value};
 
 use crate::record::{self as rec, le16, le32, le64, Cursor, Record, RecordReader};
 use crate::workbook::{BoundSheet, WbParser};
-use crate::{Corrupt, Error, MAX_GRID_CELLS};
+use crate::{Corrupt, Error};
 
 /// The BIFF8 and BIFF5 sheet limits.
 const MAX_ROWS: usize = 65536;
@@ -381,7 +381,8 @@ impl SheetParser<'_, '_> {
         }
     }
 
-    /// Builds the dense grid from the cell records.
+    /// Builds the sparse grid from the cell records. The used range has no
+    /// cap: a cell far from the others is one cell.
     fn finish(self) -> Result<(), Error> {
         let st = &self.w.styles;
         let s = self.sheet;
@@ -402,13 +403,6 @@ impl SheetParser<'_, '_> {
             return Ok(());
         };
         let max_col = self.cells.iter().map(|c| c.col).max().unwrap_or(0);
-        if (max_row + 1) * (max_col + 1) > MAX_GRID_CELLS {
-            return Err(Error::GridTooLarge {
-                rows: max_row + 1,
-                cols: max_col + 1,
-                limit: MAX_GRID_CELLS,
-            });
-        }
         // A cell with no record has the style of its row, else of its
         // column, else the default xf.
         let blank = |xf: usize| {
@@ -567,5 +561,16 @@ mod tests {
             .get(1, 1)
             .map(|c| std::sync::Arc::strong_count(&c.style));
         assert!(blank < Some(10), "the blank style is held {blank:?} times");
+    }
+
+    // The reader has no cap on the used range: a cell at the last place
+    // of a BIFF8 sheet is one cell. The caller caps the range that it lays
+    // out (`OpenOptions::sheet_cell_budget` of omnidoc).
+    #[test]
+    fn a_cell_at_the_last_place_of_a_sheet_is_one_cell() {
+        let wb = crate::workbook::parse_workbook(&workbook(&[blank_at(65_535, 255)])).unwrap();
+        let cells = &wb.sheets[0].cells;
+        assert_eq!((cells.rows(), cells.cols()), (65_536, 256));
+        assert_eq!(cells.stored_len(), 1);
     }
 }
