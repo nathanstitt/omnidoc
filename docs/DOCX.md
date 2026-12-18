@@ -44,12 +44,6 @@ NOT done.
 - **Editor: the errors of the ZIP copy** — a stored entry that the save cannot read raw is
   `Error::NotZip`, and a failure of the ZIP writer (an entry over 4 GB) is `Error::TooLarge`;
   neither names the part. A variant that names the part needs an `Error` change.
-- **Render: the images of headers, footers, notes and comments** — the model holds the
-  relationships of each part (`HeaderFooter::rels`, `Notes::rels`, `Document::comment_rels`),
-  but the lowering in `crates/omnidoc/src/docx.rs` (`media_loader`) loads images by the ids of
-  the main part only, so an image in a header or a note shows the media that the main part's id
-  names, or none. The fix changes the render of such files, so it is a change of its own: a
-  loader for each part, keyed by part and id.
 - **Editor: the text split around a run-level unknown element** — in the mode `keep_unknown`,
   `<w:t>a</w:t><w:lastRenderedPageBreak/><w:t>b</w:t>` is three runs (`a`, the element, `b`); the
   default read gives one run `ab`. The layout makes two text boxes of `a` and `b`. The pixels of

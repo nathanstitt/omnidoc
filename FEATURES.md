@@ -781,7 +781,9 @@ bullet's design rationale is in its PR:
 - **DOCX fidelity**: lists/numbering, tables, images, headers/footers, and multi-section documents.
   Lowering lets most of these reuse the CSS engine's existing vocabulary.
 - Native DOCX pagination applies the page size and margins of each Next Page section.
-  Default headers and footers carry forward when the next section inherits them.
+  Default headers and footers carry forward when the next section inherits them. An image in a
+  header, a footer, a note or a comment loads by the relationships of its own part, keyed by part
+  and id: an id that the main part also has does not show the image of the main part.
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.
