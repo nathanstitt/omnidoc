@@ -383,14 +383,14 @@ impl SheetEdit<'_> {
     }
 
     /// The `s` of a cell, created when absent, and whether it had one.
-    fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
+    pub(super) fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
         check_cell(row, col)?;
         let row_el = self.ensure_row(row)?;
         let c = ensure_cell(row_el, row, col);
         Ok((attr_int(c, "s"), c.has_attr("s")))
     }
 
-    fn set_cell_s(&mut self, row: i64, col: i64, s: i64) -> Result<(), Error> {
+    pub(super) fn set_cell_s(&mut self, row: i64, col: i64, s: i64) -> Result<(), Error> {
         let row_el = self.ensure_row(row)?;
         if let Some(i) = find_cell(row_el, row, col) {
             super::found_mut(row_el, i).create_attr("s", &s.to_string());

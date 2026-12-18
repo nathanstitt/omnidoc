@@ -1,0 +1,595 @@
+//! `File::apply_workbook`: the editor file holds a whole `Workbook` model.
+//!
+//! Each item is read from the file first and a setter runs only when the
+//! item differs, because a setter of the editor makes its part dirty even
+//! when it writes the value that the part holds. A host that patches a
+//! source file with a model that came from it so changes only the parts that
+//! the model changes, and the other parts keep their stored bytes.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use omnidoc_xml::number::parse_float;
+
+use super::features::WORKBOOK_ORDER;
+use super::sheet::{CellData, SheetEdit};
+use super::{File, WORKBOOK};
+use crate::parse::{int_or_limit, on_off, parse_ref, MAX_SHEET_COLS};
+use crate::{Cell, Error, Merge, Range, Sheet, Value, Workbook};
+
+impl File {
+    /// Makes the file hold `workbook`: each sheet, cell, size, style and feature of the model. It reads each item first and
+    /// changes only what differs, so a sheet that the model does not change keeps its stored bytes at `save`.
+    ///
+    /// A sheet of the model matches the sheet of the file at the same position, so the
+    /// order of the file follows the model. A sheet that the file has and the model has not is
+    /// deleted, and a sheet that only the model has is added. The pivot tables of the file stay as they are.
+    ///
+    /// A case that the editor cannot write is logged as a `tracing` WARN event and skipped: a model
+    /// with no sheet, an error value with no formula, a default font that differs, and a default
+    /// row height of 0 on a sheet that has one.
+    pub fn apply_workbook(&mut self, workbook: &Workbook) -> Result<(), Error> {
+        if workbook.sheets.is_empty() {
+            tracing::warn!("apply_workbook: the model has no sheet, so the file is left as it is");
+            return Ok(());
+        }
+        self.apply_date_system(workbook.date1904)?;
+        self.apply_sheet_list(&workbook.sheets)?;
+        for sheet in &workbook.sheets {
+            apply_sheet(&mut self.sheet(&sheet.name)?, sheet)?;
+        }
+        if self.defined_names() != workbook.defined_names {
+            self.set_defined_names(&workbook.defined_names)?;
+        }
+        if self.default_font() != workbook.default_font {
+            tracing::warn!(
+                "apply_workbook: the default font of the model differs from the file, and the editor cannot change it"
+            );
+        }
+        Ok(())
+    }
+
+    fn apply_date_system(&mut self, date1904: bool) -> Result<(), Error> {
+        if self.date1904() == date1904 {
+            return Ok(());
+        }
+        let pr = self
+            .root_mut(WORKBOOK)?
+            .ensure_child_in_order("workbookPr", WORKBOOK_ORDER);
+        if date1904 {
+            pr.create_attr("date1904", "1");
+        } else {
+            pr.remove_attr("date1904");
+        }
+        Ok(())
+    }
+
+    /// The sheets of the file are the sheets of the model, by position.
+    fn apply_sheet_list(&mut self, sheets: &[Sheet]) -> Result<(), Error> {
+        let current = self.sheet_names();
+        let keep = current.len().min(sheets.len());
+        let mut taken: HashSet<String> = current.iter().cloned().collect();
+        // A name that another sheet holds goes through a temporary name, so
+        // that two sheets can swap their names.
+        let mut pending = Vec::new();
+        for (i, (old, sheet)) in current.iter().zip(sheets).enumerate().take(keep) {
+            if *old == sheet.name {
+                continue;
+            }
+            if taken.contains(&sheet.name) {
+                let mut n = i;
+                let temp = loop {
+                    let t = format!("omnidoc-apply-{n}");
+                    if !taken.contains(&t) {
+                        break t;
+                    }
+                    n += 1;
+                };
+                taken.insert(temp.clone());
+                self.sheet(old)?.set_name(&temp)?;
+                pending.push((temp, sheet.name.clone()));
+            } else {
+                self.sheet(old)?.set_name(&sheet.name)?;
+                taken.insert(sheet.name.clone());
+            }
+        }
+        for (temp, name) in pending {
+            self.sheet(&temp)?.set_name(&name)?;
+        }
+        for sheet in &sheets[keep..] {
+            self.add_sheet(&sheet.name)?;
+        }
+        // A sheet is shown before another is hidden: the last visible sheet
+        // cannot be hidden.
+        for show in [true, false] {
+            for sheet in sheets {
+                let mut edit = self.sheet(&sheet.name)?;
+                let shown = sheet.visibility == crate::Visibility::Visible;
+                if shown == show && edit.visibility() != sheet.visibility {
+                    edit.set_visibility(sheet.visibility)?;
+                }
+            }
+        }
+        for name in self.sheet_names().into_iter().skip(sheets.len()) {
+            self.delete_sheet(&name)?;
+        }
+        Ok(())
+    }
+}
+
+fn apply_sheet(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
+    apply_view(se, sheet)?;
+    apply_sizes(se, sheet)?;
+    apply_cells(se, sheet)?;
+    apply_features(se, sheet)
+}
+
+/// Two numbers are the same when they are equal, or both are not a number
+/// (a model can hold NaN, which is not equal to itself).
+fn same_f64(a: f64, b: f64) -> bool {
+    a == b || (a.is_nan() && b.is_nan())
+}
+
+/// A date is the same when its time is: the serial follows the date system of
+/// the file.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => same_f64(*x, *y),
+        (Value::Date { time: x, .. }, Value::Date { time: y, .. }) => x == y,
+        _ => a == b,
+    }
+}
+
+fn apply_view(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
+    if !sheet
+        .tab_color_rgb
+        .eq_ignore_ascii_case(&se.tab_color_rgb())
+    {
+        se.set_tab_color(&sheet.tab_color_rgb);
+    }
+    if read_frozen(se) != (sheet.frozen_rows, sheet.frozen_cols) {
+        se.set_frozen(sheet.frozen_rows, sheet.frozen_cols)?;
+    }
+    if se.show_grid_lines() == sheet.hide_grid_lines {
+        se.set_show_grid_lines(!sheet.hide_grid_lines);
+    }
+    Ok(())
+}
+
+/// The frozen rows and columns as the reader of the model counts them: a
+/// split of `2.0` is 2 (`SheetEdit::frozen` reads only an integer).
+fn read_frozen(se: &mut SheetEdit<'_>) -> (i64, i64) {
+    let pane = se
+        .doc()
+        .ok()
+        .and_then(|r| r.child("sheetViews"))
+        .and_then(|v| v.child("sheetView"))
+        .and_then(|v| v.child("pane"));
+    let split = |p: &crate::dom::Element, key: &str| {
+        parse_float(p.attr_or(key, "")).map_or(0, |f| f as i64)
+    };
+    match pane {
+        Some(p) if matches!(p.attr_or("state", ""), "frozen" | "frozenSplit") => {
+            (split(p, "ySplit"), split(p, "xSplit"))
+        }
+        _ => (0, 0),
+    }
+}
+
+/// What a row element says.
+struct RowFacts {
+    height: Option<f64>,
+    hidden: bool,
+    /// The xf of a row with a custom format.
+    style: Option<i64>,
+}
+
+/// What a `col` element says about one column.
+struct ColFacts {
+    width: Option<f64>,
+    hidden: bool,
+    style: Option<i64>,
+}
+
+/// The rows and columns of the file, by one-based number.
+#[derive(Default)]
+struct Layout {
+    rows: BTreeMap<i64, RowFacts>,
+    cols: BTreeMap<i64, ColFacts>,
+}
+
+fn read_layout(se: &mut SheetEdit<'_>) -> Layout {
+    let mut layout = Layout::default();
+    let Ok(root) = se.doc() else {
+        return layout;
+    };
+    if let Some(data) = root.child("sheetData") {
+        for row in data.children_named("row") {
+            let number = int_or_limit(row.attr_or("r", "0"));
+            if number < 1 {
+                continue;
+            }
+            let custom = on_off(row.attr_or("customFormat", ""));
+            layout.rows.entry(number).or_insert_with(|| RowFacts {
+                height: parse_float(row.attr_or("ht", "")),
+                hidden: on_off(row.attr_or("hidden", "")),
+                style: custom.then(|| int_or_limit(row.attr_or("s", "0"))),
+            });
+        }
+    }
+    if let Some(cols) = root.child("cols") {
+        for col in cols.children_named("col") {
+            let low = int_or_limit(col.attr_or("min", "0")).max(1);
+            let high = int_or_limit(col.attr_or("max", "0")).min(MAX_SHEET_COLS);
+            for number in low..=high {
+                layout.cols.entry(number).or_insert_with(|| ColFacts {
+                    width: parse_float(col.attr_or("width", "")),
+                    hidden: on_off(col.attr_or("hidden", "")),
+                    style: Some(int_or_limit(col.attr_or("style", "0"))).filter(|s| *s > 0),
+                });
+            }
+        }
+    }
+    layout
+}
+
+fn apply_sizes(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
+    if !same_f64(se.default_row_height(), sheet.default_row_height) {
+        if sheet.default_row_height > 0.0 {
+            se.set_default_row_height(sheet.default_row_height)?;
+        } else {
+            tracing::warn!(
+                "apply_workbook: sheet {}: the editor cannot remove the default row height",
+                se.name()
+            );
+        }
+    }
+    // A width of 0 is not set (the field is never 0 in a model that was read).
+    if sheet.default_col_width > 0.0 && !same_f64(se.default_col_width(), sheet.default_col_width) {
+        se.set_default_col_width(sheet.default_col_width)?;
+    }
+    let merges: Vec<Range> = sheet.merges.iter().map(merge_range).collect();
+    if se.merges() != merges {
+        se.set_merges(&merges);
+    }
+    let layout = read_layout(se);
+    apply_rows(se, sheet, &layout)?;
+    apply_cols(se, sheet, &layout)
+}
+
+/// A merge is zero-based with spans; a range is one-based with its corners.
+fn merge_range(m: &Merge) -> Range {
+    Range {
+        start_row: m.row as i64 + 1,
+        start_col: m.col as i64 + 1,
+        end_row: (m.row + m.row_span) as i64,
+        end_col: (m.col + m.col_span) as i64,
+    }
+}
+
+fn apply_rows(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<(), Error> {
+    let mut rows: BTreeSet<i64> = layout.rows.keys().copied().collect();
+    let model_rows = sheet
+        .row_heights
+        .keys()
+        .chain(sheet.row_styles.keys())
+        .chain(sheet.hidden_rows.iter());
+    rows.extend(model_rows.map(|r| *r as i64 + 1));
+    for row in rows {
+        let index = (row - 1) as usize;
+        let facts = layout.rows.get(&row);
+        let cur_height = facts.and_then(|f| f.height);
+        match (sheet.row_heights.get(&index), cur_height) {
+            (Some(w), Some(c)) if same_f64(*w, c) => {}
+            (Some(w), _) => se.set_row_height(row, *w)?,
+            (None, Some(_)) => se.clear_row_height(row)?,
+            (None, None) => {}
+        }
+        let hidden = sheet.hidden_rows.contains(&index);
+        if facts.is_some_and(|f| f.hidden) != hidden {
+            se.set_row_hidden(row, hidden)?;
+        }
+        let cur_style = facts.and_then(|f| f.style).map(|xf| style_of(se, xf));
+        match (sheet.row_styles.get(&index), cur_style) {
+            (Some(w), Some(c)) if **w == *c => {}
+            (Some(w), _) => se.set_row_style(row, w)?,
+            (None, Some(_)) => se.clear_row_style(row)?,
+            (None, None) => {}
+        }
+    }
+    Ok(())
+}
+
+fn apply_cols(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<(), Error> {
+    let mut cols: BTreeSet<i64> = layout.cols.keys().copied().collect();
+    let model_cols = sheet.col_widths.keys().chain(sheet.hidden_cols.iter());
+    cols.extend(model_cols.map(|c| *c as i64 + 1));
+    for col in cols {
+        let index = (col - 1) as usize;
+        let facts = layout.cols.get(&col);
+        match (sheet.col_widths.get(&index), facts.and_then(|f| f.width)) {
+            (Some(w), Some(c)) if same_f64(*w, c) => {}
+            (Some(w), _) => se.set_col_width(col, *w)?,
+            (None, Some(_)) => se.clear_col_width(col)?,
+            (None, None) => {}
+        }
+        let hidden = sheet.hidden_cols.contains(&index);
+        if facts.is_some_and(|f| f.hidden) != hidden {
+            se.set_col_hidden(col, hidden)?;
+        }
+    }
+    Ok(())
+}
+
+fn style_of(se: &mut SheetEdit<'_>, xf: i64) -> std::sync::Arc<crate::Style> {
+    se.file.resolved_styles().style_for(xf)
+}
+
+/// The shared formulas of a sheet: the master of each group, and the cells
+/// that belong to a group.
+#[derive(Default)]
+struct Shared {
+    /// `si` to the position and the text of the master.
+    masters: HashMap<i64, (i64, i64, String)>,
+    /// The position of each cell with an `si` to its `si`.
+    groups: HashMap<(i64, i64), i64>,
+}
+
+fn read_shared(se: &mut SheetEdit<'_>) -> Shared {
+    let mut shared = Shared::default();
+    let Some(data) = se.doc().ok().and_then(|r| r.child("sheetData")) else {
+        return shared;
+    };
+    for cell in data
+        .children_named("row")
+        .flat_map(|r| r.children_named("c"))
+    {
+        let Some((row, col)) = parse_ref(cell.attr_or("r", "")) else {
+            continue;
+        };
+        let Some(f) = cell.child("f") else {
+            continue;
+        };
+        let Some(si) = f
+            .attr_or("si", "")
+            .parse::<i64>()
+            .ok()
+            .filter(|si| *si >= 0)
+        else {
+            continue;
+        };
+        let (row, col) = (row as i64 + 1, col as i64 + 1);
+        shared.groups.insert((row, col), si);
+        let text = f.text();
+        if !text.is_empty() {
+            shared.masters.entry(si).or_insert((row, col, text));
+        }
+    }
+    shared
+}
+
+/// Writes the cells of the model that differ from the file.
+fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
+    let layout = read_layout(se);
+    let shared = read_shared(se);
+    let mut current: HashMap<(i64, i64), CellData> = se
+        .cells()
+        .into_iter()
+        .map(|(r, c, data)| ((r, c), data))
+        .collect();
+    // A member of a shared formula reads with no formula text; its formula is
+    // the master's, moved.
+    for (pos, si) in &shared.groups {
+        let Some((m_row, m_col, text)) = shared.masters.get(si) else {
+            continue;
+        };
+        if let Some(data) = current.get_mut(pos).filter(|d| d.formula.is_empty()) {
+            let (dr, dc) = (pos.0 - m_row, pos.1 - m_col);
+            data.formula = crate::formula::shift_formula(text, dr, dc);
+        }
+    }
+
+    let empty = CellData::default();
+    let wanted = |pos: (i64, i64)| {
+        let cell = usize::try_from(pos.0 - 1)
+            .ok()
+            .zip(usize::try_from(pos.1 - 1).ok())
+            .and_then(|(r, c)| sheet.cells.get(r)?.get(c));
+        (cell, current.get(&pos).unwrap_or(&empty))
+    };
+
+    // The positions of the model, and the cells of the file outside it.
+    let mut positions: Vec<(i64, i64)> = Vec::new();
+    for (r, row) in sheet.cells.iter().enumerate() {
+        positions.extend((0..row.len()).map(|c| (r as i64 + 1, c as i64 + 1)));
+    }
+    let mut outside: Vec<(i64, i64)> = current
+        .keys()
+        .copied()
+        .filter(|pos| wanted(*pos).0.is_none())
+        .collect();
+    outside.sort_unstable();
+    positions.extend(outside);
+
+    // A change of a shared formula master leaves its members with no master,
+    // so each member becomes a formula of its own first.
+    let mut unshare: HashSet<i64> = HashSet::new();
+    for pos in &positions {
+        let (cell, cur) = wanted(*pos);
+        let (value, formula) = cell.map_or((&Value::Empty, ""), |c| (&c.value, c.formula.as_str()));
+        let is_master = shared
+            .groups
+            .get(pos)
+            .is_some_and(|si| shared.masters.get(si).is_some_and(|m| (m.0, m.1) == *pos));
+        if is_master && value_differs(value, formula, cur) {
+            unshare.extend(shared.groups.get(pos));
+        }
+    }
+    for (pos, si) in &shared.groups {
+        let is_master = shared.masters.get(si).is_some_and(|m| (m.0, m.1) == *pos);
+        if is_master || !unshare.contains(si) {
+            continue;
+        }
+        if let Some(data) = current.get(pos) {
+            se.set_formula(pos.0, pos.1, &data.formula, &data.value)?;
+        }
+    }
+
+    let mut touched: Option<Range> = None;
+    for pos in positions {
+        let (cell, cur) = wanted(pos);
+        let mut wrote = false;
+        if let Some(cell) = cell {
+            let cur_xf = match current.get(&pos) {
+                Some(data) => data.style_id,
+                None => implicit_xf(&layout, pos),
+            };
+            wrote |= apply_style(se, pos, cell, cur_xf)?;
+        }
+        let (value, formula) = cell.map_or((&Value::Empty, ""), |c| (&c.value, c.formula.as_str()));
+        if value_differs(value, formula, cur) {
+            wrote |= write_value(se, pos, value, formula)?;
+        }
+        if wrote {
+            touched = Some(grow(touched, pos));
+        }
+    }
+    if let Some(used) = touched {
+        let declared = se.dimension();
+        let bounds = declared.map_or(used, |d| union(d, used));
+        if declared != Some(bounds) {
+            se.set_dimension(bounds);
+        }
+    }
+    Ok(())
+}
+
+fn grow(range: Option<Range>, pos: (i64, i64)) -> Range {
+    let cell = Range {
+        start_row: pos.0,
+        start_col: pos.1,
+        end_row: pos.0,
+        end_col: pos.1,
+    };
+    range.map_or(cell, |r| union(r, cell))
+}
+
+fn union(a: Range, b: Range) -> Range {
+    Range {
+        start_row: a.start_row.min(b.start_row),
+        start_col: a.start_col.min(b.start_col),
+        end_row: a.end_row.max(b.end_row),
+        end_col: a.end_col.max(b.end_col),
+    }
+}
+
+/// The xf of a cell that has no element: the row's, else the column's, else
+/// the first.
+fn implicit_xf(layout: &Layout, pos: (i64, i64)) -> i64 {
+    layout
+        .rows
+        .get(&pos.0)
+        .and_then(|r| r.style)
+        .or_else(|| layout.cols.get(&pos.1).and_then(|c| c.style))
+        .unwrap_or(0)
+}
+
+fn value_differs(value: &Value, formula: &str, cur: &CellData) -> bool {
+    let formula = formula.strip_prefix('=').unwrap_or(formula);
+    cur.formula != formula || !same_value(&cur.value, value)
+}
+
+/// Gives the cell the style of the model. The xf that the model names stays
+/// when it exists in the file and has the style; else the style gets an xf.
+fn apply_style(
+    se: &mut SheetEdit<'_>,
+    pos: (i64, i64),
+    cell: &Cell,
+    cur_xf: i64,
+) -> Result<bool, Error> {
+    let table = se.file.resolved_styles();
+    if *table.style_for(cur_xf) == *cell.style {
+        return Ok(false);
+    }
+    let named = usize::try_from(cell.style_id)
+        .is_ok_and(|i| i < table.xf_count() && *table.style_for(cell.style_id) == *cell.style);
+    if named {
+        se.cell_style_index(pos.0, pos.1)?;
+        se.set_cell_s(pos.0, pos.1, cell.style_id)?;
+    } else {
+        se.set_cell_style(pos.0, pos.1, &cell.style)?;
+    }
+    Ok(true)
+}
+
+/// Writes a value and a formula. False when the editor has no setter.
+fn write_value(
+    se: &mut SheetEdit<'_>,
+    pos: (i64, i64),
+    value: &Value,
+    formula: &str,
+) -> Result<bool, Error> {
+    let (row, col) = pos;
+    if !formula.is_empty() {
+        se.set_formula(row, col, formula, value)?;
+        return Ok(true);
+    }
+    match value {
+        Value::Empty => se.clear_cell(row, col),
+        Value::String(s) => se.set_string(row, col, s)?,
+        Value::Number(n) => se.set_number(row, col, *n)?,
+        Value::Bool(b) => se.set_bool(row, col, *b)?,
+        Value::Date { time, .. } => se.set_date(row, col, *time)?,
+        Value::Error(_) => {
+            tracing::warn!(
+                "apply_workbook: sheet {}, row {row}, column {col}: the editor cannot write an error value with no formula, so the cell is left as it is",
+                se.name()
+            );
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn apply_features(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
+    let comments = se.comments();
+    if comments != sheet.comments {
+        for old in &comments {
+            let kept = sheet
+                .comments
+                .iter()
+                .any(|c| c.row == old.row && c.col == old.col);
+            if !kept {
+                se.remove_comment(old.row, old.col)?;
+            }
+        }
+        for new in sheet.comments.iter().filter(|c| !comments.contains(c)) {
+            se.set_comment(new.clone())?;
+        }
+    }
+    if se.hyperlinks() != sheet.hyperlinks {
+        se.set_hyperlinks(&sheet.hyperlinks)?;
+    }
+    if se.conditional_formats() != sheet.cond_fmts {
+        se.set_conditional_formats(&sheet.cond_fmts)?;
+    }
+    if se.auto_filter() != sheet.auto_filter {
+        se.set_auto_filter(sheet.auto_filter.as_ref())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nan_is_the_same_as_nan() {
+        assert!(same_f64(f64::NAN, f64::NAN));
+        assert!(!same_f64(f64::NAN, 1.0));
+        assert!(same_value(
+            &Value::Number(f64::NAN),
+            &Value::Number(f64::NAN)
+        ));
+        assert!(!same_value(&Value::Number(f64::NAN), &Value::Number(0.0)));
+    }
+}

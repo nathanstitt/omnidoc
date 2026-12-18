@@ -1,0 +1,768 @@
+//! `File::apply_workbook`: the file holds a whole model, and a part that the
+//! model does not change keeps its stored bytes.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use omnidoc_xlsx::{
+    Cell, DateTime, File, Fill, Font, Merge, Sheet, Style, Value, Visibility, Workbook,
+};
+
+fn testdata() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
+}
+
+/// The real workbooks of the repository, by name.
+fn fixtures() -> Vec<(String, Vec<u8>)> {
+    let root = testdata();
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("external/xlsx"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "xlsx"))
+        .collect();
+    paths.push(root.join("xlsx/google-export.xlsx"));
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            (name, std::fs::read(path).unwrap())
+        })
+        .collect()
+}
+
+/// An entry of a package: its stored bytes and its content.
+struct Entry {
+    raw: Vec<u8>,
+    content: Vec<u8>,
+}
+
+/// The entries of a package, in order.
+fn entries(bytes: &[u8]) -> Vec<(String, Entry)> {
+    let archive = omnidoc_zip::Archive::new(bytes).unwrap();
+    archive
+        .files
+        .iter()
+        .map(|f| {
+            let entry = Entry {
+                raw: archive.raw(f).unwrap().to_vec(),
+                content: archive.read(f, u64::MAX).unwrap(),
+            };
+            (String::from_utf8_lossy(&f.name).into_owned(), entry)
+        })
+        .collect()
+}
+
+fn contents(bytes: &[u8]) -> BTreeMap<String, Vec<u8>> {
+    entries(bytes)
+        .into_iter()
+        .map(|(name, e)| (name, e.content))
+        .collect()
+}
+
+/// The text of a part.
+fn part_text(bytes: &[u8], name: &str) -> String {
+    String::from_utf8(contents(bytes)[name].clone()).unwrap()
+}
+
+/// The names of the parts whose content differs, or that one package lacks.
+fn differing(before: &[u8], after: &[u8]) -> Vec<String> {
+    let (a, b) = (contents(before), contents(after));
+    let mut names: Vec<String> = a
+        .keys()
+        .chain(b.keys())
+        .filter(|name| a.get(*name) != b.get(*name))
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The text after `key="` up to the next quote, from `from`.
+fn attr_after(text: &str, from: usize, key: &str) -> (String, usize) {
+    let pat = format!("{key}=\"");
+    let at = from + text[from..].find(&pat).unwrap() + pat.len();
+    let end = at + text[at..].find('"').unwrap();
+    (text[at..end].to_string(), end)
+}
+
+/// The part of the first sheet of a package.
+fn first_sheet_part(bytes: &[u8]) -> String {
+    let book = part_text(bytes, "xl/workbook.xml");
+    let at = book.find("<sheet ").unwrap();
+    let end = at + book[at..].find('>').unwrap();
+    let tag = &book[at..end];
+    let (rid, _) = attr_after(tag, 0, ":id");
+    let rels = part_text(bytes, "xl/_rels/workbook.xml.rels");
+    let mut from = 0;
+    while let Some(i) = rels[from..].find("<Relationship ") {
+        let start = from + i;
+        let stop = start + rels[start..].find('>').unwrap();
+        let rel = &rels[start..stop];
+        if attr_after(rel, 0, "Id").0 == rid {
+            let (target, _) = attr_after(rel, 0, "Target");
+            return match target.strip_prefix('/') {
+                Some(t) => t.to_string(),
+                None => format!("xl/{target}"),
+            };
+        }
+        from = stop;
+    }
+    panic!("no relationship {rid}");
+}
+
+/// The default font of a blank file.
+fn calibri() -> Font {
+    Font {
+        size: 11.0,
+        name: "Calibri".into(),
+        ..Font::default()
+    }
+}
+
+fn book_base() -> Workbook {
+    Workbook {
+        default_font: calibri(),
+        ..Workbook::default()
+    }
+}
+
+/// The style that a file gives a cell with no format.
+fn plain_style() -> Arc<Style> {
+    Arc::new(Style {
+        font: calibri(),
+        fill: Fill {
+            pattern: "none".into(),
+            ..Fill::default()
+        },
+        ..Style::default()
+    })
+}
+
+fn plain_cell() -> Cell {
+    Cell {
+        style: plain_style(),
+        ..Cell::default()
+    }
+}
+
+/// Where two parts first differ, with some text around it.
+fn first_difference(a: &[u8], b: &[u8]) -> String {
+    let at = a
+        .iter()
+        .zip(b)
+        .position(|(x, y)| x != y)
+        .unwrap_or(a.len().min(b.len()));
+    let around = |v: &[u8]| {
+        String::from_utf8_lossy(&v[at.saturating_sub(120)..(at + 120).min(v.len())]).into_owned()
+    };
+    format!("at {at}\n was: {}\n now: {}", around(a), around(b))
+}
+
+fn string_cell(text: &str) -> Cell {
+    Cell {
+        text: text.into(),
+        value: Value::String(text.into()),
+        ..plain_cell()
+    }
+}
+
+fn sheet_of(name: &str, texts: &[&str]) -> Sheet {
+    Sheet {
+        name: name.into(),
+        cells: vec![texts.iter().map(|t| string_cell(t)).collect()],
+        default_row_height: 15.0,
+        default_col_width: 8.43,
+        ..Sheet::default()
+    }
+}
+
+/// A blank file that holds `book`, saved.
+fn saved_from(book: &Workbook) -> Vec<u8> {
+    let mut file = File::new();
+    file.apply_workbook(book).unwrap();
+    file.save().unwrap()
+}
+
+fn values(sheet: &Sheet) -> Vec<Vec<Value>> {
+    sheet
+        .cells
+        .iter()
+        .map(|row| row.iter().map(|c| c.value.clone()).collect())
+        .collect()
+}
+
+/// B2, test W0: a setter that writes the value that the part already holds
+/// still makes the part dirty, so `apply_workbook` has to compare first.
+#[test]
+fn an_equal_set_still_dirties() {
+    // The source writes the number as `1.50`; the editor writes `1.5`, so a
+    // part that the editor writes differs from the source in its content.
+    let mut file = File::new();
+    file.sheet("Sheet1").unwrap().set_number(1, 1, 1.5).unwrap();
+    let plain = file.save().unwrap();
+    let source = {
+        let mut w = omnidoc_zip::Writer::new();
+        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+        for (name, e) in entries(&plain) {
+            let content = if name == "xl/worksheets/sheet1.xml" {
+                String::from_utf8(e.content)
+                    .unwrap()
+                    .replace("<v>1.5</v>", "<v>1.50</v>")
+                    .into_bytes()
+            } else {
+                e.content
+            };
+            w.add_deflated(name.as_bytes(), &content, time, date)
+                .unwrap();
+        }
+        w.finish().unwrap()
+    };
+    assert!(part_text(&source, "xl/worksheets/sheet1.xml").contains("<v>1.50</v>"));
+
+    let mut file = File::edit(source.clone()).unwrap();
+    assert_eq!(
+        file.sheet("Sheet1").unwrap().cell(1, 1).value,
+        Value::Number(1.5)
+    );
+    file.sheet("Sheet1").unwrap().set_number(1, 1, 1.5).unwrap();
+    let after = file.save().unwrap();
+    assert_eq!(differing(&source, &after), ["xl/worksheets/sheet1.xml"]);
+}
+
+/// W1: the model that the reader gave, applied to the file it came from,
+/// changes no part.
+#[test]
+fn apply_of_the_read_model_changes_nothing() {
+    for (name, bytes) in fixtures() {
+        let book = Workbook::open_bytes(&bytes).unwrap();
+        let mut file = File::edit(bytes.clone()).unwrap();
+        file.apply_workbook(&book).unwrap();
+        let saved = file.save().unwrap();
+        let (before, after) = (entries(&bytes), entries(&saved));
+        let names =
+            |list: &[(String, Entry)]| list.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&before), names(&after), "{name}: the parts");
+        for ((part, was), (_, now)) in before.iter().zip(&after) {
+            assert!(
+                was.content == now.content,
+                "{name}: the content of {part}: {}",
+                first_difference(&was.content, &now.content)
+            );
+            assert_eq!(was.raw, now.raw, "{name}: the stored bytes of {part}");
+        }
+    }
+}
+
+/// W2: the twin of W1. One changed cell dirties its sheet and the parts that
+/// a change of a value touches, and no other part.
+#[test]
+fn one_changed_cell_dirties_one_sheet() {
+    let mut checked = 0;
+    for (name, bytes) in fixtures() {
+        let mut book = Workbook::open_bytes(&bytes).unwrap();
+        let Some(cell) = book
+            .sheets
+            .first_mut()
+            .and_then(|s| s.cells.first_mut())
+            .and_then(|row| row.first_mut())
+        else {
+            continue;
+        };
+        cell.value = Value::String("changed by the test".into());
+        cell.formula = String::new();
+        let mut file = File::edit(bytes.clone()).unwrap();
+        file.apply_workbook(&book).unwrap();
+        let saved = file.save().unwrap();
+
+        let sheet = first_sheet_part(&bytes);
+        let allowed = [
+            sheet.as_str(),
+            "xl/calcChain.xml",
+            "[Content_Types].xml",
+            "xl/_rels/workbook.xml.rels",
+        ];
+        let changed = differing(&bytes, &saved);
+        assert!(changed.contains(&sheet), "{name}: {sheet} must change");
+        for part in &changed {
+            assert!(allowed.contains(&part.as_str()), "{name}: {part} changed");
+        }
+        let reread = Workbook::open_bytes(&saved).unwrap();
+        assert_eq!(
+            reread.sheets[0].cells[0][0].value,
+            Value::String("changed by the test".into()),
+            "{name}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 5, "{checked} files checked");
+}
+
+/// A change of a shared formula master must not leave its members with no
+/// formula.
+#[test]
+fn a_changed_shared_formula_master_keeps_its_members() {
+    let bytes = std::fs::read(testdata().join("xlsx/google-export.xlsx")).unwrap();
+    let mut book = Workbook::open_bytes(&bytes).unwrap();
+    // BC2 is the master of `BC2:BC33`; BC3 and BC33 are members.
+    let (master, member, last) = ((1, 54), (2, 54), (32, 54));
+    let cells = &mut book.sheets[0].cells;
+    assert_eq!(cells[master.0][master.1].formula, "SUM(C2:BB2)");
+    assert_eq!(cells[member.0][member.1].formula, "SUM(C3:BB3)");
+    let member_value = cells[member.0][member.1].value.clone();
+    cells[master.0][master.1].formula = "SUM(C2:BA2)".into();
+
+    let mut file = File::edit(bytes).unwrap();
+    file.apply_workbook(&book).unwrap();
+    let reread = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    let cells = &reread.sheets[0].cells;
+    assert_eq!(cells[master.0][master.1].formula, "SUM(C2:BA2)");
+    assert_eq!(cells[member.0][member.1].formula, "SUM(C3:BB3)");
+    assert_eq!(cells[member.0][member.1].value, member_value);
+    assert_eq!(cells[last.0][last.1].formula, "SUM(C33:BB33)");
+}
+
+/// The golden workbook is a fixture of the JSON form, not a consistent file.
+/// The changes keep every field that the editor writes, and drop what no
+/// file can hold: the bytes of a rule are not XML, a number with a date
+/// format reads back as a date, an error with no formula has no writer, the
+/// serial of a date follows the date system, and an empty padding cell has
+/// no element.
+#[cfg(feature = "serde")]
+fn golden_workbook() -> Workbook {
+    let text = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serde_golden.json"),
+    )
+    .unwrap();
+    let mut book: Workbook = serde_json::from_str(&text).unwrap();
+    let plain = Arc::new(Style {
+        num_fmt_id: 0,
+        num_fmt: String::new(),
+        ..(*book.sheets[0].cells[0][0].style).clone()
+    });
+    let sheet = &mut book.sheets[0];
+    sheet.cells[0].pop();
+    for cell in &mut sheet.cells[0] {
+        if !matches!(cell.value, Value::Date { .. }) {
+            cell.style = Arc::clone(&plain);
+        }
+    }
+    // The code `m/d/yy` is not a builtin code of the editor: it is a custom format.
+    let date_style = Arc::new(Style {
+        num_fmt_id: 164,
+        ..(*sheet.cells[0][3].style).clone()
+    });
+    sheet.cells[0][3].style = Arc::clone(&date_style);
+    sheet
+        .row_styles
+        .values_mut()
+        .for_each(|s| *s = Arc::clone(&date_style));
+    for rule in sheet.cond_fmts.iter_mut().flat_map(|c| c.rules.iter_mut()) {
+        // A differential format holds no number format, and the reader fills `raw`.
+        rule.style = rule.style.as_ref().map(|s| {
+            Arc::new(Style {
+                num_fmt_id: 0,
+                num_fmt: String::new(),
+                ..(**s).clone()
+            })
+        });
+    }
+    sheet.cells[0][3].value = Value::Date {
+        serial: 43831.0,
+        time: DateTime::new(2024, 1, 2, 0, 0, 0, 0).unwrap(),
+    };
+    // A blank file declares a default row height of 15, and no editor call removes it.
+    sheet.default_row_height = 15.0;
+    // The editor gives a hidden column the default width, so a file reads it back.
+    sheet.col_widths.insert(3, 8.43);
+    sheet.cells[0][4].formula = "NA()".into();
+    sheet.cond_fmts[0].rules[0].raw.clear();
+    sheet.cond_fmts[0].rules[0].operator = "greaterThan".into();
+    sheet.cond_fmts[0].rules[0].formulas = vec!["1".into()];
+    if let Some(af) = sheet.auto_filter.as_mut() {
+        af.extra.clear();
+    }
+    book.sheets.push(sheet_of("Other", &["x", "y"]));
+    book
+}
+
+/// Cells hold a display text and an xf index that the file derives.
+#[cfg(feature = "serde")]
+fn without_derived(mut book: Workbook) -> Workbook {
+    for sheet in &mut book.sheets {
+        sheet
+            .cond_fmts
+            .iter_mut()
+            .flat_map(|c| c.rules.iter_mut())
+            .for_each(|r| r.raw.clear());
+        for cell in sheet.cells.iter_mut().flatten() {
+            cell.text.clear();
+            cell.style_id = 0;
+        }
+    }
+    book
+}
+
+/// W3: a blank file that holds the golden workbook reads back as that
+/// workbook, for each field of the model.
+#[cfg(feature = "serde")]
+#[test]
+fn a_new_file_holds_the_model() {
+    let book = golden_workbook();
+    let saved = saved_from(&book);
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(back.date1904, book.date1904);
+    assert_eq!(back.defined_names, book.defined_names);
+    assert_eq!(back.default_font, book.default_font);
+    assert_eq!(back.sheets.len(), book.sheets.len());
+    for (got, want) in back.sheets.iter().zip(&book.sheets) {
+        let name = &want.name;
+        assert_eq!(got.name, want.name);
+        assert_eq!(got.visibility, want.visibility, "{name}");
+        assert_eq!(values(got), values(want), "{name}: the values");
+        let formulas = |s: &Sheet| -> Vec<Vec<String>> {
+            s.cells
+                .iter()
+                .map(|r| r.iter().map(|c| c.formula.clone()).collect())
+                .collect()
+        };
+        assert_eq!(formulas(got), formulas(want), "{name}: the formulas");
+        let styles = |s: &Sheet| -> Vec<Vec<Arc<Style>>> {
+            s.cells
+                .iter()
+                .map(|r| r.iter().map(|c| Arc::clone(&c.style)).collect())
+                .collect()
+        };
+        for (g, w) in styles(got)
+            .iter()
+            .flatten()
+            .zip(styles(want).iter().flatten())
+        {
+            if g != w {
+                let (g, w) = (format!("{g:#?}"), format!("{w:#?}"));
+                let line = g.lines().zip(w.lines()).find(|(a, b)| a != b);
+                panic!("{name}: a style differs at {line:?}");
+            }
+        }
+        assert_eq!(got.merges, want.merges, "{name}");
+        assert_eq!(got.tab_color_rgb, want.tab_color_rgb, "{name}");
+        assert_eq!(got.frozen_rows, want.frozen_rows, "{name}");
+        assert_eq!(got.frozen_cols, want.frozen_cols, "{name}");
+        assert_eq!(got.hide_grid_lines, want.hide_grid_lines, "{name}");
+        assert_eq!(got.row_heights, want.row_heights, "{name}");
+        assert_eq!(got.row_styles, want.row_styles, "{name}");
+        assert_eq!(got.col_widths, want.col_widths, "{name}");
+        assert_eq!(got.hidden_rows, want.hidden_rows, "{name}");
+        assert_eq!(got.hidden_cols, want.hidden_cols, "{name}");
+        assert_eq!(got.default_row_height, want.default_row_height, "{name}");
+        assert_eq!(got.default_col_width, want.default_col_width, "{name}");
+        let unraw = |s: &Sheet| {
+            let mut cfs = s.cond_fmts.clone();
+            cfs.iter_mut()
+                .flat_map(|c| c.rules.iter_mut())
+                .for_each(|r| r.raw.clear());
+            cfs
+        };
+        assert_eq!(unraw(got), unraw(want), "{name}");
+        assert_eq!(got.comments, want.comments, "{name}");
+        assert_eq!(got.auto_filter, want.auto_filter, "{name}");
+        assert_eq!(got.hyperlinks, want.hyperlinks, "{name}");
+    }
+    assert_eq!(without_derived(back), without_derived(book));
+}
+
+/// W3, twin: the file that holds the model takes the model again with no
+/// change in any part.
+#[cfg(feature = "serde")]
+#[test]
+fn a_file_that_holds_the_model_does_not_change() {
+    let book = golden_workbook();
+    let saved = saved_from(&book);
+    // The model that the reader gives holds the `raw` of each rule.
+    let read = Workbook::open_bytes(&saved).unwrap();
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&read).unwrap();
+    assert!(differing(&saved, &file.save().unwrap()).is_empty());
+}
+
+/// W4: sheets are added, removed, renamed and moved. A sheet is matched by
+/// its position, so the order of the file follows the model.
+#[test]
+fn sheets_are_added_removed_renamed_and_moved() {
+    let mut file = File::new();
+    let three = Workbook {
+        sheets: vec![
+            sheet_of("A", &["a"]),
+            sheet_of("B", &["b"]),
+            sheet_of("C", &["c"]),
+        ],
+        ..book_base()
+    };
+    file.apply_workbook(&three).unwrap();
+    assert_eq!(file.sheet_names(), ["A", "B", "C"]);
+
+    // A name that moves to a position that another sheet holds.
+    let swapped = Workbook {
+        sheets: vec![
+            sheet_of("C", &["c"]),
+            sheet_of("B", &["b"]),
+            sheet_of("A", &["a"]),
+        ],
+        ..book_base()
+    };
+    file.apply_workbook(&swapped).unwrap();
+    assert_eq!(file.sheet_names(), ["C", "B", "A"]);
+
+    // One sheet goes, one is renamed, one is hidden.
+    let mut smaller = Workbook {
+        sheets: vec![sheet_of("Z", &["z"]), sheet_of("B", &["b"])],
+        ..book_base()
+    };
+    smaller.sheets[1].visibility = Visibility::Hidden;
+    file.apply_workbook(&smaller).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    let names: Vec<&str> = back.sheets.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["Z", "B"]);
+    assert_eq!(back.sheets[1].visibility, Visibility::Hidden);
+    assert_eq!(values(&back.sheets[0]), values(&smaller.sheets[0]));
+    assert_eq!(values(&back.sheets[1]), values(&smaller.sheets[1]));
+
+    // A sheet moves to the front with its content, and one is added.
+    let moved = Workbook {
+        sheets: vec![
+            sheet_of("B", &["b"]),
+            sheet_of("Z", &["z"]),
+            sheet_of("N", &["n", "m"]),
+        ],
+        ..book_base()
+    };
+    file.apply_workbook(&moved).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    for (got, want) in back.sheets.iter().zip(&moved.sheets) {
+        assert_eq!(got.name, want.name);
+        assert_eq!(values(got), values(want), "{}", want.name);
+        assert_eq!(got.visibility, Visibility::Visible, "{}", want.name);
+    }
+    assert_eq!(back.sheets.len(), 3);
+}
+
+fn bold_style() -> Arc<Style> {
+    Arc::new(Style {
+        font: Font {
+            bold: true,
+            ..calibri()
+        },
+        ..(*plain_style()).clone()
+    })
+}
+
+fn book_with_style(style: &Arc<Style>, style_id: i64) -> Workbook {
+    let mut sheet = sheet_of("Sheet1", &["a"]);
+    sheet.cells[0][0].style = Arc::clone(style);
+    sheet.cells[0][0].style_id = style_id;
+    Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    }
+}
+
+/// W5: a style that the file does not hold is written as a new xf.
+#[test]
+fn a_changed_style_writes_an_xf() {
+    let blank = File::new().save().unwrap();
+    let saved = saved_from(&book_with_style(&bold_style(), 7));
+    assert!(differing(&blank, &saved).contains(&"xl/styles.xml".to_string()));
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(*back.sheets[0].cells[0][0].style, *bold_style());
+    assert_ne!(back.sheets[0].cells[0][0].style_id, 0);
+}
+
+/// W5, twin: a style that the cell already has keeps its xf, whatever
+/// `style_id` the model names; a model with a style id that the file holds
+/// and a style that equals it also keeps it.
+#[test]
+fn an_equal_style_keeps_the_style_id() {
+    let saved = saved_from(&book_with_style(&bold_style(), 7));
+    let id = Workbook::open_bytes(&saved).unwrap().sheets[0].cells[0][0].style_id;
+
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&book_with_style(&bold_style(), 99))
+        .unwrap();
+    let again = file.save().unwrap();
+    assert!(differing(&saved, &again).is_empty());
+    assert_eq!(
+        Workbook::open_bytes(&again).unwrap().sheets[0].cells[0][0].style_id,
+        id
+    );
+
+    // The model names an xf of the file that has the style.
+    let mut file = File::edit(saved.clone()).unwrap();
+    let book = book_with_style(&plain_style(), 0);
+    file.apply_workbook(&book).unwrap();
+    let plain = file.save().unwrap();
+    assert_eq!(
+        *Workbook::open_bytes(&plain).unwrap().sheets[0].cells[0][0].style,
+        *plain_style()
+    );
+    let mut file = File::edit(plain.clone()).unwrap();
+    file.apply_workbook(&book_with_style(&bold_style(), id))
+        .unwrap();
+    let styles_before = part_text(&plain, "xl/styles.xml");
+    let styles_after = part_text(&file.save().unwrap(), "xl/styles.xml");
+    assert_eq!(styles_before, styles_after, "the xf of the file is used");
+}
+
+/// A cell that the model changes to another kind of value.
+#[test]
+fn each_kind_of_value_is_written() {
+    let when = DateTime::new(2024, 3, 4, 5, 6, 7, 0).unwrap();
+    let mut sheet = sheet_of("Sheet1", &[]);
+    let mut cells = vec![
+        string_cell("text"),
+        Cell {
+            value: Value::Number(-12.25),
+            ..plain_cell()
+        },
+        Cell {
+            value: Value::Bool(true),
+            ..plain_cell()
+        },
+        Cell {
+            value: Value::Date {
+                serial: 0.0,
+                time: when,
+            },
+            ..plain_cell()
+        },
+        Cell {
+            value: Value::Number(3.0),
+            formula: "A2*2".into(),
+            ..plain_cell()
+        },
+        Cell {
+            value: Value::Error("#DIV/0!".into()),
+            formula: "1/0".into(),
+            ..plain_cell()
+        },
+        plain_cell(),
+    ];
+    sheet.cells = vec![std::mem::take(&mut cells)];
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    };
+    let mut file = File::new();
+    file.apply_workbook(&book).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    let got = &back.sheets[0].cells[0];
+    assert_eq!(got[0].value, Value::String("text".into()));
+    assert_eq!(got[1].value, Value::Number(-12.25));
+    assert_eq!(got[2].value, Value::Bool(true));
+    assert!(matches!(got[3].value, Value::Date { time, .. } if time == when));
+    assert_eq!(got[4].value, Value::Number(3.0));
+    assert_eq!(got[4].formula, "A2*2");
+    assert_eq!(got[5].value, Value::Error("#DIV/0!".into()));
+    assert_eq!(got[5].formula, "1/0");
+
+    // A value and a formula go: the cell is empty again.
+    let mut cleared = book.clone();
+    for cell in &mut cleared.sheets[0].cells[0] {
+        cell.value = Value::Empty;
+        cell.formula.clear();
+    }
+    file.apply_workbook(&cleared).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    for cell in back.sheets[0].cells.iter().flatten() {
+        assert_eq!(cell.value, Value::Empty);
+        assert_eq!(cell.formula, "");
+    }
+}
+
+fn warnings(file: &mut File, book: &Workbook) -> Vec<String> {
+    let (result, lines) = omnidoc_testlog::messages(|| file.apply_workbook(book));
+    result.unwrap();
+    lines
+}
+
+/// An error value with no formula has no setter: the cell stays as it is,
+/// and the log says so.
+#[test]
+fn an_error_value_with_no_formula_is_skipped_with_a_warning() {
+    let mut sheet = sheet_of("Sheet1", &["keep"]);
+    sheet.cells[0].push(Cell {
+        value: Value::Error("#N/A".into()),
+        ..plain_cell()
+    });
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    };
+    let mut file = File::new();
+    let lines = warnings(&mut file, &book);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("error value"), "{lines:?}");
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(
+        back.sheets[0].cells[0][0].value,
+        Value::String("keep".into())
+    );
+    assert!(back.sheets[0].cells[0]
+        .get(1)
+        .is_none_or(|c| c.value == Value::Empty));
+}
+
+/// A workbook with no sheet cannot be held by a file, and a default font
+/// has no setter: each is logged and nothing else changes.
+#[test]
+fn a_model_that_the_file_cannot_hold_is_logged() {
+    let mut file = File::new();
+    let blank = file.save().unwrap();
+    let lines = warnings(&mut file, &Workbook::default());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("no sheet"), "{lines:?}");
+    assert!(differing(&blank, &file.save().unwrap()).is_empty());
+
+    let book = Workbook {
+        sheets: vec![sheet_of("Sheet1", &["a"])],
+        default_font: Font {
+            size: 20.0,
+            name: "Serif".into(),
+            ..Font::default()
+        },
+        ..book_base()
+    };
+    let lines = warnings(&mut file, &book);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("default font"), "{lines:?}");
+}
+
+/// The sizes, the views and the features each change only their own sheet.
+#[test]
+fn a_changed_row_height_dirties_its_sheet_only() {
+    let (_, bytes) = fixtures()
+        .into_iter()
+        .find(|(name, _)| name == "SimpleWithComments.xlsx")
+        .unwrap();
+    let mut book = Workbook::open_bytes(&bytes).unwrap();
+    book.sheets[0].row_heights.insert(0, 31.5);
+    book.sheets[0].col_widths.insert(0, 21.0);
+    book.sheets[0].hidden_cols.insert(2);
+    book.sheets[0].merges.push(Merge {
+        row: 5,
+        col: 5,
+        row_span: 2,
+        col_span: 2,
+    });
+    let mut file = File::edit(bytes.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    let saved = file.save().unwrap();
+    assert_eq!(differing(&bytes, &saved), [first_sheet_part(&bytes)]);
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(back.sheets[0].row_heights, book.sheets[0].row_heights);
+    // A hidden column also gets the default width.
+    assert_eq!(back.sheets[0].col_widths.get(&0), Some(&21.0));
+    assert_eq!(back.sheets[0].hidden_cols, book.sheets[0].hidden_cols);
+    assert_eq!(back.sheets[0].merges, book.sheets[0].merges);
+}

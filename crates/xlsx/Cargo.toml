@@ -10,10 +10,12 @@ description = "SpreadsheetML (.xlsx) workbooks: read and edit. Port of Go pkg/xl
 omnidoc-zip = { path = "../zip" }
 omnidoc-xml = { path = "../xml" }
 thiserror = "2.0.21"
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive", "rc"], optional = true }
 base64 = { version = "0.22", optional = true }
 
 [dev-dependencies]
+omnidoc-testlog = { path = "../testlog" }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [features]

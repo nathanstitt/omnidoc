@@ -797,6 +797,15 @@ bullet's design rationale is in its PR:
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
   float can change by 1 ULP (`JSON.parse` of JavaScript is exact).
   `crates/docx/tests/serde_golden.json` and `crates/xlsx/tests/serde_golden.json` pin the form.
+- **`omnidoc_xlsx::File::apply_workbook`** makes an editor file hold a whole `Workbook`: sheets (by
+  position: add, delete, rename, order, visibility), cell values, formulas and styles, merges,
+  row and column sizes and hidden state, row styles, default sizes, frozen panes, tab colour, grid
+  lines, comments, hyperlinks, conditional formats, auto filter, defined names and `date1904`. It
+  reads each item first and calls a setter only when the item differs (a NaN equals a NaN), so a
+  model that came from the file changes no part, and a changed cell dirties its own sheet only. A
+  cell keeps its `xf` when the xf has the model's style. Pivot tables stay as they are. Logged
+  with a WARN and skipped: a model with no sheet, an error value with no formula, a different
+  default font, and a default row height of 0 on a sheet that has one.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 
