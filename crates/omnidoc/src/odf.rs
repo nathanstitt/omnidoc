@@ -459,7 +459,14 @@ struct Ctx {
     pending: Vec<u8>,
     /// The open lists.
     lists: Vec<List>,
+    /// The length of `out` after the last white-space span: a span that
+    /// starts there continues it.
+    ws_end: Option<usize>,
 }
+
+/// The span of the spaces and tabs of `text:s` and `text:tab`.
+const WS_OPEN: &str = "<span style=\"white-space:pre-wrap\">";
+const WS_CLOSE: &str = "</span>";
 
 /// An open `text:list`.
 struct List {
@@ -1038,28 +1045,11 @@ impl<'p, 'a> Converter<'p, 'a> {
                     .and_then(|c| c.trim().parse::<usize>().ok())
                     .unwrap_or(1)
                     .clamp(1, MAX_SPACES);
-                // A hostile file of `text:s` would grow its HTML many times.
-                let n = if self.spaces_logged || self.spaces + n > self.caps.spaces {
-                    if !self.spaces_logged {
-                        tracing::warn!(
-                            "odf: text:s gives one space after {} spaces in the document",
-                            self.caps.spaces
-                        );
-                        self.spaces_logged = true;
-                    }
-                    1
-                } else {
-                    self.spaces += n;
-                    n
-                };
-                let spaces = " ".repeat(n);
-                self.write(&format!(
-                    "<span style=\"white-space:pre-wrap\">{spaces}</span>"
-                ));
+                self.white_space(b' ', n);
                 Open::Nothing
             }
             (TEXT, "tab") => {
-                self.write("<span style=\"white-space:pre\">\t</span>");
+                self.white_space(b'\t', 1);
                 Open::Nothing
             }
             (TEXT, "line-break") => {
@@ -1215,6 +1205,34 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         self.styles.take(el, self.list_style.as_deref());
         Open::Nothing
+    }
+
+    /// Writes `n` of the space or tab `c` in a span that keeps them; a span
+    /// right after the last one continues it. Past the cap of the
+    /// document, one plain `c` is written: a hostile file of `text:s` and
+    /// `text:tab` would grow its HTML many times.
+    fn white_space(&mut self, c: u8, n: usize) {
+        if self.spaces_logged || self.spaces + n > self.caps.spaces {
+            if !self.spaces_logged {
+                tracing::warn!(
+                    "odf: text:s and text:tab give one plain space or tab after {} spaces and tabs in the document",
+                    self.caps.spaces
+                );
+                self.spaces_logged = true;
+            }
+            self.cur().out.push(c);
+            return;
+        }
+        self.spaces += n;
+        let ctx = self.cur();
+        if ctx.ws_end == Some(ctx.out.len()) {
+            ctx.out.truncate(ctx.out.len() - WS_CLOSE.len());
+        } else {
+            ctx.out.extend_from_slice(WS_OPEN.as_bytes());
+        }
+        ctx.out.resize(ctx.out.len() + n, c);
+        ctx.out.extend_from_slice(WS_CLOSE.as_bytes());
+        ctx.ws_end = Some(ctx.out.len());
     }
 
     fn para(&mut self, start: &str, end: &'static str) -> Open {
@@ -2020,9 +2038,8 @@ mod tests {
                 concat!(
                     "<h1>Report</h1>\n<h3>Part one</h3>\n<h6>Deep</h6>\n<h1>None</h1>\n",
                     "<p>Alpha<span style=\"white-space:pre-wrap\">   </span>beta",
-                    "<span style=\"white-space:pre\">\t</span>gamma<br>delta",
-                    "<span style=\"white-space:pre-wrap\"> </span>",
-                    "<span style=\"white-space:pre-wrap\">{}</span>&amp;</p>\n",
+                    "<span style=\"white-space:pre-wrap\">\t</span>gamma<br>delta",
+                    "<span style=\"white-space:pre-wrap\"> {}</span>&amp;</p>\n",
                 ),
                 spaces
             )
@@ -2267,25 +2284,61 @@ mod tests {
     }
 
     /// The spaces of `text:s` have a cap for each document; past it each
-    /// `text:s` gives one space, with one line. The twin under the cap has
-    /// each space and no line.
+    /// `text:s` gives one plain space, with one line. The twin under the
+    /// cap has each space and no line.
     #[test]
     fn the_spaces_have_a_cap() {
         let count = |html: &str| html.bytes().filter(|b| *b == b' ').count();
         let spaces = |n: usize| r#"<text:s text:c="1000"/>"#.repeat(n);
         let under = MAX_EXPANDED_SPACES / 1000;
         let (html, log) = body("", &format!("<text:p>{}</text:p>", spaces(under)));
-        let markup = count(r#"<span style="white-space:pre-wrap"></span>"#);
-        assert_eq!(count(&html), under * 1000 + under * markup);
+        // The adjacent spaces are one span, with one space in its tag.
+        assert_eq!(count(&html), under * 1000 + 1);
         assert_eq!(log, Vec::<String>::new());
         let (html, log) = body("", &format!("<text:p>{}</text:p>", spaces(under + 3)));
-        assert_eq!(count(&html), under * 1000 + 3 + (under + 3) * markup);
+        assert_eq!(count(&html), under * 1000 + 3 + 1);
         assert_eq!(
             log,
             [format!(
-                "odf: text:s gives one space after {MAX_EXPANDED_SPACES} spaces in the document"
+                "odf: text:s and text:tab give one plain space or tab after {MAX_EXPANDED_SPACES} spaces and tabs in the document"
             )]
         );
+    }
+
+    /// Adjacent spaces and tabs are one span; past the cap they are plain
+    /// characters, so the HTML is not much larger than the input.
+    #[test]
+    fn spaces_and_tabs_merge_and_have_a_cap() {
+        let caps = Caps {
+            spaces: 10,
+            ..Caps::default()
+        };
+        let input = format!(
+            "<text:p>a{}b<text:tab/></text:p>",
+            "<text:s/><text:tab/>".repeat(10)
+        );
+        let (html, log) = convert_caps(Format::Odt, &content("", &input), &[], caps);
+        assert_eq!(
+            html,
+            "<p>a<span style=\"white-space:pre-wrap\"> \t \t \t \t \t</span> \t \t \t \t \tb\t</p>\n"
+        );
+        assert!(html.len() < input.len(), "{} {}", html.len(), input.len());
+        assert_eq!(
+            log,
+            ["odf: text:s and text:tab give one plain space or tab after 10 spaces and tabs in the document"]
+        );
+        // The twin under the cap: each is in a span, and no line.
+        let (html, log) = convert_caps(
+            Format::Odt,
+            &content("", "<text:p>a<text:s/>b<text:tab/></text:p>"),
+            &[],
+            caps,
+        );
+        assert_eq!(
+            html,
+            "<p>a<span style=\"white-space:pre-wrap\"> </span>b<span style=\"white-space:pre-wrap\">\t</span></p>\n"
+        );
+        assert_eq!(log, Vec::<String>::new());
     }
 
     /// `office:binary-data` that is not the data of a picture is not text.
