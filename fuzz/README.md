@@ -23,14 +23,15 @@ Targets send bytes only: no file, no network, `OpenOptions::new()`.
 
 ## Commands
 
+Run each command from the repository root, as CI does.
+
 ```sh
 cargo install cargo-fuzz                 # once; needs `rustup toolchain install nightly`
 fuzz/seed.sh                             # fills fuzz/corpus/<target>/ from testdata/
-cd fuzz
 cargo +nightly fuzz build                # builds every target
-cargo +nightly fuzz run open_docx corpus/open_docx -- -dict=dict/ooxml.dict
-cargo +nightly fuzz run open_docx corpus/open_docx -- -runs=0   # replay the seeds once
-cargo +nightly fuzz run open_pdf corpus/open_pdf -- -dict=dict/pdf.dict -timeout=30 -rss_limit_mb=2048
+cargo +nightly fuzz run open_docx fuzz/corpus/open_docx -- -dict=fuzz/dict/ooxml.dict
+cargo +nightly fuzz run open_docx fuzz/corpus/open_docx -- -runs=0   # replay the seeds once
+cargo +nightly fuzz run open_pdf fuzz/corpus/open_pdf -- -dict=fuzz/dict/pdf.dict -timeout=30 -rss_limit_mb=2048
 ```
 
 The `open_webp` corpus has the one WebP file of `testdata/` and WebP files that

@@ -92,12 +92,12 @@ rustup toolchain install nightly
 cargo install cargo-fuzz
 ```
 
-To fill the seed corpora from `testdata/`, and to run one target with its dictionary:
+To fill the seed corpora from `testdata/`, and to run one target with its dictionary, run
+these commands from the repository root (CI does the same):
 
 ```sh
 fuzz/seed.sh
-cd fuzz
-cargo +nightly fuzz run open_docx corpus/open_docx -- -dict=dict/ooxml.dict -timeout=30 -rss_limit_mb=2048
+cargo +nightly fuzz run open_docx fuzz/corpus/open_docx -- -dict=fuzz/dict/ooxml.dict -timeout=30 -rss_limit_mb=2048
 ```
 
 A target is accepted when a long run of it ends with no crash, no hang and no
