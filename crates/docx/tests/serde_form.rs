@@ -9,9 +9,21 @@ use std::path::{Path, PathBuf};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use omnidoc_docx::{
-    Block, Color, Comment, Document, Drawing, Hyperlink, LayoutPart, ParaChild, Paragraph, Run,
-    RunContent, RunProps, Table, TableCell, TableRow, TableWidth, Twips, Wrap,
+    Block, BreakKind, Color, Comment, Document, Drawing, Hyperlink, LayoutPart, LevelOverride,
+    NoteSep, Notes, NumFmt, NumInstance, NumLevel, Numbering, ParaChild, Paragraph, Revision,
+    RevisionKind, Run, RunContent, RunProps, Style, Styles, Table, TableCell, TableRow, TableWidth,
+    Twips, Wrap,
 };
+
+/// A node that the crate makes only by reading: `AlternateContent` has no
+/// public constructor, so its form is the way in.
+fn alternate_content() -> RunContent {
+    serde_json::from_value(serde_json::json!({
+        "type": "alternateContent",
+        "value": "<mc:AlternateContent/>"
+    }))
+    .unwrap()
+}
 
 fn fixtures() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/external/docx");
@@ -61,6 +73,30 @@ fn fixed_document(bold: bool) -> Document {
         ],
         ..Paragraph::default()
     }));
+    let plain = |content: RunContent| {
+        ParaChild::Run(Run {
+            content,
+            ..Run::default()
+        })
+    };
+    doc.body.push(Block::Paragraph(Paragraph {
+        content: vec![
+            plain(alternate_content()),
+            plain(RunContent::Break(BreakKind::Page)),
+            plain(RunContent::NoteSep(NoteSep::Continuation)),
+            plain(RunContent::FootnoteRef(1)),
+            plain(RunContent::EndnoteRef(2)),
+            plain(RunContent::CommentRef(3)),
+            ParaChild::Revision(Revision {
+                kind: RevisionKind::Delete,
+                id: 7,
+                author: "Ada".into(),
+                date: "2024-01-02T00:00:00Z".into(),
+                content: vec![ParaChild::Run(run("gone"))],
+            }),
+        ],
+        ..Paragraph::default()
+    }));
     let mut table = Table::default();
     table.grid.push(Twips(4000));
     table.props.width = Some(TableWidth::Pct(2500));
@@ -78,6 +114,46 @@ fn fixed_document(bold: bool) -> Document {
             ..Comment::default()
         },
     )]));
+    doc.styles = Some(Styles {
+        by_id: BTreeMap::from([(
+            "Heading1".into(),
+            Style {
+                id: "Heading1".into(),
+                name: "heading 1".into(),
+                kind: "paragraph".into(),
+                ..Style::default()
+            },
+        )]),
+        default_para_id: "Normal".into(),
+        ..Styles::default()
+    });
+    let level = NumLevel {
+        format: NumFmt::LowerRoman,
+        text: "%1.".into(),
+        start: Some(1),
+        ..NumLevel::default()
+    };
+    doc.numbering = Some(Numbering {
+        abstract_nums: BTreeMap::from([(0, BTreeMap::from([(0, level.clone())]))]),
+        instances: BTreeMap::from([(
+            1,
+            NumInstance {
+                abstract_id: Some(0),
+                overrides: BTreeMap::from([(
+                    0,
+                    LevelOverride {
+                        level: Some(level),
+                        start: Some(4),
+                    },
+                )]),
+            },
+        )]),
+    });
+    doc.footnotes = Some(Notes {
+        by_id: BTreeMap::from([(1, vec![Block::Paragraph(Paragraph::default())])]),
+        types_by_id: BTreeMap::from([(0, "separator".into())]),
+    });
+    doc.endnotes = Some(Notes::default());
     doc.media
         .insert("word/media/a.png".into(), vec![0, 1, 2, 250, 255]);
     doc.layout_parts.insert(
@@ -111,11 +187,11 @@ fn the_form_is_pinned() {
     // After a model change, `OMNIDOC_UPDATE_GOLDEN=1 cargo test -p
     // omnidoc-docx --features serde` rewrites the file; the diff of the
     // file is the review of the change of the form.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serde_golden.json");
     if std::env::var_os("OMNIDOC_UPDATE_GOLDEN").is_some() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serde_golden.json");
-        std::fs::write(path, pretty(&fixed_document(true)) + "\n").unwrap();
+        std::fs::write(&path, pretty(&fixed_document(true)) + "\n").unwrap();
     }
-    let golden = include_str!("serde_golden.json");
+    let golden = std::fs::read_to_string(path).unwrap();
     assert_eq!(pretty(&fixed_document(true)), golden.trim_end());
     // The twin: one changed field changes the text.
     assert_ne!(pretty(&fixed_document(false)), golden.trim_end());
@@ -145,4 +221,40 @@ fn an_unknown_field_is_refused() {
     let mut nested = serde_json::to_value(fixed_document(true)).unwrap();
     nested["section"]["stray"] = 1.into();
     assert!(serde_json::from_value::<Document>(nested).is_err());
+}
+
+#[test]
+fn a_stray_key_in_an_enum_object_is_refused() {
+    let with_value = serde_json::json!({"type": "text", "value": "x"});
+    assert!(serde_json::from_value::<RunContent>(with_value.clone()).is_ok());
+    let mut stray = with_value;
+    stray["stray"] = 1.into();
+    assert!(serde_json::from_value::<RunContent>(stray).is_err());
+    let unit = serde_json::json!({"type": "left"});
+    assert!(serde_json::from_value::<omnidoc_docx::Justify>(unit.clone()).is_ok());
+    let mut stray = unit;
+    stray["stray"] = 1.into();
+    assert!(serde_json::from_value::<omnidoc_docx::Justify>(stray).is_err());
+}
+
+#[test]
+fn a_missing_option_reads_as_none_and_a_missing_required_field_is_refused() {
+    // `styles` of the source formatting has a byte form of its own, `body`
+    // is required.
+    let mut value = serde_json::to_value(fixed_document(true)).unwrap();
+    let source = value["sourceFormatting"].as_object_mut().unwrap();
+    source.remove("styles");
+    let doc: Document = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(doc, {
+        let mut want = fixed_document(true);
+        want.source_formatting = Default::default();
+        want
+    });
+    // A plain `Option` field.
+    value.as_object_mut().unwrap().remove("footnotes");
+    let doc: Document = serde_json::from_value(value.clone()).unwrap();
+    assert!(doc.footnotes.is_none());
+    // A required field.
+    value.as_object_mut().unwrap().remove("body");
+    assert!(serde_json::from_value::<Document>(value).is_err());
 }

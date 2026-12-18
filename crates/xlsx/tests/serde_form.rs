@@ -158,16 +158,52 @@ fn the_fixed_workbook_round_trips_and_shares_no_arc() {
     assert_eq!(row[0].style, row[1].style);
 }
 
+// The reader of serde_json is not correctly rounded unless its feature
+// `float_roundtrip` is on (the dev-dependency turns it on).
+#[test]
+fn a_hard_float_round_trips_exactly() {
+    let values = [
+        1959.8078575590062,
+        0.1 + 0.2,
+        1e23,
+        5e-324,
+        f64::MAX,
+        123456789.12345678,
+        f64::MIN_POSITIVE,
+    ];
+    let cells = values
+        .iter()
+        .map(|n| Cell {
+            value: Value::Number(*n),
+            ..Cell::default()
+        })
+        .collect();
+    let book = Workbook {
+        sheets: vec![Sheet {
+            cells: vec![cells],
+            ..Sheet::default()
+        }],
+        ..Workbook::default()
+    };
+    let back: Workbook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
+    for (cell, want) in back.sheets[0].cells[0].iter().zip(values) {
+        match cell.value {
+            Value::Number(got) => assert_eq!(got.to_bits(), want.to_bits(), "{want}"),
+            _ => panic!("not a number"),
+        }
+    }
+}
+
 #[test]
 fn the_form_is_pinned() {
     // After a model change, `OMNIDOC_UPDATE_GOLDEN=1 cargo test -p
     // omnidoc-xlsx --features serde` rewrites the file; the diff of the
     // file is the review of the change of the form.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serde_golden.json");
     if std::env::var_os("OMNIDOC_UPDATE_GOLDEN").is_some() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/serde_golden.json");
-        std::fs::write(path, pretty(&fixed_workbook(true)) + "\n").unwrap();
+        std::fs::write(&path, pretty(&fixed_workbook(true)) + "\n").unwrap();
     }
-    let golden = include_str!("serde_golden.json");
+    let golden = std::fs::read_to_string(path).unwrap();
     assert_eq!(pretty(&fixed_workbook(true)), golden.trim_end());
     // The twin: one changed field changes the text.
     assert_ne!(pretty(&fixed_workbook(false)), golden.trim_end());
@@ -202,6 +238,43 @@ fn a_time_out_of_range_is_refused() {
     let mut value = serde_json::to_value(fixed_workbook(true)).unwrap();
     value["sheets"][0]["cells"][0][3]["value"]["value"]["time"]["nsec"] = 2_000_000_000.into();
     assert!(serde_json::from_value::<Workbook>(value).is_err());
+}
+
+#[test]
+fn seconds_out_of_range_are_refused() {
+    let mut value = serde_json::to_value(fixed_workbook(true)).unwrap();
+    value["sheets"][0]["cells"][0][3]["value"]["value"]["time"]["ext"] = i64::MIN.into();
+    assert!(serde_json::from_value::<Workbook>(value).is_err());
+}
+
+#[test]
+fn a_stray_key_in_an_enum_object_is_refused() {
+    let with_value = serde_json::json!({"type": "number", "value": 1.5});
+    assert!(serde_json::from_value::<Value>(with_value.clone()).is_ok());
+    let mut stray = with_value;
+    stray["stray"] = 1.into();
+    assert!(serde_json::from_value::<Value>(stray).is_err());
+    let unit = serde_json::json!({"type": "hidden"});
+    assert!(serde_json::from_value::<Visibility>(unit.clone()).is_ok());
+    let mut stray = unit;
+    stray["stray"] = 1.into();
+    assert!(serde_json::from_value::<Visibility>(stray).is_err());
+}
+
+#[test]
+fn a_missing_option_reads_as_none_and_a_missing_required_field_is_refused() {
+    // A plain `Option` field and a field with a form of its own.
+    let top10 = serde_json::json!({"bottom": false, "percent": false, "val": 3.0});
+    let filter: Top10Filter = serde_json::from_value(top10).unwrap();
+    assert_eq!(filter.filter_val, None);
+    let named = serde_json::json!({
+        "name": "N", "refersTo": "A1", "hidden": false, "extraAttributes": {}
+    });
+    let name: DefinedName = serde_json::from_value(named).unwrap();
+    assert_eq!(name.local_sheet, None);
+    // A required field.
+    let no_val = serde_json::json!({"bottom": false, "percent": false});
+    assert!(serde_json::from_value::<Top10Filter>(no_val).is_err());
 }
 
 fn non_finite_workbook() -> Workbook {

@@ -106,7 +106,7 @@ pub struct Top10Filter {
     pub percent: bool,
     #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub val: f64,
-    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64::opt"))]
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub filter_val: Option<f64>,
 }
 
@@ -119,9 +119,9 @@ pub struct Top10Filter {
 )]
 pub struct DynamicFilter {
     pub filter_type: String,
-    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64::opt"))]
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub val: Option<f64>,
-    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64::opt"))]
+    #[cfg_attr(feature = "serde", serde(default, with = "crate::serde_f64::opt"))]
     pub max_val: Option<f64>,
 }
 

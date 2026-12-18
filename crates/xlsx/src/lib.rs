@@ -234,10 +234,17 @@ impl From<NotXlsx> for Error {
 ///
 /// With the feature `serde`, each public type has a JSON form: camelCase
 /// field names, enums tagged with `"type"` (a variant with a value keeps it
-/// in `"value"`), byte fields as base64 text, and no default for a field
-/// that is missing. A cell style that two cells share is written for each
+/// in `"value"`), and byte fields as base64 text. A field that is missing
+/// is an error, except an `Option` field, which reads as `None`; a key that
+/// the type does not have is an error, in a struct and in an enum object.
+/// A float that is not finite is the text `"NaN"`, `"Infinity"` or
+/// `"-Infinity"`. A cell style that two cells share is written for each
 /// cell, and read as one `Arc` for each cell. `tests/serde_golden.json`
 /// pins the form.
+///
+/// A Rust reader of the form must turn on the feature `float_roundtrip` of
+/// `serde_json`: without it, its parser is not correctly rounded and a float
+/// can change by 1 ULP. `JSON.parse` of JavaScript is exact.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -281,7 +288,12 @@ pub struct DefinedName {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum Visibility {
     #[default]
@@ -375,7 +387,12 @@ impl Default for Cell {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", content = "value", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum Value {
     /// No value (a cell with a style only, or a padding cell).

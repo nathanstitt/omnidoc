@@ -4,8 +4,10 @@
 //!
 //! With the feature `serde`, each public type has a JSON form: camelCase
 //! field names, enums tagged with `"type"` (a variant with a value keeps it
-//! in `"value"`), byte fields as base64 text, and no default for a field
-//! that is missing. `tests/serde_golden.json` pins the form.
+//! in `"value"`), and byte fields as base64 text. A field that is missing
+//! is an error, except an `Option` field, which reads as `None`; a key that
+//! the type does not have is an error, in a struct and in an enum object.
+//! `tests/serde_golden.json` pins the form.
 
 use std::collections::BTreeMap;
 
@@ -83,9 +85,15 @@ pub struct Document {
     serde(rename_all = "camelCase", deny_unknown_fields)
 )]
 pub struct SourceFormatting {
-    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::opt"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, with = "crate::serde_bytes_b64::opt")
+    )]
     pub(crate) styles: Option<Vec<u8>>,
-    #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::opt"))]
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, with = "crate::serde_bytes_b64::opt")
+    )]
     pub(crate) numbering: Option<Vec<u8>>,
 }
 
@@ -133,7 +141,12 @@ pub struct Relationship {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", content = "value", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum Block {
     Paragraph(Paragraph),
@@ -156,7 +169,12 @@ pub struct Paragraph {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", content = "value", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum ParaChild {
     Run(Run),
@@ -190,7 +208,12 @@ pub struct Revision {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum RevisionKind {
     Insert,
@@ -253,7 +276,12 @@ pub struct Drawing {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum Wrap {
     Square,
@@ -320,7 +348,12 @@ impl Default for TableCell {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum VMerge {
     #[default]
@@ -351,7 +384,12 @@ pub struct TableProps {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", content = "value", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum TableWidth {
     /// `type="dxa"` (and a type that is not `pct`).
@@ -401,7 +439,12 @@ pub struct CellPropsChange {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum CellVAlign {
     #[default]
@@ -456,7 +499,12 @@ pub struct Run {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", content = "value", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum RunContent {
     /// Markup compatibility choices (e.g. grouped shapes) preserved for Office.
@@ -497,7 +545,12 @@ impl Run {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum NoteSep {
     Separator,
@@ -508,7 +561,12 @@ pub enum NoteSep {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum BreakKind {
     Line,
@@ -520,7 +578,12 @@ pub enum BreakKind {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum Justify {
     #[default]
@@ -534,7 +597,12 @@ pub enum Justify {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum VertAlign {
     #[default]
@@ -548,7 +616,12 @@ pub enum VertAlign {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum LineRule {
     /// A multiple of the natural line height, in 1/240 line.
@@ -860,7 +933,12 @@ pub struct NumLevel {
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
-    serde(tag = "type", rename_all = "camelCase")
+    serde(
+        tag = "type",
+        content = "value",
+        rename_all = "camelCase",
+        deny_unknown_fields
+    )
 )]
 pub enum NumFmt {
     #[default]
