@@ -718,11 +718,23 @@ enum Open {
 
 /// The HTML of a header or a footer of a master page.
 struct Region {
-    master: String,
     footer: bool,
     /// 0 for the first page, 1 for each page, 2 for the left pages.
     rank: u8,
-    html: Vec<u8>,
+    html: Rc<[u8]>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The steps of the master-page code, for a test that its work is
+    /// linear in the input.
+    static MASTER_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts one step of the master-page code (in tests only).
+fn master_step() {
+    #[cfg(test)]
+    MASTER_STEPS.with(|s| s.set(s.get() + 1));
 }
 
 const HEADINGS: [(&str, &str); 6] = [
@@ -954,14 +966,25 @@ struct Converter<'p, 'a> {
     picture_bytes: usize,
     /// The pass over the master pages of `styles.xml` is running.
     styles_pass: bool,
-    /// The master page of the styles pass, when the document uses it.
-    master: Option<String>,
-    /// The master pages that a text document uses, in the order of use.
+    /// The master page of the styles pass, when the document uses it: its
+    /// index in `used_masters`.
+    master: Option<usize>,
+    /// The master pages that a text document uses, in the order of use,
+    /// with the index of each by its name. A hostile file can use one
+    /// master page for each paragraph, so a look-up must not scan.
     used_masters: Vec<String>,
+    master_index: HashMap<String, usize>,
     /// A paragraph, heading or table of the body was started.
     first_block_seen: bool,
-    /// The headers and footers of the used master pages.
-    regions: Vec<Region>,
+    /// The headers and footers of the used master pages, one list for each
+    /// index of `used_masters`.
+    regions: Vec<Vec<Region>>,
+    /// Each region kept, by (master page, footer, HTML), to give the same
+    /// one once.
+    region_set: HashSet<(usize, bool, Rc<[u8]>)>,
+    /// The number of `notes` when the region that is open started: an
+    /// error drops the notes of that region.
+    region_notes: usize,
     /// The sections with `text:display="none"` that were skipped.
     hidden_sections: usize,
     /// The sections with `text:display="condition"` that were given.
@@ -1027,8 +1050,11 @@ impl<'p, 'a> Converter<'p, 'a> {
             styles_pass: false,
             master: None,
             used_masters: Vec::new(),
+            master_index: HashMap::new(),
             first_block_seen: false,
             regions: Vec::new(),
+            region_set: HashSet::new(),
+            region_notes: 0,
             hidden_sections: 0,
             condition_sections: 0,
             outline_unnumbered: 0,
@@ -1438,9 +1464,17 @@ impl<'p, 'a> Converter<'p, 'a> {
         };
         self.first_block_seen = true;
         if let Some(m) = master {
-            if !self.used_masters.contains(&m) {
-                self.used_masters.push(m);
-            }
+            self.use_master(m);
+        }
+    }
+
+    /// Adds the master page `m` to the used ones, once.
+    fn use_master(&mut self, m: String) {
+        master_step();
+        if !self.master_index.contains_key(&m) {
+            self.master_index.insert(m.clone(), self.used_masters.len());
+            self.used_masters.push(m);
+            self.regions.push(Vec::new());
         }
     }
 
@@ -1456,7 +1490,9 @@ impl<'p, 'a> Converter<'p, 'a> {
         // A body with no paragraph still has a first page.
         if !self.first_block_seen {
             self.first_block_seen = true;
-            self.used_masters.extend(self.styles.default_master());
+            if let Some(m) = self.styles.default_master() {
+                self.use_master(m);
+            }
         }
         if self.used_masters.is_empty() {
             return;
@@ -1466,11 +1502,30 @@ impl<'p, 'a> Converter<'p, 'a> {
         self.depth = 0;
         self.skip = None;
         self.opens.clear();
+        let open_notes = self.open_notes.len();
+        let frames = self.frames.len();
+        let tables = self.tables.len();
+        let rows = self.rows.len();
+        let cell_states = self.cell_states.len();
+        let cutting = self.cutting;
         if self.run(styles).is_err() {
+            // The region open at the error is dropped, and with it each
+            // note, table, row, cell and frame that it opened: the end of
+            // the document must not give them.
+            if self.opens.iter().any(|o| matches!(o, Open::Region { .. })) {
+                self.notes.truncate(self.region_notes);
+            }
+            self.open_notes.truncate(open_notes);
+            self.frames.truncate(frames);
+            self.tables.truncate(tables);
+            self.rows.truncate(rows);
+            self.cell_states.truncate(cell_states);
+            self.cutting = cutting;
             self.ctx.truncate(1);
             self.in_body = false;
             self.skip = None;
             self.opens.clear();
+            self.master = None;
         }
         self.styles_pass = false;
     }
@@ -1480,10 +1535,11 @@ impl<'p, 'a> Converter<'p, 'a> {
     /// read as a body. One with `style:display="false"` is not shown.
     fn start_master(&mut self, el: &StartElement) -> Open {
         if is(&el.name, STYLE, "master-page") {
+            master_step();
             self.master = el
                 .attr_in("name", &[STYLE])
-                .filter(|n| self.used_masters.iter().any(|m| m == n))
-                .map(str::to_string);
+                .and_then(|n| self.master_index.get(n))
+                .copied();
             return Open::Master;
         }
         let rank = match el.name.local.as_str() {
@@ -1501,6 +1557,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         self.ctx.push(Ctx::default());
         self.in_body = true;
+        self.region_notes = self.notes.len();
         Open::Region {
             footer: el.name.local.starts_with("footer"),
             rank,
@@ -1511,24 +1568,24 @@ impl<'p, 'a> Converter<'p, 'a> {
     fn end_region(&mut self, footer: bool, rank: u8) {
         let ctx = self.pop_ctx();
         self.in_body = false;
-        let Some(master) = self.master.clone() else {
+        let Some(master) = self.master else {
             return;
         };
         if is_blank(&ctx.out) {
             return;
         }
-        let same = self
-            .regions
-            .iter()
-            .any(|r| r.master == master && r.footer == footer && r.html == ctx.out);
-        if !same {
-            self.regions.push(Region {
-                master,
-                footer,
-                rank,
-                html: ctx.out,
-            });
+        master_step();
+        let html: Rc<[u8]> = ctx.out.into();
+        if self.region_set.insert((master, footer, html.clone())) {
+            if let Some(of) = self.regions.get_mut(master) {
+                of.push(Region { footer, rank, html });
+            }
         }
+    }
+
+    /// The headers and footers kept, of all the master pages.
+    fn region_count(&self) -> usize {
+        self.region_set.len()
     }
 
     /// The headers (or the footers) of the used master pages, in the order
@@ -1543,11 +1600,13 @@ impl<'p, 'a> Converter<'p, 'a> {
         if self.format != Format::Odt {
             return b;
         }
-        for m in &self.used_masters {
-            let mut of: Vec<&Region> = self
-                .regions
+        for regions in &self.regions {
+            let mut of: Vec<&Region> = regions
                 .iter()
-                .filter(|r| r.footer == footer && r.master == *m)
+                .filter(|r| {
+                    master_step();
+                    r.footer == footer
+                })
                 .collect();
             of.sort_by_key(|r| r.rank);
             for r in of {
@@ -2294,10 +2353,10 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         // The headers and footers of a sheet hold the sheet name and the
         // page number of a print, not text of the sheet.
-        if self.format == Format::Ods && !self.regions.is_empty() {
+        if self.format == Format::Ods && self.region_count() > 0 {
             tracing::warn!(
                 "odf: skipping {} headers and footers of the master pages of a spreadsheet (print headers)",
-                self.regions.len()
+                self.region_count()
             );
         }
         if self.styles.has_styles {
@@ -2958,6 +3017,101 @@ mod tests {
             MAX_EXPANDED_CELLS,
         );
         assert_eq!(html, "<p>One</p>\n");
+    }
+
+    /// The work of the master-page code is linear in the input: a body
+    /// with one master page for each paragraph, each with a header and a
+    /// footer, counts a fixed number of steps for each paragraph. A scan of
+    /// the used master pages or of the kept regions would count about
+    /// n * n / 2.
+    #[test]
+    fn master_page_work_is_linear() {
+        let n = 2000;
+        let mut auto = String::new();
+        let mut body = String::new();
+        let mut masters = String::new();
+        for i in 0..n {
+            auto.push_str(&format!(
+                r#"<style:style style:name="P{i}" style:family="paragraph" style:master-page-name="M{i}"/>"#
+            ));
+            body.push_str(&format!(r#"<text:p text:style-name="P{i}">b{i}</text:p>"#));
+            masters.push_str(&format!(
+                r#"<style:master-page style:name="M{i}"><style:header><text:p>h{i}</text:p></style:header><style:footer><text:p>f{i}</text:p></style:footer></style:master-page>"#
+            ));
+        }
+        let styles_xml = format!(
+            r#"<office:document-styles {NS}><office:master-styles>{masters}</office:master-styles></office:document-styles>"#
+        );
+        let parts: &[(&str, &[u8])] = &[("styles.xml", styles_xml.as_bytes())];
+        MASTER_STEPS.with(|s| s.set(0));
+        let (html, _) = convert(
+            Format::Odt,
+            &content(&auto, &body),
+            parts,
+            MAX_EXPANDED_CELLS,
+        );
+        // For each master page: one use, one master-page element, two
+        // regions kept, and its two regions seen by each of the two
+        // passes of `regions_html`.
+        assert_eq!(MASTER_STEPS.with(|s| s.get()), 8 * n);
+        assert_eq!(html.matches("<header>").count(), n);
+        assert_eq!(html.matches("<footer>").count(), n);
+        assert!(
+            html.starts_with("<header>\n<p>h0</p>\n</header>\n<header>\n<p>h1</p>"),
+            "{}",
+            &html[..80]
+        );
+    }
+
+    /// An error of `styles.xml` in a header drops that header with the
+    /// notes, tables and frames that it opened: no state of the pass is
+    /// left for the end of the document. The header before it is kept.
+    #[test]
+    fn an_error_in_a_header_drops_its_state() {
+        let styles_xml = |tail: &str| {
+            format!(
+                concat!(
+                    r#"<office:document-styles {}><office:master-styles>"#,
+                    r#"<style:master-page style:name="Standard">"#,
+                    r#"<style:header-first><text:p>Kept</text:p></style:header-first>"#,
+                    r#"<style:header><text:p>Head<text:note text:id="n1" text:note-class="footnote">"#,
+                    r#"<text:note-citation>1</text:note-citation><text:note-body><text:p>Header note</text:p>"#,
+                    r#"<table:table><table:table-row><table:table-cell><draw:frame><draw:text-box><text:p>x"#,
+                    "{}",
+                ),
+                NS, tail
+            )
+        };
+        let text = |tail: &str| {
+            let s = styles_xml(tail);
+            let parts: &[(&str, &[u8])] = &[("styles.xml", s.as_bytes())];
+            convert(
+                Format::Odt,
+                &content("", "<text:p>Body</text:p>"),
+                parts,
+                MAX_EXPANDED_CELLS,
+            )
+        };
+        let (html, log) = text("</office:text>");
+        assert_eq!(html, "<header>\n<p>Kept</p>\n</header>\n<p>Body</p>\n");
+        assert_eq!(log, ["odf: skipping the rest of styles.xml: malformed XML"]);
+        // A note that closed in the header is dropped with it too.
+        let (html, _) = text(concat!(
+            r#"</text:p></draw:text-box></draw:frame></table:table-cell></table:table-row></table:table>"#,
+            r#"</text:note-body></text:note></office:text>"#,
+        ));
+        assert_eq!(html, "<header>\n<p>Kept</p>\n</header>\n<p>Body</p>\n");
+        // The twin with no error gives the header and its note.
+        let (html, _) = text(concat!(
+            r#"</text:p></draw:text-box></draw:frame></table:table-cell></table:table-row></table:table>"#,
+            r#"</text:note-body></text:note></text:p></style:header></style:master-page>"#,
+            r#"</office:master-styles></office:document-styles>"#,
+        ));
+        assert!(html.contains("Header note"), "{html}");
+        assert!(
+            html.contains("<header>\n<p>Kept</p>\n</header>\n<header>\n<p>Head"),
+            "{html}"
+        );
     }
 
     /// The headers and footers of a spreadsheet are print headers (the
