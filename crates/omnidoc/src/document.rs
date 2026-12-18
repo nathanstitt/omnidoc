@@ -1004,6 +1004,8 @@ pub(crate) fn open_detected(
                 format: Format::Svg,
             })
         }
+        // The ODF reader is not built yet.
+        Format::Odt | Format::Ods | Format::Odp => Err(Repr::UnsupportedInput(format).into()),
         Format::Unknown => Err(Repr::Undetected.into()),
     }
 }
@@ -1137,6 +1139,16 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn odf_input_is_unsupported_until_the_reader_exists() {
+        for format in [Format::Odt, Format::Ods, Format::Odp] {
+            let err = Document::open_bytes_as(format, b"x".to_vec(), OpenOptions::default())
+                .err()
+                .map(|e| e.kind());
+            assert_eq!(err, Some(crate::ErrorKind::UnsupportedFormat), "{format}");
+        }
+    }
 
     #[test]
     fn docx_section_breaks_place_each_marker_on_its_own_page() {

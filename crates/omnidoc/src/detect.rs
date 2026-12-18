@@ -1,6 +1,8 @@
 //! Content-first format detection.
 
 use omnidoc_cfb::File as Cfb;
+use omnidoc_xml::decoder::Decoder;
+use omnidoc_xml::dom::Token;
 use omnidoc_zip::Archive;
 
 use crate::format::Format;
@@ -117,12 +119,61 @@ fn classify_isobmff(data: &[u8]) -> Format {
     Format::Unknown
 }
 
-/// DOCX, XLSX, PPTX or EPUB from the part names of a zip.
+/// The most bytes of the ODF manifest that the fallback reads.
+const MAX_MANIFEST_SIZE: u64 = 1 << 20;
+
+/// The format of an ODF media type. Only the exact types count: unlike
+/// `Format::from_mime`, an unknown `text/*` type is not plain text here.
+fn odf_format(media_type: &str) -> Format {
+    match media_type {
+        "application/vnd.oasis.opendocument.text"
+        | "application/vnd.oasis.opendocument.text-template" => Format::Odt,
+        "application/vnd.oasis.opendocument.spreadsheet"
+        | "application/vnd.oasis.opendocument.spreadsheet-template" => Format::Ods,
+        "application/vnd.oasis.opendocument.presentation"
+        | "application/vnd.oasis.opendocument.presentation-template" => Format::Odp,
+        _ => Format::Unknown,
+    }
+}
+
+/// The ODF format that the root entry of `META-INF/manifest.xml` names.
+/// A file with no `mimetype` entry has only this. Any read or parse error
+/// gives `Unknown`.
+fn odf_from_manifest(archive: &Archive, manifest: &omnidoc_zip::File) -> Format {
+    let Ok(bytes) = archive.read(manifest, MAX_MANIFEST_SIZE) else {
+        return Format::Unknown;
+    };
+    let mut dec = Decoder::new(&bytes);
+    while let Ok(Some(token)) = dec.token() {
+        let Token::Start { local, attrs, .. } = token else {
+            continue;
+        };
+        if local != "file-entry" {
+            continue;
+        }
+        let attr = |key: &str| {
+            attrs
+                .iter()
+                .find(|a| a.key == key)
+                .map(|a| a.value.as_str())
+        };
+        if attr("full-path") == Some("/") {
+            return odf_format(attr("media-type").unwrap_or("").trim());
+        }
+    }
+    Format::Unknown
+}
+
+/// DOCX, XLSX, PPTX, EPUB, ODT, ODS or ODP from the part names of a zip.
 fn classify_opc(data: &[u8]) -> Format {
     let Ok(archive) = Archive::new(data) else {
         return Format::Unknown;
     };
     let (mut content_types, mut word, mut xl, mut ppt) = (false, false, false, false);
+    // An ODF type is only a candidate until the whole list is read: the part
+    // names of an OPC file win.
+    let mut odf = None;
+    let (mut content_xml, mut manifest) = (false, None);
     for f in &archive.files {
         let name = f.name.as_slice();
         match name {
@@ -133,10 +184,14 @@ fn classify_opc(data: &[u8]) -> Format {
                 let mt = match archive.read_partial(f, 64) {
                     Ok(b) | Err((b, _)) => b,
                 };
-                if trim_space_bytes(&mt) == b"application/epub+zip" {
+                let mt = trim_space_bytes(&mt);
+                if mt == b"application/epub+zip" {
                     return Format::Epub;
                 }
+                odf = Some(std::str::from_utf8(mt).map_or(Format::Unknown, odf_format));
             }
+            b"content.xml" => content_xml = true,
+            b"META-INF/manifest.xml" => manifest = Some(f),
             b"[Content_Types].xml" => content_types = true,
             n if n.starts_with(b"word/") => word = true,
             n if n.starts_with(b"xl/") => xl = true,
@@ -145,9 +200,15 @@ fn classify_opc(data: &[u8]) -> Format {
         }
     }
     match (content_types, word, xl, ppt) {
-        (true, true, _, _) => Format::Docx,
-        (true, _, true, _) => Format::Xlsx,
-        (true, _, _, true) => Format::Pptx,
+        (true, true, _, _) => return Format::Docx,
+        (true, _, true, _) => return Format::Xlsx,
+        (true, _, _, true) => return Format::Pptx,
+        _ => {}
+    }
+    match (odf, manifest) {
+        // A `mimetype` entry is final, also when it is not an ODF type.
+        (Some(format), _) => format,
+        (None, Some(manifest)) if content_xml => odf_from_manifest(&archive, manifest),
         _ => Format::Unknown,
     }
 }
@@ -255,4 +316,76 @@ fn sniff_html(data: &[u8]) -> bool {
                 b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'>'
             )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omnidoc_zip::{dos_time, Writer};
+
+    const TEXT: &str = "application/vnd.oasis.opendocument.text";
+    const SHEET: &str = "application/vnd.oasis.opendocument.spreadsheet";
+    const GRAPHICS: &str = "application/vnd.oasis.opendocument.graphics";
+
+    fn zip(entries: &[(&str, &str)]) -> Vec<u8> {
+        let (time, date) = dos_time(2026, 12, 17, 0, 0, 0);
+        let mut w = Writer::new();
+        for (name, body) in entries {
+            w.add_stored(name.as_bytes(), body.as_bytes(), time, date)
+                .expect("add entry");
+        }
+        w.finish().expect("finish zip")
+    }
+
+    fn manifest(root_type: &str) -> String {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+             <manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\">\
+             <manifest:file-entry manifest:full-path=\"content.xml\" manifest:media-type=\"text/xml\"/>\
+             <manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"{root_type}\"/>\
+             </manifest:manifest>"
+        )
+    }
+
+    #[test]
+    fn odf_is_detected_from_mimetype_and_manifest() {
+        let by_mimetype = zip(&[("mimetype", TEXT), ("content.xml", "<a/>")]);
+        assert_eq!(detect_format(&by_mimetype, ""), Format::Odt);
+
+        let by_manifest = zip(&[
+            ("content.xml", "<a/>"),
+            ("META-INF/manifest.xml", &manifest(SHEET)),
+        ]);
+        assert_eq!(detect_format(&by_manifest, ""), Format::Ods);
+
+        let graphics = zip(&[("mimetype", GRAPHICS), ("content.xml", "<a/>")]);
+        assert_eq!(detect_format(&graphics, ""), Format::Unknown);
+
+        // A manifest of another type than the three read ones is not read.
+        let graphics_manifest = zip(&[
+            ("content.xml", "<a/>"),
+            ("META-INF/manifest.xml", &manifest(GRAPHICS)),
+        ]);
+        assert_eq!(detect_format(&graphics_manifest, ""), Format::Unknown);
+
+        // A `mimetype` entry is final: the manifest does not override it.
+        let conflict = zip(&[
+            ("mimetype", GRAPHICS),
+            ("content.xml", "<a/>"),
+            ("META-INF/manifest.xml", &manifest(TEXT)),
+        ]);
+        assert_eq!(detect_format(&conflict, ""), Format::Unknown);
+    }
+
+    #[test]
+    fn docx_stays_docx() {
+        for mimetype in ["application/x-other", TEXT] {
+            let docx = zip(&[
+                ("mimetype", mimetype),
+                ("[Content_Types].xml", "<Types/>"),
+                ("word/document.xml", "<w:document/>"),
+            ]);
+            assert_eq!(detect_format(&docx, ""), Format::Docx, "{mimetype}");
+        }
+    }
 }
