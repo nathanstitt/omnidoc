@@ -606,6 +606,8 @@ enum SkipKind {
     Silent,
     /// `text:tracked-changes`: each deletion is logged.
     TrackedChanges,
+    /// `presentation:notes`: counted when it holds text.
+    Notes,
 }
 
 /// A subtree that the reader skips: tokens are dropped until an end tag
@@ -858,8 +860,11 @@ struct Converter<'p, 'a> {
     pages: usize,
     /// The master page of the first `draw:page`.
     first_master: Option<String>,
-    /// The `presentation:notes` that were skipped.
+    /// The `presentation:notes` with text that were skipped. LibreOffice
+    /// writes notes for each page, most with no text: those skip nothing.
     speaker_notes: usize,
+    /// The skipped `presentation:notes` has text.
+    notes_text: bool,
     /// The header, footer and date declarations that were skipped: master
     /// pages are not read, so their text shows nowhere.
     declarations: usize,
@@ -918,6 +923,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             pages: 0,
             first_master: None,
             speaker_notes: 0,
+            notes_text: false,
             declarations: 0,
             deep_contexts: 0,
             pictures: HashMap::new(),
@@ -960,15 +966,19 @@ impl<'p, 'a> Converter<'p, 'a> {
                         }
                     }
                     self.depth = self.depth.saturating_sub(1);
-                    if self.skip.as_ref().is_some_and(|s| s.until == self.depth) {
-                        self.skip = None;
+                    if let Some(skip) = self.skip.take_if(|s| s.until == self.depth) {
+                        if skip.kind == SkipKind::Notes && self.notes_text {
+                            self.speaker_notes += 1;
+                        }
                     }
                 }
-                Some(NsToken::Text(t)) => {
-                    if self.skip.is_none() && self.in_body {
-                        self.text(&t);
+                Some(NsToken::Text(t)) => match &self.skip {
+                    None if self.in_body => self.text(&t),
+                    Some(s) if s.kind == SkipKind::Notes && !t.trim().is_empty() => {
+                        self.notes_text = true;
                     }
-                }
+                    _ => {}
+                },
                 Some(NsToken::Other) => {}
             }
         }
@@ -1061,8 +1071,8 @@ impl<'p, 'a> Converter<'p, 'a> {
                 return;
             }
             (PRESENTATION, "notes") => {
-                self.speaker_notes += 1;
-                self.skip_element(SkipKind::Silent);
+                self.notes_text = false;
+                self.skip_element(SkipKind::Notes);
                 return;
             }
             (OFFICE, "annotation") => {
@@ -2992,6 +3002,24 @@ mod tests {
             page("one")
         );
         let (_, log) = convert(Format::Odp, &plain, &[], MAX_EXPANDED_CELLS);
+        assert_eq!(log, ["odf: skipping 1 presentation:notes (speaker notes)"]);
+
+        // Notes with no text (LibreOffice writes one for each page) skip
+        // nothing, so they are not counted.
+        let empty = r#"<draw:page><presentation:notes><draw:page-thumbnail/><draw:frame><draw:text-box> <text:p/> </draw:text-box></draw:frame></presentation:notes></draw:page>"#;
+        let doc = |pages: &str| {
+            format!(
+                r#"<office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation>{pages}</office:presentation></office:body></office:document-content>"#
+            )
+        };
+        let (_, log) = convert(Format::Odp, &doc(empty), &[], MAX_EXPANDED_CELLS);
+        assert_eq!(log, Vec::<String>::new());
+        let (_, log) = convert(
+            Format::Odp,
+            &doc(&format!("{empty}{}{empty}", page("x"))),
+            &[],
+            MAX_EXPANDED_CELLS,
+        );
         assert_eq!(log, ["odf: skipping 1 presentation:notes (speaker notes)"]);
     }
 
