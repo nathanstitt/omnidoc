@@ -790,8 +790,9 @@ bullet's design rationale is in its PR:
   `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a
   value keeps it in `"value"`), a byte field is base64 text, an integer map key is a JSON
   string, an unknown or missing field is an error, and an `Arc<Style>` is written as a value
-  (two cells that shared one style read back with two equal `Arc`s). A number that is not
-  finite has no JSON form. `crates/docx/tests/serde_golden.json` and
+  (two cells that shared one style read back with two equal `Arc`s). A finite float is a JSON
+  number; NaN and the two infinities are the texts `"NaN"`, `"Infinity"` and `"-Infinity"`,
+  and the reader refuses any other text in a float field. `crates/docx/tests/serde_golden.json` and
   `crates/xlsx/tests/serde_golden.json` pin the form.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):

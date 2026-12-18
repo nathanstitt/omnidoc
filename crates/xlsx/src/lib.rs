@@ -30,6 +30,8 @@ mod package;
 mod parse;
 #[cfg(feature = "serde")]
 mod serde_bytes_b64;
+#[cfg(feature = "serde")]
+mod serde_f64;
 mod time;
 use omnidoc_xml::unmarshal;
 mod value;
@@ -311,20 +313,24 @@ pub struct Sheet {
     /// The first sheet view hides the grid lines.
     pub hide_grid_lines: bool,
     /// The explicit height in points of a row (zero-based index).
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64::map"))]
     pub row_heights: BTreeMap<usize, f64>,
     /// The style of a row with a custom format (zero-based index).
     pub row_styles: BTreeMap<usize, Arc<Style>>,
     /// The explicit width of a column in character units (zero-based).
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64::map"))]
     pub col_widths: BTreeMap<usize, f64>,
     /// The hidden rows (zero-based).
     pub hidden_rows: BTreeSet<usize>,
     /// The hidden columns (zero-based).
     pub hidden_cols: BTreeSet<usize>,
     /// `sheetFormatPr defaultRowHeight` in points, or 0.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub default_row_height: f64,
     /// The default column width in character units. Never 0: when the
     /// sheet gives none, it comes from `baseColWidth` and the default font,
     /// as Excel calculates it.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub default_col_width: f64,
     pub cond_fmts: Vec<ConditionalFormatting>,
     pub comments: Vec<Comment>,
@@ -376,11 +382,12 @@ pub enum Value {
     #[default]
     Empty,
     String(String),
-    Number(f64),
+    Number(#[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))] f64),
     Bool(bool),
     /// A number whose format is a date or a time: the serial as stored, and
     /// the time it converts to (UTC).
     Date {
+        #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
         serial: f64,
         time: DateTime,
     },
@@ -419,6 +426,7 @@ pub struct Font {
     /// The `u` value (`single`, `double`, …) or "" for none.
     pub underline: String,
     /// The size in points (0: not set).
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub size: f64,
     pub name: String,
     pub color: Color,
@@ -507,6 +515,7 @@ pub struct Color {
     pub indexed: Option<i64>,
     pub theme: Option<i64>,
     /// The tint of a theme colour (-1 to 1).
+    #[cfg_attr(feature = "serde", serde(with = "crate::serde_f64"))]
     pub tint: f64,
     pub auto: bool,
 }

@@ -10,7 +10,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use omnidoc_xlsx::{
     AutoFilter, Cell, CfRule, Color, Comment, ConditionalFormatting, DateTime, DefinedName, Fill,
-    Font, Hyperlink, Merge, Sheet, Style, Value, Visibility, Workbook,
+    FilterColumn, Font, Hyperlink, Merge, Sheet, Style, Top10Filter, Value, Visibility, Workbook,
 };
 
 fn fixtures() -> Vec<PathBuf> {
@@ -201,5 +201,83 @@ fn an_unknown_field_is_refused() {
 fn a_time_out_of_range_is_refused() {
     let mut value = serde_json::to_value(fixed_workbook(true)).unwrap();
     value["sheets"][0]["cells"][0][3]["value"]["value"]["time"]["nsec"] = 2_000_000_000.into();
+    assert!(serde_json::from_value::<Workbook>(value).is_err());
+}
+
+fn non_finite_workbook() -> Workbook {
+    let number = |n: f64| Cell {
+        value: Value::Number(n),
+        ..Cell::default()
+    };
+    let mut sheet = Sheet {
+        cells: vec![vec![
+            number(f64::NAN),
+            number(f64::INFINITY),
+            number(f64::NEG_INFINITY),
+            number(1.5),
+        ]],
+        default_row_height: f64::INFINITY,
+        ..Sheet::default()
+    };
+    sheet.row_heights.insert(0, f64::NAN);
+    sheet.col_widths.insert(1, f64::NEG_INFINITY);
+    sheet.auto_filter = Some(AutoFilter {
+        columns: vec![FilterColumn {
+            top10: Some(Top10Filter {
+                val: f64::INFINITY,
+                filter_val: Some(f64::NAN),
+                ..Top10Filter::default()
+            }),
+            ..FilterColumn::default()
+        }],
+        ..AutoFilter::default()
+    });
+    Workbook {
+        sheets: vec![sheet],
+        ..Workbook::default()
+    }
+}
+
+#[test]
+fn a_non_finite_float_round_trips_as_text() {
+    let text = serde_json::to_string(&non_finite_workbook()).unwrap();
+    let back: Workbook = serde_json::from_str(&text).unwrap();
+    let sheet = &back.sheets[0];
+    let number = |i: usize| match sheet.cells[0][i].value {
+        Value::Number(n) => n,
+        _ => panic!("not a number"),
+    };
+    assert!(number(0).is_nan());
+    assert_eq!(number(1), f64::INFINITY);
+    assert_eq!(number(2), f64::NEG_INFINITY);
+    assert_eq!(number(3), 1.5);
+    assert_eq!(sheet.default_row_height, f64::INFINITY);
+    assert!(sheet.row_heights[&0].is_nan());
+    assert_eq!(sheet.col_widths[&1], f64::NEG_INFINITY);
+    let top10 = sheet.auto_filter.as_ref().unwrap().columns[0]
+        .top10
+        .as_ref()
+        .unwrap();
+    assert_eq!(top10.val, f64::INFINITY);
+    assert!(top10.filter_val.unwrap().is_nan());
+}
+
+#[test]
+fn a_float_is_a_number_unless_it_is_not_finite() {
+    let value = serde_json::to_value(non_finite_workbook()).unwrap();
+    let cells = &value["sheets"][0]["cells"][0];
+    assert_eq!(cells[0]["value"]["value"], "NaN");
+    assert_eq!(cells[1]["value"]["value"], "Infinity");
+    assert_eq!(cells[2]["value"]["value"], "-Infinity");
+    assert!(cells[3]["value"]["value"].is_number());
+}
+
+#[test]
+fn a_stray_string_in_a_float_field_is_refused() {
+    let mut value = serde_json::to_value(non_finite_workbook()).unwrap();
+    value["sheets"][0]["cells"][0][3]["value"]["value"] = "abc".into();
+    assert!(serde_json::from_value::<Workbook>(value).is_err());
+    let mut value = serde_json::to_value(non_finite_workbook()).unwrap();
+    value["sheets"][0]["defaultRowHeight"] = "nan".into();
     assert!(serde_json::from_value::<Workbook>(value).is_err());
 }
