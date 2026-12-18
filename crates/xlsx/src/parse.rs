@@ -874,11 +874,7 @@ pub(crate) fn parse_sheet(
             (0..cols)
                 .map(|j| {
                     let xf = row_xf.or_else(|| col_styles.get(&j).copied()).unwrap_or(0);
-                    Cell {
-                        style_id: xf,
-                        style: styles.style_for(xf),
-                        ..Default::default()
-                    }
+                    Cell::styled(xf, styles.style_for(xf))
                 })
                 .collect(),
         );

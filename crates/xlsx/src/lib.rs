@@ -388,6 +388,24 @@ impl Default for Cell {
     }
 }
 
+impl Cell {
+    /// An empty cell of the style `style`: no text, value or formula.
+    ///
+    /// The readers make the padding cells of a grid with it, not with
+    /// `Cell { style, ..Cell::default() }`: that form makes a default cell
+    /// with a new style and drops the style at once, which was most of the
+    /// time of a sheet of millions of padding cells.
+    pub fn styled(style_id: i64, style: Arc<Style>) -> Cell {
+        Cell {
+            text: String::new(),
+            value: Value::Empty,
+            formula: String::new(),
+            style_id,
+            style,
+        }
+    }
+}
+
 /// A typed cached value.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(
@@ -576,5 +594,25 @@ impl Workbook {
             return Err(NotXlsx::NoContentTypes.into());
         }
         parse::parse_workbook(&pkg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A styled cell is a default cell with the style it is given, and holds
+    // that style, not a copy.
+    #[test]
+    fn a_styled_cell_holds_its_style() {
+        let style = Arc::new(Style::default());
+        let cell = Cell::styled(7, Arc::clone(&style));
+        assert!(Arc::ptr_eq(&cell.style, &style));
+        let expected = Cell {
+            style_id: 7,
+            style: Arc::clone(&style),
+            ..Cell::default()
+        };
+        assert_eq!(cell, expected);
     }
 }

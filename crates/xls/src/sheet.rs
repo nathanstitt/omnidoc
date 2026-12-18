@@ -420,11 +420,7 @@ impl SheetParser<'_, '_> {
                         if xf >= st.resolved.len() {
                             xf = 0;
                         }
-                        Cell {
-                            style_id: xf as i64,
-                            style: st.style_for(xf),
-                            ..Cell::default()
-                        }
+                        Cell::styled(xf as i64, st.style_for(xf))
                     })
                     .collect()
             })
@@ -434,9 +430,7 @@ impl SheetParser<'_, '_> {
             grid[c.row][c.col] = Cell {
                 text,
                 value,
-                style_id: c.xf as i64,
-                style: st.style_for(c.xf),
-                ..Cell::default()
+                ..Cell::styled(c.xf as i64, st.style_for(c.xf))
             };
         }
         s.cells = grid;
