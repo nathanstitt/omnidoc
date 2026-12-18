@@ -476,7 +476,9 @@ fn footnote_numbers_take_the_format_start_and_restart_of_the_section() {
     assert!(p0.contains("cOne") && p0.contains("dTwo"), "{p0}");
     // The second section restarts (its own `eachSect`) at the default
     // start 1, in its own format `chicago`.
-    assert!(p1.contains("C*") && p1.contains("*Three"), "{p1}");
+    // The page text has the mark of the call, then the note. Numbers that
+    // continue (5) would show "**" for each.
+    assert_eq!(p1, "C**Three");
 }
 
 // What the render cannot do logs one line each: a restart on each page
