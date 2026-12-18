@@ -8,6 +8,11 @@ pub(crate) const REL_COMMENTS: &str =
 
 /// One cell note. `row` and `col` are one-based.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Comment {
     pub row: i64,
     pub col: i64,

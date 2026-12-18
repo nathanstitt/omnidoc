@@ -62,6 +62,11 @@ pub fn parse_cell_ref(r: &str) -> Result<(i64, i64), BadRef> {
 
 /// A rectangle of cells, one-based and inclusive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Range {
     pub start_row: i64,
     pub start_col: i64,

@@ -785,6 +785,14 @@ bullet's design rationale is in its PR:
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.
+- **JSON form of the models** (feature `serde` of `omnidoc-docx` and `omnidoc-xlsx`, off by
+  default): `Document` and `Workbook`, and each type in them, derive `Serialize` and
+  `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a
+  value keeps it in `"value"`), a byte field is base64 text, an integer map key is a JSON
+  string, an unknown or missing field is an error, and an `Arc<Style>` is written as a value
+  (two cells that shared one style read back with two equal `Arc`s). A number that is not
+  finite has no JSON form. `crates/docx/tests/serde_golden.json` and
+  `crates/xlsx/tests/serde_golden.json` pin the form.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 

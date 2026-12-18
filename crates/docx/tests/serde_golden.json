@@ -1,0 +1,270 @@
+{
+  "body": [
+    {
+      "type": "paragraph",
+      "value": {
+        "props": {
+          "styleId": "",
+          "justify": null,
+          "spacingBefore": null,
+          "spacingAfter": null,
+          "line": null,
+          "lineRule": {
+            "type": "auto"
+          },
+          "indentLeft": null,
+          "indentRight": null,
+          "firstLine": null,
+          "pageBreakBefore": false,
+          "borders": null,
+          "numId": null,
+          "ilvl": 0,
+          "tabStops": [],
+          "frame": null,
+          "change": null,
+          "sectPr": null
+        },
+        "content": [
+          {
+            "type": "run",
+            "value": {
+              "props": {
+                "bold": true,
+                "italic": null,
+                "underline": null,
+                "sizeHalfPts": null,
+                "color": {
+                  "r": 255,
+                  "g": 0,
+                  "b": 16
+                },
+                "family": null,
+                "strike": null,
+                "vertAlign": {
+                  "type": "baseline"
+                },
+                "highlight": null,
+                "highlightName": "",
+                "caps": null,
+                "smallCaps": null,
+                "underlineStyle": "",
+                "underlineColor": null,
+                "styleId": "",
+                "shading": null,
+                "change": null
+              },
+              "content": {
+                "type": "text",
+                "value": "Hello"
+              }
+            }
+          },
+          {
+            "type": "commentStart",
+            "value": 3
+          },
+          {
+            "type": "hyperlink",
+            "value": {
+              "relId": "rId2",
+              "anchor": "",
+              "target": "https://example.com/",
+              "runs": [
+                {
+                  "props": {
+                    "bold": true,
+                    "italic": null,
+                    "underline": null,
+                    "sizeHalfPts": null,
+                    "color": {
+                      "r": 255,
+                      "g": 0,
+                      "b": 16
+                    },
+                    "family": null,
+                    "strike": null,
+                    "vertAlign": {
+                      "type": "baseline"
+                    },
+                    "highlight": null,
+                    "highlightName": "",
+                    "caps": null,
+                    "smallCaps": null,
+                    "underlineStyle": "",
+                    "underlineColor": null,
+                    "styleId": "",
+                    "shading": null,
+                    "change": null
+                  },
+                  "content": {
+                    "type": "text",
+                    "value": "link"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "type": "drawing",
+            "value": {
+              "relId": "rId1",
+              "widthEmu": 914400,
+              "heightEmu": 457200,
+              "anchored": true,
+              "wrap": {
+                "type": "topAndBottom"
+              },
+              "alignH": "",
+              "description": "",
+              "title": ""
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "value": {
+        "grid": [
+          4000
+        ],
+        "rows": [
+          {
+            "cells": [
+              {
+                "blocks": [],
+                "gridSpan": 1,
+                "vMerge": {
+                  "type": "none"
+                },
+                "props": {
+                  "borders": {
+                    "top": {
+                      "none": false,
+                      "style": "",
+                      "sizeEighthPt": 0,
+                      "color": null
+                    },
+                    "bottom": {
+                      "none": false,
+                      "style": "",
+                      "sizeEighthPt": 0,
+                      "color": null
+                    },
+                    "left": {
+                      "none": false,
+                      "style": "",
+                      "sizeEighthPt": 0,
+                      "color": null
+                    },
+                    "right": {
+                      "none": false,
+                      "style": "",
+                      "sizeEighthPt": 0,
+                      "color": null
+                    }
+                  },
+                  "shading": null,
+                  "widthDxa": null,
+                  "vAlign": {
+                    "type": "top"
+                  },
+                  "change": null
+                },
+                "ins": null,
+                "del": null
+              }
+            ],
+            "props": {
+              "isHeader": false,
+              "height": 0
+            }
+          }
+        ],
+        "props": {
+          "styleId": "",
+          "borders": {
+            "top": {
+              "none": false,
+              "style": "",
+              "sizeEighthPt": 0,
+              "color": null
+            },
+            "bottom": {
+              "none": false,
+              "style": "",
+              "sizeEighthPt": 0,
+              "color": null
+            },
+            "left": {
+              "none": false,
+              "style": "",
+              "sizeEighthPt": 0,
+              "color": null
+            },
+            "right": {
+              "none": false,
+              "style": "",
+              "sizeEighthPt": 0,
+              "color": null
+            }
+          },
+          "shading": null,
+          "width": {
+            "type": "pct",
+            "value": 2500
+          },
+          "justify": {
+            "type": "left"
+          },
+          "layoutFixed": false
+        }
+      }
+    }
+  ],
+  "styles": null,
+  "sourceFormatting": {
+    "styles": null,
+    "numbering": null
+  },
+  "layoutParts": {
+    "word/theme/theme1.xml": {
+      "contentType": "application/xml",
+      "data": "PGEvPg=="
+    }
+  },
+  "numbering": null,
+  "rels": {},
+  "media": {
+    "word/media/a.png": "AAEC+v8="
+  },
+  "headers": {},
+  "footers": {},
+  "footnotes": null,
+  "endnotes": null,
+  "comments": {
+    "3": {
+      "id": 3,
+      "author": "Ada",
+      "initials": "",
+      "date": "",
+      "body": []
+    }
+  },
+  "extraParts": {},
+  "section": {
+    "breakType": "",
+    "pageW": 12240,
+    "pageH": 15840,
+    "marginTop": 1440,
+    "marginBottom": 1440,
+    "marginLeft": 1440,
+    "marginRight": 1440,
+    "header": 720,
+    "footer": 720,
+    "gutter": 0,
+    "headerRefDefault": "",
+    "footerRefDefault": ""
+  },
+  "sections": []
+}

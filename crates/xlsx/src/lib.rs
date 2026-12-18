@@ -28,6 +28,8 @@ mod formula;
 mod hyperlinks;
 mod package;
 mod parse;
+#[cfg(feature = "serde")]
+mod serde_bytes_b64;
 mod time;
 use omnidoc_xml::unmarshal;
 mod value;
@@ -227,7 +229,19 @@ impl From<NotXlsx> for Error {
 }
 
 /// A parsed workbook: its sheets in workbook order and the workbook facts.
+///
+/// With the feature `serde`, each public type has a JSON form: camelCase
+/// field names, enums tagged with `"type"` (a variant with a value keeps it
+/// in `"value"`), byte fields as base64 text, and no default for a field
+/// that is missing. A cell style that two cells share is written for each
+/// cell, and read as one `Arc` for each cell. `tests/serde_golden.json`
+/// pins the form.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Workbook {
     /// Every sheet, the hidden ones included ([`Sheet::visibility`]).
     pub sheets: Vec<Sheet>,
@@ -243,6 +257,11 @@ pub struct Workbook {
 
 /// A defined name (a named range or expression).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct DefinedName {
     pub name: String,
     /// The definition text (`Sheet1!$A$1:$B$4`).
@@ -257,6 +276,11 @@ pub struct DefinedName {
 
 /// The view state of a sheet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "type", rename_all = "camelCase")
+)]
 pub enum Visibility {
     #[default]
     Visible,
@@ -268,6 +292,11 @@ pub enum Visibility {
 
 /// One worksheet: its used range as a dense grid.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Sheet {
     pub name: String,
     pub visibility: Visibility,
@@ -305,6 +334,11 @@ pub struct Sheet {
 
 /// One cell: the display text, the typed value, the formula and the style.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Cell {
     /// The cached value through the number format of the cell.
     pub text: String,
@@ -332,6 +366,11 @@ impl Default for Cell {
 
 /// A typed cached value.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(tag = "type", content = "value", rename_all = "camelCase")
+)]
 pub enum Value {
     /// No value (a cell with a style only, or a padding cell).
     #[default]
@@ -351,6 +390,11 @@ pub enum Value {
 
 /// A resolved cell format.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Style {
     pub font: Font,
     pub fill: Fill,
@@ -363,6 +407,11 @@ pub struct Style {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Font {
     pub bold: bool,
     pub italic: bool,
@@ -377,6 +426,11 @@ pub struct Font {
 
 /// A fill: `pattern` is the pattern type (`solid`, `gray125`, …; "": none).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Fill {
     pub pattern: String,
     pub fg: Color,
@@ -384,6 +438,11 @@ pub struct Fill {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Alignment {
     /// The declared alignments ("": default).
     pub horizontal: String,
@@ -395,6 +454,11 @@ pub struct Alignment {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Border {
     pub top: Edge,
     pub right: Edge,
@@ -408,12 +472,22 @@ pub struct Border {
 /// A border edge: the style name (`thin`, `medium`, …; "": none) and the
 /// colour.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Edge {
     pub style: String,
     pub color: Color,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Protection {
     pub locked: bool,
     pub hidden: bool,
@@ -422,6 +496,11 @@ pub struct Protection {
 /// A colour as the file gives it: an explicit RGB, an index of the legacy
 /// palette, or a theme colour with a tint.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Color {
     /// `RRGGBB` for an explicit colour, else "".
     pub rgb: String,
@@ -434,6 +513,11 @@ pub struct Color {
 
 /// A merged range: the first cell (zero-based) and the size in cells.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
 pub struct Merge {
     pub row: usize,
     pub col: usize,

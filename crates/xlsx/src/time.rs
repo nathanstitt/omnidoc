@@ -16,11 +16,40 @@ const DAYS_PER_400_YEARS: i128 = 146_097;
 /// A time in UTC, to the nanosecond. Its seconds since January 1 of year
 /// 1, and since 1970, each fit an `i64`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", try_from = "DateTimeForm")
+)]
 pub struct DateTime {
     /// Seconds since January 1 of year 1.
     ext: i64,
     /// 0 to 999 999 999.
     nsec: i32,
+}
+
+/// The JSON form of a [`DateTime`] as read: the fields are checked against
+/// the range of the type, so that a bad text cannot make a time that the
+/// methods do not expect.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct DateTimeForm {
+    ext: i64,
+    nsec: i32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<DateTimeForm> for DateTime {
+    type Error = String;
+
+    fn try_from(form: DateTimeForm) -> Result<DateTime, String> {
+        if !(0..1_000_000_000).contains(&form.nsec) {
+            return Err(format!("nanosecond {} is out of range", form.nsec));
+        }
+        DateTime::from_ext(i128::from(form.ext), form.nsec)
+            .ok_or_else(|| format!("seconds {} are out of range", form.ext))
+    }
 }
 
 /// Moves the overflow of `lo` (in units of `base`) into `hi`, so that `lo`

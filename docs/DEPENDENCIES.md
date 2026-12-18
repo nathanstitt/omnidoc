@@ -46,6 +46,18 @@ These rules are mandatory. A change that breaks a rule is wrong, whatever it giv
 tests. The crate
 `omnidoc-testlog` (not published) collects the messages of the `tracing` events in tests.
 
+Optional, behind the feature `serde` of `omnidoc-docx` and `omnidoc-xlsx` (off by default, so the
+default build is unchanged). The reason is one: the Ferrobase `convert` service sends a document
+or workbook model across a process pipe and to JavaScript.
+
+- `serde` 1 (MIT OR Apache-2.0; features `derive`, `rc`): `Serialize` and `Deserialize` of the
+  model types. `rc` is for `Arc<Style>`. It brings `serde_core` and `serde_derive` (with
+  `proc-macro2`, `quote` and `syn`, at build time only).
+- `base64` 0.22 (MIT OR Apache-2.0): the byte fields of the model (images, media, raw XML) as
+  base64 text. The same version as in `omnidoc`.
+- `serde_json` 1 (MIT OR Apache-2.0): a dev-dependency of the two crates only, for the tests of
+  the form.
+
 Planned, not added yet: `wuff`, `moxcms`, `rayon`.
 
 Rejected: `hayro-font` (it is tied to the PDF object types of `hayro-syntax`, and `skrifa` reads
