@@ -1414,3 +1414,62 @@ fn layout_reads_only_the_header_of_an_image() {
     assert!((image.h_pt - 100.0 * 9633.0 / 13319.0).abs() < 1e-6);
     assert!(!image.img.is_decoded());
 }
+
+/// A PNG chunk: its length, type, data and CRC-32.
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut crc = !0u32;
+    for &b in kind.iter().chain(data) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    let len = u32::try_from(data.len()).expect("a short chunk");
+    [&len.to_be_bytes()[..], kind, data, &(!crc).to_be_bytes()].concat()
+}
+
+/// The pages of an `<img>` of `src`, then a red block, with `png` as the
+/// resource `a.png`.
+fn image_then_block(png: Vec<u8>, src: &str) -> Vec<Page> {
+    let resource = omnidoc_resource::Resource {
+        data: png,
+        content_type: "image/png".into(),
+    };
+    let loader = omnidoc_resource::MapLoader([("a.png".to_string(), resource)].into());
+    let html = format!(
+        "<html><body style='margin:0'><img src='{src}'>\
+         <div style='height:10px; background:rgb(255,0,0)'></div></body></html>"
+    );
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let tree = build(&doc, Some(&loader), Media::Screen);
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), Some(&loader));
+    engine.set_author_sheets(tree.author_sheets.clone());
+    engine.layout_paged(&tree.root, 400.0, 0.0).pages
+}
+
+// A header that gives a size over the pixel cap of the decode is not used
+// for the layout: the image lays out as one that failed to load, not as a
+// box of 100000 x 100000 points with nothing painted in it.
+#[test]
+fn an_image_over_the_pixel_cap_lays_out_as_a_failed_image() {
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let png = [
+        &b"\x89PNG\r\n\x1a\n"[..],
+        &png_chunk(b"IHDR", &ihdr),
+        &png_chunk(b"IDAT", b"not zlib data"),
+        &png_chunk(b"IEND", b""),
+    ]
+    .concat();
+    let block = |pages: &[Page]| backgrounds(&pages[0], rgb(255, 0, 0)).first().map(rect);
+    let huge = image_then_block(png, "a.png");
+    let missing = image_then_block(Vec::new(), "missing.png");
+    assert!(huge[0].items.iter().all(|it| !matches!(it, Item::Image(_))));
+    assert_eq!(block(&huge), block(&missing));
+}

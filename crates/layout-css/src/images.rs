@@ -127,7 +127,15 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Ima
     decode_format(data, image_format(data, content_type)?)
 }
 
+/// The most pixels of an image that the layout takes, the cap of the
+/// raster of omnidoc: 128 Mi pixels, 512 MiB of RGBA. A larger image is not
+/// decoded, and the size in its header is not used.
+const MAX_IMAGE_PIXELS: u64 = 1 << 27;
+
 fn decode_format(data: &[u8], format: &str) -> Result<Pixmap, ImageError> {
+    // The size check of the layout, so that the decode fails for each
+    // image that the layout does not size.
+    image_size(data, format)?;
     match format {
         "image/png" => decode_png(data),
         "image/jpeg" => decode_jpeg(data),
@@ -139,8 +147,17 @@ fn decode_format(data: &[u8], format: &str) -> Result<Pixmap, ImageError> {
 }
 
 /// The size in pixels of an image from the header of its file, the same
-/// size that its decode gives. No pixel data is decoded.
+/// size that its decode gives. No pixel data is decoded. A size over
+/// [`MAX_IMAGE_PIXELS`] is an error, as for the decode.
 fn image_size(data: &[u8], format: &str) -> Result<(u32, u32), ImageError> {
+    let (width, height) = header_size(data, format)?;
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(ImageError::TooLarge("image"));
+    }
+    Ok((width, height))
+}
+
+fn header_size(data: &[u8], format: &str) -> Result<(u32, u32), ImageError> {
     match format {
         "image/png" => png_size(data),
         "image/jpeg" => jpeg_size(data),
