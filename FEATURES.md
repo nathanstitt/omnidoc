@@ -785,6 +785,26 @@ bullet's design rationale is in its PR:
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.
+- **DOCX editor** (`omnidoc_docx::Editor`: `open`, `document`, `set_document`, `save`): a host
+  opens an existing package, replaces the model, and saves into the same package. The save
+  renders each part from the current model and from the model as read and compares the bytes:
+  an equal part keeps its stored ZIP entry (not decompressed), so an unchanged document saves
+  with each entry equal to the source. Each part that the model does not read (document
+  properties, custom XML items and their properties, comment extensions, a glossary, the
+  relationships of a header) is copied as stored. A header or footer that the model removes
+  goes with its relationship, its relationships part, its content type and the section
+  references to it; a new image (`Document::add_image`) adds its part, its relationship and the
+  default content type of its extension. `[Content_Types].xml` changes only when a part is
+  added or removed, and keeps the entries of the parts that the model does not read. The editor
+  reads with `ReadOptions { keep_unknown: true }` (also `Document::open_bytes_with`): each
+  element that the model does not read at body, cell, paragraph, revision and run level (for
+  example bookmarks, proofing marks, fields, `w14:` elements, a drawing that is not an image)
+  is a `RawXml` node (`Block::Unknown`, `ParaChild::Unknown`, `RunContent::Unknown`) with the
+  namespaces that it uses declared on it, and the writer writes it back at its place. The
+  layout skips these nodes. `Document::open_bytes` drops them, as before. A part that changes is
+  written from the model, so the markup in it that the model does not hold (properties outside
+  the model, content control wrappers, other children of a hyperlink, the attributes of the
+  root) is not kept; the save logs a WARN line for each such part.
 - **JSON form of the models** (feature `serde` of `omnidoc-docx` and `omnidoc-xlsx`, off by
   default): `Document` and `Workbook`, and each type in them, derive `Serialize` and
   `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a

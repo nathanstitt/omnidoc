@@ -130,6 +130,36 @@ fn relative_to_word(target: &str) -> String {
     }
 }
 
+/// A part name relative to the directory `dir` (with its `/`, or "" for
+/// the root) of the main part.
+fn relative_to(dir: &str, target: &str) -> String {
+    if dir == "word/" {
+        return relative_to_word(target);
+    }
+    let target = path::clean(target);
+    let from: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let to: Vec<&str> = target.split('/').filter(|s| !s.is_empty()).collect();
+    let common = from
+        .iter()
+        .zip(to.iter().take(to.len().saturating_sub(1)))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = "../".repeat(from.len() - common);
+    out.push_str(&to[common..].join("/"));
+    out
+}
+
+/// The directory of a part name, with its `/` ("" at the root).
+fn part_dir(name: &str) -> &str {
+    name.rfind('/').map_or("", |i| &name[..=i])
+}
+
+/// The relationships part of a part.
+pub(crate) fn rels_part_name(name: &str) -> String {
+    let dir = part_dir(name);
+    format!("{dir}_rels/{}.rels", &name[dir.len()..])
+}
+
 fn part_open(root: &str) -> String {
     format!("{XML_HEAD}<w:{root} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">")
 }
@@ -142,6 +172,8 @@ struct HfPart {
 
 struct DocWriter<'d> {
     doc: &'d Document,
+    /// The name of the main part.
+    main: &'d str,
     /// The relationships of the main part: those of the document and those
     /// that the writer adds.
     rels: BTreeMap<String, Relationship>,
@@ -170,9 +202,10 @@ fn free_rel_num(rels: &BTreeMap<String, Relationship>, from: u64) -> u64 {
 }
 
 impl<'d> DocWriter<'d> {
-    fn new(doc: &'d Document) -> DocWriter<'d> {
+    fn new(doc: &'d Document, main: &'d str) -> DocWriter<'d> {
         DocWriter {
             doc,
+            main,
             rels: doc.rels.clone(),
             link_rel: BTreeMap::new(),
             next_rel: next_rel_num(doc.rels.keys()),
@@ -296,9 +329,9 @@ impl<'d> DocWriter<'d> {
                 self.content_types_xml(&headers, &footers).into_bytes(),
             ),
             ("_rels/.rels".to_string(), ROOT_RELS.as_bytes().to_vec()),
-            ("word/document.xml".to_string(), body.into_bytes()),
+            (self.main.to_string(), body.into_bytes()),
             (
-                "word/_rels/document.xml.rels".to_string(),
+                rels_part_name(self.main),
                 self.document_rels_xml().into_bytes(),
             ),
         ];
@@ -360,7 +393,7 @@ impl<'d> DocWriter<'d> {
             let target = if rel.external {
                 rel.target.clone()
             } else {
-                relative_to_word(&rel.target)
+                relative_to(part_dir(self.main), &rel.target)
             };
             let _ = write!(
                 sb,
@@ -410,7 +443,7 @@ impl<'d> DocWriter<'d> {
                 "<Override PartName=\"/{part}\" ContentType=\"{CT}{ct}\"/>"
             );
         };
-        over("word/document.xml", "document.main+xml");
+        over(&escape::attr(self.main), "document.main+xml");
         if doc.styles.is_some() {
             over(
                 &escape::attr(self.part_target(REL_STYLES, "word/styles.xml")),
@@ -467,6 +500,7 @@ impl<'d> DocWriter<'d> {
             match b {
                 Block::Paragraph(p) => self.paragraph(sb, p)?,
                 Block::Table(t) => self.table(sb, t)?,
+                Block::Unknown(xml) => sb.push_str(&xml.0),
             }
         }
         Ok(())
@@ -509,6 +543,7 @@ impl<'d> DocWriter<'d> {
                 ParaChild::CommentEnd(id) => {
                     let _ = write!(sb, "<w:commentRangeEnd w:id=\"{id}\"/>");
                 }
+                ParaChild::Unknown(xml) => sb.push_str(&xml.0),
             }
         }
         Ok(())
@@ -746,6 +781,7 @@ fn run(sb: &mut String, r: &Run, in_delete: bool) {
     rpr(sb, &r.props, true);
     match &r.content {
         RunContent::AlternateContent(xml) => sb.push_str(&xml.0),
+        RunContent::Unknown(xml) => sb.push_str(&xml.0),
         RunContent::NoteSep(NoteSep::Separator) => sb.push_str("<w:separator/>"),
         RunContent::NoteSep(NoteSep::Continuation) => sb.push_str("<w:continuationSeparator/>"),
         RunContent::Text(t) => run_text(sb, t, in_delete),
@@ -1239,7 +1275,18 @@ fn numbering_xml(num: &Numbering) -> String {
 
 /// The parts of the package of `doc`, in the order of the archive.
 pub(crate) fn parts(doc: &Document) -> Result<Vec<(String, Vec<u8>)>, Error> {
-    DocWriter::new(doc).assemble()
+    parts_for(doc, MAIN_PART)
+}
+
+/// The main part of a package that the writer makes.
+pub(crate) const MAIN_PART: &str = "word/document.xml";
+
+/// The parts of the package of `doc` with the main part at `main` (a
+/// package read from a file keeps its name): the relationships of the main
+/// part are relative to its directory. The package relationships part
+/// names `word/document.xml`.
+pub(crate) fn parts_for(doc: &Document, main: &str) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    DocWriter::new(doc, main).assemble()
 }
 
 /// The package of `doc`.
@@ -1525,6 +1572,23 @@ mod tests {
 
     // A hanging indent of the largest size is written as its magnitude; the
     // negation does not wrap.
+    #[test]
+    fn relationship_targets_are_relative_to_the_main_part() {
+        assert_eq!(relative_to("word/", "word/media/a.png"), "media/a.png");
+        assert_eq!(
+            relative_to("word/", "customXml/item1.xml"),
+            "../customXml/item1.xml"
+        );
+        assert_eq!(relative_to("", "word/media/a.png"), "word/media/a.png");
+        assert_eq!(relative_to("doc/sub/", "doc/media/a.png"), "../media/a.png");
+        assert_eq!(relative_to("doc/", "doc"), "../doc");
+        assert_eq!(
+            rels_part_name("word/document2.xml"),
+            "word/_rels/document2.xml.rels"
+        );
+        assert_eq!(rels_part_name("main.xml"), "_rels/main.xml.rels");
+    }
+
     #[test]
     fn hanging_indent_does_not_wrap() {
         let mut s = String::new();

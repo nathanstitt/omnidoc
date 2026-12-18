@@ -3,9 +3,13 @@
 //!
 //! [`Document::open_bytes`] reads a package into the model. Unknown
 //! elements are dropped; a part that is not well-formed XML is an error.
-//! [`Document::to_bytes`] writes a model, read or made with
-//! [`default_styles`] and [`Document::add_image`], as a package.
+//! [`Document::open_bytes_with`] with [`ReadOptions::keep_unknown`] keeps
+//! them as [`RawXml`] nodes instead. [`Document::to_bytes`] writes a model,
+//! read or made with [`default_styles`] and [`Document::add_image`], as a
+//! package. [`Editor`] opens a package for changes and saves it with each
+//! part that did not change as it was stored.
 
+mod editor;
 mod model;
 mod package;
 mod parse;
@@ -13,8 +17,20 @@ mod parse;
 mod serde_bytes_b64;
 mod write;
 
+pub use editor::Editor;
 pub use model::*;
 pub use write::default_styles;
+
+/// How [`Document::open_bytes_with`] reads a package.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReadOptions {
+    /// Keep each element that the model does not read, at body, paragraph
+    /// and run level, as a [`RawXml`] node ([`Block::Unknown`],
+    /// [`ParaChild::Unknown`], [`RunContent::Unknown`]), so that a write
+    /// gives it back at its place. Off: the element is dropped, as
+    /// [`Document::open_bytes`] does.
+    pub keep_unknown: bool,
+}
 
 /// Why a package could not be read or written.
 #[derive(Debug, thiserror::Error)]
@@ -77,8 +93,13 @@ pub const MAX_NESTING: usize = 64;
 impl Document {
     /// Reads a .docx package.
     pub fn open_bytes(data: &[u8]) -> Result<Document, Error> {
+        Document::open_bytes_with(data, ReadOptions::default())
+    }
+
+    /// Reads a .docx package with the given options.
+    pub fn open_bytes_with(data: &[u8], options: ReadOptions) -> Result<Document, Error> {
         let pkg = package::Package::open(data)?;
-        parse::parse_package(&pkg)
+        parse::parse_package(&pkg, options)
     }
 
     /// Writes the document as a .docx package. The inverse of

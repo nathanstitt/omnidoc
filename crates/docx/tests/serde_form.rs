@@ -25,6 +25,12 @@ fn alternate_content() -> RunContent {
     .unwrap()
 }
 
+/// An unknown element: `RawXml` has no public constructor either; its form
+/// is a JSON string.
+fn raw(xml: &str) -> omnidoc_docx::RawXml {
+    serde_json::from_value(serde_json::json!(xml)).unwrap()
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/external/docx");
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -87,6 +93,8 @@ fn fixed_document(bold: bool) -> Document {
             plain(RunContent::FootnoteRef(1)),
             plain(RunContent::EndnoteRef(2)),
             plain(RunContent::CommentRef(3)),
+            plain(RunContent::Unknown(raw("<w:lastRenderedPageBreak/>"))),
+            ParaChild::Unknown(raw("<w:proofErr w:type=\"spellStart\"/>")),
             ParaChild::Revision(Revision {
                 kind: RevisionKind::Delete,
                 id: 7,
@@ -105,6 +113,9 @@ fn fixed_document(bold: bool) -> Document {
         ..TableRow::default()
     });
     doc.body.push(Block::Table(table));
+    doc.body.push(Block::Unknown(raw(
+        "<w:bookmarkStart w:id=\"0\" w:name=\"b\"/>",
+    )));
     // An integer map key is a JSON string.
     doc.comments = Some(BTreeMap::from([(
         3,

@@ -159,6 +159,13 @@ impl<'a> NsDecoder<'a> {
     /// Prefixes used in attribute values (such as mc:Choice Requires) also
     /// need their inherited declarations when the fragment moves to a new part.
     pub fn capture_element(&mut self) -> Result<String, XmlError> {
+        self.capture_element_in(&[])
+    }
+
+    /// As [`NsDecoder::capture_element`], for a fragment that goes into an
+    /// element that binds each (prefix, URI) of `bound`: an inherited
+    /// binding that is in `bound` is not declared again.
+    pub fn capture_element_in(&mut self, bound: &[(&str, &str)]) -> Result<String, XmlError> {
         use std::fmt::Write;
         let range = self.dec.event_range();
         let start = &self.data[range.clone()];
@@ -170,11 +177,12 @@ impl<'a> NsDecoder<'a> {
         let mut inherited: Vec<_> = self
             .ns
             .iter()
-            .filter(|(prefix, _)| {
+            .filter(|(prefix, uri)| {
                 !self
                     .saved
                     .last()
                     .is_some_and(|local| local.iter().any(|(p, _)| p == *prefix))
+                    && !bound.contains(&(prefix.as_str(), uri.as_str()))
             })
             .collect();
         inherited.sort_unstable_by_key(|(prefix, _)| *prefix);
@@ -246,6 +254,22 @@ mod tests {
         assert_eq!(
             reader.capture_element().unwrap(),
             r#"<p:d xmlns:p="parent" xmlns:q="Q"/>"#
+        );
+    }
+
+    #[test]
+    fn capture_in_a_scope_omits_the_bindings_that_it_has() {
+        let data = br#"<a xmlns:p="P" xmlns:q="Q" xmlns:s="S"><b><q:c/></b></a>"#;
+        let mut reader = NsDecoder::new(data);
+        reader.next_token().unwrap(); // a
+        reader.next_token().unwrap(); // b
+        reader.next_token().unwrap(); // c
+                                      // `p` is bound to the same URI there; `q` to another one.
+        assert_eq!(
+            reader
+                .capture_element_in(&[("p", "P"), ("q", "other")])
+                .unwrap(),
+            r#"<q:c xmlns:q="Q" xmlns:s="S"/>"#
         );
     }
 

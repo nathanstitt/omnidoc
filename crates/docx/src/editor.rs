@@ -1,0 +1,311 @@
+//! An existing package opened for changes.
+//!
+//! The editor reads the package with the read mode `keep_unknown`, and keeps
+//! that model as read. A save renders each part from the current model and
+//! from the model as read, and compares the bytes: a part that renders the
+//! same keeps its stored bytes (its ZIP entry is copied, not decompressed).
+//! A part that the model does not read (document properties, custom XML, a
+//! glossary, the relationships of a header) is copied as stored.
+//! `[Content_Types].xml` changes only when a part is added or removed.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+
+use omnidoc_xml::escape;
+use omnidoc_xml::unmarshal::{attr_str, kids, root};
+use omnidoc_zip::{path, Archive, Writer};
+
+use crate::package::Package;
+use crate::write::{
+    self, rels_part_name, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER,
+};
+use crate::{Block, Document, Error, ReadOptions, SectionProps};
+
+const CONTENT_TYPES: &str = "[Content_Types].xml";
+
+/// The cap on the content types part, as on each part that the reader reads.
+const MAX_CONTENT_TYPES: u64 = 256 << 20;
+
+/// An existing package opened for changes: `save` keeps each part whose
+/// rendering did not change, and keeps unknown XML.
+pub struct Editor {
+    /// The package as it was read.
+    data: Vec<u8>,
+    /// The name of the main part.
+    main: String,
+    /// The writer names a notes or comments part by a fixed name; this maps
+    /// it to the name of the part in the package when that is another one.
+    aliases: Vec<(&'static str, String)>,
+    /// The model as read (with the unknown elements).
+    original: Document,
+    current: Document,
+}
+
+/// The name of a ZIP entry as a part name: no leading `/`.
+fn part_name(name: &[u8]) -> String {
+    let name = name.strip_prefix(b"/").unwrap_or(name);
+    String::from_utf8_lossy(name).into_owned()
+}
+
+impl Editor {
+    /// Opens a .docx package; the model keeps the elements that it does not
+    /// read ([`ReadOptions::keep_unknown`]).
+    pub fn open(data: &[u8]) -> Result<Editor, Error> {
+        let pkg = Package::open(data)?;
+        let original = crate::parse::parse_package(&pkg, ReadOptions { keep_unknown: true })?;
+        let main = pkg.main_document_part()?;
+        let mut aliases = Vec::new();
+        for (kind, name) in [
+            (REL_FOOTNOTES, "word/footnotes.xml"),
+            (REL_ENDNOTES, "word/endnotes.xml"),
+            (REL_COMMENTS, "word/comments.xml"),
+        ] {
+            let source = pkg.part_by_type(&main, kind, name);
+            if source != name && pkg.has(&source) {
+                aliases.push((name, source));
+            }
+        }
+        Ok(Editor {
+            data: data.to_vec(),
+            main,
+            aliases,
+            current: original.clone(),
+            original,
+        })
+    }
+
+    /// The current model.
+    pub fn document(&self) -> &Document {
+        &self.current
+    }
+
+    /// Replaces the model.
+    pub fn set_document(&mut self, document: Document) {
+        self.current = document;
+    }
+
+    /// The package with the current model. Each part whose rendering did
+    /// not change keeps its stored bytes; each part that the model does not
+    /// read is kept; a part that the model no longer has is removed with
+    /// its relationships part and its content type.
+    pub fn save(&self) -> Result<Vec<u8>, Error> {
+        let current = self.prepared();
+        let old = self.rendered(&self.original)?;
+        let new = self.rendered(&current)?;
+        let old_map: HashMap<&str, &[u8]> = old
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        let new_map: HashMap<&str, &[u8]> = new
+            .iter()
+            .map(|(n, d)| (n.as_str(), d.as_slice()))
+            .collect();
+        let names = |m: &HashMap<&str, &[u8]>| -> BTreeSet<String> {
+            m.keys()
+                .filter(|n| **n != CONTENT_TYPES)
+                .map(|n| n.to_string())
+                .collect()
+        };
+        let (old_names, new_names) = (names(&old_map), names(&new_map));
+        let added: Vec<&String> = new_names.difference(&old_names).collect();
+        let mut removed: BTreeSet<String> = old_names.difference(&new_names).cloned().collect();
+        // The relationships of a removed part (a header with an image) go
+        // with it.
+        let removed_rels: Vec<String> = removed.iter().map(|n| rels_part_name(n)).collect();
+        removed.extend(removed_rels);
+
+        let zip = Archive::new(&self.data).map_err(Error::NotZip)?;
+        // The entry that the reader read for each name: the last one.
+        let mut read_entry = HashMap::new();
+        for (i, f) in zip.files.iter().enumerate() {
+            read_entry.insert(part_name(&f.name), i);
+        }
+        let mut w = Writer::new();
+        for (i, f) in zip.files.iter().enumerate() {
+            let name = part_name(&f.name);
+            if read_entry.get(&name) != Some(&i) || removed.contains(&name) {
+                continue;
+            }
+            let replacement = if name == CONTENT_TYPES {
+                if added.is_empty() && removed.is_empty() {
+                    None
+                } else {
+                    let source = zip.read(f, MAX_CONTENT_TYPES).map_err(Error::NotZip)?;
+                    let rendered = new_map.get(CONTENT_TYPES).copied().unwrap_or_default();
+                    Some(content_types(&source, rendered, &added, &removed)?)
+                }
+            } else {
+                match new_map.get(name.as_str()) {
+                    Some(data) if old_map.get(name.as_str()) != Some(data) => {
+                        self.warn_rewritten(&name);
+                        Some(data.to_vec())
+                    }
+                    _ => None,
+                }
+            };
+            match replacement {
+                Some(data) => w
+                    .add_deflated(&f.name, &data, f.modified_time, f.modified_date)
+                    .map_err(Error::TooLarge)?,
+                None => {
+                    let raw = zip.raw(f).map_err(Error::NotZip)?;
+                    w.copy(f, raw).map_err(Error::TooLarge)?;
+                }
+            }
+        }
+        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+        for (name, data) in &new {
+            let unchanged = old_map.get(name.as_str()) == Some(&data.as_slice());
+            if name == CONTENT_TYPES || read_entry.contains_key(name) || unchanged {
+                continue;
+            }
+            w.add_deflated(name.as_bytes(), data, time, date)
+                .map_err(Error::TooLarge)?;
+        }
+        w.finish().map_err(Error::TooLarge)
+    }
+
+    /// The parts of a model as the writer gives them, with the names of
+    /// this package.
+    fn rendered(&self, doc: &Document) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        let mut parts = write::parts_for(doc, &self.main)?;
+        for (name, _) in &mut parts {
+            if let Some((_, source)) = self.aliases.iter().find(|(n, _)| n == name) {
+                *name = source.clone();
+            }
+        }
+        Ok(parts)
+    }
+
+    /// The current model with the relationships of the headers and footers
+    /// that it removed taken away, and the section references to them.
+    fn prepared(&self) -> Cow<'_, Document> {
+        let gone: BTreeSet<&String> = (self.original.headers.keys())
+            .filter(|id| !self.current.headers.contains_key(*id))
+            .chain(
+                self.original
+                    .footers
+                    .keys()
+                    .filter(|id| !self.current.footers.contains_key(*id)),
+            )
+            .collect();
+        if gone.is_empty() {
+            return Cow::Borrowed(&self.current);
+        }
+        let mut doc = self.current.clone();
+        doc.rels.retain(|id, rel| {
+            !(gone.contains(id) && (rel.kind == REL_HEADER || rel.kind == REL_FOOTER))
+        });
+        let clear = |s: &mut SectionProps| {
+            if gone.contains(&s.header_ref_default) {
+                s.header_ref_default.clear();
+            }
+            if gone.contains(&s.footer_ref_default) {
+                s.footer_ref_default.clear();
+            }
+        };
+        clear(&mut doc.section);
+        doc.sections.iter_mut().for_each(clear);
+        for b in &mut doc.body {
+            if let Block::Paragraph(p) = b {
+                if let Some(s) = p.props.sect_pr.as_deref_mut() {
+                    clear(s);
+                }
+            }
+        }
+        Cow::Owned(doc)
+    }
+
+    /// A part that the reader read and the writer writes again from the
+    /// model loses what the model does not hold in it.
+    fn warn_rewritten(&self, name: &str) {
+        let doc = &self.original;
+        let copied = doc.media.contains_key(name)
+            || doc.layout_parts.contains_key(name)
+            || doc.extra_parts.contains_key(name)
+            || name.ends_with(".rels");
+        if !copied {
+            tracing::warn!(
+                "docx editor: {name} changed and is written from the model; the markup in it that the model does not read (properties, content control wrappers, elements in a hyperlink, attributes of the root) is not kept"
+            );
+        }
+    }
+}
+
+/// The content types of the package: those of `source`, without the
+/// overrides of the `removed` parts, and with those of the `added` parts
+/// from `rendered` (an override, or the default of the extension).
+fn content_types(
+    source: &[u8],
+    rendered: &[u8],
+    added: &[&String],
+    removed: &BTreeSet<String>,
+) -> Result<Vec<u8>, Error> {
+    let malformed = |source| Error::MalformedXml {
+        context: CONTENT_TYPES.into(),
+        source,
+    };
+    let src = root(source).map_err(malformed)?;
+    let mut defaults: Vec<(String, String)> = kids(&src, "Default")
+        .map(|e| (attr_str(e, "Extension"), attr_str(e, "ContentType")))
+        .collect();
+    let mut overrides: Vec<(String, String)> = kids(&src, "Override")
+        .map(|e| (attr_str(e, "PartName"), attr_str(e, "ContentType")))
+        .filter(|(part, _)| !removed.contains(&part_name(part.as_bytes())))
+        .collect();
+    let new = root(rendered).map_err(malformed)?;
+    let new_overrides: BTreeMap<String, String> = kids(&new, "Override")
+        .map(|e| {
+            (
+                part_name(attr_str(e, "PartName").as_bytes()),
+                attr_str(e, "ContentType"),
+            )
+        })
+        .collect();
+    let new_defaults: BTreeMap<String, String> = kids(&new, "Default")
+        .map(|e| {
+            (
+                attr_str(e, "Extension").to_lowercase(),
+                attr_str(e, "ContentType"),
+            )
+        })
+        .collect();
+    for name in added {
+        if let Some(ct) = new_overrides.get(name.as_str()) {
+            let has = overrides
+                .iter()
+                .any(|(p, _)| part_name(p.as_bytes()) == **name);
+            if !has {
+                overrides.push((format!("/{name}"), ct.clone()));
+            }
+            continue;
+        }
+        let ext = path::ext(name).trim_start_matches('.').to_lowercase();
+        let known = defaults.iter().any(|(e, _)| e.to_lowercase() == ext);
+        if let (false, Some(ct)) = (known, new_defaults.get(&ext)) {
+            defaults.push((ext, ct.clone()));
+        }
+    }
+    let mut sb = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
+    );
+    for (ext, ct) in &defaults {
+        let _ = write!(
+            sb,
+            "<Default Extension=\"{}\" ContentType=\"{}\"/>",
+            escape::attr(ext),
+            escape::attr(ct)
+        );
+    }
+    for (part, ct) in &overrides {
+        let _ = write!(
+            sb,
+            "<Override PartName=\"{}\" ContentType=\"{}\"/>",
+            escape::attr(part),
+            escape::attr(ct)
+        );
+    }
+    sb.push_str("</Types>");
+    Ok(sb.into_bytes())
+}

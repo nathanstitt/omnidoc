@@ -1433,6 +1433,20 @@ in the same order; the archive is `omnidoc_zip::Writer` (deflate of `miniz_oxide
 compressed bytes are not the Go bytes). A package larger than 4 GB is `ErrorKind::TooLarge`: the
 ZIP writer has no ZIP64. Go `ctx` (checked between parts) is not ported.
 
+Intended difference (not in Go): Go dropped each element that the model does not read, so a
+read and a write lost them. Rust has a second read mode, `ReadOptions { keep_unknown: true }`
+(`Document::open_bytes_with`), that keeps each such element at body, cell, paragraph,
+revision and run level as a `RawXml` node (`Block::Unknown`, `ParaChild::Unknown`,
+`RunContent::Unknown`): the source text, with the inherited namespaces other than `w` and `r`
+declared on it (`NsDecoder::capture_element_in`). The writer writes it at its place; the
+lowering of `crates/omnidoc` skips it. `omnidoc_docx::Editor` (not in Go) reads in that mode
+and saves into the source package: a part whose render from the current model equals its
+render from the model as read keeps its stored ZIP entry, and the parts that the model does
+not read are copied. `Document::open_bytes` and the render pipeline read as Go does; their
+output does not change. The writer takes the name of the main part (`parts_for`): the editor
+writes a main part such as `word/document2.xml` under its own name, with the relationship
+targets relative to its directory; `to_bytes` writes `word/document.xml` as before.
+
 Go defect not reproduced: Go sorts the relationship ids "rIdN" by number and other pairs as
 text. That is not a total order when an id that starts with "rId" is not a number ("rId1x" with
 "rId2" and "rId10"), so the Go order of the relationships part then depends on the sort

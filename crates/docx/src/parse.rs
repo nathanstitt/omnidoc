@@ -1,7 +1,9 @@
 //! The parts of a package to the model: the body, the styles, the
 //! numbering, the notes and the other parts. Each reader takes the tokens
 //! of one element to its end; an element of another namespace, or an
-//! unknown one, is skipped.
+//! unknown one, is skipped. In the mode `keep_unknown`, such an element at
+//! body, cell, paragraph, revision or run level is kept as a [`RawXml`]
+//! node instead.
 
 use std::collections::BTreeMap;
 
@@ -25,13 +27,14 @@ fn malformed(context: &str, source: XmlError) -> Error {
     }
 }
 
-pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
+pub(crate) fn parse_package(pkg: &Package, options: crate::ReadOptions) -> Result<Document> {
+    let keep = options.keep_unknown;
     let main = pkg.main_document_part()?;
     let data = pkg
         .part(&main)
         .ok_or_else(|| Error::MissingPart(main.clone()))?;
     let mut doc = Document::default();
-    parse_document(&data, &mut doc)?;
+    parse_document(&data, &mut doc, keep)?;
 
     let styles = pkg.part_by_type(&main, &format!("{REL}styles"), "word/styles.xml");
     if let Some(data) = pkg.part(&styles) {
@@ -84,20 +87,20 @@ pub(crate) fn parse_package(pkg: &Package) -> Result<Document> {
             _ => continue,
         };
         if let Some(data) = pkg.part(&rel.target) {
-            map.insert(id.clone(), parse_hdr_ftr(&data, root)?);
+            map.insert(id.clone(), parse_hdr_ftr(&data, root, keep)?);
         }
     }
     let footnotes = pkg.part_by_type(&main, &format!("{REL}footnotes"), "word/footnotes.xml");
     if let Some(data) = pkg.part(&footnotes) {
-        doc.footnotes = Some(parse_notes(&data, "footnote")?);
+        doc.footnotes = Some(parse_notes(&data, "footnote", keep)?);
     }
     let endnotes = pkg.part_by_type(&main, &format!("{REL}endnotes"), "word/endnotes.xml");
     if let Some(data) = pkg.part(&endnotes) {
-        doc.endnotes = Some(parse_notes(&data, "endnote")?);
+        doc.endnotes = Some(parse_notes(&data, "endnote", keep)?);
     }
     let comments = pkg.part_by_type(&main, &format!("{REL}comments"), "word/comments.xml");
     if let Some(data) = pkg.part(&comments) {
-        doc.comments = Some(parse_comments(&data)?);
+        doc.comments = Some(parse_comments(&data, keep)?);
     }
     doc.extra_parts = pkg.parts_with_prefix("customXml/");
     resolve_hyperlink_targets(&mut doc);
@@ -128,6 +131,7 @@ fn resolve_hyperlink_targets(doc: &mut Document) {
                         blocks(&mut cell.blocks, rels);
                     }
                 }
+                Block::Unknown(_) => {}
             }
         }
     }
@@ -282,17 +286,53 @@ struct Reader<'a> {
     dec: NsDecoder<'a>,
     /// The nesting of tables, content controls and revisions.
     depth: usize,
+    /// Keep the unknown elements at body, paragraph and run level as
+    /// [`RawXml`] (else they are skipped).
+    keep: bool,
 }
 
 /// What a block context gives for one child element.
 type Sect = Option<SectionProps>;
 
+/// The bindings of the root element of each part that the writer writes: a
+/// kept element does not declare them again.
+const WRITER_BINDINGS: [(&str, &str); 2] = [("w", W_NS), ("r", R_NS)];
+
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8]) -> Self {
+        Reader::with(data, false)
+    }
+
+    fn with(data: &'a [u8], keep: bool) -> Self {
         Reader {
             dec: NsDecoder::new(data),
             depth: 0,
+            keep,
         }
+    }
+
+    /// The element whose start was read last: its XML in the mode
+    /// `keep_unknown`, else it is skipped and the result is `None`.
+    fn unknown(&mut self, context: &str) -> Result<Option<RawXml>> {
+        if !self.keep {
+            self.skip(context)?;
+            return Ok(None);
+        }
+        let xml = self
+            .dec
+            .capture_element_in(&WRITER_BINDINGS)
+            .map_err(|e| malformed(context, e))?;
+        Ok(Some(RawXml(xml)))
+    }
+
+    fn unknown_block(&mut self, context: &str, blocks: &mut Vec<Block>) -> Result<()> {
+        blocks.extend(self.unknown(context)?.map(Block::Unknown));
+        Ok(())
+    }
+
+    fn unknown_child(&mut self, context: &str, children: &mut Vec<ParaChild>) -> Result<()> {
+        children.extend(self.unknown(context)?.map(ParaChild::Unknown));
+        Ok(())
     }
 
     fn next(&mut self, context: &str) -> Result<NsToken> {
@@ -355,7 +395,7 @@ impl<'a> Reader<'a> {
             match self.next("body")? {
                 NsToken::Start(s) => {
                     if !is_w(&s) {
-                        self.skip("body")?;
+                        self.unknown_block("body", &mut doc.body)?;
                         continue;
                     }
                     let sect = if s.name.local == "sectPr" {
@@ -397,7 +437,7 @@ impl<'a> Reader<'a> {
                 Ok(None)
             }
             _ => {
-                self.skip("block")?;
+                self.unknown_block("block", blocks)?;
                 Ok(None)
             }
         }
@@ -414,7 +454,7 @@ impl<'a> Reader<'a> {
                         match self.next("sdtContent")? {
                             NsToken::Start(c) => {
                                 if !is_w(&c) {
-                                    self.skip("sdtContent")?;
+                                    self.unknown_block("sdtContent", blocks)?;
                                     continue;
                                 }
                                 if let Some(sect) = self.append_block(&c, blocks)? {
@@ -447,7 +487,7 @@ impl<'a> Reader<'a> {
             match self.next(end)? {
                 NsToken::Start(s) => {
                     if !is_w(&s) {
-                        self.skip(end)?;
+                        self.unknown_block(end, blocks)?;
                         continue;
                     }
                     self.append_block(&s, blocks)?;
@@ -465,7 +505,7 @@ impl<'a> Reader<'a> {
             match self.next("p")? {
                 NsToken::Start(s) => {
                     if !is_w(&s) {
-                        self.skip("p")?;
+                        self.unknown_child("p", &mut p.content)?;
                         continue;
                     }
                     if s.name.local == "pPr" {
@@ -525,8 +565,9 @@ impl<'a> Reader<'a> {
                 out
             }
             _ => {
-                self.skip("p")?;
-                Ok(Vec::new())
+                let mut out = Vec::new();
+                self.unknown_child("p", &mut out)?;
+                Ok(out)
             }
         }
     }
@@ -542,7 +583,7 @@ impl<'a> Reader<'a> {
                         match self.next("sdtContent")? {
                             NsToken::Start(c) => {
                                 if !is_w(&c) {
-                                    self.skip("sdtContent")?;
+                                    self.unknown_child("sdtContent", &mut out)?;
                                     continue;
                                 }
                                 let children = self.parse_para_child(&c)?;
@@ -584,7 +625,7 @@ impl<'a> Reader<'a> {
             match self.next(&end)? {
                 NsToken::Start(s) => {
                     if !is_w(&s) {
-                        self.skip(&end)?;
+                        self.unknown_child(&end, &mut rev.content)?;
                         continue;
                     }
                     let children = self.parse_para_child(&s)?;
@@ -828,7 +869,13 @@ impl<'a> Reader<'a> {
                 continue;
             }
             if !is_w(&s) {
-                self.skip("r")?;
+                if let Some(xml) = self.unknown("r")? {
+                    flush(&mut out, &mut text, &props);
+                    out.push(Run {
+                        props: props.clone(),
+                        content: RunContent::Unknown(xml),
+                    });
+                }
                 continue;
             }
             let content = match s.name.local.as_str() {
@@ -841,6 +888,21 @@ impl<'a> Reader<'a> {
                     text.push_str(&t);
                     continue;
                 }
+                "drawing" if self.keep => {
+                    // A drawing that is not an image (a chart, a shape) is
+                    // kept as it is.
+                    match self.kept_drawing()? {
+                        Ok(d) => drawings.push(d),
+                        Err(xml) => {
+                            flush(&mut out, &mut text, &props);
+                            out.push(Run {
+                                props: props.clone(),
+                                content: RunContent::Unknown(xml),
+                            });
+                        }
+                    }
+                    continue;
+                }
                 "drawing" => {
                     if let Some(d) = self.parse_drawing()? {
                         drawings.push(d);
@@ -849,7 +911,8 @@ impl<'a> Reader<'a> {
                 }
                 "tab" => {
                     text.push('\t');
-                    None
+                    self.skip("r")?;
+                    continue;
                 }
                 "br" => Some(RunContent::Break(match w_attr(&s, "type") {
                     Some("page") => BreakKind::Page,
@@ -863,6 +926,15 @@ impl<'a> Reader<'a> {
                 "continuationSeparator" => Some(RunContent::NoteSep(NoteSep::Continuation)),
                 _ => None,
             };
+            let content = match content {
+                Some(c) => {
+                    self.skip("r")?;
+                    Some(c)
+                }
+                // An element that the model does not read (or a reference
+                // with no id).
+                None => self.unknown("r")?.map(RunContent::Unknown),
+            };
             if let Some(content) = content {
                 flush(&mut out, &mut text, &props);
                 out.push(Run {
@@ -870,8 +942,25 @@ impl<'a> Reader<'a> {
                     content,
                 });
             }
-            self.skip("r")?;
         }
+    }
+
+    /// A `w:drawing` in the mode `keep_unknown`: the image, or the XML of a
+    /// drawing that is not an image.
+    fn kept_drawing(&mut self) -> Result<std::result::Result<Drawing, RawXml>> {
+        let xml = self
+            .dec
+            .capture_element_in(&WRITER_BINDINGS)
+            .map_err(|e| malformed("drawing", e))?;
+        // The fragment in an element that binds what it does not declare.
+        let wrapped = format!("<x xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">{xml}</x>");
+        let mut r = Reader::new(wrapped.as_bytes());
+        r.next_start("drawing")?;
+        r.next_start("drawing")?;
+        Ok(match r.parse_drawing()? {
+            Some(d) => Ok(d),
+            None => Err(RawXml(xml)),
+        })
     }
 
     /// The character data of a `w:t` as it is (`xml:space` is not read).
@@ -1079,7 +1168,7 @@ impl<'a> Reader<'a> {
             match self.next("tc")? {
                 NsToken::Start(s) => {
                     if !is_w(&s) {
-                        self.skip("tc")?;
+                        self.unknown_block("tc", &mut cell.blocks)?;
                         continue;
                     }
                     if s.name.local == "tcPr" {
@@ -1282,8 +1371,8 @@ fn apply_rpr_child(props: &mut RunProps, e: &StartElement) {
 
 // ----------------------------------------------------------------- parts
 
-fn parse_document(data: &[u8], doc: &mut Document) -> Result<()> {
-    let mut r = Reader::new(data);
+fn parse_document(data: &[u8], doc: &mut Document, keep: bool) -> Result<()> {
+    let mut r = Reader::with(data, keep);
     while let Some(s) = r.next_start("document")? {
         if is_w(&s) && s.name.local == "body" {
             r.parse_body(doc)?;
@@ -1293,8 +1382,8 @@ fn parse_document(data: &[u8], doc: &mut Document) -> Result<()> {
 }
 
 /// A header or footer part; `root` is "hdr" or "ftr".
-fn parse_hdr_ftr(data: &[u8], root: &str) -> Result<HeaderFooter> {
-    let mut r = Reader::new(data);
+fn parse_hdr_ftr(data: &[u8], root: &str, keep: bool) -> Result<HeaderFooter> {
+    let mut r = Reader::with(data, keep);
     let mut hf = HeaderFooter::default();
     while let Some(s) = r.next_start(root)? {
         if is_w(&s) && s.name.local == root {
@@ -1306,8 +1395,8 @@ fn parse_hdr_ftr(data: &[u8], root: &str) -> Result<HeaderFooter> {
 }
 
 /// A footnotes or endnotes part; `element` is "footnote" or "endnote".
-fn parse_notes(data: &[u8], element: &str) -> Result<Notes> {
-    let mut r = Reader::new(data);
+fn parse_notes(data: &[u8], element: &str, keep: bool) -> Result<Notes> {
+    let mut r = Reader::with(data, keep);
     let mut notes = Notes::default();
     let context = format!("{element}s");
     while let Some(s) = r.next_start(&context)? {
@@ -1326,8 +1415,8 @@ fn parse_notes(data: &[u8], element: &str) -> Result<Notes> {
     Ok(notes)
 }
 
-fn parse_comments(data: &[u8]) -> Result<BTreeMap<i64, Comment>> {
-    let mut r = Reader::new(data);
+fn parse_comments(data: &[u8], keep: bool) -> Result<BTreeMap<i64, Comment>> {
+    let mut r = Reader::with(data, keep);
     let mut out = BTreeMap::new();
     while let Some(s) = r.next_start("comments")? {
         if is_w(&s) && s.name.local == "comment" {
@@ -1566,7 +1655,7 @@ mod tests {
                 xml += &format!("<w:{element} w:id=\"{id}\"{attr}><w:p/></w:{element}>");
             }
             xml += &format!("</w:{element}s>");
-            let notes = parse_notes(xml.as_bytes(), element).unwrap();
+            let notes = parse_notes(xml.as_bytes(), element, false).unwrap();
             for (id, kind) in cases {
                 assert!(notes.note(id).is_some());
                 assert_eq!(notes.types_by_id.get(&id).map(String::as_str), kind);
@@ -1588,7 +1677,7 @@ mod tests {
             "<w:document xmlns:w=\"{W_NS}\"><w:body><w:p><w:pPr><w:ind {ind}/></w:pPr></w:p></w:body></w:document>"
         );
         let mut doc = Document::default();
-        parse_document(xml.as_bytes(), &mut doc).unwrap();
+        parse_document(xml.as_bytes(), &mut doc, false).unwrap();
         match doc.body.first() {
             Some(Block::Paragraph(p)) => p.props.first_line.map(|t| t.0),
             other => panic!("{other:?}"),

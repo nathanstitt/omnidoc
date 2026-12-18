@@ -39,8 +39,9 @@ pub struct Color {
     pub b: u8,
 }
 
-/// A parsed document. After the read it is not changed, except
-/// `extra_parts`, which a caller may change to carry its own data.
+/// A parsed document. A caller may change it and write it again
+/// ([`Document::to_bytes`], or [`crate::Editor`] to keep the parts that
+/// did not change).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -151,6 +152,24 @@ pub struct Relationship {
 pub enum Block {
     Paragraph(Paragraph),
     Table(Table),
+    /// An element that the model does not read, kept as its XML (read
+    /// mode `keep_unknown` only).
+    Unknown(RawXml),
+}
+
+/// An element that the model does not read, as the XML of the source: the
+/// element with its children, and the namespaces that it uses declared on
+/// it. Only the read mode `keep_unknown` makes one; the writer writes it
+/// back at its place, and the layout skips it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RawXml(pub(crate) String);
+
+impl RawXml {
+    /// The XML text of the element.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -188,6 +207,9 @@ pub enum ParaChild {
     /// The end of the range of a comment; in a hyperlink it moves to just
     /// after the link.
     CommentEnd(i64),
+    /// An inline element that the model does not read (read mode
+    /// `keep_unknown` only).
+    Unknown(RawXml),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -518,6 +540,9 @@ pub enum RunContent {
     CommentRef(i64),
     /// A separator mark in a note body.
     NoteSep(NoteSep),
+    /// A run child that the model does not read (read mode `keep_unknown`
+    /// only); the run shows nothing.
+    Unknown(RawXml),
 }
 
 /// A self-contained mc:AlternateContent subtree read from a run.
