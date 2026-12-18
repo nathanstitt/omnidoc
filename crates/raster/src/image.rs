@@ -317,6 +317,19 @@ pub(crate) fn decode_raw_image(
     bpc: i64,
     cs: &ImageCs,
 ) -> Result<RgbaImage, ImageError> {
+    decode_raw_counted(data, w, h, bpc, cs, &mut 0)
+}
+
+/// [`decode_raw_image`], which adds the colour conversions that it does
+/// (calls of `pixel_color`) to `conversions`.
+fn decode_raw_counted(
+    data: &[u8],
+    w: usize,
+    h: usize,
+    bpc: i64,
+    cs: &ImageCs,
+    conversions: &mut usize,
+) -> Result<RgbaImage, ImageError> {
     if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
         return Err(ImageError::BitsPerComponent(bpc));
     }
@@ -352,6 +365,7 @@ pub(crate) fn decode_raw_image(
         // Indexed by a sample of up to 8 bits; past `max_val` it is unused.
         let mut table = [[0, 0, 0, 0xFF]; 256];
         for (s, slot) in (0..=max_val).zip(table.iter_mut()) {
+            *conversions += 1;
             let c = pixel_color(cs, max_val, &mut comps, || s);
             *slot = [c.r, c.g, c.b, 0xFF];
         }
@@ -375,6 +389,7 @@ pub(crate) fn decode_raw_image(
             bit_pos: 0,
         };
         for x in 0..w {
+            *conversions += 1;
             let color = pixel_color(cs, max_val, &mut comps, || bits.next());
             img.set(x, y, Rgba8 { a: 0xFF, ..color });
         }
@@ -947,6 +962,53 @@ pub(crate) fn decode_inline_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_bit_image_converts_each_sample_value_once() {
+        // A scan page is millions of 1-bit pixels: a colour conversion for
+        // each pixel made it slow. Two values, two conversions.
+        let (w, h) = (1000, 300);
+        let data: Vec<u8> = (0..w / 8 * h).map(|i| (i * 37) as u8).collect();
+        let mut conversions = 0;
+        let img = decode_raw_counted(&data, w, h, 1, &ImageCs::of(CsKind::Gray), &mut conversions)
+            .unwrap();
+        assert_eq!(conversions, 2);
+        // The first byte, 0, is 8 black pixels; the second, 37, is 00100101.
+        let grays: Vec<u8> = img.pix.chunks_exact(4).take(16).map(|p| p[0]).collect();
+        assert_eq!(
+            grays,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 255]
+        );
+    }
+
+    /// An embedded JBIG2 stream of one page of `w` x `h` pixels with no
+    /// region: each pixel is the default pixel, black or white.
+    fn jbig2_blank_page(w: u32, h: u32, black: bool) -> Vec<u8> {
+        let mut page_info = Vec::new();
+        page_info.extend_from_slice(&w.to_be_bytes());
+        page_info.extend_from_slice(&h.to_be_bytes());
+        page_info.extend_from_slice(&[0; 8]); // resolution
+        page_info.push(if black { 0b101 } else { 0b001 }); // default pixel, lossless
+        page_info.extend_from_slice(&[0, 0]); // no striping
+        let mut data = vec![0, 0, 0, 0, 48, 0, 1];
+        data.extend_from_slice(&(page_info.len() as u32).to_be_bytes());
+        data.extend_from_slice(&page_info);
+        data.extend_from_slice(&[0, 0, 0, 1, 49, 0, 1, 0, 0, 0, 0]); // end of page
+        data
+    }
+
+    #[test]
+    fn jbig2_rows_keep_their_padding_bits_zero() {
+        // 13 pixels: two bytes a row, the last 3 bits of each row padding.
+        let white = decode_jbig2(&jbig2_blank_page(13, 2, false), None, 13, 2).unwrap();
+        assert_eq!(white, [0xFF, 0b1111_1000, 0xFF, 0b1111_1000]);
+        let black = decode_jbig2(&jbig2_blank_page(13, 2, true), None, 13, 2).unwrap();
+        assert_eq!(black, [0; 4]);
+        // A page smaller than the image: the pixels it does not have are
+        // white.
+        let small = decode_jbig2(&jbig2_blank_page(9, 1, true), None, 13, 2).unwrap();
+        assert_eq!(small, [0x00, 0b0111_1000, 0xFF, 0b1111_1000]);
+    }
 
     #[test]
     fn raw_samples_of_two_and_four_bits() {
