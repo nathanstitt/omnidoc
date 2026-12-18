@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+ <office:styles>
+  <style:style style:name="Standard" style:family="paragraph"/>
+  <text:list-style style:name="Numbers">
+   <text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="1"/>
+  </text:list-style>
+  <text:list-style style:name="Bullets">
+   <text:list-level-style-bullet text:level="1" text:bullet-char="•"/>
+  </text:list-style>
+ </office:styles>
+ <office:automatic-styles>
+  <style:page-layout style:name="pm1">
+   <style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm" fo:margin="2cm"/>
+  </style:page-layout>
+ </office:automatic-styles>
+ <office:master-styles>
+  <style:master-page style:name="Standard" style:page-layout-name="pm1">
+   <style:header><text:p>Example Stores: internal</text:p></style:header>
+   <style:footer><text:p>Quarterly report, page <text:page-number text:select-page="current">1</text:page-number></text:p></style:footer>
+  </style:master-page>
+ </office:master-styles>
+ <office:body>
+  <office:text>
+   <text:h text:outline-level="1">Quarterly Report</text:h>
+   <text:p>This report covers the sales of the first quarter.<text:note text:id="ftn1" text:note-class="footnote"><text:note-citation>1</text:note-citation><text:note-body><text:p>The numbers come from the store systems.</text:p></text:note-body></text:note></text:p>
+   <text:h text:outline-level="2">Highlights</text:h>
+   <text:list text:style-name="Bullets">
+    <text:list-item><text:p>Sales grew by twelve percent.</text:p></text:list-item>
+    <text:list-item><text:p>Two new stores opened.</text:p></text:list-item>
+    <text:list-item><text:p>Returns fell to a record low.</text:p></text:list-item>
+   </text:list>
+   <text:h text:outline-level="2">Sales by store</text:h>
+   <table:table table:name="Sales">
+    <table:table-column table:number-columns-repeated="3"/>
+    <table:table-header-rows>
+     <table:table-row>
+      <table:table-cell office:value-type="string"><text:p>Store</text:p></table:table-cell>
+      <table:table-cell office:value-type="string"><text:p>Sales</text:p></table:table-cell>
+      <table:table-cell office:value-type="string"><text:p>Growth</text:p></table:table-cell>
+     </table:table-row>
+    </table:table-header-rows>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>North</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1200"><text:p>1200</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>10%</text:p></table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string"><text:p>South</text:p></table:table-cell>
+     <table:table-cell office:value-type="float" office:value="950"><text:p>950</text:p></table:table-cell>
+     <table:table-cell office:value-type="string"><text:p>15%</text:p></table:table-cell>
+    </table:table-row>
+   </table:table>
+   <text:h text:outline-level="2">Next steps</text:h>
+   <text:list text:style-name="Numbers">
+    <text:list-item><text:p>Open the third store.</text:p></text:list-item>
+    <text:list-item><text:p>Train the new staff.</text:p></text:list-item>
+   </text:list>
+   <text:p>The next report is due in July.</text:p>
+  </office:text>
+ </office:body>
+</office:document>

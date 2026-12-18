@@ -1,2 +1,3 @@
+odf: skipping 2 headers and footers of the master pages of a spreadsheet (print headers)
 odf: the styles of text and paragraphs (fonts, colours, sizes) are not read
 markdown table: no header row; promoting first row to GFM header

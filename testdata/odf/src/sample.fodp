@@ -25,6 +25,10 @@
     <draw:frame presentation:class="outline" svg:x="2cm" svg:y="5cm" svg:width="24cm" svg:height="8cm">
      <draw:text-box><text:p>Train the support team.</text:p><text:p>Open the pre-order page.</text:p></draw:text-box>
     </draw:frame>
+    <!-- picture.png of this folder, in base64. -->
+    <draw:frame svg:x="20cm" svg:y="10cm" svg:width="4.8cm" svg:height="3.2cm">
+     <draw:image><office:binary-data>iVBORw0KGgoAAAANSUhEUgAAABgAAAAQCAIAAACDRijCAAAAKElEQVR42mO4o6FBEGlU3CGIGEYNGtEGaaxyI4g+nNAgiEYNGtEGAQDQChwfpVicKQAAAABJRU5ErkJggg==</office:binary-data></draw:image>
+    </draw:frame>
    </draw:page>
   </office:presentation>
  </office:body>

@@ -12,7 +12,7 @@ if [ -n "$soffice" ]; then
     work=$(mktemp -d)
     # An own profile keeps a running LibreOffice from blocking the conversion.
     prof="-env:UserInstallation=file://$work/profile"
-    "$soffice" "$prof" --headless --convert-to odt --outdir "$work" "$here/sample.txt"
+    "$soffice" "$prof" --headless --convert-to odt --outdir "$work" "$here/sample.fodt"
     "$soffice" "$prof" --headless --convert-to ods --outdir "$work" "$here/sample.csv"
     "$soffice" "$prof" --headless --convert-to odp --outdir "$work" "$here/sample.fodp"
     cp "$work/sample.odt" "$work/sample.ods" "$work/sample.odp" "$out/"

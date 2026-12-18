@@ -1,2 +1,1 @@
-odf: skipping 2 presentation:notes (speaker notes)
 odf: the styles of text and paragraphs (fonts, colours, sizes) are not read
