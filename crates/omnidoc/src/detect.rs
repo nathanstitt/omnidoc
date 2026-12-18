@@ -377,6 +377,37 @@ mod tests {
         assert_eq!(detect_format(&conflict, ""), Format::Unknown);
     }
 
+    /// A template has the body of its document type, in the `mimetype`
+    /// entry and in the manifest.
+    #[test]
+    fn odf_templates_are_their_document_type() {
+        for (template, format) in [
+            ("text-template", Format::Odt),
+            ("spreadsheet-template", Format::Ods),
+            ("presentation-template", Format::Odp),
+        ] {
+            let mt = format!("application/vnd.oasis.opendocument.{template}");
+            let by_mimetype = zip(&[("mimetype", &mt), ("content.xml", "<a/>")]);
+            assert_eq!(detect_format(&by_mimetype, ""), format, "{template}");
+            let by_manifest = zip(&[
+                ("content.xml", "<a/>"),
+                ("META-INF/manifest.xml", &manifest(&mt)),
+            ]);
+            assert_eq!(detect_format(&by_manifest, ""), format, "{template}");
+        }
+    }
+
+    /// White space around the media type of the manifest root entry is
+    /// not part of the type.
+    #[test]
+    fn a_padded_manifest_media_type_is_trimmed() {
+        let padded = zip(&[
+            ("content.xml", "<a/>"),
+            ("META-INF/manifest.xml", &manifest(&format!(" \t{TEXT} \n"))),
+        ]);
+        assert_eq!(detect_format(&padded, ""), Format::Odt);
+    }
+
     #[test]
     fn docx_stays_docx() {
         for mimetype in ["application/x-other", TEXT] {
