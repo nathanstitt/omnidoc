@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use omnidoc_docx::{
-    Block, Document, Drawing, Editor, ParaChild, Paragraph, ReadOptions, Run, RunContent,
+    Block, Document, Drawing, Editor, ParaChild, Paragraph, ReadOptions, Run, RunContent, Story,
 };
 use omnidoc_zip::Archive;
 
@@ -124,6 +124,119 @@ fn fixed_package() -> Vec<u8> {
     ])
 }
 
+const W_ROOT: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
+
+/// An inline image in its run, whose blip names `rel_id`.
+fn image_run(rel_id: &str, doc_pr: u32) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:inline><wp:extent cx="9525" cy="9525"/><wp:docPr id="{doc_pr}" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="logo.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9525" cy="9525"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+}
+
+fn rels_xml(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{body}</Relationships>"#
+    )
+}
+
+const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const HEADER_PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1];
+const NOTE_PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 2];
+
+/// A package written by hand with an image in the header and one in a
+/// footnote. Each names `rId1` of the relationships of its own part;
+/// `rId1` of the main part is the header. The media are stored, not
+/// deflated, so a copy shows that it keeps the method.
+fn part_images_package() -> Vec<u8> {
+    let image_rel = |target: &str| {
+        rels_xml(&format!(
+            r#"<Relationship Id="rId1" Type="{REL}/image" Target="{target}"/>"#
+        ))
+    };
+    let parts = [
+        (
+            "[Content_Types].xml".to_string(),
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/></Types>"#
+                .to_string(),
+        ),
+        (
+            "_rels/.rels".into(),
+            rels_xml(&format!(
+                r#"<Relationship Id="rId1" Type="{REL}/officeDocument" Target="word/document.xml"/>"#
+            )),
+        ),
+        (
+            "word/document.xml".into(),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document {W_ROOT}><w:body><w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>"#
+            ),
+        ),
+        (
+            "word/_rels/document.xml.rels".into(),
+            rels_xml(&format!(
+                r#"<Relationship Id="rId1" Type="{REL}/header" Target="header1.xml"/><Relationship Id="rId2" Type="{REL}/footnotes" Target="footnotes.xml"/>"#
+            )),
+        ),
+        (
+            "word/header1.xml".into(),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr {W_ROOT}><w:p>{}</w:p></w:hdr>"#,
+                image_run("rId1", 1)
+            ),
+        ),
+        (
+            "word/_rels/header1.xml.rels".into(),
+            image_rel("media/image1.png"),
+        ),
+        (
+            "word/footnotes.xml".into(),
+            format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:footnotes {W_ROOT}><w:footnote w:id="1"><w:p>{}</w:p></w:footnote></w:footnotes>"#,
+                image_run("rId1", 2)
+            ),
+        ),
+        (
+            "word/_rels/footnotes.xml.rels".into(),
+            image_rel("media/image2.png"),
+        ),
+    ];
+    let (time, date) = omnidoc_zip::dos_time(2001, 2, 3, 4, 5, 6);
+    let mut w = omnidoc_zip::Writer::new();
+    for (name, data) in &parts {
+        w.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
+            .unwrap();
+    }
+    for (name, data) in [
+        ("word/media/image1.png", HEADER_PNG),
+        ("word/media/image2.png", NOTE_PNG),
+    ] {
+        w.add_stored(name.as_bytes(), data, time, date).unwrap();
+    }
+    w.finish().unwrap()
+}
+
+/// The entries of an archive as stored: name, compression method and raw
+/// (compressed) bytes.
+fn stored_entries(zip: &[u8]) -> Vec<(String, u16, Vec<u8>)> {
+    let archive = Archive::new(zip).unwrap();
+    archive
+        .files
+        .iter()
+        .map(|f| {
+            (
+                String::from_utf8(f.name.clone()).unwrap(),
+                f.method,
+                archive.raw(f).unwrap().to_vec(),
+            )
+        })
+        .collect()
+}
+
 /// The fixed package with its main part at `word/document2.xml`.
 fn fixed_package_document2() -> Vec<u8> {
     let parts: Vec<(String, String)> = entries(&fixed_package())
@@ -175,6 +288,7 @@ fn two_renders_are_equal() {
         .map(|p| std::fs::read(p).unwrap())
         .collect();
     inputs.push(fixed_package());
+    inputs.push(part_images_package());
     for data in inputs {
         for keep_unknown in [false, true] {
             let doc = Document::open_bytes_with(&data, ReadOptions { keep_unknown }).unwrap();
@@ -192,10 +306,109 @@ fn an_unchanged_document_saves_its_stored_bytes() {
         .map(|p| (p.display().to_string(), std::fs::read(p).unwrap()))
         .collect();
     inputs.push(("fixed".into(), fixed_package()));
+    inputs.push(("part images".into(), part_images_package()));
     for (name, data) in inputs {
-        let saved = Editor::open(&data).unwrap().save().unwrap();
+        let saved = Editor::open(&data).unwrap().save();
+        assert!(saved.is_ok(), "{name}: {saved:?}");
+        let saved = saved.unwrap();
         assert_eq!(entries(&saved), entries(&data), "{name}");
+        // Each entry is a copy: its method and its compressed bytes.
+        assert_eq!(stored_entries(&saved), stored_entries(&data), "{name}");
     }
+}
+
+#[test]
+fn a_body_edit_keeps_the_parts_with_images_of_their_own() {
+    let source = part_images_package();
+    let mut editor = Editor::open(&source).unwrap();
+    let mut doc = editor.document().clone();
+    first_run(&mut doc).content = RunContent::Text("Changed".into());
+    editor.set_document(doc);
+    let saved = editor.save();
+    assert!(saved.is_ok(), "{saved:?}");
+    let saved = saved.unwrap();
+    let (before, after) = (stored_entries(&source), stored_entries(&saved));
+    let names = |e: &[(String, u16, Vec<u8>)]| e.iter().map(|e| e.0.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&after), names(&before));
+    for (old, new) in before.iter().zip(&after) {
+        if old.0 == "word/document.xml" {
+            assert_ne!(old, new);
+        } else {
+            assert_eq!(old, new, "{}", old.0);
+        }
+    }
+    assert!(text(&saved, "word/document.xml").contains(">Changed<"));
+}
+
+#[test]
+fn a_document_with_images_in_its_parts_writes_again() {
+    let doc = Document::open_bytes(&part_images_package()).unwrap();
+    let written = doc.to_bytes();
+    assert!(written.is_ok(), "{written:?}");
+    let written = written.unwrap();
+    let header = &doc.headers["rId1"];
+    assert!(
+        matches!(&header.blocks[0], Block::Paragraph(p) if matches!(p.content[..], [ParaChild::Drawing(_)]))
+    );
+    assert_eq!(header.rels["rId1"].target, "word/media/image1.png");
+    let notes = doc.footnotes.as_ref().unwrap();
+    assert_eq!(notes.rels["rId1"].target, "word/media/image2.png");
+    let header_rels = text(&written, "word/_rels/header1.xml.rels");
+    assert!(
+        header_rels.contains("Target=\"media/image1.png\""),
+        "{header_rels}"
+    );
+    let back = Document::open_bytes(&written).unwrap();
+    assert_eq!(back, doc);
+}
+
+#[test]
+fn an_image_added_to_a_header_goes_to_its_part() {
+    let source = fixed_package();
+    let png = HEADER_PNG.to_vec();
+    let mut editor = Editor::open(&source).unwrap();
+    let mut doc = editor.document().clone();
+    assert_eq!(
+        doc.add_image_in(&Story::Header("rId9".into()), "logo.png", png.clone()),
+        None
+    );
+    let rel_id = doc
+        .add_image_in(&Story::Header("rId1".into()), "logo.png", png.clone())
+        .unwrap();
+    let header = doc.headers.get_mut("rId1").unwrap();
+    header.blocks.push(Block::Paragraph(Paragraph {
+        content: vec![ParaChild::Drawing(Drawing {
+            rel_id: rel_id.clone(),
+            width_emu: 9525,
+            height_emu: 9525,
+            ..Drawing::default()
+        })],
+        ..Paragraph::default()
+    }));
+    editor.set_document(doc);
+    let saved = editor.save();
+    assert!(saved.is_ok(), "{saved:?}");
+    let saved = saved.unwrap();
+    // The relationship is in the header's part, not in the main part.
+    let main_rels = text(&saved, "word/_rels/document.xml.rels");
+    assert!(!main_rels.contains("logo.png"), "{main_rels}");
+    assert_eq!(
+        entry(&saved, "word/_rels/document.xml.rels"),
+        entry(&source, "word/_rels/document.xml.rels")
+    );
+    let header_rels = text(&saved, "word/_rels/header1.xml.rels");
+    let expected = format!("Id=\"{rel_id}\" Type=\"{REL}/image\" Target=\"media/logo.png\"");
+    assert!(header_rels.contains(&expected), "{header_rels}");
+    assert!(text(&saved, "[Content_Types].xml").contains("Extension=\"png\""));
+    let back = Document::open_bytes(&saved).unwrap();
+    assert_eq!(back.media.get("word/media/logo.png"), Some(&png));
+    assert_eq!(
+        back.headers["rId1"].rels[&rel_id].target,
+        "word/media/logo.png"
+    );
+    // The default read and the plain writer agree.
+    let again = Document::open_bytes(&back.to_bytes().unwrap()).unwrap();
+    assert_eq!(again.headers["rId1"], back.headers["rId1"]);
 }
 
 #[test]

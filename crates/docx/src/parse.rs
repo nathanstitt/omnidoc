@@ -91,27 +91,31 @@ pub(crate) fn parse_package(pkg: &Package, options: crate::ReadOptions) -> Resul
             _ => continue,
         };
         if let Some(data) = pkg.part(&rel.target) {
-            let (hf, src) = parse_hdr_ftr(&data, root, keep)?;
+            let (mut hf, src) = parse_hdr_ftr(&data, root, keep)?;
+            hf.rels = pkg.all_rels(&rel.target);
             map.insert(id.clone(), hf);
             sources.push((format!("{root}:{id}"), src));
         }
     }
     let footnotes = pkg.part_by_type(&main, &format!("{REL}footnotes"), "word/footnotes.xml");
     if let Some(data) = pkg.part(&footnotes) {
-        let (notes, src) = parse_notes(&data, "footnote", keep)?;
+        let (mut notes, src) = parse_notes(&data, "footnote", keep)?;
+        notes.rels = pkg.all_rels(&footnotes);
         doc.footnotes = Some(notes);
         sources.push(("footnotes".into(), src));
     }
     let endnotes = pkg.part_by_type(&main, &format!("{REL}endnotes"), "word/endnotes.xml");
     if let Some(data) = pkg.part(&endnotes) {
-        let (notes, src) = parse_notes(&data, "endnote", keep)?;
+        let (mut notes, src) = parse_notes(&data, "endnote", keep)?;
+        notes.rels = pkg.all_rels(&endnotes);
         doc.endnotes = Some(notes);
         sources.push(("endnotes".into(), src));
     }
     let comments = pkg.part_by_type(&main, &format!("{REL}comments"), "word/comments.xml");
     if let Some(data) = pkg.part(&comments) {
-        let (comments, src) = parse_comments(&data, keep)?;
-        doc.comments = Some(comments);
+        let (comments_map, src) = parse_comments(&data, keep)?;
+        doc.comments = Some(comments_map);
+        doc.comment_rels = pkg.all_rels(&comments);
         sources.push(("comments".into(), src));
     }
     if keep {
@@ -122,7 +126,8 @@ pub(crate) fn parse_package(pkg: &Package, options: crate::ReadOptions) -> Resul
     Ok(doc)
 }
 
-/// Each external hyperlink gets the URL of its relationship.
+/// Each external hyperlink gets the URL of its relationship, in the
+/// relationships of its own part.
 fn resolve_hyperlink_targets(doc: &mut Document) {
     fn children(list: &mut [ParaChild], rels: &BTreeMap<String, Relationship>) {
         for c in list {
@@ -150,24 +155,20 @@ fn resolve_hyperlink_targets(doc: &mut Document) {
             }
         }
     }
-    if doc.rels.is_empty() {
-        return;
-    }
-    let rels = &doc.rels;
-    blocks(&mut doc.body, rels);
+    blocks(&mut doc.body, &doc.rels);
     for notes in [&mut doc.footnotes, &mut doc.endnotes]
         .into_iter()
         .flatten()
     {
         for list in notes.by_id.values_mut() {
-            blocks(list, rels);
+            blocks(list, &notes.rels);
         }
     }
     for c in doc.comments.iter_mut().flat_map(|c| c.values_mut()) {
-        blocks(&mut c.body, rels);
+        blocks(&mut c.body, &doc.comment_rels);
     }
     for hf in doc.headers.values_mut().chain(doc.footers.values_mut()) {
-        blocks(&mut hf.blocks, rels);
+        blocks(&mut hf.blocks, &hf.rels);
     }
 }
 

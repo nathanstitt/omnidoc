@@ -161,6 +161,40 @@ pub(crate) fn rels_part_name(name: &str) -> String {
     format!("{dir}_rels/{}.rels", &name[dir.len()..])
 }
 
+/// The relationships part of the part `name`: internal targets relative to
+/// its directory.
+fn rels_xml(name: &str, rels: &BTreeMap<String, Relationship>) -> String {
+    let mut sb = String::from(XML_HEAD);
+    sb.push_str(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n",
+    );
+    let mut ids: Vec<&String> = rels.keys().collect();
+    ids.sort_by_key(|id| rel_order(id));
+    for id in ids {
+        let Some(rel) = rels.get(id) else {
+            continue;
+        };
+        let target = if rel.external {
+            rel.target.clone()
+        } else {
+            relative_to(part_dir(name), &rel.target)
+        };
+        let _ = write!(
+            sb,
+            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"",
+            escape::attr(id),
+            escape::attr(&rel.kind),
+            escape::attr(&target)
+        );
+        if rel.external {
+            sb.push_str(" TargetMode=\"External\"");
+        }
+        sb.push_str("/>\n");
+    }
+    sb.push_str("</Relationships>\n");
+    sb
+}
+
 fn part_open(root: &str) -> String {
     format!("{XML_HEAD}<w:{root} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">")
 }
@@ -274,10 +308,13 @@ struct DocWriter<'d> {
     doc: &'d Document,
     /// The name of the main part.
     main: &'d str,
-    /// The relationships of the main part: those of the document and those
-    /// that the writer adds.
+    /// The relationships of the part that the writer writes now (first the
+    /// main part, then each header, footer, notes and comments part in
+    /// [`DocWriter::in_part`]): those of the model and those that the
+    /// writer adds.
     rels: BTreeMap<String, Relationship>,
-    /// The relationship of each hyperlink URL that the writer added.
+    /// The relationship of each hyperlink URL that the writer added to
+    /// `rels`.
     link_rel: BTreeMap<String, String>,
     next_rel: u64,
     drawings: i64,
@@ -388,6 +425,37 @@ impl<'d> DocWriter<'d> {
         for note in std::mem::take(&mut self.lost) {
             self.notes.push((name.to_string(), note));
         }
+    }
+
+    /// Writes the part `name` (`role` as in [`DocWriter::end_part`]) with
+    /// `write`, with the relationships `rels` of that part in place of
+    /// those of the main part, so that its drawings and hyperlinks name the
+    /// ids of their own part. Adds the part to `parts`, and its
+    /// relationships part when it has relationships.
+    fn in_part(
+        &mut self,
+        parts: &mut Vec<(String, Vec<u8>)>,
+        (name, role): (&str, &str),
+        rels: &BTreeMap<String, Relationship>,
+        write: impl FnOnce(&mut Self) -> Result<String, Error>,
+    ) -> Result<(), Error> {
+        let main_rels = std::mem::replace(&mut self.rels, rels.clone());
+        let main_links = std::mem::take(&mut self.link_rel);
+        let main_next = std::mem::replace(&mut self.next_rel, next_rel_num(rels.keys()));
+        let written = write(self);
+        let part_rels = std::mem::replace(&mut self.rels, main_rels);
+        self.link_rel = main_links;
+        self.next_rel = main_next;
+        let xml = written?;
+        self.end_part(name, role);
+        parts.push((name.to_string(), xml.into_bytes()));
+        if !part_rels.is_empty() {
+            parts.push((
+                rels_part_name(name),
+                rels_xml(name, &part_rels).into_bytes(),
+            ));
+        }
+        Ok(())
     }
 
     fn alloc_rel(&mut self, kind: &str, target: &str, external: bool) -> String {
@@ -542,20 +610,24 @@ impl<'d> DocWriter<'d> {
             };
             parts.push((name, data));
         }
+        // The part names come from the main relationships, which `in_part`
+        // replaces while it writes a part.
+        let [footnotes, endnotes, comments_name] = self.story_names();
         if let Some(n) = &doc.footnotes {
-            let p = self.notes_xml(n, "footnotes", "footnote")?;
-            self.end_part("word/footnotes.xml", "footnotes");
-            parts.push(("word/footnotes.xml".into(), p.into_bytes()));
+            self.in_part(&mut parts, (&footnotes, "footnotes"), &n.rels, |w| {
+                w.notes_xml(n, "footnotes", "footnote")
+            })?;
         }
         if let Some(n) = &doc.endnotes {
-            let p = self.notes_xml(n, "endnotes", "endnote")?;
-            self.end_part("word/endnotes.xml", "endnotes");
-            parts.push(("word/endnotes.xml".into(), p.into_bytes()));
+            self.in_part(&mut parts, (&endnotes, "endnotes"), &n.rels, |w| {
+                w.notes_xml(n, "endnotes", "endnote")
+            })?;
         }
         if let Some(comments) = doc.comments.as_ref().filter(|c| !c.is_empty()) {
-            let p = self.comments_xml(comments)?;
-            self.end_part("word/comments.xml", "comments");
-            parts.push(("word/comments.xml".into(), p.into_bytes()));
+            let part = (comments_name.as_str(), "comments");
+            self.in_part(&mut parts, part, &doc.comment_rels, |w| {
+                w.comments_xml(comments)
+            })?;
         }
         for (list, map, root) in [
             (headers, &doc.headers, "hdr"),
@@ -563,9 +635,12 @@ impl<'d> DocWriter<'d> {
         ] {
             for hp in list {
                 let role = format!("{root}:{}", hp.rel_id);
-                let p = self.hdr_ftr_xml(&map[&hp.rel_id], root, &role)?;
-                self.end_part(&hp.name, &role);
-                parts.push((hp.name, p.into_bytes()));
+                let Some(hf) = map.get(&hp.rel_id) else {
+                    continue;
+                };
+                self.in_part(&mut parts, (&hp.name, &role), &hf.rels, |w| {
+                    w.hdr_ftr_xml(hf, root, &role)
+                })?;
             }
         }
         for (name, part) in &doc.layout_parts {
@@ -580,32 +655,20 @@ impl<'d> DocWriter<'d> {
         Ok(parts)
     }
 
+    /// The names of the footnotes, endnotes and comments parts: the targets
+    /// of their main relationships (a package read from a file keeps its
+    /// names), else the names of the writer.
+    fn story_names(&self) -> [String; 3] {
+        [
+            (REL_FOOTNOTES, "word/footnotes.xml"),
+            (REL_ENDNOTES, "word/endnotes.xml"),
+            (REL_COMMENTS, "word/comments.xml"),
+        ]
+        .map(|(kind, fallback)| self.part_target(kind, fallback).to_string())
+    }
+
     fn document_rels_xml(&self) -> String {
-        let mut sb = String::from(XML_HEAD);
-        sb.push_str("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n");
-        let mut ids: Vec<&str> = self.rels.keys().map(String::as_str).collect();
-        ids.sort_by_key(|id| rel_order(id));
-        for id in ids {
-            let rel = &self.rels[id];
-            let target = if rel.external {
-                rel.target.clone()
-            } else {
-                relative_to(part_dir(self.main), &rel.target)
-            };
-            let _ = write!(
-                sb,
-                "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"",
-                escape::attr(id),
-                escape::attr(&rel.kind),
-                escape::attr(&target)
-            );
-            if rel.external {
-                sb.push_str(" TargetMode=\"External\"");
-            }
-            sb.push_str("/>\n");
-        }
-        sb.push_str("</Relationships>\n");
-        sb
+        rels_xml(self.main, &self.rels)
     }
 
     fn part_target<'a>(&'a self, kind: &str, fallback: &'a str) -> &'a str {
@@ -653,14 +716,15 @@ impl<'d> DocWriter<'d> {
                 "numbering+xml",
             );
         }
+        let [footnotes, endnotes, comments] = self.story_names();
         if doc.footnotes.is_some() {
-            over("word/footnotes.xml", "footnotes+xml");
+            over(&escape::attr(&footnotes), "footnotes+xml");
         }
         if doc.endnotes.is_some() {
-            over("word/endnotes.xml", "endnotes+xml");
+            over(&escape::attr(&endnotes), "endnotes+xml");
         }
         if self.has_comments() {
-            over("word/comments.xml", "comments+xml");
+            over(&escape::attr(&comments), "comments+xml");
         }
         for hp in headers {
             over(&hp.name, "header+xml");
@@ -1765,30 +1829,62 @@ impl Document {
     /// second add of one name gives the relationship of
     /// the first and keeps the first bytes.
     pub fn add_image(&mut self, name: &str, data: Vec<u8>) -> String {
-        let part = format!("word/media/{name}");
-        if self.media.contains_key(&part) {
-            if let Some((id, _)) = self
-                .rels
-                .iter()
-                .find(|(_, r)| r.kind == REL_IMAGE && r.target == part)
-            {
-                return id.clone();
-            }
-        }
-        self.media.insert(part.clone(), data);
-        let next = free_rel_num(&self.rels, next_rel_num(self.rels.keys()));
-        let id = format!("rId{next}");
-        self.rels.insert(
-            id.clone(),
-            Relationship {
-                id: id.clone(),
-                target: part,
-                external: false,
-                kind: REL_IMAGE.into(),
-            },
-        );
-        id
+        add_image_to(&mut self.rels, &mut self.media, name, data)
     }
+
+    /// As [`Document::add_image`], with the relationship in the
+    /// relationships of the part `story`: a drawing in a header, a footer,
+    /// a note or a comment names an id of its own part. `None` when the
+    /// document does not have that part. The media part is shared: an add
+    /// of a name that another part added gives a relationship to its
+    /// bytes.
+    pub fn add_image_in(&mut self, story: &Story, name: &str, data: Vec<u8>) -> Option<String> {
+        let rels = match story {
+            Story::Body => &mut self.rels,
+            Story::Header(id) => &mut self.headers.get_mut(id)?.rels,
+            Story::Footer(id) => &mut self.footers.get_mut(id)?.rels,
+            Story::Footnotes => &mut self.footnotes.as_mut()?.rels,
+            Story::Endnotes => &mut self.endnotes.as_mut()?.rels,
+            Story::Comments => {
+                self.comments.as_ref()?;
+                &mut self.comment_rels
+            }
+        };
+        Some(add_image_to(rels, &mut self.media, name, data))
+    }
+}
+
+/// The media part `word/media/<name>` (the first bytes when it is there)
+/// and an image relationship to it in `rels` (the one that is there, if
+/// any).
+fn add_image_to(
+    rels: &mut BTreeMap<String, Relationship>,
+    media: &mut BTreeMap<String, Vec<u8>>,
+    name: &str,
+    data: Vec<u8>,
+) -> String {
+    let part = format!("word/media/{name}");
+    if media.contains_key(&part) {
+        if let Some((id, _)) = rels
+            .iter()
+            .find(|(_, r)| r.kind == REL_IMAGE && r.target == part)
+        {
+            return id.clone();
+        }
+    }
+    media.entry(part.clone()).or_insert(data);
+    let next = free_rel_num(rels, next_rel_num(rels.keys()));
+    let id = format!("rId{next}");
+    rels.insert(
+        id.clone(),
+        Relationship {
+            id: id.clone(),
+            target: part,
+            external: false,
+            kind: REL_IMAGE.into(),
+        },
+    );
+    id
 }
 
 #[cfg(test)]

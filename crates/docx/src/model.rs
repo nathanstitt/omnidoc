@@ -69,6 +69,13 @@ pub struct Document {
     pub footnotes: Option<Notes>,
     pub endnotes: Option<Notes>,
     pub comments: Option<BTreeMap<i64, Comment>>,
+    /// The relationships of the comments part by id, as
+    /// [`HeaderFooter::rels`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub comment_rels: BTreeMap<String, Relationship>,
     /// The `customXml/` parts, kept as they are for a writer.
     #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::map"))]
     pub extra_parts: BTreeMap<String, Vec<u8>>,
@@ -166,6 +173,20 @@ pub struct Relationship {
     pub external: bool,
     /// The relationship type URI.
     pub kind: String,
+}
+
+/// A part of the document that holds blocks and has relationships of its
+/// own: the body (the main part), a header or footer (by its relationship
+/// id in [`Document::headers`] / [`Document::footers`]), the notes, or the
+/// comments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Story {
+    Body,
+    Header(String),
+    Footer(String),
+    Footnotes,
+    Endnotes,
+    Comments,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -977,6 +998,14 @@ impl Default for SectionProps {
 )]
 pub struct HeaderFooter {
     pub blocks: Vec<Block>,
+    /// The relationships of the part (`word/_rels/header1.xml.rels`) by
+    /// id: the images and hyperlinks of its blocks name these, not those
+    /// of the main part.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub rels: BTreeMap<String, Relationship>,
 }
 
 /// A footnotes or endnotes part.
@@ -991,6 +1020,12 @@ pub struct Notes {
     /// The explicit `w:type` of each typed note, keyed by `w:id`.
     /// An absent attribute denotes a normal note.
     pub types_by_id: BTreeMap<i64, String>,
+    /// The relationships of the part by id, as [`HeaderFooter::rels`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub rels: BTreeMap<String, Relationship>,
 }
 
 impl Notes {

@@ -5,7 +5,9 @@
 //! from the model as read, and compares the bytes: a part that renders the
 //! same keeps its stored bytes (its ZIP entry is copied, not decompressed).
 //! A part that the model does not read (document properties, custom XML, a
-//! glossary, the relationships of a header) is copied as stored. A part
+//! glossary) is copied as stored. The relationships of each part that the
+//! model reads (the main part, a header, a footer, the notes, the comments)
+//! are in the model, and their parts are compared as the others. A part
 //! that changed is written from the model with the markup that the model
 //! keeps ([`crate::Kept`]); each thing that it still loses is a WARN line.
 //! `[Content_Types].xml` changes only when a part is added or removed.
@@ -20,9 +22,7 @@ use omnidoc_zip::{path, Archive, Writer};
 
 use crate::keep;
 use crate::package::Package;
-use crate::write::{
-    self, rels_part_name, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER,
-};
+use crate::write::{self, rels_part_name, REL_FOOTER, REL_HEADER};
 use crate::{Block, Document, Error, ReadOptions, SectionProps};
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
@@ -37,9 +37,6 @@ pub struct Editor {
     data: Vec<u8>,
     /// The name of the main part.
     main: String,
-    /// The writer names a notes or comments part by a fixed name; this maps
-    /// it to the name of the part in the package when that is another one.
-    aliases: Vec<(&'static str, String)>,
     /// The model as read (with the unknown elements).
     original: Document,
     current: Document,
@@ -58,21 +55,9 @@ impl Editor {
         let pkg = Package::open(data)?;
         let original = crate::parse::parse_package(&pkg, ReadOptions { keep_unknown: true })?;
         let main = pkg.main_document_part()?;
-        let mut aliases = Vec::new();
-        for (kind, name) in [
-            (REL_FOOTNOTES, "word/footnotes.xml"),
-            (REL_ENDNOTES, "word/endnotes.xml"),
-            (REL_COMMENTS, "word/comments.xml"),
-        ] {
-            let source = pkg.part_by_type(&main, kind, name);
-            if source != name && pkg.has(&source) {
-                aliases.push((name, source));
-            }
-        }
         Ok(Editor {
             data: data.to_vec(),
             main,
-            aliases,
             current: original.clone(),
             original,
         })
@@ -170,19 +155,11 @@ impl Editor {
     }
 
     /// The parts of a model as the writer gives them, and what each part
-    /// that it writes from the model loses, with the names of this package.
+    /// that it writes from the model loses. The writer names each part as
+    /// the relationships of the model do, so these are the names of this
+    /// package.
     fn rendered(&self, doc: &Document) -> Result<write::Noted, Error> {
-        let (mut parts, mut notes) = write::parts_noted(doc, &self.main)?;
-        let names = parts
-            .iter_mut()
-            .map(|(n, _)| n)
-            .chain(notes.iter_mut().map(|(n, _)| n));
-        for name in names {
-            if let Some((_, source)) = self.aliases.iter().find(|(n, _)| n == name) {
-                *name = source.clone();
-            }
-        }
-        Ok((parts, notes))
+        write::parts_noted(doc, &self.main)
     }
 
     /// The current model with the relationships of the headers and footers

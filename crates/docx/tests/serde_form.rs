@@ -200,6 +200,7 @@ fn fixed_document(bold: bool) -> Document {
     doc.footnotes = Some(Notes {
         by_id: BTreeMap::from([(1, vec![Block::Paragraph(Paragraph::default())])]),
         types_by_id: BTreeMap::from([(0, "separator".into())]),
+        ..Notes::default()
     });
     doc.endnotes = Some(Notes::default());
     doc.media
@@ -248,6 +249,45 @@ fn the_form_is_pinned() {
     assert_eq!(pretty(&fixed_document(true)), golden.trim_end());
     // The twin: one changed field changes the text.
     assert_ne!(pretty(&fixed_document(false)), golden.trim_end());
+}
+
+#[test]
+fn the_relationships_of_a_part_round_trip_and_an_empty_set_is_left_out() {
+    let rel = |id: &str| {
+        BTreeMap::from([(
+            id.to_string(),
+            omnidoc_docx::Relationship {
+                id: id.into(),
+                target: "word/media/a.png".into(),
+                external: false,
+                kind: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+                    .into(),
+            },
+        )])
+    };
+    let mut doc = Document::default();
+    doc.headers.insert(
+        "rId1".into(),
+        omnidoc_docx::HeaderFooter {
+            rels: rel("rId1"),
+            ..Default::default()
+        },
+    );
+    doc.footnotes = Some(Notes {
+        rels: rel("rId2"),
+        ..Notes::default()
+    });
+    doc.comments = Some(BTreeMap::new());
+    doc.comment_rels = rel("rId3");
+    let value = serde_json::to_value(&doc).unwrap();
+    assert_eq!(value["headers"]["rId1"]["rels"]["rId1"]["id"], "rId1");
+    assert_eq!(value["footnotes"]["rels"]["rId2"]["id"], "rId2");
+    assert_eq!(value["commentRels"]["rId3"]["id"], "rId3");
+    let back: Document = serde_json::from_value(value).unwrap();
+    assert!(back == doc);
+    // The twin: no relationships, no key.
+    let plain = serde_json::to_value(Document::default()).unwrap();
+    assert!(plain.get("commentRels").is_none(), "{plain}");
 }
 
 #[test]
