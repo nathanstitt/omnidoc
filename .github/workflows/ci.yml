@@ -152,6 +152,11 @@ jobs:
       - name: Seed corpora
         run: fuzz/seed.sh
 
+      - name: Seed maker tests
+        # make_seeds writes seeds such as the CFF font programs; its tests check
+        # that omnidoc reads those seeds as intended.
+        run: cargo +nightly test --manifest-path fuzz/Cargo.toml --bin make_seeds
+
       - name: Build targets
         run: cargo +nightly fuzz build
 
