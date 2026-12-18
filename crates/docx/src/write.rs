@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 use omnidoc_xml::escape;
 use omnidoc_zip::path;
 
+use crate::keep;
 use crate::model::*;
 use crate::parse::highlight_color;
 use crate::Error;
@@ -130,8 +131,171 @@ fn relative_to_word(target: &str) -> String {
     }
 }
 
+/// A part name relative to the directory `dir` (with its `/`, or "" for
+/// the root) of the main part.
+fn relative_to(dir: &str, target: &str) -> String {
+    if dir == "word/" {
+        return relative_to_word(target);
+    }
+    let target = path::clean(target);
+    let from: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
+    let to: Vec<&str> = target.split('/').filter(|s| !s.is_empty()).collect();
+    let common = from
+        .iter()
+        .zip(to.iter().take(to.len().saturating_sub(1)))
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = "../".repeat(from.len() - common);
+    out.push_str(&to[common..].join("/"));
+    out
+}
+
+/// The directory of a part name, with its `/` ("" at the root).
+fn part_dir(name: &str) -> &str {
+    name.rfind('/').map_or("", |i| &name[..=i])
+}
+
+/// The relationships part of a part.
+pub(crate) fn rels_part_name(name: &str) -> String {
+    let dir = part_dir(name);
+    format!("{dir}_rels/{}.rels", &name[dir.len()..])
+}
+
+/// The relationships part of the part `name`: internal targets relative to
+/// its directory.
+fn rels_xml(name: &str, rels: &BTreeMap<String, Relationship>) -> String {
+    let mut sb = String::from(XML_HEAD);
+    sb.push_str(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n",
+    );
+    let mut ids: Vec<&String> = rels.keys().collect();
+    ids.sort_by_key(|id| rel_order(id));
+    for id in ids {
+        let Some(rel) = rels.get(id) else {
+            continue;
+        };
+        let target = if rel.external {
+            rel.target.clone()
+        } else {
+            relative_to(part_dir(name), &rel.target)
+        };
+        let _ = write!(
+            sb,
+            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"",
+            escape::attr(id),
+            escape::attr(&rel.kind),
+            escape::attr(&target)
+        );
+        if rel.external {
+            sb.push_str(" TargetMode=\"External\"");
+        }
+        sb.push_str("/>\n");
+    }
+    sb.push_str("</Relationships>\n");
+    sb
+}
+
 fn part_open(root: &str) -> String {
-    format!("{XML_HEAD}<w:{root} xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">")
+    format!("{XML_HEAD}<w:{root} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">")
+}
+
+/// What a styles or numbering part that the writer writes from the model
+/// loses.
+const FORMATTING_LOSS: &str = "the markup that the model of the part does not read";
+
+/// The content controls that each item is written in: its own (`own`
+/// gives them), or, for an item with none of its own (kept XML, a comment
+/// mark), those of the item before it that the next item with its own has
+/// too.
+fn sdt_plan<'k, T>(
+    items: &'k [T],
+    own: impl Fn(&'k T) -> Option<&'k Vec<SdtWrap>>,
+) -> Vec<&'k [SdtWrap]> {
+    let mut next: Vec<&[SdtWrap]> = vec![&[]; items.len()];
+    let mut after: &[SdtWrap] = &[];
+    for (i, item) in items.iter().enumerate().rev() {
+        next[i] = after;
+        if let Some(s) = own(item) {
+            after = s;
+        }
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut prev: &[SdtWrap] = &[];
+    for (item, next) in items.iter().zip(next) {
+        let want = match own(item) {
+            Some(s) => s.as_slice(),
+            None => &next[..common(prev, next)],
+        };
+        out.push(want);
+        prev = want;
+    }
+    out
+}
+
+fn common(a: &[SdtWrap], b: &[SdtWrap]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// Closes the content controls of `from` that `to` does not have, and
+/// opens those of `to` that are not open.
+fn sdt_move(sb: &mut String, from: &[SdtWrap], to: &[SdtWrap]) {
+    let c = common(from, to);
+    for w in from[c..].iter().rev() {
+        sb.push_str(&w.close);
+    }
+    for w in &to[c..] {
+        sb.push_str(&w.open);
+    }
+}
+
+/// The kept frame of an image with the values of `dr`: its size, image
+/// and alt text set in it. `None` when the placement of `dr` (anchor, wrap,
+/// alignment) changed, or the frame does not have the elements to set.
+fn frame_xml(frame: &KeptFrame, dr: &Drawing) -> Option<String> {
+    let read = &frame.read;
+    if (read.anchored, read.wrap, &read.align_h) != (dr.anchored, dr.wrap, &dr.align_h) {
+        return None;
+    }
+    let mut xml = frame.xml.clone();
+    if (read.width_emu, read.height_emu) != (dr.width_emu, dr.height_emu) {
+        let (cx, cy) = (dr.width_emu.to_string(), dr.height_emu.to_string());
+        xml = keep::set_attr(&xml, "", "wp:extent", "cx", &cx)?;
+        xml = keep::set_attr(&xml, "", "wp:extent", "cy", &cy)?;
+        // The size of the picture in the frame, when it has one.
+        if let Some(x) = keep::set_attr(&xml, "<pic:spPr", "a:ext", "cx", &cx) {
+            xml = keep::set_attr(&x, "<pic:spPr", "a:ext", "cy", &cy)?;
+        }
+    }
+    if read.description != dr.description {
+        xml = keep::set_attr(&xml, "", "wp:docPr", "descr", &dr.description)?;
+    }
+    if read.title != dr.title {
+        xml = keep::set_attr(&xml, "", "wp:docPr", "title", &dr.title)?;
+    }
+    if read.rel_id != dr.rel_id {
+        xml = keep::set_attr(&xml, "", "a:blip", "r:embed", &dr.rel_id)?;
+    }
+    Some(xml)
+}
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
+/// Each prefix that a kept root declares, with its URI (the first one when
+/// two roots bind it to two namespaces), but the default namespace.
+fn root_bindings(doc: &Document) -> Vec<(String, String)> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for p in doc.source_formatting.parts.values() {
+        if p.root.is_empty() {
+            continue;
+        }
+        for (prefix, uri) in &p.bindings {
+            if !prefix.is_empty() {
+                out.entry(prefix.clone()).or_insert_with(|| uri.clone());
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// A header or footer part and the relationship that names it.
@@ -142,13 +306,29 @@ struct HfPart {
 
 struct DocWriter<'d> {
     doc: &'d Document,
-    /// The relationships of the main part: those of the document and those
-    /// that the writer adds.
+    /// The name of the main part.
+    main: &'d str,
+    /// The relationships of the part that the writer writes now (first the
+    /// main part, then each header, footer, notes and comments part in
+    /// [`DocWriter::in_part`]): those of the model and those that the
+    /// writer adds.
     rels: BTreeMap<String, Relationship>,
-    /// The relationship of each hyperlink URL that the writer added.
+    /// The relationship of each hyperlink URL that the writer added to
+    /// `rels`.
     link_rel: BTreeMap<String, String>,
     next_rel: u64,
     drawings: i64,
+    /// The `docPr` ids of the kept frames written so far: a host that copies
+    /// an image copies its frame, and the copy needs an id of its own.
+    frame_ids: BTreeSet<i64>,
+    /// What the part that the writer writes now loses of its source: the
+    /// names of the elements and the kinds of markup.
+    lost: BTreeSet<String>,
+    /// What each part loses, by part name.
+    notes: Vec<(String, String)>,
+    /// The namespace declarations of the kept roots of all parts: a root
+    /// declares them all, so that kept XML can move between parts.
+    bindings: Vec<(String, String)>,
 }
 
 /// The number after the largest "rIdN" id, at least 1 (N is at most
@@ -170,14 +350,112 @@ fn free_rel_num(rels: &BTreeMap<String, Relationship>, from: u64) -> u64 {
 }
 
 impl<'d> DocWriter<'d> {
-    fn new(doc: &'d Document) -> DocWriter<'d> {
+    fn new(doc: &'d Document, main: &'d str) -> DocWriter<'d> {
         DocWriter {
             doc,
+            main,
             rels: doc.rels.clone(),
             link_rel: BTreeMap::new(),
             next_rel: next_rel_num(doc.rels.keys()),
-            drawings: 0,
+            drawings: keep::max_drawing_id(doc),
+            frame_ids: BTreeSet::new(),
+            lost: BTreeSet::new(),
+            notes: Vec::new(),
+            bindings: root_bindings(doc),
         }
+    }
+
+    /// `xml` of a kept frame, with a new `docPr` id above all the ids that
+    /// the writer knows when an earlier frame has its id.
+    fn unique_frame_id(&mut self, xml: String) -> String {
+        let Some(id) = keep::docpr_ids(&xml).next() else {
+            return xml;
+        };
+        if self.frame_ids.insert(id) {
+            return xml;
+        }
+        let new = self.drawings + 1;
+        match keep::set_attr(&xml, "", "wp:docPr", "id", &new.to_string()) {
+            Some(changed) => {
+                self.drawings = new;
+                self.frame_ids.insert(new);
+                changed
+            }
+            None => xml,
+        }
+    }
+
+    /// The start tag of the root `w:{local}` of a part: the kept root of
+    /// `role`, or the root of the writer; with the declarations of the
+    /// other kept roots that it does not have.
+    fn root(&self, role: &str, local: &str) -> String {
+        let source = self
+            .doc
+            .source_formatting
+            .parts
+            .get(role)
+            .filter(|p| !p.root.is_empty());
+        let (mut tag, own) = match source {
+            Some(p) => (p.root.clone(), p.bindings.clone()),
+            None => (
+                format!("<w:{local} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">"),
+                vec![("r".into(), R_NS.into()), ("w".into(), W_NS.into())],
+            ),
+        };
+        let mut extra = String::new();
+        for (prefix, uri) in &self.bindings {
+            if own.iter().any(|(p, _)| p == prefix) {
+                continue;
+            }
+            let _ = write!(extra, " xmlns:{prefix}=\"{}\"", escape::attr(uri));
+        }
+        if !extra.is_empty() {
+            let at = tag.len() - 1;
+            tag.insert_str(at, &extra);
+        }
+        tag
+    }
+
+    /// Ends the part `name`: what it lost goes into the notes, with what
+    /// the reader could not keep of `role`.
+    fn end_part(&mut self, name: &str, role: &str) {
+        if let Some(p) = self.doc.source_formatting.parts.get(role) {
+            self.lost.extend(p.losses.iter().cloned());
+        }
+        for note in std::mem::take(&mut self.lost) {
+            self.notes.push((name.to_string(), note));
+        }
+    }
+
+    /// Writes the part `name` (`role` as in [`DocWriter::end_part`]) with
+    /// `write`, with the relationships `rels` of that part in place of
+    /// those of the main part, so that its drawings and hyperlinks name the
+    /// ids of their own part. Adds the part to `parts`, and its
+    /// relationships part when it has relationships.
+    fn in_part(
+        &mut self,
+        parts: &mut Vec<(String, Vec<u8>)>,
+        (name, role): (&str, &str),
+        rels: &BTreeMap<String, Relationship>,
+        write: impl FnOnce(&mut Self) -> Result<String, Error>,
+    ) -> Result<(), Error> {
+        let main_rels = std::mem::replace(&mut self.rels, rels.clone());
+        let main_links = std::mem::take(&mut self.link_rel);
+        let main_next = std::mem::replace(&mut self.next_rel, next_rel_num(rels.keys()));
+        let written = write(self);
+        let part_rels = std::mem::replace(&mut self.rels, main_rels);
+        self.link_rel = main_links;
+        self.next_rel = main_next;
+        let xml = written?;
+        self.end_part(name, role);
+        parts.push((name.to_string(), xml.into_bytes()));
+        if !part_rels.is_empty() {
+            parts.push((
+                rels_part_name(name),
+                rels_xml(name, &part_rels).into_bytes(),
+            ));
+        }
+        Ok(())
     }
 
     fn alloc_rel(&mut self, kind: &str, target: &str, external: bool) -> String {
@@ -289,6 +567,8 @@ impl<'d> DocWriter<'d> {
         // The body adds the hyperlink relationships, so it is written before
         // the relationships part.
         let body = self.document_xml()?;
+        let main = self.main;
+        self.end_part(main, "document");
 
         let mut parts = vec![
             (
@@ -296,47 +576,72 @@ impl<'d> DocWriter<'d> {
                 self.content_types_xml(&headers, &footers).into_bytes(),
             ),
             ("_rels/.rels".to_string(), ROOT_RELS.as_bytes().to_vec()),
-            ("word/document.xml".to_string(), body.into_bytes()),
+            (self.main.to_string(), body.into_bytes()),
             (
-                "word/_rels/document.xml.rels".to_string(),
+                rels_part_name(self.main),
                 self.document_rels_xml().into_bytes(),
             ),
         ];
         if let Some(st) = &doc.styles {
+            let name = self.part_target(REL_STYLES, "word/styles.xml").to_string();
             let data = match &doc.source_formatting.styles {
                 Some(source) if crate::parse::parse_styles(source)?.eq(st) => source.clone(),
-                _ => self.styles_xml(st).into_bytes(),
+                source => {
+                    if source.is_some() {
+                        self.notes.push((name.clone(), FORMATTING_LOSS.into()));
+                    }
+                    self.styles_xml(st).into_bytes()
+                }
             };
-            let name = self.part_target(REL_STYLES, "word/styles.xml");
-            parts.push((name.into(), data));
+            parts.push((name, data));
         }
         if let Some(num) = &doc.numbering {
+            let name = self
+                .part_target(REL_NUMBERING, "word/numbering.xml")
+                .to_string();
             let data = match &doc.source_formatting.numbering {
                 Some(source) if crate::parse::parse_numbering(source)?.eq(num) => source.clone(),
-                _ => numbering_xml(num).into_bytes(),
+                source => {
+                    if source.is_some() {
+                        self.notes.push((name.clone(), FORMATTING_LOSS.into()));
+                    }
+                    numbering_xml(num).into_bytes()
+                }
             };
-            let name = self.part_target(REL_NUMBERING, "word/numbering.xml");
-            parts.push((name.into(), data));
+            parts.push((name, data));
         }
+        // The part names come from the main relationships, which `in_part`
+        // replaces while it writes a part.
+        let [footnotes, endnotes, comments_name] = self.story_names();
         if let Some(n) = &doc.footnotes {
-            let p = self.notes_xml(n, "footnotes", "footnote")?;
-            parts.push(("word/footnotes.xml".into(), p.into_bytes()));
+            self.in_part(&mut parts, (&footnotes, "footnotes"), &n.rels, |w| {
+                w.notes_xml(n, "footnotes", "footnote")
+            })?;
         }
         if let Some(n) = &doc.endnotes {
-            let p = self.notes_xml(n, "endnotes", "endnote")?;
-            parts.push(("word/endnotes.xml".into(), p.into_bytes()));
+            self.in_part(&mut parts, (&endnotes, "endnotes"), &n.rels, |w| {
+                w.notes_xml(n, "endnotes", "endnote")
+            })?;
         }
         if let Some(comments) = doc.comments.as_ref().filter(|c| !c.is_empty()) {
-            let p = self.comments_xml(comments)?;
-            parts.push(("word/comments.xml".into(), p.into_bytes()));
+            let part = (comments_name.as_str(), "comments");
+            self.in_part(&mut parts, part, &doc.comment_rels, |w| {
+                w.comments_xml(comments)
+            })?;
         }
-        for hp in headers {
-            let p = self.hdr_ftr_xml(&doc.headers[&hp.rel_id], "hdr")?;
-            parts.push((hp.name, p.into_bytes()));
-        }
-        for fp in footers {
-            let p = self.hdr_ftr_xml(&doc.footers[&fp.rel_id], "ftr")?;
-            parts.push((fp.name, p.into_bytes()));
+        for (list, map, root) in [
+            (headers, &doc.headers, "hdr"),
+            (footers, &doc.footers, "ftr"),
+        ] {
+            for hp in list {
+                let role = format!("{root}:{}", hp.rel_id);
+                let Some(hf) = map.get(&hp.rel_id) else {
+                    continue;
+                };
+                self.in_part(&mut parts, (&hp.name, &role), &hf.rels, |w| {
+                    w.hdr_ftr_xml(hf, root, &role)
+                })?;
+            }
         }
         for (name, part) in &doc.layout_parts {
             parts.push((name.clone(), part.data.clone()));
@@ -350,32 +655,20 @@ impl<'d> DocWriter<'d> {
         Ok(parts)
     }
 
+    /// The names of the footnotes, endnotes and comments parts: the targets
+    /// of their main relationships (a package read from a file keeps its
+    /// names), else the names of the writer.
+    fn story_names(&self) -> [String; 3] {
+        [
+            (REL_FOOTNOTES, "word/footnotes.xml"),
+            (REL_ENDNOTES, "word/endnotes.xml"),
+            (REL_COMMENTS, "word/comments.xml"),
+        ]
+        .map(|(kind, fallback)| self.part_target(kind, fallback).to_string())
+    }
+
     fn document_rels_xml(&self) -> String {
-        let mut sb = String::from(XML_HEAD);
-        sb.push_str("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n");
-        let mut ids: Vec<&str> = self.rels.keys().map(String::as_str).collect();
-        ids.sort_by_key(|id| rel_order(id));
-        for id in ids {
-            let rel = &self.rels[id];
-            let target = if rel.external {
-                rel.target.clone()
-            } else {
-                relative_to_word(&rel.target)
-            };
-            let _ = write!(
-                sb,
-                "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"",
-                escape::attr(id),
-                escape::attr(&rel.kind),
-                escape::attr(&target)
-            );
-            if rel.external {
-                sb.push_str(" TargetMode=\"External\"");
-            }
-            sb.push_str("/>\n");
-        }
-        sb.push_str("</Relationships>\n");
-        sb
+        rels_xml(self.main, &self.rels)
     }
 
     fn part_target<'a>(&'a self, kind: &str, fallback: &'a str) -> &'a str {
@@ -410,7 +703,7 @@ impl<'d> DocWriter<'d> {
                 "<Override PartName=\"/{part}\" ContentType=\"{CT}{ct}\"/>"
             );
         };
-        over("word/document.xml", "document.main+xml");
+        over(&escape::attr(self.main), "document.main+xml");
         if doc.styles.is_some() {
             over(
                 &escape::attr(self.part_target(REL_STYLES, "word/styles.xml")),
@@ -423,14 +716,15 @@ impl<'d> DocWriter<'d> {
                 "numbering+xml",
             );
         }
+        let [footnotes, endnotes, comments] = self.story_names();
         if doc.footnotes.is_some() {
-            over("word/footnotes.xml", "footnotes+xml");
+            over(&escape::attr(&footnotes), "footnotes+xml");
         }
         if doc.endnotes.is_some() {
-            over("word/endnotes.xml", "endnotes+xml");
+            over(&escape::attr(&endnotes), "endnotes+xml");
         }
         if self.has_comments() {
-            over("word/comments.xml", "comments+xml");
+            over(&escape::attr(&comments), "comments+xml");
         }
         for hp in headers {
             over(&hp.name, "header+xml");
@@ -452,10 +746,14 @@ impl<'d> DocWriter<'d> {
 
     fn document_xml(&mut self) -> Result<String, Error> {
         let mut sb = String::from(XML_HEAD);
-        sb.push_str("<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>");
+        sb.push_str(&self.root("document", "document"));
         let doc = self.doc;
+        if let Some(p) = doc.source_formatting.parts.get("document") {
+            sb.push_str(&p.lead);
+        }
+        sb.push_str("<w:body>");
         self.blocks(&mut sb, &doc.body)?;
-        sect_pr(&mut sb, &doc.section);
+        sect_pr(&mut sb, &doc.section, &mut self.lost);
         sb.push_str("</w:body></w:document>\n");
         Ok(sb)
     }
@@ -463,18 +761,30 @@ impl<'d> DocWriter<'d> {
     /// The block grammar of the body, cells, notes, comments, headers and
     /// footers.
     fn blocks(&mut self, sb: &mut String, blocks: &[Block]) -> Result<(), Error> {
-        for b in blocks {
+        let plan = sdt_plan(blocks, |b| match b {
+            Block::Paragraph(p) => Some(&keep::kept(&p.kept).sdt),
+            Block::Table(t) => Some(&keep::kept(&t.kept).sdt),
+            Block::Unknown(_) => None,
+        });
+        let mut open: &[SdtWrap] = &[];
+        for (b, want) in blocks.iter().zip(plan) {
+            sdt_move(sb, open, want);
+            open = want;
             match b {
                 Block::Paragraph(p) => self.paragraph(sb, p)?,
                 Block::Table(t) => self.table(sb, t)?,
+                Block::Unknown(xml) => sb.push_str(&xml.0),
             }
         }
+        sdt_move(sb, open, &[]);
         Ok(())
     }
 
     fn paragraph(&mut self, sb: &mut String, p: &Paragraph) -> Result<(), Error> {
-        sb.push_str("<w:p>");
-        ppr(sb, &p.props, true);
+        let k = keep::kept(&p.kept);
+        let _ = write!(sb, "<w:p{}>", k.attrs);
+        let now = ppr_children(&p.props, true, &mut self.lost);
+        props_element(sb, "pPr", &now, k, keep::PPR_ORDER, &mut self.lost);
         self.para_children(sb, &p.content, false)?;
         sb.push_str("</w:p>");
         Ok(())
@@ -487,9 +797,19 @@ impl<'d> DocWriter<'d> {
         children: &[ParaChild],
         in_delete: bool,
     ) -> Result<(), Error> {
-        for ch in children {
+        let plan = sdt_plan(children, |c| match c {
+            ParaChild::Run(r) => Some(&keep::kept(&r.kept).sdt),
+            ParaChild::Hyperlink(h) => Some(&keep::kept(&h.kept).sdt),
+            ParaChild::Drawing(d) => Some(&keep::kept(&d.kept).sdt),
+            ParaChild::Revision(rev) => Some(&keep::kept(&rev.kept).sdt),
+            ParaChild::CommentStart(_) | ParaChild::CommentEnd(_) | ParaChild::Unknown(_) => None,
+        });
+        let mut open: &[SdtWrap] = &[];
+        for (ch, want) in children.iter().zip(plan) {
+            sdt_move(sb, open, want);
+            open = want;
             match ch {
-                ParaChild::Run(r) => run(sb, r, in_delete),
+                ParaChild::Run(r) => run(sb, r, in_delete, &mut self.lost),
                 ParaChild::Hyperlink(h) => self.hyperlink(sb, h, in_delete)?,
                 ParaChild::Drawing(d) => self.drawing_run(sb, d)?,
                 ParaChild::Revision(rev) => {
@@ -499,6 +819,7 @@ impl<'d> DocWriter<'d> {
                     };
                     let _ = write!(sb, "<w:{el}");
                     rev_attrs(sb, rev.id, &rev.author, &rev.date);
+                    sb.push_str(&keep::kept(&rev.kept).attrs);
                     sb.push('>');
                     self.para_children(sb, &rev.content, in_delete)?;
                     let _ = write!(sb, "</w:{el}>");
@@ -509,8 +830,10 @@ impl<'d> DocWriter<'d> {
                 ParaChild::CommentEnd(id) => {
                     let _ = write!(sb, "<w:commentRangeEnd w:id=\"{id}\"/>");
                 }
+                ParaChild::Unknown(xml) => sb.push_str(&xml.0),
             }
         }
+        sdt_move(sb, open, &[]);
         Ok(())
     }
 
@@ -523,9 +846,10 @@ impl<'d> DocWriter<'d> {
         if !h.anchor.is_empty() {
             let _ = write!(sb, " w:anchor=\"{}\"", escape::attr(&h.anchor));
         }
+        sb.push_str(&keep::kept(&h.kept).attrs);
         sb.push('>');
         for r in &h.runs {
-            run(sb, r, in_delete);
+            run(sb, r, in_delete, &mut self.lost);
         }
         sb.push_str("</w:hyperlink>");
         Ok(())
@@ -546,6 +870,23 @@ impl<'d> DocWriter<'d> {
                 target: rel.target.clone(),
             });
         }
+        let k = keep::kept(&dr.kept);
+        let _ = write!(sb, "<w:r{}>", k.attrs);
+        if !k.props.is_empty() {
+            let _ = write!(sb, "<w:rPr>{}</w:rPr>", k.props.concat());
+        }
+        if let Some(frame) = &k.frame {
+            if let Some(xml) = frame_xml(frame, dr) {
+                let xml = self.unique_frame_id(xml);
+                sb.push_str(&xml);
+                sb.push_str("</w:r>");
+                return Ok(());
+            }
+            self.lost.insert(format!(
+                "the frame of image {} (its position, crop and effects)",
+                dr.rel_id
+            ));
+        }
         self.drawings += 1;
         let id = self.drawings;
         let name = escape::attr(&format!("Picture {id}"));
@@ -556,7 +897,7 @@ impl<'d> DocWriter<'d> {
             format!(" title=\"{}\"", escape::attr(&dr.title))
         };
         let (cx, cy) = (dr.width_emu, dr.height_emu);
-        sb.push_str("<w:r><w:drawing>");
+        sb.push_str("<w:drawing>");
         if dr.anchored {
             sb.push_str("<wp:anchor distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" simplePos=\"0\" relativeHeight=\"0\" behindDoc=\"0\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\" xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\">");
             sb.push_str("<wp:simplePos x=\"0\" y=\"0\"/>");
@@ -609,8 +950,10 @@ impl<'d> DocWriter<'d> {
     }
 
     fn table(&mut self, sb: &mut String, t: &Table) -> Result<(), Error> {
-        sb.push_str("<w:tbl>");
-        tbl_pr(sb, &t.props);
+        let k = keep::kept(&t.kept);
+        let _ = write!(sb, "<w:tbl{}>", k.attrs);
+        let now = tbl_pr_children(&t.props);
+        props_element(sb, "tblPr", &now, k, keep::TBL_ORDER, &mut self.lost);
         if !t.grid.is_empty() {
             sb.push_str("<w:tblGrid>");
             for w in &t.grid {
@@ -618,21 +961,18 @@ impl<'d> DocWriter<'d> {
             }
             sb.push_str("</w:tblGrid>");
         }
+        sb.push_str(&k.lead);
         for row in &t.rows {
-            sb.push_str("<w:tr>");
-            if row.props.is_header || row.props.height.0 != 0 {
-                sb.push_str("<w:trPr>");
-                if row.props.is_header {
-                    sb.push_str("<w:tblHeader/>");
-                }
-                if row.props.height.0 != 0 {
-                    let _ = write!(sb, "<w:trHeight w:val=\"{}\"/>", row.props.height.0);
-                }
-                sb.push_str("</w:trPr>");
-            }
+            let rk = keep::kept(&row.kept);
+            let _ = write!(sb, "<w:tr{}>", rk.attrs);
+            sb.push_str(&rk.lead);
+            let now = tr_pr_children(&row.props);
+            props_element(sb, "trPr", &now, rk, keep::TR_ORDER, &mut self.lost);
             for cell in &row.cells {
-                sb.push_str("<w:tc>");
-                tc_pr(sb, cell);
+                let ck = keep::kept(&cell.kept);
+                let _ = write!(sb, "<w:tc{}>", ck.attrs);
+                let now = tc_pr_children(cell);
+                props_element(sb, "tcPr", &now, ck, keep::TC_ORDER, &mut self.lost);
                 if cell.blocks.is_empty() {
                     // A cell holds one block at least.
                     sb.push_str("<w:p/>");
@@ -640,8 +980,10 @@ impl<'d> DocWriter<'d> {
                     self.blocks(sb, &cell.blocks)?;
                 }
                 sb.push_str("</w:tc>");
+                sb.push_str(&ck.tail);
             }
             sb.push_str("</w:tr>");
+            sb.push_str(&rk.tail);
         }
         sb.push_str("</w:tbl>");
         Ok(())
@@ -680,7 +1022,7 @@ impl<'d> DocWriter<'d> {
     }
 
     fn notes_xml(&mut self, n: &Notes, root: &str, element: &str) -> Result<String, Error> {
-        let mut sb = part_open(root);
+        let mut sb = format!("{XML_HEAD}{}", self.root(root, root));
         for (id, blocks) in &n.by_id {
             let _ = write!(sb, "<w:{element} w:id=\"{id}\"");
             if let Some(kind) = n.types_by_id.get(id) {
@@ -695,7 +1037,7 @@ impl<'d> DocWriter<'d> {
     }
 
     fn comments_xml(&mut self, comments: &BTreeMap<i64, Comment>) -> Result<String, Error> {
-        let mut sb = part_open("comments");
+        let mut sb = format!("{XML_HEAD}{}", self.root("comments", "comments"));
         for c in comments.values() {
             let _ = write!(sb, "<w:comment w:id=\"{}\"", c.id);
             for (attr, v) in [
@@ -715,8 +1057,8 @@ impl<'d> DocWriter<'d> {
         Ok(sb)
     }
 
-    fn hdr_ftr_xml(&mut self, hf: &HeaderFooter, root: &str) -> Result<String, Error> {
-        let mut sb = part_open(root);
+    fn hdr_ftr_xml(&mut self, hf: &HeaderFooter, root: &str, role: &str) -> Result<String, Error> {
+        let mut sb = format!("{XML_HEAD}{}", self.root(role, root));
         self.blocks(&mut sb, &hf.blocks)?;
         let _ = writeln!(sb, "</w:{root}>");
         Ok(sb)
@@ -738,14 +1080,17 @@ fn mark_attrs(sb: &mut String, m: &RevisionMark) {
 }
 
 /// A `w:r`; a run with empty text is not written.
-fn run(sb: &mut String, r: &Run, in_delete: bool) {
+fn run(sb: &mut String, r: &Run, in_delete: bool, lost: &mut BTreeSet<String>) {
     if matches!(&r.content, RunContent::Text(t) if t.is_empty()) {
         return;
     }
-    sb.push_str("<w:r>");
-    rpr(sb, &r.props, true);
+    let k = keep::kept(&r.kept);
+    let _ = write!(sb, "<w:r{}>", k.attrs);
+    let now = rpr_children(&r.props, true);
+    props_element(sb, "rPr", &now, k, keep::RPR_ORDER, lost);
     match &r.content {
         RunContent::AlternateContent(xml) => sb.push_str(&xml.0),
+        RunContent::Unknown(xml) => sb.push_str(&xml.0),
         RunContent::NoteSep(NoteSep::Separator) => sb.push_str("<w:separator/>"),
         RunContent::NoteSep(NoteSep::Continuation) => sb.push_str("<w:continuationSeparator/>"),
         RunContent::Text(t) => run_text(sb, t, in_delete),
@@ -796,9 +1141,40 @@ fn toggle(b: &mut String, el: &str, v: Option<bool>) {
     }
 }
 
+/// A properties element `w:{name}` with the children `now` that the writer
+/// gives for the model, merged with the children that the element had in
+/// the source ([`keep::merge`]); not written when it has no children.
+fn props_element(
+    sb: &mut String,
+    name: &str,
+    now: &str,
+    k: &Kept,
+    order: &[&str],
+    lost: &mut BTreeSet<String>,
+) {
+    let merged;
+    let inner = if k.props.is_empty() && k.props_read.is_empty() {
+        now
+    } else {
+        merged = keep::merge(&k.props, &k.props_read, now, order, lost);
+        &merged
+    };
+    if !inner.is_empty() {
+        let _ = write!(sb, "<w:{name}>{inner}</w:{name}>");
+    }
+}
+
 /// Run properties in schema order. The previous state in a `w:rPrChange`
 /// has no change of its own (`with_change` false).
 fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
+    let b = rpr_children(p, with_change);
+    if !b.is_empty() {
+        let _ = write!(sb, "<w:rPr>{b}</w:rPr>");
+    }
+}
+
+/// The children of the `w:rPr` of `p`.
+pub(crate) fn rpr_children(p: &RunProps, with_change: bool) -> String {
     let mut b = String::new();
     if !p.style_id.is_empty() {
         let _ = write!(b, "<w:rStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
@@ -867,14 +1243,29 @@ fn rpr(sb: &mut String, p: &RunProps, with_change: bool) {
         }
         b.push_str("</w:rPrChange>");
     }
-    if !b.is_empty() {
-        let _ = write!(sb, "<w:rPr>{b}</w:rPr>");
-    }
+    b
 }
 
 /// Paragraph properties in schema order. With `with_change` the result is
 /// in a `w:pPr`; the previous state of a `w:pPrChange` is written bare.
 fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
+    let b = ppr_children(p, with_change, &mut BTreeSet::new());
+    if b.is_empty() {
+        return;
+    }
+    if with_change {
+        let _ = write!(sb, "<w:pPr>{b}</w:pPr>");
+    } else {
+        sb.push_str(&b);
+    }
+}
+
+/// The children of the `w:pPr` of `p`.
+pub(crate) fn ppr_children(
+    p: &ParagraphProps,
+    with_change: bool,
+    lost: &mut BTreeSet<String>,
+) -> String {
     let mut b = String::new();
     if !p.style_id.is_empty() {
         let _ = write!(b, "<w:pStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
@@ -960,7 +1351,7 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
         let _ = write!(b, "<w:jc w:val=\"{}\"/>", justify_val(j));
     }
     if let Some(s) = &p.sect_pr {
-        sect_pr(&mut b, s);
+        sect_pr(&mut b, s, lost);
     }
     if let Some(ch) = p.change.as_deref().filter(|_| with_change) {
         b.push_str("<w:pPrChange");
@@ -969,14 +1360,7 @@ fn ppr(sb: &mut String, p: &ParagraphProps, with_change: bool) {
         ppr(&mut b, &ch.previous, false);
         b.push_str("</w:pPr></w:pPrChange>");
     }
-    if b.is_empty() {
-        return;
-    }
-    if with_change {
-        let _ = write!(sb, "<w:pPr>{b}</w:pPr>");
-    } else {
-        sb.push_str(&b);
-    }
+    b
 }
 
 fn frame_pr(sb: &mut String, f: &FramePr) {
@@ -1008,7 +1392,26 @@ fn frame_pr(sb: &mut String, f: &FramePr) {
 
 /// The section properties. A section of all zeros is not set and gives
 /// Word's US Letter page, as the reader does.
-fn sect_pr(sb: &mut String, s: &SectionProps) {
+fn sect_pr(sb: &mut String, s: &SectionProps, lost: &mut BTreeSet<String>) {
+    let k = keep::kept(&s.kept);
+    let _ = write!(sb, "<w:sectPr{}>", k.attrs);
+    let now = sect_children(s);
+    if k.props.is_empty() && k.props_read.is_empty() {
+        sb.push_str(&now);
+    } else {
+        sb.push_str(&keep::merge(
+            &k.props,
+            &k.props_read,
+            &now,
+            keep::SECT_ORDER,
+            lost,
+        ));
+    }
+    sb.push_str("</w:sectPr>");
+}
+
+/// The children of the `w:sectPr` of `s`.
+pub(crate) fn sect_children(s: &SectionProps) -> String {
     let zero = SectionProps {
         break_type: String::new(),
         page_w: Twips(0),
@@ -1022,10 +1425,11 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
         gutter: Twips(0),
         header_ref_default: String::new(),
         footer_ref_default: String::new(),
+        kept: s.kept.clone(),
     };
     let default = SectionProps::default();
     let s = if *s == zero { &default } else { s };
-    sb.push_str("<w:sectPr>");
+    let mut sb = String::new();
     if !s.header_ref_default.is_empty() {
         let _ = write!(
             sb,
@@ -1058,10 +1462,12 @@ fn sect_pr(sb: &mut String, s: &SectionProps) {
     if s.gutter.0 != 0 {
         let _ = write!(sb, " w:gutter=\"{}\"", s.gutter.0);
     }
-    sb.push_str("/></w:sectPr>");
+    sb.push_str("/>");
+    sb
 }
 
-fn tbl_pr(sb: &mut String, p: &TableProps) {
+/// The children of the `w:tblPr` of `p`.
+pub(crate) fn tbl_pr_children(p: &TableProps) -> String {
     let mut b = String::new();
     if !p.style_id.is_empty() {
         let _ = write!(b, "<w:tblStyle w:val=\"{}\"/>", escape::attr(&p.style_id));
@@ -1083,9 +1489,19 @@ fn tbl_pr(sb: &mut String, p: &TableProps) {
     if p.layout_fixed {
         b.push_str("<w:tblLayout w:type=\"fixed\"/>");
     }
-    if !b.is_empty() {
-        let _ = write!(sb, "<w:tblPr>{b}</w:tblPr>");
+    b
+}
+
+/// The children of the `w:trPr` of `p`.
+pub(crate) fn tr_pr_children(p: &RowProps) -> String {
+    let mut b = String::new();
+    if p.is_header {
+        b.push_str("<w:tblHeader/>");
     }
+    if p.height.0 != 0 {
+        let _ = write!(b, "<w:trHeight w:val=\"{}\"/>", p.height.0);
+    }
+    b
 }
 
 /// The width, borders, shading and vertical alignment of a cell.
@@ -1105,7 +1521,8 @@ fn cell_look(b: &mut String, p: &CellProps) {
     }
 }
 
-fn tc_pr(sb: &mut String, cell: &TableCell) {
+/// The children of the `w:tcPr` of `cell`.
+pub(crate) fn tc_pr_children(cell: &TableCell) -> String {
     let mut b = String::new();
     cell_props(&mut b, &cell.props);
     if cell.grid_span > 1 {
@@ -1135,9 +1552,7 @@ fn tc_pr(sb: &mut String, cell: &TableCell) {
         cell_look(&mut b, &ch.previous);
         b.push_str("</w:tcPr></w:tcPrChange>");
     }
-    if !b.is_empty() {
-        let _ = write!(sb, "<w:tcPr>{b}</w:tcPr>");
-    }
+    b
 }
 
 /// A set of four edges; an edge that is not set is not written.
@@ -1239,7 +1654,29 @@ fn numbering_xml(num: &Numbering) -> String {
 
 /// The parts of the package of `doc`, in the order of the archive.
 pub(crate) fn parts(doc: &Document) -> Result<Vec<(String, Vec<u8>)>, Error> {
-    DocWriter::new(doc).assemble()
+    parts_for(doc, MAIN_PART)
+}
+
+/// The main part of a package that the writer makes.
+pub(crate) const MAIN_PART: &str = "word/document.xml";
+
+/// The parts of the package of `doc` with the main part at `main` (a
+/// package read from a file keeps its name): the relationships of the main
+/// part are relative to its directory. The package relationships part
+/// names `word/document.xml`.
+pub(crate) fn parts_for(doc: &Document, main: &str) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    Ok(parts_noted(doc, main)?.0)
+}
+
+/// The parts as [`parts_for`] gives them, and for each part that the
+/// writer writes from the model what it loses of its source (part name,
+/// note).
+pub(crate) type Noted = (Vec<(String, Vec<u8>)>, Vec<(String, String)>);
+
+pub(crate) fn parts_noted(doc: &Document, main: &str) -> Result<Noted, Error> {
+    let mut w = DocWriter::new(doc, main);
+    let parts = w.assemble()?;
+    Ok((parts, w.notes))
 }
 
 /// The package of `doc`.
@@ -1392,30 +1829,62 @@ impl Document {
     /// second add of one name gives the relationship of
     /// the first and keeps the first bytes.
     pub fn add_image(&mut self, name: &str, data: Vec<u8>) -> String {
-        let part = format!("word/media/{name}");
-        if self.media.contains_key(&part) {
-            if let Some((id, _)) = self
-                .rels
-                .iter()
-                .find(|(_, r)| r.kind == REL_IMAGE && r.target == part)
-            {
-                return id.clone();
-            }
-        }
-        self.media.insert(part.clone(), data);
-        let next = free_rel_num(&self.rels, next_rel_num(self.rels.keys()));
-        let id = format!("rId{next}");
-        self.rels.insert(
-            id.clone(),
-            Relationship {
-                id: id.clone(),
-                target: part,
-                external: false,
-                kind: REL_IMAGE.into(),
-            },
-        );
-        id
+        add_image_to(&mut self.rels, &mut self.media, name, data)
     }
+
+    /// As [`Document::add_image`], with the relationship in the
+    /// relationships of the part `story`: a drawing in a header, a footer,
+    /// a note or a comment names an id of its own part. `None` when the
+    /// document does not have that part. The media part is shared: an add
+    /// of a name that another part added gives a relationship to its
+    /// bytes.
+    pub fn add_image_in(&mut self, story: &Story, name: &str, data: Vec<u8>) -> Option<String> {
+        let rels = match story {
+            Story::Body => &mut self.rels,
+            Story::Header(id) => &mut self.headers.get_mut(id)?.rels,
+            Story::Footer(id) => &mut self.footers.get_mut(id)?.rels,
+            Story::Footnotes => &mut self.footnotes.as_mut()?.rels,
+            Story::Endnotes => &mut self.endnotes.as_mut()?.rels,
+            Story::Comments => {
+                self.comments.as_ref()?;
+                &mut self.comment_rels
+            }
+        };
+        Some(add_image_to(rels, &mut self.media, name, data))
+    }
+}
+
+/// The media part `word/media/<name>` (the first bytes when it is there)
+/// and an image relationship to it in `rels` (the one that is there, if
+/// any).
+fn add_image_to(
+    rels: &mut BTreeMap<String, Relationship>,
+    media: &mut BTreeMap<String, Vec<u8>>,
+    name: &str,
+    data: Vec<u8>,
+) -> String {
+    let part = format!("word/media/{name}");
+    if media.contains_key(&part) {
+        if let Some((id, _)) = rels
+            .iter()
+            .find(|(_, r)| r.kind == REL_IMAGE && r.target == part)
+        {
+            return id.clone();
+        }
+    }
+    media.entry(part.clone()).or_insert(data);
+    let next = free_rel_num(rels, next_rel_num(rels.keys()));
+    let id = format!("rId{next}");
+    rels.insert(
+        id.clone(),
+        Relationship {
+            id: id.clone(),
+            target: part,
+            external: false,
+            kind: REL_IMAGE.into(),
+        },
+    );
+    id
 }
 
 #[cfg(test)]
@@ -1525,6 +1994,23 @@ mod tests {
 
     // A hanging indent of the largest size is written as its magnitude; the
     // negation does not wrap.
+    #[test]
+    fn relationship_targets_are_relative_to_the_main_part() {
+        assert_eq!(relative_to("word/", "word/media/a.png"), "media/a.png");
+        assert_eq!(
+            relative_to("word/", "customXml/item1.xml"),
+            "../customXml/item1.xml"
+        );
+        assert_eq!(relative_to("", "word/media/a.png"), "word/media/a.png");
+        assert_eq!(relative_to("doc/sub/", "doc/media/a.png"), "../media/a.png");
+        assert_eq!(relative_to("doc/", "doc"), "../doc");
+        assert_eq!(
+            rels_part_name("word/document2.xml"),
+            "word/_rels/document2.xml.rels"
+        );
+        assert_eq!(rels_part_name("main.xml"), "_rels/main.xml.rels");
+    }
+
     #[test]
     fn hanging_indent_does_not_wrap() {
         let mut s = String::new();

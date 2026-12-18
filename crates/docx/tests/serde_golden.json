@@ -116,10 +116,56 @@
               },
               "alignH": "",
               "description": "",
-              "title": ""
+              "title": "",
+              "kept": {
+                "attrs": " w14:paraId=\"1A2B\"",
+                "props": [
+                  "<w:keepNext/>"
+                ],
+                "propsRead": [],
+                "lead": "",
+                "tail": "",
+                "sdt": [
+                  {
+                    "id": 1,
+                    "open": "<w:sdt><w:sdtContent>",
+                    "close": "</w:sdtContent></w:sdt>"
+                  }
+                ],
+                "frame": {
+                  "xml": "<w:drawing><wp:inline/></w:drawing>",
+                  "read": {
+                    "relId": "rId1",
+                    "widthEmu": 1,
+                    "heightEmu": 2,
+                    "anchored": false,
+                    "wrap": null,
+                    "alignH": "",
+                    "description": "",
+                    "title": ""
+                  }
+                }
+              }
             }
           }
-        ]
+        ],
+        "kept": {
+          "attrs": " w14:paraId=\"1A2B\"",
+          "props": [
+            "<w:keepNext/>"
+          ],
+          "propsRead": [],
+          "lead": "",
+          "tail": "",
+          "sdt": [
+            {
+              "id": 1,
+              "open": "<w:sdt><w:sdtContent>",
+              "close": "</w:sdtContent></w:sdt>"
+            }
+          ],
+          "frame": null
+        }
       }
     },
     {
@@ -332,6 +378,40 @@
             }
           },
           {
+            "type": "run",
+            "value": {
+              "props": {
+                "bold": null,
+                "italic": null,
+                "underline": null,
+                "sizeHalfPts": null,
+                "color": null,
+                "family": null,
+                "strike": null,
+                "vertAlign": {
+                  "type": "baseline"
+                },
+                "highlight": null,
+                "highlightName": "",
+                "caps": null,
+                "smallCaps": null,
+                "underlineStyle": "",
+                "underlineColor": null,
+                "styleId": "",
+                "shading": null,
+                "change": null
+              },
+              "content": {
+                "type": "unknown",
+                "value": "<w:lastRenderedPageBreak/>"
+              }
+            }
+          },
+          {
+            "type": "unknown",
+            "value": "<w:proofErr w:type=\"spellStart\"/>"
+          },
+          {
             "type": "revision",
             "value": {
               "kind": {
@@ -479,6 +559,10 @@
           "layoutFixed": false
         }
       }
+    },
+    {
+      "type": "unknown",
+      "value": "<w:bookmarkStart w:id=\"0\" w:name=\"b\"/>"
     }
   ],
   "styles": {

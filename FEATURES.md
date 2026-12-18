@@ -785,6 +785,46 @@ bullet's design rationale is in its PR:
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.
+- **DOCX editor** (`omnidoc_docx::Editor`: `open`, `document`, `set_document`, `save`): a host
+  opens an existing package, replaces the model, and saves into the same package. The save
+  renders each part from the current model and from the model as read and compares the bytes:
+  an equal part keeps its stored ZIP entry (not decompressed, same compression method), so an
+  unchanged document saves with each entry equal to the source. Each part that the model does
+  not read (document properties, custom XML items and their properties, comment extensions, a
+  glossary) is copied as stored. Each header, footer, notes and comments part has its own
+  relationships in the model (`HeaderFooter::rels`, `Notes::rels`, `Document::comment_rels`,
+  in both read modes): an image or hyperlink in it names an id of its own part, the writer
+  checks it there and writes the relationships part of that part, and
+  `Document::add_image_in(&Story, ..)` adds an image relationship to a header, footer, notes or
+  comments part. A header or footer that the model removes goes with its relationship, its
+  relationships part, its content type and the section references to it; removed footnotes,
+  endnotes or comments go with their relationship, relationships part and content type, and
+  removed comments also take the parts that describe them (`commentsExtended`, `commentsIds`,
+  `commentsExtensible`). A new image (`Document::add_image`) adds its part, its relationship
+  and the default content type of its extension. `[Content_Types].xml` changes only when a
+  part is added or removed, keeps the entries of the parts that the model does not read, and
+  matches part names without ASCII case. The editor
+  reads with `ReadOptions { keep_unknown: true }` (also `Document::open_bytes_with`): each
+  element that the model does not read at body, cell, paragraph, revision and run level (for
+  example bookmarks, proofing marks, fields, `w14:` elements, a drawing that is not an image)
+  is a `RawXml` node (`Block::Unknown`, `ParaChild::Unknown`, `RunContent::Unknown`) with the
+  namespaces that it uses declared on it, and the writer writes it back at its place. The
+  layout skips these nodes. `Document::open_bytes` drops them, as before. The mode also keeps,
+  in the `kept` field (`Kept`) of each paragraph, run, hyperlink, revision, image, table, row,
+  cell and section: the attributes that the model does not read (`w14:paraId`, `w:rsid*`), each
+  child of `w:pPr`, `w:rPr`, `w:sectPr`, `w:tblPr`, `w:trPr` and `w:tcPr` as written (with the
+  writer's children for the properties as read), `w:tblPrEx` and the elements between rows and
+  cells, the content controls around blocks and inline content (`w:sdtPr`, `w:sdtEndPr`), and
+  the `w:drawing` frame of an image. A changed part merges: each property child whose model value
+  did not change stays as written, a changed one is written from the model, and a new one goes
+  in its schema position. An image keeps its frame; a new size, image or alt text is set in the
+  frame. The root start tag of the body, header, footer, note and comment parts (all namespace
+  declarations, `mc:Ignorable`) and the elements of `w:document` before `w:body` are kept, and
+  a new drawing gets an id above each drawing id in kept XML. The save logs a WARN line only for
+  what a changed part loses: the markup of a changed property child that the model does not
+  read (`w:eastAsia` of a changed `w:rFonts`), the frame of an image whose placement changed,
+  the non-run children of a hyperlink, and unread attributes of a break, a reference, a note or
+  a comment.
 - **JSON form of the models** (feature `serde` of `omnidoc-docx` and `omnidoc-xlsx`, off by
   default): `Document` and `Workbook`, and each type in them, derive `Serialize` and
   `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a

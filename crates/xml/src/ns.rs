@@ -159,6 +159,13 @@ impl<'a> NsDecoder<'a> {
     /// Prefixes used in attribute values (such as mc:Choice Requires) also
     /// need their inherited declarations when the fragment moves to a new part.
     pub fn capture_element(&mut self) -> Result<String, XmlError> {
+        self.capture_element_in(&[])
+    }
+
+    /// As [`NsDecoder::capture_element`], for a fragment that goes into an
+    /// element that binds each (prefix, URI) of `bound`: an inherited
+    /// binding that is in `bound` is not declared again.
+    pub fn capture_element_in(&mut self, bound: &[(&str, &str)]) -> Result<String, XmlError> {
         use std::fmt::Write;
         let range = self.dec.event_range();
         let start = &self.data[range.clone()];
@@ -170,11 +177,12 @@ impl<'a> NsDecoder<'a> {
         let mut inherited: Vec<_> = self
             .ns
             .iter()
-            .filter(|(prefix, _)| {
+            .filter(|(prefix, uri)| {
                 !self
                     .saved
                     .last()
                     .is_some_and(|local| local.iter().any(|(p, _)| p == *prefix))
+                    && !bound.contains(&(prefix.as_str(), uri.as_str()))
             })
             .collect();
         inherited.sort_unstable_by_key(|(prefix, _)| *prefix);
@@ -192,6 +200,29 @@ impl<'a> NsDecoder<'a> {
             &self.data[range.start + name_end..end],
         ));
         Ok(xml)
+    }
+
+    /// The text of the last token as written: after a start element, its
+    /// start tag.
+    pub fn start_tag(&self) -> String {
+        String::from_utf8_lossy(&self.data[self.dec.event_range()]).into_owned()
+    }
+
+    /// The URI that `prefix` is bound to in the scope of the last token
+    /// (the default namespace is the prefix "").
+    pub fn binding(&self, prefix: &str) -> Option<&str> {
+        self.ns.get(prefix).map(String::as_str)
+    }
+
+    /// Each (prefix, URI) binding in the scope of the last token, by prefix.
+    pub fn bindings(&self) -> Vec<(String, String)> {
+        let mut out: Vec<_> = self
+            .ns
+            .iter()
+            .map(|(p, u)| (p.clone(), u.clone()))
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     fn translate(&self, space: String, local: String, element: bool) -> Name {
@@ -247,6 +278,39 @@ mod tests {
             reader.capture_element().unwrap(),
             r#"<p:d xmlns:p="parent" xmlns:q="Q"/>"#
         );
+    }
+
+    #[test]
+    fn capture_in_a_scope_omits_the_bindings_that_it_has() {
+        let data = br#"<a xmlns:p="P" xmlns:q="Q" xmlns:s="S"><b><q:c/></b></a>"#;
+        let mut reader = NsDecoder::new(data);
+        reader.next_token().unwrap(); // a
+        reader.next_token().unwrap(); // b
+        reader.next_token().unwrap(); // c
+                                      // `p` is bound to the same URI there; `q` to another one.
+        assert_eq!(
+            reader
+                .capture_element_in(&[("p", "P"), ("q", "other")])
+                .unwrap(),
+            r#"<q:c xmlns:q="Q" xmlns:s="S"/>"#
+        );
+    }
+
+    #[test]
+    fn the_start_tag_and_the_bindings_in_scope() {
+        let data = br#"<a xmlns:p="P" x="1"><p:b xmlns:q="Q" q:y="2"/></a>"#;
+        let mut reader = NsDecoder::new(data);
+        reader.next_token().unwrap(); // a
+        assert_eq!(reader.start_tag(), r#"<a xmlns:p="P" x="1">"#);
+        reader.next_token().unwrap(); // b
+        assert_eq!(reader.start_tag(), r#"<p:b xmlns:q="Q" q:y="2"/>"#);
+        assert_eq!(reader.binding("q"), Some("Q"));
+        assert_eq!(
+            reader.bindings(),
+            [("p".to_string(), "P".to_string()), ("q".into(), "Q".into())]
+        );
+        reader.next_token().unwrap(); // end of b
+        assert_eq!(reader.binding("q"), None);
     }
 
     #[test]

@@ -39,8 +39,9 @@ pub struct Color {
     pub b: u8,
 }
 
-/// A parsed document. After the read it is not changed, except
-/// `extra_parts`, which a caller may change to carry its own data.
+/// A parsed document. A caller may change it and write it again
+/// ([`Document::to_bytes`], or [`crate::Editor`] to keep the parts that
+/// did not change).
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -68,6 +69,13 @@ pub struct Document {
     pub footnotes: Option<Notes>,
     pub endnotes: Option<Notes>,
     pub comments: Option<BTreeMap<i64, Comment>>,
+    /// The relationships of the comments part by id, as
+    /// [`HeaderFooter::rels`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub comment_rels: BTreeMap<String, Relationship>,
     /// The `customXml/` parts, kept as they are for a writer.
     #[cfg_attr(feature = "serde", serde(with = "crate::serde_bytes_b64::map"))]
     pub extra_parts: BTreeMap<String, Vec<u8>>,
@@ -95,6 +103,36 @@ pub struct SourceFormatting {
         serde(default, with = "crate::serde_bytes_b64::opt")
     )]
     pub(crate) numbering: Option<Vec<u8>>,
+    /// What the read mode `keep_unknown` keeps of each part that the model
+    /// reads and that the writer writes ("document", "hdr:rId1",
+    /// "ftr:rId2", "footnotes", "endnotes", "comments").
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub(crate) parts: BTreeMap<String, PartSource>,
+}
+
+/// The root of a part as read, for a writer that writes the part again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct PartSource {
+    /// The start tag of the root element as written (all its namespace
+    /// declarations and attributes), with `xmlns:r` added when it did not
+    /// have it; "" when the root cannot be kept (the `w` or `r` prefix of
+    /// the part is bound to another namespace).
+    pub(crate) root: String,
+    /// The namespace declarations of the root.
+    pub(crate) bindings: Vec<(String, String)>,
+    /// The children of the root before `w:body` (`w:background`).
+    pub(crate) lead: String,
+    /// What the model does not keep of the part, for the warning of a
+    /// writer that writes it again.
+    pub(crate) losses: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +175,20 @@ pub struct Relationship {
     pub kind: String,
 }
 
+/// A part of the document that holds blocks and has relationships of its
+/// own: the body (the main part), a header or footer (by its relationship
+/// id in [`Document::headers`] / [`Document::footers`]), the notes, or the
+/// comments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Story {
+    Body,
+    Header(String),
+    Footer(String),
+    Footnotes,
+    Endnotes,
+    Comments,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -151,6 +203,87 @@ pub struct Relationship {
 pub enum Block {
     Paragraph(Paragraph),
     Table(Table),
+    /// An element that the model does not read, kept as its XML (read
+    /// mode `keep_unknown` only).
+    Unknown(RawXml),
+}
+
+/// An element that the model does not read, as the XML of the source: the
+/// element with its children, and the namespaces that it uses declared on
+/// it. Only the read mode `keep_unknown` makes one; the writer writes it
+/// back at its place, and the layout skips it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RawXml(pub(crate) String);
+
+impl RawXml {
+    /// The XML text of the element.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What the read mode `keep_unknown` keeps of an element that the model
+/// reads, so that a writer gives it back: the attributes and the
+/// properties that the model does not read, the content controls around
+/// the element, and the frame of an image. Only the reader makes one; a
+/// host keeps it with its element, or drops it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct Kept {
+    /// The attributes of the element that the model does not read, as
+    /// written, each after a space, with the declarations of their
+    /// prefixes.
+    pub(crate) attrs: String,
+    /// The children of the properties element (`w:pPr`, `w:rPr`,
+    /// `w:sectPr`, `w:tblPr`, `w:trPr`, `w:tcPr`) as written.
+    pub(crate) props: Vec<String>,
+    /// The children that the writer gives for the properties as read.
+    pub(crate) props_read: Vec<String>,
+    /// Elements that the model does not read at the start of the element:
+    /// `w:tblPrEx` in a row; in a table, the elements before the first row.
+    pub(crate) lead: String,
+    /// Elements that the model does not read after the element, in its
+    /// parent (between the rows of a table, the cells of a row).
+    pub(crate) tail: String,
+    /// The content controls around the element, the outer one first.
+    pub(crate) sdt: Vec<SdtWrap>,
+    /// The `w:drawing` of an image as read.
+    pub(crate) frame: Option<KeptFrame>,
+}
+
+/// A content control (`w:sdt`) around blocks or inline content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct SdtWrap {
+    /// Tells two controls with the same markup apart (one part).
+    pub(crate) id: u64,
+    /// The XML to the start of the content: `<w:sdt>`, `w:sdtPr`,
+    /// `w:sdtEndPr`, `<w:sdtContent>`.
+    pub(crate) open: String,
+    /// The XML from the end of the content.
+    pub(crate) close: String,
+}
+
+/// The `w:drawing` of an image as read, and the image as read: a writer
+/// gives back the XML while the image is the same.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct KeptFrame {
+    pub(crate) xml: String,
+    pub(crate) read: Box<Drawing>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -162,6 +295,12 @@ pub enum Block {
 pub struct Paragraph {
     pub props: ParagraphProps,
     pub content: Vec<ParaChild>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 /// One inline member of a paragraph.
@@ -188,6 +327,9 @@ pub enum ParaChild {
     /// The end of the range of a comment; in a hyperlink it moves to just
     /// after the link.
     CommentEnd(i64),
+    /// An inline element that the model does not read (read mode
+    /// `keep_unknown` only).
+    Unknown(RawXml),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -202,6 +344,12 @@ pub struct Revision {
     pub author: String,
     pub date: String,
     pub content: Vec<ParaChild>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -248,6 +396,12 @@ pub struct Hyperlink {
     /// The external URL, from the relationships.
     pub target: String,
     pub runs: Vec<Run>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 /// An image (`w:drawing` with an `a:blip`).
@@ -270,6 +424,14 @@ pub struct Drawing {
     /// The alt text (`wp:docPr` `descr`).
     pub description: String,
     pub title: String,
+    /// The frame as read and the markup of its run (read mode
+    /// `keep_unknown`): a writer keeps the frame while the fields above do
+    /// not change, and sets its size, image and alt text when they do.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -302,6 +464,12 @@ pub struct Table {
     pub grid: Vec<Twips>,
     pub rows: Vec<TableRow>,
     pub props: TableProps,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -313,6 +481,12 @@ pub struct Table {
 pub struct TableRow {
     pub cells: Vec<TableCell>,
     pub props: RowProps,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -329,6 +503,12 @@ pub struct TableCell {
     pub props: CellProps,
     pub ins: Option<RevisionMark>,
     pub del: Option<RevisionMark>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 impl Default for TableCell {
@@ -340,6 +520,7 @@ impl Default for TableCell {
             props: CellProps::default(),
             ins: None,
             del: None,
+            kept: None,
         }
     }
 }
@@ -493,6 +674,12 @@ pub struct Border {
 pub struct Run {
     pub props: RunProps,
     pub content: RunContent,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -518,6 +705,9 @@ pub enum RunContent {
     CommentRef(i64),
     /// A separator mark in a note body.
     NoteSep(NoteSep),
+    /// A run child that the model does not read (read mode `keep_unknown`
+    /// only); the run shows nothing.
+    Unknown(RawXml),
 }
 
 /// A self-contained mc:AlternateContent subtree read from a run.
@@ -770,6 +960,13 @@ pub struct SectionProps {
     /// The `r:id` of the default header and footer, or "".
     pub header_ref_default: String,
     pub footer_ref_default: String,
+    /// The markup that the model does not read (read mode `keep_unknown`):
+    /// the other references, the columns, the grid and the rest.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub kept: Option<Box<Kept>>,
 }
 
 impl Default for SectionProps {
@@ -788,6 +985,7 @@ impl Default for SectionProps {
             gutter: Twips(0),
             header_ref_default: String::new(),
             footer_ref_default: String::new(),
+            kept: None,
         }
     }
 }
@@ -800,6 +998,14 @@ impl Default for SectionProps {
 )]
 pub struct HeaderFooter {
     pub blocks: Vec<Block>,
+    /// The relationships of the part (`word/_rels/header1.xml.rels`) by
+    /// id: the images and hyperlinks of its blocks name these, not those
+    /// of the main part.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub rels: BTreeMap<String, Relationship>,
 }
 
 /// A footnotes or endnotes part.
@@ -814,6 +1020,12 @@ pub struct Notes {
     /// The explicit `w:type` of each typed note, keyed by `w:id`.
     /// An absent attribute denotes a normal note.
     pub types_by_id: BTreeMap<i64, String>,
+    /// The relationships of the part by id, as [`HeaderFooter::rels`].
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub rels: BTreeMap<String, Relationship>,
 }
 
 impl Notes {

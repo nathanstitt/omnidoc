@@ -1433,6 +1433,42 @@ in the same order; the archive is `omnidoc_zip::Writer` (deflate of `miniz_oxide
 compressed bytes are not the Go bytes). A package larger than 4 GB is `ErrorKind::TooLarge`: the
 ZIP writer has no ZIP64. Go `ctx` (checked between parts) is not ported.
 
+Intended difference (not in Go): Go dropped each element that the model does not read, so a
+read and a write lost them. Rust has a second read mode, `ReadOptions { keep_unknown: true }`
+(`Document::open_bytes_with`), that keeps each such element at body, cell, paragraph,
+revision and run level as a `RawXml` node (`Block::Unknown`, `ParaChild::Unknown`,
+`RunContent::Unknown`): the source text, with the inherited namespaces other than `w` and `r`
+declared on it (`NsDecoder::capture_element_in`). The writer writes it at its place; the
+lowering of `crates/omnidoc` skips it. `omnidoc_docx::Editor` (not in Go) reads in that mode
+and saves into the source package: a part whose render from the current model equals its
+render from the model as read keeps its stored ZIP entry, and the parts that the model does
+not read are copied. `Document::open_bytes` and the render pipeline read as Go does; their
+output does not change. The writer takes the name of the main part (`parts_for`): the editor
+writes a main part such as `word/document2.xml` under its own name, with the relationship
+targets relative to its directory; `to_bytes` writes `word/document.xml` as before. In that
+mode the reader also fills the `kept` field (`Kept`, not in Go) of the elements that it reads:
+the unread attributes, the property children as written, the content controls and the image
+frame; and the root of each part (`SourceFormatting`). The writer merges them with the model
+(`crates/docx/src/keep.rs`). Without them it writes as Go does, with one change: a new drawing
+gets an id above each `wp:docPr` id in XML that the writer copies (`mc:AlternateContent` in
+both modes), where Go numbered from 1 and could repeat an id.
+
+Intended difference (not in the port of Go): the reader as ported read only the relationships
+of the main part. A drawing in a header, footer, note or comment names an id of the
+relationships of its own part, so the writer checked it against the wrong part: the write
+failed (`DrawingMedia`, when the id named the header itself) or named another image, and no
+relationships part was written for a header. A hyperlink in such a part took the URL of the
+main part's id. Now the reader reads the relationships of each such part in both modes
+(`HeaderFooter::rels`, `Notes::rels`, `Document::comment_rels`) and resolves the hyperlinks of
+the part with them; the writer checks each drawing in its own part, writes the relationships
+part of each part that has relationships, and adds a hyperlink or image relationship to the
+part that holds it (`Document::add_image_in`). The notes and comments parts are written at the
+target of their main relationship (before: always `word/footnotes.xml`, `word/endnotes.xml`,
+`word/comments.xml`, which broke a package whose relationship named another part).
+`Document::add_image` keeps the first bytes of a media part that is already there, also when
+no relationship of the part names it (before: replaced). The render does not use the
+relationships of the parts yet (`docs/DOCX.md`).
+
 Go defect not reproduced: Go sorts the relationship ids "rIdN" by number and other pairs as
 text. That is not a total order when an id that starts with "rId" is not a number ("rId1x" with
 "rId2" and "rId10"), so the Go order of the relationships part then depends on the sort

@@ -1224,6 +1224,7 @@ mod tests {
                         sect_pr: section,
                         ..Default::default()
                     },
+                    kept: None,
                 })
             };
             let source = Docx {
@@ -1266,6 +1267,162 @@ mod tests {
                 assert_eq!(text, expected, "{kind}, page {i}");
             }
         }
+    }
+
+    /// The number of unknown nodes in blocks, at each level.
+    fn unknown_nodes(blocks: &[omnidoc_docx::Block]) -> usize {
+        use omnidoc_docx::{Block, ParaChild, RunContent};
+        fn children(list: &[ParaChild]) -> usize {
+            list.iter()
+                .map(|c| match c {
+                    ParaChild::Unknown(_) => 1,
+                    ParaChild::Run(r) => usize::from(matches!(r.content, RunContent::Unknown(_))),
+                    ParaChild::Revision(r) => children(&r.content),
+                    ParaChild::Hyperlink(h) => h
+                        .runs
+                        .iter()
+                        .filter(|r| matches!(r.content, RunContent::Unknown(_)))
+                        .count(),
+                    _ => 0,
+                })
+                .sum()
+        }
+        blocks
+            .iter()
+            .map(|b| match b {
+                Block::Unknown(_) => 1,
+                Block::Paragraph(p) => children(&p.content),
+                Block::Table(t) => t
+                    .rows
+                    .iter()
+                    .flat_map(|r| &r.cells)
+                    .map(|c| unknown_nodes(&c.blocks))
+                    .sum(),
+            })
+            .sum()
+    }
+
+    /// A list of two items with an unknown element between them, one in an
+    /// item, and one in a run between two runs.
+    fn list_with_unknown_nodes() -> Vec<u8> {
+        use omnidoc_docx::{
+            Block, Document as Docx, NumFmt, NumInstance, NumLevel, Numbering, ParaChild,
+            Paragraph, ParagraphProps, Run, RunContent,
+        };
+        let item = |text: &str| {
+            Block::Paragraph(Paragraph {
+                props: ParagraphProps {
+                    num_id: Some(1),
+                    ..Default::default()
+                },
+                content: vec![ParaChild::Run(Run {
+                    content: RunContent::Text(text.into()),
+                    ..Default::default()
+                })],
+                kept: None,
+            })
+        };
+        let level = NumLevel {
+            format: NumFmt::Decimal,
+            text: "%1.".into(),
+            ..Default::default()
+        };
+        let source = Docx {
+            body: vec![item("Alpha Beta"), item("Gamma")],
+            numbering: Some(Numbering {
+                abstract_nums: [(0, [(0, level)].into())].into(),
+                instances: [(
+                    1,
+                    NumInstance {
+                        abstract_id: Some(0),
+                        overrides: Default::default(),
+                    },
+                )]
+                .into(),
+            }),
+            ..Default::default()
+        };
+        let data = source.to_bytes().unwrap();
+        let zip = omnidoc_zip::Archive::new(&data).unwrap();
+        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+        let mut w = omnidoc_zip::Writer::new();
+        for f in &zip.files {
+            let mut part = zip.read(f, 1 << 24).unwrap();
+            if f.name == b"word/document.xml" {
+                let xml = String::from_utf8(part)
+                    .unwrap()
+                    .replacen(
+                        "Alpha Beta</w:t></w:r>",
+                        "Alpha</w:t></w:r><w:r><w:lastRenderedPageBreak/></w:r><w:r><w:t xml:space=\"preserve\"> Beta</w:t></w:r>",
+                        1,
+                    )
+                    .replacen(
+                        "</w:p><w:p>",
+                        "<x:mark xmlns:x=\"urn:x\"/></w:p><w:bookmarkStart w:id=\"0\" w:name=\"b\"/><w:p>",
+                        1,
+                    );
+                part = xml.into_bytes();
+            }
+            w.add_deflated(&f.name, &part, time, date).unwrap();
+        }
+        w.finish().unwrap()
+    }
+
+    // The layout skips each unknown node: a document read with
+    // `keep_unknown` renders the same pixels as the same document read
+    // without it.
+    #[test]
+    fn the_render_skips_unknown_nodes() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/external/docx");
+        let mut inputs = vec![("list".to_string(), list_with_unknown_nodes())];
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "docx"))
+            .collect();
+        files.sort();
+        for p in files {
+            inputs.push((p.display().to_string(), std::fs::read(p).unwrap()));
+        }
+        let opts = RasterOptions {
+            dpi: Some(48.0),
+            bundled_fonts: true,
+            ..Default::default()
+        };
+        let mut kept = 0;
+        for (name, data) in inputs {
+            let plain = omnidoc_docx::Document::open_bytes(&data).unwrap();
+            let keep = omnidoc_docx::Document::open_bytes_with(
+                &data,
+                omnidoc_docx::ReadOptions { keep_unknown: true },
+            )
+            .unwrap();
+            assert_eq!(unknown_nodes(&plain.body), 0, "{name}");
+            let n = unknown_nodes(&keep.body);
+            kept += n;
+            let (a, b) = (docx_document(&plain), docx_document(&keep));
+            if name == "list" {
+                assert_eq!(n, 3, "{name}");
+                // Here the unknown nodes split no text, so the boxes are the
+                // same too: the list stays one list.
+                let boxes = |d: &Document| match &d.renderer {
+                    Renderer::Reflow { root, .. } => format!("{root:?}"),
+                    _ => panic!("expected reflow pages"),
+                };
+                assert_eq!(boxes(&a), boxes(&b), "{name}");
+            }
+            assert_eq!(a.page_count(), b.page_count(), "{name}");
+            for i in 0..a.page_count() {
+                let (pa, pb) = (
+                    a.rasterize_page(i, &opts).unwrap(),
+                    b.rasterize_page(i, &opts).unwrap(),
+                );
+                assert_eq!((pa.width, pa.height), (pb.width, pb.height), "{name} {i}");
+                assert!(pa.data == pb.data, "{name}: page {i} differs");
+            }
+        }
+        assert!(kept > 3, "the fixtures have unknown nodes: {kept}");
     }
 
     // A layout panic of each format (DOCX and HTML use this guard) gives one

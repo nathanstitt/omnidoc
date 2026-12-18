@@ -501,12 +501,15 @@ impl ListCounter {
 impl Lower<'_> {
     fn blocks(&self, blocks: &[Block], ctr: &mut ListCounter) -> Vec<BoxNode> {
         let numbered = |b: &Block| matches!(b, Block::Paragraph(p) if p.props.num_id.is_some());
+        // An unknown element between two list paragraphs does not end the
+        // list: the layout skips it, as a read that drops it would.
+        let in_list = |b: &Block| numbered(b) || matches!(b, Block::Unknown(_));
         let mut out = Vec::new();
         let mut i = 0;
         while i < blocks.len() {
             match &blocks[i] {
                 Block::Paragraph(_) if self.num.is_some() && numbered(&blocks[i]) => {
-                    let j = i + blocks[i..].iter().take_while(|b| numbered(b)).count();
+                    let j = i + blocks[i..].iter().take_while(|b| in_list(b)).count();
                     out.push(self.list_run(&blocks[i..j], ctr));
                     i = j;
                 }
@@ -518,6 +521,7 @@ impl Lower<'_> {
                     out.push(self.table(t));
                     i += 1;
                 }
+                Block::Unknown(_) => i += 1,
             }
         }
         out
