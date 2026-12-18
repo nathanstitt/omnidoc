@@ -34,6 +34,11 @@ gracefully.
   inline box (C6, no fragment to carry the offset).
 - **Pagination** — mid-cell / mid-item (flex/grid) content splitting of a genuinely-indivisible
   over-tall row/item overflows; positioned/float distribution within a different-width named-page run.
+- **Footnotes (CSS GCPM 3 §2)** — the paged layout has a footnote area (a box carries its note in
+  `BoxNode::footnote`; `PagedConfig::footnotes` gives the separators), which the DOCX lowering
+  uses. HTML does not reach it: `float: footnote`, `::footnote-call`, `::footnote-marker` and the
+  `@footnote` page area are not read. The non-paged layout (one page of the height of the
+  content) shows no footnote bodies.
 
 ## Text and fonts
 

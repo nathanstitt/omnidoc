@@ -1,0 +1,2 @@
+font: no face for "Liberation Serif"; substituting bundled serif
+font: no face for "Liberation Serif"; substituting bundled serif

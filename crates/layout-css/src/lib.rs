@@ -6,7 +6,7 @@
 //! ([`Engine`]); the paint order of the fragments ([`Frags`]).
 //!
 //! Pagination ([`Engine::layout_paged`], [`Engine::layout_paged_doc`]) with
-//! page margin boxes.
+//! page margin boxes and footnotes at the foot of the page.
 //!
 //! SVG content (an inline `<svg>`, an `<img>` of an SVG document, an SVG
 //! background) is parsed by `omnidoc-svg` and drawn by `omnidoc-svg-draw`.
@@ -22,6 +22,7 @@ mod engine;
 mod fixup;
 mod flex;
 mod floats;
+mod footnotes;
 mod fragment;
 mod geom;
 mod grid;
@@ -45,5 +46,5 @@ pub use engine::{propagate_canvas_background, Engine};
 pub use fragment::Fragment;
 pub use geom::Rect;
 pub use images::decode_image_bytes;
-pub use paginate::PagedConfig;
+pub use paginate::{FootnoteArea, PagedConfig};
 pub use sheets::svg_style_imports;

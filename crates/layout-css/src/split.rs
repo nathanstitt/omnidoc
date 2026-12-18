@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use omnidoc_layout::{BorderItem, EdgeSide};
 
-use crate::boxtree::DisplayKind;
+use crate::boxtree::{DisplayKind, FormattingContext};
 use crate::engine::Engine;
 use crate::fragment::{BorderEdge, FragId, Fragment, PositionedInfo};
 use crate::geom::{used_edges, Edges};
@@ -172,6 +172,15 @@ impl<'a> Engine<'a> {
             .is_some_and(|b| displays.contains(&b.display))
     }
 
+    /// Reports whether the fragment holds lines (an inline formatting
+    /// context): its children are the atomic inlines of its lines, and it
+    /// splits between its lines.
+    fn is_line_box_container(&self, id: FragId) -> bool {
+        self.fr(id)
+            .node
+            .is_some_and(|b| b.formatting == FormattingContext::Inline)
+    }
+
     fn is_table(&self, id: FragId) -> bool {
         self.display_is(id, &[DisplayKind::Table])
     }
@@ -192,6 +201,9 @@ impl<'a> Engine<'a> {
             .is_some_and(|b| is_avoid_break(&b.style.break_inside))
         {
             return false;
+        }
+        if self.is_line_box_container(id) {
+            return f.lines.len() >= 2;
         }
         f.lines.len() >= 2
             || self.first_in_flow_child(id).is_some()
@@ -282,7 +294,7 @@ impl<'a> Engine<'a> {
             self.split_table_for_page(b, page_bottom)
         } else if self.is_flex_or_grid(b) {
             self.split_bands_for_page(b, page_bottom)
-        } else if self.first_in_flow_child(b).is_some() {
+        } else if !self.is_line_box_container(b) && self.first_in_flow_child(b).is_some() {
             self.split_mixed_block(b, page_bottom, widows, orphans)
         } else {
             self.split_block_for_page(b, page_bottom, widows, orphans)
@@ -501,6 +513,14 @@ impl<'a> Engine<'a> {
         tail.lines = head.lines.split_off(at);
         head.h = ed.bt + ed.pt + k as f64 * lh;
         tail.y = content_top + k as f64 * lh - ed.pt;
+        // The children are the atomic inlines of the lines: each goes with
+        // its line.
+        let split_y = content_top + k as f64 * lh;
+        (head.children, tail.children) = self
+            .fr(b)
+            .children
+            .iter()
+            .partition(|&&c| self.fr(c).y < split_y);
         tail.h = ed.pt + (n - k) as f64 * lh + ed.pb + ed.bb;
         SplitResult {
             head: Some(self.frags.push(head)),

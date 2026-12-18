@@ -187,6 +187,11 @@ pub struct BoxNode {
     /// The box of an HTML `body` element, whose background the canvas can
     /// take (CSS Backgrounds 3 §2.11.2).
     pub is_body: bool,
+    /// The body of a footnote whose call is this box (an atomic inline in
+    /// a line). A paged layout puts the body at the foot of the page that
+    /// holds this box ([`crate::PagedConfig::footnotes`]); the box itself
+    /// is laid out as it is, in the flow.
+    pub footnote: Option<Arc<BoxNode>>,
 }
 
 impl BoxNode {

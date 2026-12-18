@@ -23,6 +23,11 @@ use omnidoc_layout_css::{
 use omnidoc_render::Rgba8;
 use omnidoc_resource::{MapLoader, Resource};
 
+#[path = "docx_notes.rs"]
+mod notes;
+
+use notes::{NoteKind, NoteSet};
+
 type Rels = BTreeMap<String, Relationship>;
 
 pub(crate) const RUNNING_HEADER: &str = "docxheader";
@@ -368,8 +373,8 @@ fn run_text_box(text: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode 
     b
 }
 
-fn note_marker(id: i64, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode {
-    let mut b = run_text_box(&id.to_string(), er, para);
+fn note_marker(label: &str, er: &EffectiveRun, para: &ComputedStyle) -> BoxNode {
+    let mut b = run_text_box(label, er, para);
     let cs = Arc::make_mut(&mut b.style);
     cs.vertical_align = "super".into();
     cs.font_size_pt = er.size_pt * 0.75;
@@ -454,8 +459,9 @@ fn drawing_float(dr: &Drawing) -> FloatKind {
     }
 }
 
-/// The content with the insertions accepted and the
-/// deletions and comment marks removed.
+/// The content with the insertions accepted and the deletions and the
+/// comment range marks removed (a comment reference stays: it shows the
+/// mark of the comment).
 fn effective_content<'a>(children: &'a [ParaChild], out: &mut Vec<&'a ParaChild>) {
     for ch in children {
         match ch {
@@ -465,7 +471,6 @@ fn effective_content<'a>(children: &'a [ParaChild], out: &mut Vec<&'a ParaChild>
                 }
             }
             ParaChild::CommentStart(_) | ParaChild::CommentEnd(_) => {}
-            ParaChild::Run(r) if matches!(r.content, RunContent::CommentRef(_)) => {}
             _ => out.push(ch),
         }
     }
@@ -490,6 +495,9 @@ struct Lower<'d> {
     rels: Option<&'d Rels>,
     /// The part of the blocks: its relationships name their images.
     story: Story,
+    /// The numbers of the notes and the marks of the comments of the body;
+    /// `None` in the other parts.
+    marks: Option<&'d NoteSet>,
 }
 
 /// The last value of each level of each list.
@@ -565,10 +573,15 @@ impl Lower<'_> {
             let run = match child {
                 ParaChild::Hyperlink(h) => {
                     let href = hyperlink_url(h, self.rels);
-                    for run in h.runs.iter().filter(|r| !r.text().is_empty()) {
+                    for run in &h.runs {
                         let er = self.r.effective_run(&p.props, &run.props);
-                        cur.children
-                            .push(link_text_box(run.text(), &er, &cur.style, href));
+                        if !run.text().is_empty() {
+                            cur.children
+                                .push(link_text_box(run.text(), &er, &cur.style, href));
+                        } else {
+                            let boxes = self.reference_boxes(&run.content, &er, &cur.style);
+                            cur.children.extend(boxes);
+                        }
                     }
                     continue;
                 }
@@ -591,9 +604,13 @@ impl Lower<'_> {
             };
             let er = || self.r.effective_run(&p.props, &run.props);
             match &run.content {
-                RunContent::FootnoteRef(id) | RunContent::EndnoteRef(id) if *id > 0 => {
-                    cur.children.push(note_marker(*id, &er(), &cur.style));
+                RunContent::FootnoteRef(_)
+                | RunContent::EndnoteRef(_)
+                | RunContent::CommentRef(_) => {
+                    let boxes = self.reference_boxes(&run.content, &er(), &cur.style);
+                    cur.children.extend(boxes);
                 }
+                RunContent::NoteSep(sep) => cur.children.push(notes::note_sep_box(*sep)),
                 RunContent::Break(BreakKind::Page) => {
                     let mut next = new_block();
                     Arc::make_mut(&mut next.style).break_before = "page".into();
@@ -921,32 +938,47 @@ fn cell_style(p: &CellProps) -> ComputedStyle {
     cs
 }
 
+/// The boxes of a document: a root for each page layout, and what the
+/// pages and the writers add to them for the notes.
+pub(crate) struct Lowered<'a> {
+    /// The properties and the root of each group of sections that share a
+    /// page layout.
+    pub(crate) sections: Vec<(&'a SectionProps, BoxNode)>,
+    /// The separator above the footnotes of a page, and the one above the
+    /// rest of a note from the page before.
+    pub(crate) foot_separator: BoxNode,
+    pub(crate) foot_continuation: BoxNode,
+    /// The footnotes at the foot of the pages, in order, for the writers.
+    pub(crate) foot_list: Vec<BoxNode>,
+    /// The count of the boxes at the end of the body of the last root that
+    /// are notes and comments: the writers put `foot_list` before them.
+    pub(crate) end_len: usize,
+}
+
 /// A paragraph's section properties end the section containing that
 /// paragraph. The break type on the *following* section says how it starts.
-pub(crate) fn lower_sections<'a>(
-    doc: &'a Docx,
-    r: &Resolver<'_>,
-) -> Vec<(&'a SectionProps, BoxNode)> {
+/// The notes that are not at the foot of a page are at the end of their
+/// section or of the document, then the comments.
+pub(crate) fn lower_sections<'a>(doc: &'a Docx, r: &Resolver<'_>) -> Lowered<'a> {
+    let set = NoteSet::new(doc);
     let lw = Lower {
         r,
         num: doc.numbering.as_ref(),
         rels: Some(&doc.rels),
         story: Story::Body,
+        marks: Some(&set),
     };
-    let ends = doc
-        .body
-        .iter()
-        .enumerate()
-        .filter_map(|(i, b)| match b {
-            Block::Paragraph(p) => p.props.sect_pr.as_deref().map(|s| (i + 1, s)),
-            _ => None,
-        })
-        .chain(std::iter::once((doc.body.len(), &doc.section)));
+    let ends = notes::section_ends(doc);
+    let last = ends.len().saturating_sub(1);
     let mut ctr = ListCounter::default();
     let mut groups: Vec<(&SectionProps, BoxNode)> = Vec::new();
     let mut start = 0;
-    for (end, section) in ends {
-        let blocks = lw.blocks(&doc.body[start..end], &mut ctr);
+    let mut end_len = 0;
+    for (k, (end, section)) in ends.into_iter().enumerate() {
+        let mut blocks = lw.blocks(&doc.body[start..end], &mut ctr);
+        let end_matter = lw.end_matter(&set, k, k == last);
+        end_len = end_matter.len();
+        blocks.extend(end_matter);
         start = end;
         if let Some((prev, root)) = groups.last_mut() {
             if matches!(section.break_type.as_str(), "continuous" | "nextColumn")
@@ -963,7 +995,13 @@ pub(crate) fn lower_sections<'a>(
         root.children.push(body);
         groups.push((section, root));
     }
-    groups
+    Lowered {
+        sections: groups,
+        foot_separator: lw.note_separator(NoteKind::Foot, false),
+        foot_continuation: lw.note_separator(NoteKind::Foot, true),
+        foot_list: lw.foot_list(&set),
+        end_len,
+    }
 }
 
 /// The default header and footer of the section, as
@@ -980,6 +1018,7 @@ pub(crate) fn lower_running(
             num: doc.numbering.as_ref(),
             rels: None,
             story,
+            marks: None,
         };
         let mut b = block_box(ComputedStyle::initial(), FormattingContext::Block);
         b.children = lw.blocks(&hf.blocks, &mut ListCounter::default());
@@ -1064,6 +1103,10 @@ pub(crate) fn page_sheet(s: &SectionProps, header: bool, footer: bool) -> Styles
 }
 
 #[cfg(test)]
+#[path = "docx_notes_tests.rs"]
+mod notes_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use omnidoc_docx::{TableCell, TableRow};
@@ -1141,6 +1184,7 @@ mod tests {
                 num: doc.numbering.as_ref(),
                 rels: None,
                 story: story.clone(),
+                marks: None,
             };
             let mut srcs = Vec::new();
             image_srcs(&lw.blocks(blocks, &mut ListCounter::default()), &mut srcs);

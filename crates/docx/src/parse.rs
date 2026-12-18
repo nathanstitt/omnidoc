@@ -1150,7 +1150,7 @@ impl<'a> Reader<'a> {
             attrs: self.unread_attrs(&[]),
             ..Kept::default()
         };
-        self.props_children("sectPr", &mut kept.props, |_, s| {
+        self.props_children("sectPr", &mut kept.props, |r, s| {
             if !is_w(s) {
                 return Ok(false);
             }
@@ -1190,6 +1190,14 @@ impl<'a> Reader<'a> {
                         }
                     }
                 }
+                "footnotePr" => {
+                    sect.footnote_pr = Some(r.parse_note_pr("footnotePr")?);
+                    return Ok(true);
+                }
+                "endnotePr" => {
+                    sect.endnote_pr = Some(r.parse_note_pr("endnotePr")?);
+                    return Ok(true);
+                }
                 _ => {}
             }
             Ok(false)
@@ -1199,6 +1207,25 @@ impl<'a> Reader<'a> {
             sect.kept = boxed(kept);
         }
         Ok(sect)
+    }
+
+    /// The children of a `w:footnotePr` or `w:endnotePr` that the model
+    /// reads; the `w:footnote`/`w:endnote` ids of the settings are not read.
+    fn parse_note_pr(&mut self, end: &str) -> Result<NoteProps> {
+        let mut p = NoteProps::default();
+        self.children(end, |_, s| {
+            if is_w(s) {
+                match s.name.local.as_str() {
+                    "pos" => p.pos = w_val(s).into(),
+                    "numFmt" => p.num_fmt = w_val(s).into(),
+                    "numStart" => p.num_start = w_int(s, "val"),
+                    "numRestart" => p.num_restart = w_val(s).into(),
+                    _ => {}
+                }
+            }
+            Ok(false)
+        })?;
+        Ok(p)
     }
 
     // -------------------------------------------------------------- runs
@@ -1927,6 +1954,23 @@ fn parse_notes(data: &[u8], element: &str, keep: bool) -> Result<(Notes, PartSou
     }
     let src = src.unwrap_or_default();
     Ok((notes, r.finish(src)))
+}
+
+/// The `w:footnotePr` and the `w:endnotePr` of a settings part.
+pub(crate) fn parse_note_settings(data: &[u8]) -> Result<(Option<NoteProps>, Option<NoteProps>)> {
+    let mut r = Reader::with(data, false);
+    let (mut foot, mut end) = (None, None);
+    while let Some(s) = r.next_start("settings")? {
+        if !is_w(&s) {
+            continue;
+        }
+        match s.name.local.as_str() {
+            "footnotePr" => foot = Some(r.parse_note_pr("footnotePr")?),
+            "endnotePr" => end = Some(r.parse_note_pr("endnotePr")?),
+            _ => {}
+        }
+    }
+    Ok((foot, end))
 }
 
 fn parse_comments(data: &[u8], keep: bool) -> Result<(BTreeMap<i64, Comment>, PartSource)> {

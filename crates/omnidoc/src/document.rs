@@ -1043,16 +1043,40 @@ fn layout_or_empty_page(w: f64, h: f64, layout: impl FnOnce() -> Pages) -> Pages
     })
 }
 
+/// The laid-out pages and the structure tree of a document, for the tests
+/// of a lowering.
+#[cfg(test)]
+impl Document {
+    pub(crate) fn test_pages(&self) -> &[omnidoc_layout::Page] {
+        match &self.renderer {
+            Renderer::Reflow { pages, .. } => &pages.pages,
+            Renderer::Pdf { .. } => &[],
+        }
+    }
+
+    pub(crate) fn test_root(&self) -> Option<&BoxNode> {
+        match &self.renderer {
+            Renderer::Reflow { root, .. } => root.as_deref(),
+            Renderer::Pdf { .. } => None,
+        }
+    }
+}
+
 /// A DOCX document: the boxes of the document, laid out on the pages of
 /// its section with the bundled fonts only.
-fn docx_document(doc: &omnidoc_docx::Document) -> Document {
+pub(crate) fn docx_document(doc: &omnidoc_docx::Document) -> Document {
     let resolver = crate::docx::Resolver::new(doc);
     let loader = Arc::new(crate::docx::media_loader(doc));
     let faces = Arc::new(FaceCache::new());
     let mut pages = Pages::default();
     let mut combined: Option<BoxNode> = None;
     let (mut header, mut footer) = ("", "");
-    for (s, mut root) in crate::docx::lower_sections(doc, &resolver) {
+    let lowered = crate::docx::lower_sections(doc, &resolver);
+    let footnotes = omnidoc_layout_css::FootnoteArea {
+        separator: Some(&lowered.foot_separator),
+        continuation: Some(&lowered.foot_continuation),
+    };
+    for (s, mut root) in lowered.sections {
         if !s.header_ref_default.is_empty() {
             header = &s.header_ref_default;
         }
@@ -1072,6 +1096,7 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
                 running.contains_key(crate::docx::RUNNING_FOOTER),
             ),
             running: Some(&running),
+            footnotes,
         };
         if let Some(previous) = pages.pages.last() {
             let next_is_odd = pages.pages.len().is_multiple_of(2);
@@ -1096,6 +1121,12 @@ fn docx_document(doc: &omnidoc_docx::Document) -> Document {
         } else {
             combined = Some(root);
         }
+    }
+    // The writers have the footnotes after the body, before the endnotes
+    // and the comments.
+    if let Some(body) = combined.as_mut().and_then(|r| r.children.first_mut()) {
+        let at = body.children.len().saturating_sub(lowered.end_len);
+        body.children.splice(at..at, lowered.foot_list);
     }
     Document {
         renderer: Renderer::Reflow {
@@ -1128,6 +1159,7 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         explicit_size: opts.explicit_size,
         pages: tree.pages.clone(),
         running: Some(&tree.running),
+        ..PagedConfig::default()
     };
     let h = if opts.paged { opts.page_height_pt } else { 0.0 };
     let mut pages = layout_or_empty_page(opts.viewport_pt, h, || {

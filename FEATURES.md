@@ -784,6 +784,29 @@ bullet's design rationale is in its PR:
   Default headers and footers carry forward when the next section inherits them. An image in a
   header, a footer, a note or a comment loads by the relationships of its own part, keyed by part
   and id: an id that the main part also has does not show the image of the main part.
+- **DOCX notes and comments on pages** (`crates/omnidoc/src/docx_notes.rs`, the page area in
+  `crates/layout-css/src/footnotes.rs`): a footnote is at the foot of the page of its reference,
+  under the separator of the notes part (Word's 2-inch line when the part has none), as Word and
+  LibreOffice show it; a table cell, a hyperlink or an inserted revision can hold the reference.
+  All notes of a page are there in full but the last: it can continue at the foot of the next
+  page, under the continuation separator (the width of the column), before that page's notes. A
+  note with no lines that does not fit takes the line of its reference to the next page. Endnotes
+  are at the end of the document after their separator, or at the end of their section with
+  `w:endnotePr/w:pos` `sectEnd`; a footnote with `w:pos` `sectEnd` or `docEnd` goes there too.
+  Notes are numbered in the order of their references with `numFmt` (decimal, Roman, letters,
+  `decimalZero`, `chicago`, `none`), `numStart` and the restart `eachSect` of the section's
+  `w:footnotePr`/`w:endnotePr` over those of `settings.xml` (footnotes decimal, endnotes lower
+  Roman by default); the number of a note is also at the start of its first paragraph. Comments:
+  the page model has no balloon area, so the comments with a reference are a list after the
+  endnotes, each "**[initials N] author:** text", with the mark `[initials N]` at the reference.
+  The model keeps the note properties of a section (`SectionProps::footnote_pr`, `endnote_pr`,
+  written again by the writer) and `Document::note_settings` reads those of the settings part.
+  The text, Markdown and HTML writers get the footnotes after the body, then the endnotes and
+  the comments. A paged CSS layout puts the body that a box carries in `BoxNode::footnote` at the
+  foot of the page of the box (`PagedConfig::footnotes` gives the separators).
+- A paragraph with an atomic inline (an image, an inline-block) that a page break splits keeps
+  its lines in two parts, each atomic with its line; the writers keep the text of a paragraph
+  around an inline-block with no blocks in it.
 - DOCX saves retain unchanged style and numbering XML, referenced theme, settings and
   font table parts, table style IDs, and run-level markup compatibility choices such as
   grouped shapes with tracked text. Numbered list instances support replacement levels.

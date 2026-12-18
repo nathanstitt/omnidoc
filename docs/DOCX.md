@@ -6,6 +6,23 @@ NOT done.
 - **DOCX fonts** — de-obfuscate embedded `word/fonts/*` (improves bold/italic fidelity), and give
   DOCX the system-font default (it currently resolves bundled-only; the `OsFontProvider` seam exists
   in `crates/layout-font`, but `docx_document` in `crates/omnidoc/src/document.rs` does not install it).
+- **Render: notes that the page model does not place as Word does** (`crates/omnidoc/src/docx_notes.rs`)
+  — the restart `eachPage` needs the page of a reference before the line layout: the numbers
+  continue (one log line). Footnotes `beneathText` are at the page bottom (one log line). A note
+  number format other than decimal, Roman, letters, `decimalZero`, `chicago` and `none` is
+  decimal (one log line); letters past `z` follow CSS (`aa`, `ab`), not Word (`aa`, `bb`). The
+  model does not read `customMarkFollows`: such a reference shows its number before the custom
+  mark. The model does not keep the mark in the note (`w:footnoteRef`): the render puts the
+  number at the start of the first paragraph of the note in the style of that paragraph, not in
+  the run style of the mark. A note reference in a header, a footer or a text box shows no note.
+  Word keeps a reference line and the first line of its note on one page with widow control;
+  the render splits the last note of a page after any line.
+- **Render: comments** — Word's print view puts comments in balloons in a margin area that it
+  adds to the page; the page model of the CSS engine has only the page area and the margin boxes,
+  so the comments are a numbered list after the endnotes (ruling of the notes PR). Replies
+  (`commentsExtended`) are listed as comments of their own, not under their parent. A comment
+  with a range and no `w:commentReference` is not listed (one log line). The commented range is
+  not shaded.
 - **Editor: markup that a changed part still loses** — the mode `keep_unknown` keeps the
   unread properties, attributes, content controls, image frames and part roots (`Kept`), but
   not: the children of a hyperlink other than runs and comment marks, the unread attributes of

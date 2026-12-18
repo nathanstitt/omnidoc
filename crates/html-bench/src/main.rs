@@ -81,6 +81,7 @@ fn main() -> Result<(), String> {
             explicit_size: true,
             pages: tree.pages.clone(),
             running: Some(&tree.running),
+            ..PagedConfig::default()
         };
         let pages = engine.layout_paged_doc(&tree.root, &cfg);
         let t3 = Instant::now();
