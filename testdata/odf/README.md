@@ -10,6 +10,9 @@ are not a known format and are skipped.
 | `sample.ods` | `src/sample.csv` | `soffice --headless --convert-to ods` |
 | `sample.odp` | `src/sample.fodp` (flat ODF, two pages; the second has a picture, `src/picture.png` in base64) | `soffice --headless --convert-to odp` |
 
+`sample.fodt` replaced the plain-text source `sample.txt`: there is one text sample, `sample.odt`, and it
+is the rich one (no separate `sample-rich.odt`).
+
 LibreOffice keeps a linked picture of a flat file linked, so `sample.fodp` holds the picture as
 `office:binary-data`; the conversion writes it to `Pictures/` of `sample.odp`.
 

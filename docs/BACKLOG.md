@@ -12,7 +12,7 @@ Status legend: ☐ open · ◐ in progress.
 
 ## Where it stands
 
-**51 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
+**52 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
 after the port to Rust, the code names were changed to the Rust names, and the two items that
 applied only to the Go rasterizer (per-glyph paint allocations, `over()` alpha) were removed. The
 Go defects that the port kept are listed in [port/PORTING.md](port/PORTING.md), section
@@ -80,6 +80,14 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   (`warn_collapse_through`, `engine.rs`). Clearance and the
   `min-height` interaction are still silent; both need collapse state carried across the split point,
   which is the same plumbing this entry is about.
+- ☐ **E4. A list marker before a block child is on its own line.** *Medium.* In `<li><p>Text</p></li>` the
+  marker is on one line and the text is on the next, with the margin of the `<p>` between them; a browser
+  puts the marker on the first line of the `<p>` (CSS 2.1 §12.5.1). Reason: `walk` in
+  `crates/layout-css/src/counters.rs` inserts the marker as an inline text box at the start of the
+  children of the list item, so before a block child it is in an anonymous block of its own. The fix
+  places an outside marker beside the first line box of the list item, also when that line box is in a
+  descendant block. Silent (no line). It shows in each frontend that gives a paragraph in a list item:
+  the ODF reader (`testdata/snapshots/odf/sample.odt/p1.png`, both lists) and plain HTML.
 
 ## HTML/CSS — tables
 
