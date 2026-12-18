@@ -1,6 +1,8 @@
 //! Shared bodies of the fuzz targets.
 
-use omnidoc::{ConvertOptions, Document, Format, OpenOptions};
+use std::num::NonZeroU32;
+
+use omnidoc::{ConvertOptions, Document, Format, ImageOptions, OpenOptions, RasterOptions};
 
 /// The output formats of `convert_write`, selected by the first input byte.
 pub const WRITERS: [Format; 15] = [
@@ -41,5 +43,28 @@ pub fn convert_write(data: &[u8]) {
     let Ok(doc) = Document::open_bytes(rest.to_vec(), OpenOptions::new()) else {
         return;
     };
-    let _ = doc.write(&mut std::io::sink(), to, &ConvertOptions::default());
+    let _ = doc.write(&mut std::io::sink(), to, &convert_options());
+}
+
+/// The largest raster of the image writers in `convert_write`.
+const MAX_RASTER_PX: Option<NonZeroU32> = NonZeroU32::new(512);
+
+/// The options of `convert_write`: the defaults, with a raster of the image
+/// writers that fits in `MAX_RASTER_PX`. A page at the default 150 dpi has
+/// 2 million pixels, and its PNG or JPEG encoding alone took 3 to 7 s for
+/// one run in the fuzz build, with no fault in the code. The fit to the
+/// largest raster is code that the default does not run.
+fn convert_options() -> ConvertOptions {
+    let raster = RasterOptions {
+        max_width_px: MAX_RASTER_PX,
+        max_height_px: MAX_RASTER_PX,
+        ..RasterOptions::default()
+    };
+    ConvertOptions {
+        image: ImageOptions {
+            raster,
+            ..ImageOptions::default()
+        },
+        ..ConvertOptions::default()
+    }
 }
