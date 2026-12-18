@@ -62,11 +62,23 @@ one run in the fuzz build is a finding to fix in the code.
   so 40 rows of 77 cells took about 6 s. A reduced copy that is still over the cap
   is skipped, with a line on stderr. A converted seed over the cap is also
   skipped.
-- `make_seeds` writes a PDF seed for each TrueType font of `testdata/fonts/`
-  into `open_pdf` (`seed-font-webfont.pdf`, `seed-font-composite.pdf`): an
-  HTML page in that font,
-  converted by the PDF writer of omnidoc, which embeds a subset TrueType
-  (Type0, CIDFontType2, `/FontFile2`).
+- `make_seeds` writes PDF seeds with embedded fonts into `open_pdf`:
+  - `seed-font-webfont.pdf`, `seed-font-composite.pdf`: an HTML page in each
+    TrueType font of `testdata/fonts/`, converted by the PDF writer of
+    omnidoc, which embeds a subset TrueType (Type0, CIDFontType2,
+    `/FontFile2`).
+  - `seed-cff-type1c.pdf`: a simple font (`/Type1`) with a bare name-keyed
+    CFF (`/FontFile3 /Subtype /Type1C`, standard encoding).
+  - `seed-cff-cid.pdf`: a Type0 font (Identity-H, `/CIDFontType0`) with a
+    CID-keyed CFF (`/FontFile3 /Subtype /CIDFontType0C`: ROS, FDArray,
+    FDSelect, a charset of CIDs).
+  - `seed-cff-opentype.pdf`: the same Type0 font with an OpenType file
+    (`/FontFile3 /Subtype /OpenType`: CFF, cmap, head, hhea, hmtx, maxp).
+
+  `make_seeds` makes the CFF program itself (`src/bin/make_seeds/cff_pdf.rs`,
+  no font file of a third party): four glyphs, drawn with the charstring
+  operators rmoveto, rlineto, hlineto, rrcurveto and endchar. Its tests read
+  the glyphs back through the font code of omnidoc.
 - At the end, a corpus file over the cap or an empty corpus makes it fail.
 
 The full files keep their coverage in the normal test suite: the snapshot
@@ -76,16 +88,11 @@ is slow only for inputs larger than the cap is not found by fuzzing.
 The files that the cap skips are large PDFs (scans and the embedded-font
 files of `testdata/pdf-gen/`), `testdata/htmldoc/index.html` and
 `testdata/wpt/tests.txt`. HTML and plain text keep other seeds. The PDF seeds
-have these gaps:
-
-- No seed embeds a CFF font (`/FontFile3`, `/OpenType` or bare `/Type1C`).
-  The PDF writer embeds the whole CFF program of an OpenType face, and the
-  only OpenType-CFF font of the repository
-  (`testdata/gen/fonts/SourceSans3-Regular.otf`) gives a PDF of about 200 KB.
-- No seed embeds a Type 1 font (`/FontFile`). The Type 1 fonts of the
-  repository are 110 KB or larger.
-
-The snapshot test reads the PDFs that embed these fonts.
+keep each embedded font format: `testdata/external/pdf/pdflatex-forms.pdf` and
+`pdflatex-4-pages.pdf` (under the cap) embed Type 1 fonts (`/FontFile`), and
+the seeds above embed TrueType and CFF fonts. The CFF seeds have no
+subroutines, hints, seac accents or Type 2 arithmetic operators, and the CIDs of
+the CID-keyed program are the same as its glyph ids.
 
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the

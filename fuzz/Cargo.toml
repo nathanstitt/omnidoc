@@ -18,6 +18,12 @@ omnidoc-html = { path = "../crates/html" }
 omnidoc-resource = { path = "../crates/resource" }
 omnidoc-zip = { path = "../crates/zip" }
 
+[dev-dependencies]
+omnidoc-content = { path = "../crates/content" }
+omnidoc-font = { path = "../crates/font" }
+omnidoc-pdf = { path = "../crates/pdf" }
+omnidoc-render = { path = "../crates/render" }
+
 # This crate is its own workspace; the root workspace excludes `fuzz`.
 [workspace]
 members = ["."]

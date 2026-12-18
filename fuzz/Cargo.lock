@@ -915,8 +915,12 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "omnidoc",
+ "omnidoc-content",
  "omnidoc-docx",
+ "omnidoc-font",
  "omnidoc-html",
+ "omnidoc-pdf",
+ "omnidoc-render",
  "omnidoc-resource",
  "omnidoc-xls",
  "omnidoc-xlsx",

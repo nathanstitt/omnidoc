@@ -7,15 +7,18 @@
 //!
 //! Usage: `make_seeds <repo root> <corpus dir>`
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use omnidoc::{convert, ConvertOptions, Format, OpenOptions};
 use omnidoc_resource::{MapLoader, Resource};
+
+// Not in src/bin/: there, cargo takes each file for a binary.
+#[path = "make_seeds/cff_pdf.rs"]
+mod cff_pdf;
 
 /// Sources for each pair; a few files give a corpus that mutation can use.
 const MAX_SOURCES: usize = 8;
@@ -181,8 +184,8 @@ fn font_pdf(ttf: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// Writes a PDF seed with an embedded TrueType font for each TTF file of
-/// `testdata/fonts/`: the PDFs of `testdata/` that embed fonts are over the
-/// seed cap.
+/// `testdata/fonts/`, and three PDF seeds with an embedded CFF font: most
+/// PDFs of `testdata/` that embed fonts are over the seed cap.
 fn font_pdf_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     walk(&root.join("testdata/fonts"), "ttf", &mut files);
@@ -209,6 +212,17 @@ fn font_pdf_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
         let out = corpus
             .join("open_pdf")
             .join(format!("seed-font-{}.pdf", stem.to_string_lossy()));
+        fs::write(&out, &pdf).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    // CFF fonts: the PDF writer embeds the whole CFF program of an
+    // OpenType font, and the CFF fonts of the repository are too large.
+    let cff = [
+        ("seed-cff-type1c.pdf", cff_pdf::type1c()),
+        ("seed-cff-cid.pdf", cff_pdf::cid()),
+        ("seed-cff-opentype.pdf", cff_pdf::opentype()),
+    ];
+    for (name, pdf) in cff {
+        let out = corpus.join("open_pdf").join(name);
         fs::write(&out, &pdf).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     Ok(())
