@@ -204,6 +204,25 @@ fn values(sheet: &Sheet) -> Vec<Vec<Value>> {
         .collect()
 }
 
+/// The package with the text of `xl/worksheets/sheet1.xml` changed by `f`.
+fn with_sheet1(bytes: &[u8], f: impl Fn(&str) -> String) -> Vec<u8> {
+    let mut w = omnidoc_zip::Writer::new();
+    let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
+    for (name, e) in entries(bytes) {
+        let content = if name == "xl/worksheets/sheet1.xml" {
+            let text = String::from_utf8(e.content).unwrap();
+            let changed = f(&text);
+            assert_ne!(changed, text, "the change must apply");
+            changed.into_bytes()
+        } else {
+            e.content
+        };
+        w.add_deflated(name.as_bytes(), &content, time, date)
+            .unwrap();
+    }
+    w.finish().unwrap()
+}
+
 /// B2, test W0: a setter that writes the value that the part already holds
 /// still makes the part dirty, so `apply_workbook` has to compare first.
 #[test]
@@ -213,23 +232,7 @@ fn an_equal_set_still_dirties() {
     let mut file = File::new();
     file.sheet("Sheet1").unwrap().set_number(1, 1, 1.5).unwrap();
     let plain = file.save().unwrap();
-    let source = {
-        let mut w = omnidoc_zip::Writer::new();
-        let (time, date) = omnidoc_zip::dos_time(2000, 1, 1, 0, 0, 0);
-        for (name, e) in entries(&plain) {
-            let content = if name == "xl/worksheets/sheet1.xml" {
-                String::from_utf8(e.content)
-                    .unwrap()
-                    .replace("<v>1.5</v>", "<v>1.50</v>")
-                    .into_bytes()
-            } else {
-                e.content
-            };
-            w.add_deflated(name.as_bytes(), &content, time, date)
-                .unwrap();
-        }
-        w.finish().unwrap()
-    };
+    let source = with_sheet1(&plain, |t| t.replace("<v>1.5</v>", "<v>1.50</v>"));
     assert!(part_text(&source, "xl/worksheets/sheet1.xml").contains("<v>1.50</v>"));
 
     let mut file = File::edit(source.clone()).unwrap();
@@ -959,4 +962,157 @@ fn an_invalid_sheet_list_changes_nothing() {
     let mut file = File::edit(bytes.clone()).unwrap();
     file.apply_workbook(&book).unwrap();
     assert_eq!(file.sheet_names()[0], "y".repeat(31));
+}
+
+/// I1: a changed cached value of an array formula keeps the array: only
+/// the value of the cell changes.
+#[test]
+fn a_changed_cached_value_keeps_an_array_formula() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_number(1, 1, 1.0).unwrap();
+        sheet.set_number(2, 1, 2.0).unwrap();
+        sheet
+            .set_formula(5, 2, "A1:A2*2", &Value::Number(2.0))
+            .unwrap();
+        sheet.set_number(6, 2, 4.0).unwrap();
+    }
+    let array = "<f t=\"array\" ref=\"B5:B6\">A1:A2*2</f>";
+    let source = with_sheet1(&file.save().unwrap(), |t| {
+        t.replace("<f>A1:A2*2</f>", array)
+    });
+    let mut book = Workbook::open_bytes(&source).unwrap();
+    assert_eq!(book.sheets[0].cells[4][1].formula, "A1:A2*2");
+    book.sheets[0].cells[4][1].value = Value::Number(3.0);
+
+    let mut file = File::edit(source.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    let saved = file.save().unwrap();
+    let text = part_text(&saved, "xl/worksheets/sheet1.xml");
+    assert!(text.contains(&format!("{array}<v>3</v>")), "{text}");
+    // The twin: the value changed.
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(back.sheets[0].cells[4][1].value, Value::Number(3.0));
+    assert_eq!(back.sheets[0].cells[4][1].formula, "A1:A2*2");
+}
+
+fn yellow() -> Style {
+    Style {
+        fill: Fill {
+            pattern: "solid".into(),
+            fg: omnidoc_xlsx::Color {
+                rgb: "FFFF00".into(),
+                ..Default::default()
+            },
+            ..Fill::default()
+        },
+        ..(*plain_style()).clone()
+    }
+}
+
+/// I2: a cell that the model drops goes, with its style, so the file reads
+/// back as the model.
+#[test]
+fn a_cell_that_the_model_drops_loses_its_style() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_string(1, 1, "a").unwrap();
+        sheet.set_string(2, 2, "b").unwrap();
+        sheet.set_cell_style(2, 2, &yellow()).unwrap();
+    }
+    let source = file.save().unwrap();
+    let read = Workbook::open_bytes(&source).unwrap();
+    assert_eq!(*read.sheets[0].cells[1][1].style, yellow());
+
+    // The twin: a model that keeps the cell keeps its fill.
+    let mut kept = read.clone();
+    kept.sheets[0].cells[1][1].value = Value::Empty;
+    let mut file = File::edit(source.clone()).unwrap();
+    file.apply_workbook(&kept).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(back.sheets[0].cells[1][1].value, Value::Empty);
+    assert_eq!(*back.sheets[0].cells[1][1].style, yellow());
+
+    let mut book = read;
+    book.sheets[0].cells.truncate(1);
+    book.sheets[0].cells[0].truncate(1);
+    let mut file = File::edit(source).unwrap();
+    file.apply_workbook(&book).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(values(&back.sheets[0]), values(&book.sheets[0]));
+    assert_eq!(back.sheets[0].cells.len(), 1);
+}
+
+/// M1: an error value must be an error code of Excel.
+#[test]
+fn an_unknown_error_code_is_refused() {
+    let mut file = File::new();
+    let mut sheet = file.sheet("Sheet1").unwrap();
+    sheet.set_number(1, 1, 5.0).unwrap();
+    assert!(sheet.set_error(1, 1, "#BOGUS!").is_err());
+    let bad = Value::Error("oops".into());
+    assert!(sheet.set_formula(1, 1, "1/0", &bad).is_err());
+    assert_eq!(sheet.cell(1, 1).value, Value::Number(5.0));
+    assert_eq!(sheet.cell(1, 1).formula, "");
+
+    // The twin: each code of Excel is written.
+    let codes = [
+        "#NULL!",
+        "#DIV/0!",
+        "#VALUE!",
+        "#REF!",
+        "#NAME?",
+        "#NUM!",
+        "#N/A",
+        "#GETTING_DATA",
+        "#SPILL!",
+        "#CALC!",
+        "#FIELD!",
+        "#BLOCKED!",
+        "#UNKNOWN!",
+        "#CONNECT!",
+        "#BUSY!",
+        "#EXTERNAL!",
+    ];
+    for (i, code) in codes.iter().enumerate() {
+        sheet.set_error(2, i as i64 + 1, code).unwrap();
+        assert_eq!(
+            sheet.cell(2, i as i64 + 1).value,
+            Value::Error((*code).into())
+        );
+    }
+    let na = Value::Error("#N/A".into());
+    sheet.set_formula(1, 1, "NA()", &na).unwrap();
+    assert_eq!(sheet.cell(1, 1).value, na);
+}
+
+/// M2: the cached date of a formula is written from its time, in the date
+/// system of the file, and not from the serial of the model.
+#[test]
+fn a_cached_date_of_a_formula_follows_its_time() {
+    let first = DateTime::new(2020, 5, 6, 0, 0, 0, 0).unwrap();
+    let when = DateTime::new(2024, 1, 2, 0, 0, 0, 0).unwrap();
+    let mut file = File::new();
+    file.sheet("Sheet1").unwrap().set_date(1, 1, first).unwrap();
+    let source = file.save().unwrap();
+    let mut book = Workbook::open_bytes(&source).unwrap();
+    let cell = &mut book.sheets[0].cells[0][0];
+    assert!(matches!(cell.value, Value::Date { time, .. } if time == first));
+    cell.formula = "DATE(2024,1,2)".into();
+    cell.value = Value::Date {
+        serial: 0.0,
+        time: when,
+    };
+    let mut file = File::edit(source).unwrap();
+    file.apply_workbook(&book).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    let got = &back.sheets[0].cells[0][0];
+    assert_eq!(got.formula, "DATE(2024,1,2)");
+    assert!(
+        matches!(got.value, Value::Date { time, .. } if time == when),
+        "{:?}",
+        got.value
+    );
 }

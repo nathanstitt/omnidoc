@@ -702,8 +702,10 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Sets the cell to a cached error (`#DIV/0!`) with no formula.
+    /// Sets the cell to a cached error (`#DIV/0!`) with no formula. A text
+    /// that is not an error code of Excel is an error.
     pub fn set_error(&mut self, row: i64, col: i64, text: &str) -> Result<(), Error> {
+        check_error_code(text)?;
         let c = self.cell_for(row, col)?;
         c.create_attr("t", "e");
         c.create_element("v").set_text(text);
@@ -726,7 +728,10 @@ impl<'a> SheetEdit<'a> {
     }
 
     /// Sets the formula with its cached value (no cache for
-    /// [`Value::Empty`]). A leading `=` is dropped.
+    /// [`Value::Empty`]). A leading `=` is dropped. A cached date is the
+    /// serial of its time in the date system of the workbook. An error value
+    /// that is not an error code of Excel, or a date out of the date range,
+    /// is an error, and the cell stays as it was.
     pub fn set_formula(
         &mut self,
         row: i64,
@@ -734,27 +739,55 @@ impl<'a> SheetEdit<'a> {
         src: &str,
         cached: &Value,
     ) -> Result<(), Error> {
+        let form = cached_form(cached, self.file.date1904())?;
         let c = self.cell_for(row, col)?;
         c.create_element("f")
             .set_text(src.strip_prefix('=').unwrap_or(src));
-        match cached {
-            Value::Number(f) => c.create_element("v").set_text(&format_cell_number(*f)),
-            Value::String(s) => {
-                c.create_attr("t", "str");
-                c.create_element("v").set_text(s);
-            }
-            Value::Bool(b) => {
-                c.create_attr("t", "b");
-                c.create_element("v").set_text(if *b { "1" } else { "0" });
-            }
-            Value::Date { serial, .. } => c.create_element("v").set_text(&numfmt::general(*serial)),
-            Value::Error(s) => {
-                c.create_attr("t", "e");
-                c.create_element("v").set_text(s);
-            }
-            Value::Empty => {}
-        }
+        put_cached(c, form);
         Ok(())
+    }
+
+    /// Replaces the cached value of a formula cell and keeps its `f`
+    /// element with each attribute, so an array or shared formula stays
+    /// one. The checks are those of [`SheetEdit::set_formula`].
+    pub(super) fn set_cached_value(
+        &mut self,
+        row: i64,
+        col: i64,
+        cached: &Value,
+    ) -> Result<(), Error> {
+        let form = cached_form(cached, self.file.date1904())?;
+        check_cell(row, col)?;
+        let c = ensure_cell(self.ensure_row(row)?, row, col);
+        remove_children(c, |e| matches!(e.tag.as_str(), "v" | "is"));
+        c.remove_attr("t");
+        put_cached(c, form);
+        Ok(())
+    }
+
+    /// Removes the element of a cell, so the cell takes the style of its
+    /// row or column; a row left with no cell and no attribute goes too.
+    pub(super) fn remove_cell(&mut self, row: i64, col: i64) {
+        let exists = self
+            .find_row(row)
+            .is_some_and(|r| find_cell(r, row, col).is_some());
+        if !exists {
+            return;
+        }
+        self.file.invalidate_calc();
+        let Some(sd) = self.sheet_data_mut() else {
+            return;
+        };
+        let Some(ri) = row_index(sd, row) else {
+            return;
+        };
+        let r = found_mut(sd, ri);
+        if let Some(ci) = find_cell(r, row, col) {
+            r.remove_at(ci);
+        }
+        if is_bare_row(r) {
+            sd.remove_at(ri);
+        }
     }
 
     /// Clears a cell: the value and formula go; the style stays.
@@ -1173,6 +1206,69 @@ pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Elem
         Some(i) => row_el.insert_child_at(i, el),
         None => row_el.add_child(el),
     }
+}
+
+/// The error codes of Excel: the codes of ECMA-376 (18.17.3) and the newer
+/// codes of dynamic arrays and data types.
+const ERROR_CODES: &[&str] = &[
+    "#NULL!",
+    "#DIV/0!",
+    "#VALUE!",
+    "#REF!",
+    "#NAME?",
+    "#NUM!",
+    "#N/A",
+    "#GETTING_DATA",
+    "#SPILL!",
+    "#CALC!",
+    "#FIELD!",
+    "#BLOCKED!",
+    "#UNKNOWN!",
+    "#CONNECT!",
+    "#BUSY!",
+    "#EXTERNAL!",
+];
+
+fn check_error_code(text: &str) -> Result<(), Error> {
+    if ERROR_CODES.contains(&text) {
+        Ok(())
+    } else {
+        Err(Error::ErrorCode(text.to_string()))
+    }
+}
+
+/// The type and the text of the cached value of a formula; `None` for no
+/// cache.
+fn cached_form(
+    cached: &Value,
+    date1904: bool,
+) -> Result<Option<(Option<&'static str>, String)>, Error> {
+    Ok(match cached {
+        Value::Number(f) => Some((None, format_cell_number(*f))),
+        Value::String(s) => Some((Some("str"), s.clone())),
+        Value::Bool(b) => Some((Some("b"), if *b { "1" } else { "0" }.to_string())),
+        Value::Date { time, .. } => {
+            let serial = time_to_serial(time, date1904)
+                .ok_or_else(|| Error::DateOutOfRange(time.format_date()))?;
+            Some((None, numfmt::general(serial)))
+        }
+        Value::Error(s) => {
+            check_error_code(s)?;
+            Some((Some("e"), s.clone()))
+        }
+        Value::Empty => None,
+    })
+}
+
+/// Writes a cached value from [`cached_form`] into a cell.
+fn put_cached(c: &mut Element, form: Option<(Option<&'static str>, String)>) {
+    let Some((typ, text)) = form else {
+        return;
+    };
+    if let Some(typ) = typ {
+        c.create_attr("t", typ);
+    }
+    c.create_element("v").set_text(&text);
 }
 
 /// Removes the `v`, `f` and `is` children and the type of a cell.

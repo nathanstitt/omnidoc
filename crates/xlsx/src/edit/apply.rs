@@ -488,17 +488,18 @@ fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
     outside.sort_unstable();
     positions.extend(outside);
 
-    // A change of a shared formula master leaves its members with no master,
-    // so each member becomes a formula of its own first.
+    // A change of the formula of a shared formula master leaves its members
+    // with no master, so each member becomes a formula of its own first. A
+    // change of the cached value only keeps the master.
     let mut unshare: HashSet<i64> = HashSet::new();
     for pos in &positions {
         let (cell, cur) = wanted(*pos);
-        let (value, formula) = cell.map_or((&Value::Empty, ""), |c| (&c.value, c.formula.as_str()));
+        let formula = cell.map_or("", |c| c.formula.as_str());
         let is_master = shared
             .groups
             .get(pos)
             .is_some_and(|si| shared.masters.get(si).is_some_and(|m| (m.0, m.1) == *pos));
-        if is_master && value_differs(value, formula, cur) {
+        if is_master && formula_differs(formula, cur) {
             unshare.extend(shared.groups.get(pos));
         }
     }
@@ -515,17 +516,19 @@ fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
     let mut touched: Option<Range> = None;
     for pos in positions {
         let (cell, cur) = wanted(pos);
-        let mut wrote = false;
-        if let Some(cell) = cell {
-            let cur_xf = match current.get(&pos) {
-                Some(data) => data.style_id,
-                None => implicit_xf(&layout, pos),
-            };
-            wrote |= apply_style(se, pos, cell, cur_xf)?;
-        }
-        let (value, formula) = cell.map_or((&Value::Empty, ""), |c| (&c.value, c.formula.as_str()));
-        if value_differs(value, formula, cur) {
-            write_value(se, pos, value, formula)?;
+        // A cell outside the model goes with its style: the reader then
+        // gives it the style of its row or column, as the model has it.
+        let Some(cell) = cell else {
+            se.remove_cell(pos.0, pos.1);
+            continue;
+        };
+        let cur_xf = match current.get(&pos) {
+            Some(data) => data.style_id,
+            None => implicit_xf(&layout, pos),
+        };
+        let mut wrote = apply_style(se, pos, cell, cur_xf)?;
+        if value_differs(&cell.value, &cell.formula, cur) {
+            write_value(se, pos, cell, cur)?;
             wrote = true;
         }
         if wrote {
@@ -572,9 +575,12 @@ fn implicit_xf(layout: &Layout, pos: (i64, i64)) -> i64 {
         .unwrap_or(0)
 }
 
+fn formula_differs(formula: &str, cur: &CellData) -> bool {
+    cur.formula != formula.strip_prefix('=').unwrap_or(formula)
+}
+
 fn value_differs(value: &Value, formula: &str, cur: &CellData) -> bool {
-    let formula = formula.strip_prefix('=').unwrap_or(formula);
-    cur.formula != formula || !same_value(&cur.value, value)
+    formula_differs(formula, cur) || !same_value(&cur.value, value)
 }
 
 /// Gives the cell the style of the model. The xf that the model names stays
@@ -600,15 +606,21 @@ fn apply_style(
     Ok(true)
 }
 
-/// Writes a value and a formula.
+/// Writes the value and the formula of a cell. A formula that the cell
+/// already has keeps its element, so an array or shared formula stays one;
+/// only its cached value changes.
 fn write_value(
     se: &mut SheetEdit<'_>,
     pos: (i64, i64),
-    value: &Value,
-    formula: &str,
+    cell: &Cell,
+    cur: &CellData,
 ) -> Result<(), Error> {
     let (row, col) = pos;
+    let (value, formula) = (&cell.value, cell.formula.as_str());
     if !formula.is_empty() {
+        if !formula_differs(formula, cur) {
+            return se.set_cached_value(row, col, value);
+        }
         return se.set_formula(row, col, formula, value);
     }
     match value {
