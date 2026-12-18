@@ -877,27 +877,8 @@ fn png_data_uri(img: &Pixmap) -> Option<String> {
             .collect::<Vec<u8>>()
             .into(),
     };
-    let opaque = straight.chunks_exact(4).all(|p| p[3] == 255);
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, w, h);
-        enc.set_depth(png::BitDepth::Eight);
-        let rgb: Vec<u8>;
-        let data: &[u8] = if opaque {
-            enc.set_color(png::ColorType::Rgb);
-            rgb = straight
-                .chunks_exact(4)
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
-            &rgb
-        } else {
-            enc.set_color(png::ColorType::Rgba);
-            &straight
-        };
-        let mut writer = enc.write_header().ok()?;
-        writer.write_image_data(data).ok()?;
-        writer.finish().ok()?;
-    }
+    let samples = crate::png_samples::samples(w, h, &straight);
+    let out = crate::png_samples::encode_png(&samples).ok()?;
     let mut uri = String::from("data:image/png;base64,");
     base64::engine::general_purpose::STANDARD.encode_string(&out, &mut uri);
     Some(uri)
@@ -1237,6 +1218,28 @@ mod tests {
             .unwrap();
         // IHDR colour type, at byte 25: 2 is RGB.
         assert_eq!(data[25], 2);
+    }
+
+    #[test]
+    fn black_and_white_image_is_one_bit_gray() {
+        // A scan as 8-bit RGB took 24 times the data, and made the SVG of a
+        // scanned PDF page slow.
+        let img = Pixmap {
+            width: 3,
+            height: 1,
+            alpha: AlphaKind::Straight,
+            data: vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255],
+        };
+        let uri = png_data_uri(&img).unwrap();
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(&uri["data:image/png;base64,".len()..])
+            .unwrap();
+        // IHDR bit depth and colour type, at bytes 24 and 25: 1-bit gray.
+        assert_eq!((data[24], data[25]), (1, 0));
+        let pix = omnidoc_layout_css::decode_image_bytes(&data, "image/png")
+            .unwrap()
+            .data;
+        assert_eq!(pix, img.data);
     }
 
     #[test]
