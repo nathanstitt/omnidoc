@@ -11,7 +11,7 @@
 //! element; comments and tracked deletions give one line for each kind,
 //! with the count, at the end of the document.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use omnidoc_xml::escape;
 use omnidoc_xml::ns::{Name, NsDecoder, NsToken, StartElement};
@@ -453,6 +453,9 @@ struct TableState {
 /// An open `table:table-row`.
 struct RowState {
     repeat: u64,
+    /// `cells` at the start: a copy of the row costs what the row added,
+    /// the cells of its nested tables too.
+    cells_before: usize,
     /// The cells given: those of a repeat count each.
     emitted: usize,
     /// The empty cells after the last cell that has content, given only
@@ -469,6 +472,8 @@ struct EmptyCells {
 
 /// An open `table:table-cell`.
 struct CellState {
+    /// `cells` at the start, for the cells of nested tables.
+    cells_before: usize,
     /// The start tag without its `>`, and the end tag.
     tag: String,
     end: &'static str,
@@ -711,7 +716,13 @@ struct Converter<'p, 'a> {
     /// The automatic style that is being read, when it is a table style.
     table_style: Option<String>,
     /// The table styles with `table:display="false"`.
-    hidden_styles: Vec<String>,
+    hidden_styles: HashSet<String>,
+    /// The sheets of a spreadsheet so far, for the name of a sheet that
+    /// has none.
+    sheets: usize,
+    /// A cap cut a table: this table and the later tables give no more
+    /// cells.
+    truncated: bool,
     hidden_sheets: usize,
     /// For each [`PicKind`]: the number skipped and the first.
     pic_skips: [(usize, Option<String>); 2],
@@ -761,7 +772,9 @@ impl<'p, 'a> Converter<'p, 'a> {
             cutting: false,
             repeat_logged: false,
             table_style: None,
-            hidden_styles: Vec::new(),
+            hidden_styles: HashSet::new(),
+            sheets: 0,
+            truncated: false,
             hidden_sheets: 0,
             pic_skips: [(0, None), (0, None)],
             counters: HashMap::new(),
@@ -990,6 +1003,11 @@ impl<'p, 'a> Converter<'p, 'a> {
                 Open::Table
             }
             (TABLE, "table-header-rows") => {
+                // The empty rows before the group stay before it.
+                if !self.flush_pending_rows() {
+                    self.cut_table(true);
+                    return;
+                }
                 if let Some(t) = self.tables.last_mut() {
                     t.header += 1;
                 }
@@ -1004,6 +1022,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                 }
                 self.rows.push(RowState {
                     repeat: repeat_of(el, "number-rows-repeated"),
+                    cells_before: self.cells,
                     emitted: 0,
                     pending: Vec::new(),
                 });
@@ -1082,7 +1101,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             && el.attr_in("display", &[TABLE]) == Some("false")
         {
             if let Some(name) = self.table_style.clone() {
-                self.hidden_styles.push(name);
+                self.hidden_styles.insert(name);
             }
         }
         self.styles.take(el, self.list_style.as_deref());
@@ -1174,16 +1193,21 @@ impl<'p, 'a> Converter<'p, 'a> {
     fn table_start(&mut self, el: &StartElement) {
         let hidden = el
             .attr_in("style-name", &[TABLE])
-            .is_some_and(|n| self.hidden_styles.iter().any(|h| h == n));
+            .is_some_and(|n| self.hidden_styles.contains(n));
         if hidden {
             self.hidden_sheets += 1;
         }
         if self.format == Format::Ods && self.tables.is_empty() {
+            self.sheets += 1;
+            let name = match el
+                .attr_in("name", &[TABLE])
+                .filter(|n| !n.trim().is_empty())
+            {
+                Some(name) => name.to_string(),
+                None => format!("Sheet {}", self.sheets),
+            };
             let mut b = b"<h2>".to_vec();
-            escape_into(
-                &mut b,
-                el.attr_in("name", &[TABLE]).unwrap_or("").as_bytes(),
-            );
+            escape_into(&mut b, name.as_bytes());
             b.extend_from_slice(b"</h2>\n");
             self.cur().out.extend_from_slice(&b);
         }
@@ -1207,6 +1231,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         let by_bytes = (MAX_REPEATED_BYTES.saturating_sub(self.repeated_bytes) as u64) / bytes_each;
         let n = copies.min(by_cells).min(by_bytes);
         if n < copies {
+            self.truncated = true;
             if by_cells <= by_bytes {
                 self.cells_capped_line();
             } else if !self.repeat_logged {
@@ -1224,6 +1249,11 @@ impl<'p, 'a> Converter<'p, 'a> {
     /// Whether the cap on cells is reached; the first time, the line for
     /// the document is written.
     fn cells_capped(&mut self) -> bool {
+        // A cut by a repeat leaves room in the count, but the line says
+        // that the later tables are skipped.
+        if self.truncated {
+            return true;
+        }
         if self.cells < self.cell_cap {
             return false;
         }
@@ -1301,6 +1331,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         .find_map(|k| el.attr_in(k, &[OFFICE]))
         .map(str::to_string);
         self.cell_states.push(CellState {
+            cells_before: self.cells,
             tag,
             end,
             repeat: repeat_of(el, "number-columns-repeated"),
@@ -1333,6 +1364,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         if self.cutting {
             return;
         }
+        let nested = self.cells.saturating_sub(cell.cells_before);
         let html = cell_html(&cell.tag, &inner, cell.end);
         let Some(row) = self.rows.last_mut() else {
             // A cell outside a row is written as it is.
@@ -1356,10 +1388,21 @@ impl<'p, 'a> Converter<'p, 'a> {
                 return;
             }
         }
-        let n = self.afford(cell.repeat, 1, html.len());
+        // The first copy counts only itself: its nested cells are counted.
+        // Each other copy has them again.
+        let n = self.afford(1, 1, html.len());
         self.give(&html, n);
-        if n < cell.repeat {
+        if n == 0 {
             self.cut_table(false);
+            return;
+        }
+        let copies = cell.repeat - 1;
+        if copies > 0 {
+            let n = self.afford(copies, 1 + nested, html.len());
+            self.give(&html, n);
+            if n < copies {
+                self.cut_table(false);
+            }
         }
     }
 
@@ -1390,20 +1433,10 @@ impl<'p, 'a> Converter<'p, 'a> {
             }
             return;
         }
-        let pending = self
-            .tables
-            .last_mut()
-            .map_or(0, |t| std::mem::take(&mut t.pending_rows));
-        if pending > 0 && !self.cutting {
-            let blank = b"<tr><td></td></tr>\n";
-            let n = self.afford(pending, 1, blank.len());
-            for _ in 0..n {
-                self.cur().out.extend_from_slice(blank);
-            }
-            if n < pending {
-                self.cut_table(false);
-                return;
-            }
+        let row_cells = self.cells.saturating_sub(row.cells_before);
+        if !self.cutting && !self.flush_pending_rows() {
+            self.cut_table(false);
+            return;
         }
         let mut html = b"<tr>".to_vec();
         html.extend_from_slice(&ctx.out);
@@ -1411,7 +1444,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         self.cur().out.extend_from_slice(&html);
         if row.repeat > 1 && !self.cutting {
             let copies = row.repeat - 1;
-            let n = self.afford(copies, row.emitted, html.len());
+            let n = self.afford(copies, row_cells, html.len());
             for _ in 0..n {
                 self.cur().out.extend_from_slice(&html);
             }
@@ -1419,6 +1452,25 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.cut_table(false);
             }
         }
+    }
+
+    /// Gives the empty rows that wait in the table. An empty row has no
+    /// cell, so that a row under a `rowspan` gets no stray cell; it counts
+    /// as one cell in the cap. False when a cap cut them.
+    fn flush_pending_rows(&mut self) -> bool {
+        let pending = self
+            .tables
+            .last_mut()
+            .map_or(0, |t| std::mem::take(&mut t.pending_rows));
+        if pending == 0 {
+            return true;
+        }
+        let blank = b"<tr></tr>\n";
+        let n = self.afford(pending, 1, blank.len());
+        for _ in 0..n {
+            self.cur().out.extend_from_slice(blank);
+        }
+        n == pending
     }
 
     /// A text box or a shape: a new context, given in place or after the
@@ -2286,7 +2338,7 @@ mod tests {
                 concat!(
                     "<h2>S</h2>\n<table>\n",
                     "<tr><td colspan=\"2\"><p>A</p>\n</td><td><p>3.5</p>\n</td>{r}{r}{r}</tr>\n",
-                    "<tr><td></td></tr>\n<tr><td></td></tr>\n{z}{z}</table>\n",
+                    "<tr></tr>\n<tr></tr>\n{z}{z}</table>\n",
                 ),
                 r = r,
                 z = z
@@ -2300,11 +2352,17 @@ mod tests {
     fn a_huge_repeat_is_not_expanded() {
         let cap = MAX_EXPANDED_CELLS;
         let huge = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"><text:p>x</text:p></table:table-cell></table:table-row>"#;
-        let body =
-            format!(r#"<table:table table:name="S">{huge}</table:table><text:p>After</text:p>"#);
+        let later = r#"<table:table table:name="T"><table:table-row><table:table-cell><text:p>late</text:p></table:table-cell></table:table-row></table:table>"#;
+        let body = format!(
+            r#"<table:table table:name="S">{huge}</table:table>{later}<text:p>After</text:p>"#
+        );
         let (html, log) = convert(Format::Ods, &sheet(&body), &[], cap);
-        let cells = html.matches("<td>").count();
-        assert!(cells <= cap && cells > cap - 16384, "{cells}");
+        // The first row and 60 copies: 61 x 16384, with room for less than
+        // one more row in the cap.
+        assert_eq!(html.matches("<td>").count(), 61 * 16384);
+        // The cut leaves room in the count, but the line says that the
+        // later tables are skipped.
+        assert!(!html.contains("late") && !html.contains("<h2>T"), "later");
         assert!(html.ends_with("<p>After</p>\n"));
         assert_eq!(
             log,
@@ -2329,14 +2387,72 @@ mod tests {
     #[test]
     fn large_repeats_have_a_byte_cap() {
         let text = "y".repeat(1000);
+        let later = r#"<table:table table:name="T"><table:table-row><table:table-cell><text:p>late</text:p></table:table-cell></table:table-row></table:table>"#;
         let body = format!(
-            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="100000"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>"#
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="100000"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>{later}"#
         );
         let (html, log) = convert(Format::Ods, &sheet(&body), &[], MAX_EXPANDED_CELLS);
-        assert!(html.len() <= MAX_REPEATED_BYTES + 4096, "{}", html.len());
-        assert!(html.matches("<td>").count() > 60_000);
+        // A cell is 1017 bytes: `<td>`, `<p>`, the text, `</p>\n`, `</td>`.
+        assert_eq!(html.matches("<td>").count(), MAX_REPEATED_BYTES / 1017);
+        assert!(!html.contains("late"), "the later table is skipped");
+        assert_eq!(
+            log,
+            [format!("odf: skipping the rest of table:table and the later tables: repeated cells and rows add more than {MAX_REPEATED_BYTES} bytes")]
+        );
+        // Twin: a large repeat under the cap is all given.
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="60000"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>{later}"#
+        );
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], MAX_EXPANDED_CELLS);
+        assert_eq!(html.matches("<td>").count(), 60_001);
+        assert!(html.contains("late"));
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    #[test]
+    fn copies_count_their_nested_cells() {
+        let nested = r#"<table:table><table:table-row><table:table-cell><text:p>n</text:p></table:table-cell><table:table-cell><text:p>n</text:p></table:table-cell></table:table-row></table:table>"#;
+        let cell = format!(
+            r#"<table:table-cell table:number-columns-repeated="3">{nested}</table:table-cell>"#
+        );
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row>{cell}</table:table-row></table:table>"#
+        );
+        // A copy is 3 cells: two copies fit in 6.
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], 6);
+        assert_eq!(html.matches("<p>n</p>").count(), 4, "{html}");
         assert_eq!(log.len(), 1, "{log:?}");
-        assert!(log[0].contains("add more than"), "{log:?}");
+        let row = format!(
+            r#"<table:table-row table:number-rows-repeated="3"><table:table-cell>{nested}</table:table-cell></table:table-row>"#
+        );
+        let body = format!(r#"<table:table table:name="S">{row}</table:table>"#);
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], 6);
+        assert_eq!(html.matches("<p>n</p>").count(), 4, "{html}");
+        assert_eq!(log.len(), 1, "{log:?}");
+        // Twin: the cap of 9 gives all three.
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], 9);
+        assert_eq!(html.matches("<p>n</p>").count(), 6, "{html}");
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    #[test]
+    fn empty_rows_stay_before_a_header_and_a_sheet_has_a_name() {
+        let body = concat!(
+            r#"<table:table><table:table-row table:number-rows-repeated="2"><table:table-cell/></table:table-row>"#,
+            r#"<table:table-header-rows><table:table-row><table:table-cell><text:p>H</text:p></table:table-cell></table:table-row></table:table-header-rows>"#,
+            r#"</table:table>"#,
+            r#"<table:table table:name="Named"/><table:table table:name=" "/>"#,
+        );
+        let (html, log) = convert(Format::Ods, &sheet(body), &[], MAX_EXPANDED_CELLS);
+        assert_eq!(
+            html,
+            concat!(
+                "<h2>Sheet 1</h2>\n<table>\n<tr></tr>\n<tr></tr>\n",
+                "<thead><tr><th><p>H</p>\n</th></tr>\n</thead>\n</table>\n",
+                "<h2>Named</h2>\n<table>\n</table>\n<h2>Sheet 3</h2>\n<table>\n</table>\n",
+            )
+        );
+        assert_eq!(log, Vec::<String>::new());
     }
 
     #[test]
