@@ -1445,7 +1445,13 @@ render from the model as read keeps its stored ZIP entry, and the parts that the
 not read are copied. `Document::open_bytes` and the render pipeline read as Go does; their
 output does not change. The writer takes the name of the main part (`parts_for`): the editor
 writes a main part such as `word/document2.xml` under its own name, with the relationship
-targets relative to its directory; `to_bytes` writes `word/document.xml` as before.
+targets relative to its directory; `to_bytes` writes `word/document.xml` as before. In that
+mode the reader also fills the `kept` field (`Kept`, not in Go) of the elements that it reads:
+the unread attributes, the property children as written, the content controls and the image
+frame; and the root of each part (`SourceFormatting`). The writer merges them with the model
+(`crates/docx/src/keep.rs`). Without them it writes as Go does, with one change: a new drawing
+gets an id above each `wp:docPr` id in XML that the writer copies (`mc:AlternateContent` in
+both modes), where Go numbered from 1 and could repeat an id.
 
 Go defect not reproduced: Go sorts the relationship ids "rIdN" by number and other pairs as
 text. That is not a total order when an id that starts with "rId" is not a number ("rId1x" with

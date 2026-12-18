@@ -215,14 +215,8 @@ fn one_changed_paragraph_changes_only_the_body() {
     let body = text(&saved, "word/document.xml");
     assert!(body.contains(">Changed<"), "{body}");
     assert!(!body.contains(">First<"), "{body}");
-    // The part is written from the model: the log tells it.
-    assert_eq!(
-        log.iter()
-            .filter(|m| m.contains("word/document.xml") && m.contains("written from the model"))
-            .count(),
-        1,
-        "{log:?}"
-    );
+    // A text change loses nothing, so the save logs nothing.
+    assert!(log.is_empty(), "{log:?}");
 }
 
 #[test]
@@ -233,20 +227,21 @@ fn unknown_xml_is_kept_in_a_changed_body() {
         body.find(needle)
             .unwrap_or_else(|| panic!("{needle} missing in {body}"))
     };
-    // Each element declares the namespaces of its source ancestors that
-    // the part root of the writer does not declare (w and r).
+    // The kept root declares the namespaces; the kept elements do not
+    // declare them again.
     const W14: &str = "xmlns:w14=\"http://schemas.microsoft.com/office/word/2010/wordml\"";
+    assert!(at(W14) < at("<w:body>"));
     // The body element between the two paragraphs.
-    let bookmark = format!("<w:bookmarkStart {W14} w:id=\"0\" w:name=\"kept\"/>");
-    assert!(at(">Changed<") < at(&bookmark));
-    assert!(at(&bookmark) < at(">Second<"));
+    let bookmark = "<w:bookmarkStart w:id=\"0\" w:name=\"kept\"/>";
+    assert!(at(">Changed<") < at(bookmark));
+    assert!(at(bookmark) < at(">Second<"));
     // The run child between the two texts of its run.
-    let page_break = format!("<w:lastRenderedPageBreak {W14}/>");
-    assert!(at(">Second<") < at(&page_break));
-    assert!(at(&page_break) < at(">Third<"));
+    let page_break = "<w:lastRenderedPageBreak/>";
+    assert!(at(">Second<") < at(page_break));
+    assert!(at(page_break) < at(">Third<"));
     // The w14 element after the run, in its paragraph.
-    let marker = format!("<w14:marker {W14} w14:val=\"x\"><w14:inner/></w14:marker></w:p>");
-    assert!(at(">Third<") < at(&marker));
+    let marker = "<w14:marker w14:val=\"x\"><w14:inner/></w14:marker></w:p>";
+    assert!(at(">Third<") < at(marker));
     // A read again keeps them.
     let back = Document::open_bytes_with(&saved, ReadOptions { keep_unknown: true }).unwrap();
     assert_eq!(back.body.len(), 3);
@@ -262,6 +257,14 @@ fn unknown_xml_is_kept_in_a_changed_body() {
         assert!(!body.contains(gone), "{gone} in {body}");
     }
     assert!(body.contains(">SecondThird<"), "{body}");
+
+    // The twin in the editor: a node that the host removes is gone.
+    let (saved, _) = edited(|doc| {
+        doc.body.retain(|b| !matches!(b, Block::Unknown(_)));
+    });
+    let body = text(&saved, "word/document.xml");
+    assert!(!body.contains("bookmarkStart"), "{body}");
+    assert!(body.contains("<w14:marker"), "{body}");
 }
 
 #[test]

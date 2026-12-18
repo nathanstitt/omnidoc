@@ -10,6 +10,7 @@
 //! part that did not change as it was stored.
 
 mod editor;
+mod keep;
 mod model;
 mod package;
 mod parse;
@@ -27,8 +28,11 @@ pub struct ReadOptions {
     /// Keep each element that the model does not read, at body, paragraph
     /// and run level, as a [`RawXml`] node ([`Block::Unknown`],
     /// [`ParaChild::Unknown`], [`RunContent::Unknown`]), so that a write
-    /// gives it back at its place. Off: the element is dropped, as
-    /// [`Document::open_bytes`] does.
+    /// gives it back at its place. Keep also, in the [`Kept`] of each
+    /// element, the attributes and property children that the model does
+    /// not read, the content controls around it and the frame of an image;
+    /// and the root of each part that the model reads. Off: they are
+    /// dropped, as [`Document::open_bytes`] does.
     pub keep_unknown: bool,
 }
 

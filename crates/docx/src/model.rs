@@ -96,6 +96,36 @@ pub struct SourceFormatting {
         serde(default, with = "crate::serde_bytes_b64::opt")
     )]
     pub(crate) numbering: Option<Vec<u8>>,
+    /// What the read mode `keep_unknown` keeps of each part that the model
+    /// reads and that the writer writes ("document", "hdr:rId1",
+    /// "ftr:rId2", "footnotes", "endnotes", "comments").
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "BTreeMap::is_empty")
+    )]
+    pub(crate) parts: BTreeMap<String, PartSource>,
+}
+
+/// The root of a part as read, for a writer that writes the part again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct PartSource {
+    /// The start tag of the root element as written (all its namespace
+    /// declarations and attributes), with `xmlns:r` added when it did not
+    /// have it; "" when the root cannot be kept (the `w` or `r` prefix of
+    /// the part is bound to another namespace).
+    pub(crate) root: String,
+    /// The namespace declarations of the root.
+    pub(crate) bindings: Vec<(String, String)>,
+    /// The children of the root before `w:body` (`w:background`).
+    pub(crate) lead: String,
+    /// What the model does not keep of the part, for the warning of a
+    /// writer that writes it again.
+    pub(crate) losses: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +202,69 @@ impl RawXml {
     }
 }
 
+/// What the read mode `keep_unknown` keeps of an element that the model
+/// reads, so that a writer gives it back: the attributes and the
+/// properties that the model does not read, the content controls around
+/// the element, and the frame of an image. Only the reader makes one; a
+/// host keeps it with its element, or drops it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct Kept {
+    /// The attributes of the element that the model does not read, as
+    /// written, each after a space, with the declarations of their
+    /// prefixes.
+    pub(crate) attrs: String,
+    /// The children of the properties element (`w:pPr`, `w:rPr`,
+    /// `w:sectPr`, `w:tblPr`, `w:trPr`, `w:tcPr`) as written.
+    pub(crate) props: Vec<String>,
+    /// The children that the writer gives for the properties as read.
+    pub(crate) props_read: Vec<String>,
+    /// Elements that the model does not read at the start of the element:
+    /// `w:tblPrEx` in a row; in a table, the elements before the first row.
+    pub(crate) lead: String,
+    /// Elements that the model does not read after the element, in its
+    /// parent (between the rows of a table, the cells of a row).
+    pub(crate) tail: String,
+    /// The content controls around the element, the outer one first.
+    pub(crate) sdt: Vec<SdtWrap>,
+    /// The `w:drawing` of an image as read.
+    pub(crate) frame: Option<KeptFrame>,
+}
+
+/// A content control (`w:sdt`) around blocks or inline content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct SdtWrap {
+    /// Tells two controls with the same markup apart (one part).
+    pub(crate) id: u64,
+    /// The XML to the start of the content: `<w:sdt>`, `w:sdtPr`,
+    /// `w:sdtEndPr`, `<w:sdtContent>`.
+    pub(crate) open: String,
+    /// The XML from the end of the content.
+    pub(crate) close: String,
+}
+
+/// The `w:drawing` of an image as read, and the image as read: a writer
+/// gives back the XML while the image is the same.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub(crate) struct KeptFrame {
+    pub(crate) xml: String,
+    pub(crate) read: Box<Drawing>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -181,6 +274,8 @@ impl RawXml {
 pub struct Paragraph {
     pub props: ParagraphProps,
     pub content: Vec<ParaChild>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 /// One inline member of a paragraph.
@@ -224,6 +319,8 @@ pub struct Revision {
     pub author: String,
     pub date: String,
     pub content: Vec<ParaChild>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +367,8 @@ pub struct Hyperlink {
     /// The external URL, from the relationships.
     pub target: String,
     pub runs: Vec<Run>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 /// An image (`w:drawing` with an `a:blip`).
@@ -292,6 +391,10 @@ pub struct Drawing {
     /// The alt text (`wp:docPr` `descr`).
     pub description: String,
     pub title: String,
+    /// The frame as read and the markup of its run (read mode
+    /// `keep_unknown`): a writer keeps the frame while the fields above do
+    /// not change, and sets its size, image and alt text when they do.
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,6 +427,8 @@ pub struct Table {
     pub grid: Vec<Twips>,
     pub rows: Vec<TableRow>,
     pub props: TableProps,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -335,6 +440,8 @@ pub struct Table {
 pub struct TableRow {
     pub cells: Vec<TableCell>,
     pub props: RowProps,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -351,6 +458,8 @@ pub struct TableCell {
     pub props: CellProps,
     pub ins: Option<RevisionMark>,
     pub del: Option<RevisionMark>,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 impl Default for TableCell {
@@ -362,6 +471,7 @@ impl Default for TableCell {
             props: CellProps::default(),
             ins: None,
             del: None,
+            kept: None,
         }
     }
 }
@@ -515,6 +625,8 @@ pub struct Border {
 pub struct Run {
     pub props: RunProps,
     pub content: RunContent,
+    /// The markup that the model does not read (read mode `keep_unknown`).
+    pub kept: Option<Box<Kept>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -795,6 +907,9 @@ pub struct SectionProps {
     /// The `r:id` of the default header and footer, or "".
     pub header_ref_default: String,
     pub footer_ref_default: String,
+    /// The markup that the model does not read (read mode `keep_unknown`):
+    /// the other references, the columns, the grid and the rest.
+    pub kept: Option<Box<Kept>>,
 }
 
 impl Default for SectionProps {
@@ -813,6 +928,7 @@ impl Default for SectionProps {
             gutter: Twips(0),
             header_ref_default: String::new(),
             footer_ref_default: String::new(),
+            kept: None,
         }
     }
 }

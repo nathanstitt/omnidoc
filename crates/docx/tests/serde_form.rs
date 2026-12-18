@@ -31,6 +31,39 @@ fn raw(xml: &str) -> omnidoc_docx::RawXml {
     serde_json::from_value(serde_json::json!(xml)).unwrap()
 }
 
+/// Kept markup: `Kept` has no public constructor; its form is an object of
+/// texts.
+fn kept(frame: bool) -> Option<Box<omnidoc_docx::Kept>> {
+    let frame = frame.then(|| {
+        serde_json::json!({
+            "xml": "<w:drawing><wp:inline/></w:drawing>",
+            "read": {
+                "relId": "rId1",
+                "widthEmu": 1,
+                "heightEmu": 2,
+                "anchored": false,
+                "alignH": "",
+                "description": "",
+                "title": ""
+            }
+        })
+    });
+    serde_json::from_value(serde_json::json!({
+        "attrs": " w14:paraId=\"1A2B\"",
+        "props": ["<w:keepNext/>"],
+        "propsRead": [],
+        "lead": "",
+        "tail": "",
+        "sdt": [{
+            "id": 1,
+            "open": "<w:sdt><w:sdtContent>",
+            "close": "</w:sdtContent></w:sdt>"
+        }],
+        "frame": frame
+    }))
+    .unwrap()
+}
+
 fn fixtures() -> Vec<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/external/docx");
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -57,8 +90,10 @@ fn fixed_document(bold: bool) -> Document {
             ..RunProps::default()
         },
         content: RunContent::Text(text.into()),
+        kept: None,
     };
     doc.body.push(Block::Paragraph(Paragraph {
+        kept: kept(false),
         content: vec![
             ParaChild::Run(run("Hello")),
             ParaChild::CommentStart(3),
@@ -74,6 +109,7 @@ fn fixed_document(bold: bool) -> Document {
                 height_emu: 457_200,
                 anchored: true,
                 wrap: Some(Wrap::TopAndBottom),
+                kept: kept(true),
                 ..Drawing::default()
             }),
         ],
@@ -101,6 +137,7 @@ fn fixed_document(bold: bool) -> Document {
                 author: "Ada".into(),
                 date: "2024-01-02T00:00:00Z".into(),
                 content: vec![ParaChild::Run(run("gone"))],
+                kept: None,
             }),
         ],
         ..Paragraph::default()
@@ -186,10 +223,15 @@ fn a_docx_model_round_trips_through_json() {
     let files = fixtures();
     assert!(files.len() >= 10, "{} fixtures", files.len());
     for path in files {
-        let doc = Document::open(&path).unwrap();
-        let text = serde_json::to_string(&doc).unwrap();
-        let back: Document = serde_json::from_str(&text).unwrap();
-        assert!(back == doc, "{}", path.display());
+        let data = std::fs::read(&path).unwrap();
+        // The model with the kept markup too.
+        for keep_unknown in [false, true] {
+            let options = omnidoc_docx::ReadOptions { keep_unknown };
+            let doc = Document::open_bytes_with(&data, options).unwrap();
+            let text = serde_json::to_string(&doc).unwrap();
+            let back: Document = serde_json::from_str(&text).unwrap();
+            assert!(back == doc, "{} {keep_unknown}", path.display());
+        }
     }
 }
 

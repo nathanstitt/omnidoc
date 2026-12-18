@@ -56,7 +56,8 @@
               "content": {
                 "type": "text",
                 "value": "Hello"
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -99,9 +100,11 @@
                   "content": {
                     "type": "text",
                     "value": "link"
-                  }
+                  },
+                  "kept": null
                 }
-              ]
+              ],
+              "kept": null
             }
           },
           {
@@ -116,10 +119,57 @@
               },
               "alignH": "",
               "description": "",
-              "title": ""
+              "title": "",
+              "kept": {
+                "attrs": " w14:paraId=\"1A2B\"",
+                "props": [
+                  "<w:keepNext/>"
+                ],
+                "propsRead": [],
+                "lead": "",
+                "tail": "",
+                "sdt": [
+                  {
+                    "id": 1,
+                    "open": "<w:sdt><w:sdtContent>",
+                    "close": "</w:sdtContent></w:sdt>"
+                  }
+                ],
+                "frame": {
+                  "xml": "<w:drawing><wp:inline/></w:drawing>",
+                  "read": {
+                    "relId": "rId1",
+                    "widthEmu": 1,
+                    "heightEmu": 2,
+                    "anchored": false,
+                    "wrap": null,
+                    "alignH": "",
+                    "description": "",
+                    "title": "",
+                    "kept": null
+                  }
+                }
+              }
             }
           }
-        ]
+        ],
+        "kept": {
+          "attrs": " w14:paraId=\"1A2B\"",
+          "props": [
+            "<w:keepNext/>"
+          ],
+          "propsRead": [],
+          "lead": "",
+          "tail": "",
+          "sdt": [
+            {
+              "id": 1,
+              "open": "<w:sdt><w:sdtContent>",
+              "close": "</w:sdtContent></w:sdt>"
+            }
+          ],
+          "frame": null
+        }
       }
     },
     {
@@ -174,7 +224,8 @@
               "content": {
                 "type": "alternateContent",
                 "value": "<mc:AlternateContent/>"
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -206,7 +257,8 @@
                 "value": {
                   "type": "page"
                 }
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -238,7 +290,8 @@
                 "value": {
                   "type": "continuation"
                 }
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -268,7 +321,8 @@
               "content": {
                 "type": "footnoteRef",
                 "value": 1
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -298,7 +352,8 @@
               "content": {
                 "type": "endnoteRef",
                 "value": 2
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -328,7 +383,8 @@
               "content": {
                 "type": "commentRef",
                 "value": 3
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -358,7 +414,8 @@
               "content": {
                 "type": "unknown",
                 "value": "<w:lastRenderedPageBreak/>"
-              }
+              },
+              "kept": null
             }
           },
           {
@@ -406,13 +463,16 @@
                     "content": {
                       "type": "text",
                       "value": "gone"
-                    }
+                    },
+                    "kept": null
                   }
                 }
-              ]
+              ],
+              "kept": null
             }
           }
-        ]
+        ],
+        "kept": null
       }
     },
     {
@@ -465,13 +525,15 @@
                   "change": null
                 },
                 "ins": null,
-                "del": null
+                "del": null,
+                "kept": null
               }
             ],
             "props": {
               "isHeader": false,
               "height": 0
-            }
+            },
+            "kept": null
           }
         ],
         "props": {
@@ -511,7 +573,8 @@
             "type": "left"
           },
           "layoutFixed": false
-        }
+        },
+        "kept": null
       }
     },
     {
@@ -691,7 +754,8 @@
               "change": null,
               "sectPr": null
             },
-            "content": []
+            "content": [],
+            "kept": null
           }
         }
       ]
@@ -726,7 +790,8 @@
     "footer": 720,
     "gutter": 0,
     "headerRefDefault": "",
-    "footerRefDefault": ""
+    "footerRefDefault": "",
+    "kept": null
   },
   "sections": []
 }

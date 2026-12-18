@@ -1167,6 +1167,7 @@ mod tests {
                         sect_pr: section,
                         ..Default::default()
                     },
+                    kept: None,
                 })
             };
             let source = Docx {
@@ -1261,6 +1262,7 @@ mod tests {
                     content: RunContent::Text(text.into()),
                     ..Default::default()
                 })],
+                kept: None,
             })
         };
         let level = NumLevel {

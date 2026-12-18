@@ -164,6 +164,7 @@ impl Writer<'_> {
                     ..Default::default()
                 },
                 content: Vec::new(),
+                kept: None,
             }));
         } else if b.display == DisplayKind::Table {
             self.table(b, out);
@@ -244,7 +245,11 @@ impl Writer<'_> {
             props.num_id = Some(num_id);
             props.ilvl = ilvl;
         }
-        Some(docx::Paragraph { props, content })
+        Some(docx::Paragraph {
+            props,
+            content,
+            kept: None,
+        })
     }
 
     /// The runs as model children; the runs with one
@@ -463,6 +468,7 @@ impl Writer<'_> {
                 ..Default::default()
             },
             rows: Vec::new(),
+            kept: None,
         };
         for (r, slots) in grid.slots.iter().enumerate() {
             let mut row = docx::TableRow {
@@ -471,6 +477,7 @@ impl Writer<'_> {
                     ..Default::default()
                 },
                 cells: Vec::new(),
+                kept: None,
             };
             let mut c = 0;
             while c < grid.cols {
@@ -559,6 +566,7 @@ fn docx_run(r: &StyledRun) -> docx::Run {
     docx::Run {
         props: p,
         content: docx::RunContent::Text(r.text.clone()),
+        kept: None,
     }
 }
 
@@ -580,12 +588,14 @@ fn code_block(b: &BoxNode, out: &mut Vec<docx::Block>) {
             content.push(docx::ParaChild::Run(docx::Run {
                 props: mono.clone(),
                 content: docx::RunContent::Break(docx::BreakKind::Line),
+                kept: None,
             }));
         }
         if !line.is_empty() {
             content.push(docx::ParaChild::Run(docx::Run {
                 props: mono.clone(),
                 content: docx::RunContent::Text(line.into()),
+                kept: None,
             }));
         }
     }
@@ -595,6 +605,7 @@ fn code_block(b: &BoxNode, out: &mut Vec<docx::Block>) {
             ..Default::default()
         },
         content,
+        kept: None,
     }));
 }
 

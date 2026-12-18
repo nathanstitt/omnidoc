@@ -202,6 +202,29 @@ impl<'a> NsDecoder<'a> {
         Ok(xml)
     }
 
+    /// The text of the last token as written: after a start element, its
+    /// start tag.
+    pub fn start_tag(&self) -> String {
+        String::from_utf8_lossy(&self.data[self.dec.event_range()]).into_owned()
+    }
+
+    /// The URI that `prefix` is bound to in the scope of the last token
+    /// (the default namespace is the prefix "").
+    pub fn binding(&self, prefix: &str) -> Option<&str> {
+        self.ns.get(prefix).map(String::as_str)
+    }
+
+    /// Each (prefix, URI) binding in the scope of the last token, by prefix.
+    pub fn bindings(&self) -> Vec<(String, String)> {
+        let mut out: Vec<_> = self
+            .ns
+            .iter()
+            .map(|(p, u)| (p.clone(), u.clone()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     fn translate(&self, space: String, local: String, element: bool) -> Name {
         let space = if space == "xmlns" || (space.is_empty() && (!element || local == "xmlns")) {
             space
@@ -271,6 +294,23 @@ mod tests {
                 .unwrap(),
             r#"<q:c xmlns:q="Q" xmlns:s="S"/>"#
         );
+    }
+
+    #[test]
+    fn the_start_tag_and_the_bindings_in_scope() {
+        let data = br#"<a xmlns:p="P" x="1"><p:b xmlns:q="Q" q:y="2"/></a>"#;
+        let mut reader = NsDecoder::new(data);
+        reader.next_token().unwrap(); // a
+        assert_eq!(reader.start_tag(), r#"<a xmlns:p="P" x="1">"#);
+        reader.next_token().unwrap(); // b
+        assert_eq!(reader.start_tag(), r#"<p:b xmlns:q="Q" q:y="2"/>"#);
+        assert_eq!(reader.binding("q"), Some("Q"));
+        assert_eq!(
+            reader.bindings(),
+            [("p".to_string(), "P".to_string()), ("q".into(), "Q".into())]
+        );
+        reader.next_token().unwrap(); // end of b
+        assert_eq!(reader.binding("q"), None);
     }
 
     #[test]

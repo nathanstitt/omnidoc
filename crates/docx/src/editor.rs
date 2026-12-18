@@ -5,7 +5,9 @@
 //! from the model as read, and compares the bytes: a part that renders the
 //! same keeps its stored bytes (its ZIP entry is copied, not decompressed).
 //! A part that the model does not read (document properties, custom XML, a
-//! glossary, the relationships of a header) is copied as stored.
+//! glossary, the relationships of a header) is copied as stored. A part
+//! that changed is written from the model with the markup that the model
+//! keeps ([`crate::Kept`]); each thing that it still loses is a WARN line.
 //! `[Content_Types].xml` changes only when a part is added or removed.
 
 use std::borrow::Cow;
@@ -16,6 +18,7 @@ use omnidoc_xml::escape;
 use omnidoc_xml::unmarshal::{attr_str, kids, root};
 use omnidoc_zip::{path, Archive, Writer};
 
+use crate::keep;
 use crate::package::Package;
 use crate::write::{
     self, rels_part_name, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER,
@@ -91,8 +94,8 @@ impl Editor {
     /// its relationships part and its content type.
     pub fn save(&self) -> Result<Vec<u8>, Error> {
         let current = self.prepared();
-        let old = self.rendered(&self.original)?;
-        let new = self.rendered(&current)?;
+        let (old, _) = self.rendered(&self.original)?;
+        let (new, notes) = self.rendered(&current)?;
         let old_map: HashMap<&str, &[u8]> = old
             .iter()
             .map(|(n, d)| (n.as_str(), d.as_slice()))
@@ -138,7 +141,7 @@ impl Editor {
             } else {
                 match new_map.get(name.as_str()) {
                     Some(data) if old_map.get(name.as_str()) != Some(data) => {
-                        self.warn_rewritten(&name);
+                        warn_lost(&name, &notes);
                         Some(data.to_vec())
                     }
                     _ => None,
@@ -166,16 +169,20 @@ impl Editor {
         w.finish().map_err(Error::TooLarge)
     }
 
-    /// The parts of a model as the writer gives them, with the names of
-    /// this package.
-    fn rendered(&self, doc: &Document) -> Result<Vec<(String, Vec<u8>)>, Error> {
-        let mut parts = write::parts_for(doc, &self.main)?;
-        for (name, _) in &mut parts {
+    /// The parts of a model as the writer gives them, and what each part
+    /// that it writes from the model loses, with the names of this package.
+    fn rendered(&self, doc: &Document) -> Result<write::Noted, Error> {
+        let (mut parts, mut notes) = write::parts_noted(doc, &self.main)?;
+        let names = parts
+            .iter_mut()
+            .map(|(n, _)| n)
+            .chain(notes.iter_mut().map(|(n, _)| n));
+        for name in names {
             if let Some((_, source)) = self.aliases.iter().find(|(n, _)| n == name) {
                 *name = source.clone();
             }
         }
-        Ok(parts)
+        Ok((parts, notes))
     }
 
     /// The current model with the relationships of the headers and footers
@@ -204,6 +211,16 @@ impl Editor {
             if gone.contains(&s.footer_ref_default) {
                 s.footer_ref_default.clear();
             }
+            // The kept references of the other types.
+            if let Some(k) = s.kept.as_deref_mut() {
+                k.props.retain(|xml| {
+                    let reference = matches!(
+                        keep::child_key(xml).split(' ').next(),
+                        Some("headerReference" | "footerReference")
+                    );
+                    !(reference && keep::attr_value(xml, "id").is_some_and(|id| gone.contains(&id)))
+                });
+            }
         };
         clear(&mut doc.section);
         doc.sections.iter_mut().for_each(clear);
@@ -216,20 +233,13 @@ impl Editor {
         }
         Cow::Owned(doc)
     }
+}
 
-    /// A part that the reader read and the writer writes again from the
-    /// model loses what the model does not hold in it.
-    fn warn_rewritten(&self, name: &str) {
-        let doc = &self.original;
-        let copied = doc.media.contains_key(name)
-            || doc.layout_parts.contains_key(name)
-            || doc.extra_parts.contains_key(name)
-            || name.ends_with(".rels");
-        if !copied {
-            tracing::warn!(
-                "docx editor: {name} changed and is written from the model; the markup in it that the model does not read (properties, content control wrappers, elements in a hyperlink, attributes of the root) is not kept"
-            );
-        }
+/// Tells what the part `name`, written again from the model, loses of its
+/// source: one line for each note of the writer.
+fn warn_lost(name: &str, notes: &[(String, String)]) {
+    for (_, note) in notes.iter().filter(|(n, _)| n == name) {
+        tracing::warn!("docx editor: {name} is written from the model and loses {note}");
     }
 }
 

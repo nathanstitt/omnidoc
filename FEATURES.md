@@ -801,10 +801,22 @@ bullet's design rationale is in its PR:
   example bookmarks, proofing marks, fields, `w14:` elements, a drawing that is not an image)
   is a `RawXml` node (`Block::Unknown`, `ParaChild::Unknown`, `RunContent::Unknown`) with the
   namespaces that it uses declared on it, and the writer writes it back at its place. The
-  layout skips these nodes. `Document::open_bytes` drops them, as before. A part that changes is
-  written from the model, so the markup in it that the model does not hold (properties outside
-  the model, content control wrappers, other children of a hyperlink, the attributes of the
-  root) is not kept; the save logs a WARN line for each such part.
+  layout skips these nodes. `Document::open_bytes` drops them, as before. The mode also keeps,
+  in the `kept` field (`Kept`) of each paragraph, run, hyperlink, revision, image, table, row,
+  cell and section: the attributes that the model does not read (`w14:paraId`, `w:rsid*`), each
+  child of `w:pPr`, `w:rPr`, `w:sectPr`, `w:tblPr`, `w:trPr` and `w:tcPr` as written (with the
+  writer's children for the properties as read), `w:tblPrEx` and the elements between rows and
+  cells, the content controls around blocks and inline content (`w:sdtPr`, `w:sdtEndPr`), and
+  the `w:drawing` frame of an image. A changed part merges: each property child whose model value
+  did not change stays as written, a changed one is written from the model, and a new one goes
+  in its schema position. An image keeps its frame; a new size, image or alt text is set in the
+  frame. The root start tag of the body, header, footer, note and comment parts (all namespace
+  declarations, `mc:Ignorable`) and the elements of `w:document` before `w:body` are kept, and
+  a new drawing gets an id above each drawing id in kept XML. The save logs a WARN line only for
+  what a changed part loses: the markup of a changed property child that the model does not
+  read (`w:eastAsia` of a changed `w:rFonts`), the frame of an image whose placement changed,
+  the non-run children of a hyperlink, and unread attributes of a break, a reference, a note or
+  a comment.
 - **JSON form of the models** (feature `serde` of `omnidoc-docx` and `omnidoc-xlsx`, off by
   default): `Document` and `Workbook`, and each type in them, derive `Serialize` and
   `Deserialize`. Field names are camelCase, an enum is tagged with `"type"` (a variant with a
