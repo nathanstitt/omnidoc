@@ -1,0 +1,45 @@
+//! Shared bodies of the fuzz targets.
+
+use omnidoc::{ConvertOptions, Document, Format, OpenOptions};
+
+/// The output formats of `convert_write`, selected by the first input byte.
+pub const WRITERS: [Format; 15] = [
+    Format::Pdf,
+    Format::Docx,
+    Format::Markdown,
+    Format::Text,
+    Format::Csv,
+    Format::Tsv,
+    Format::Xlsx,
+    Format::Rtf,
+    Format::Pptx,
+    Format::Epub,
+    Format::Html,
+    Format::Svg,
+    Format::Png,
+    Format::Jpeg,
+    Format::WebP,
+];
+
+/// Opens `data` as `format`; when that works, runs the writer for `to` on
+/// the result. An `Err` is a correct answer for hostile input; only a panic,
+/// a hang or a memory blow-up is a finding.
+pub fn open_and_write(format: Format, to: Format, data: &[u8]) {
+    let Ok(doc) = Document::open_bytes_as(format, data.to_vec(), OpenOptions::new()) else {
+        return;
+    };
+    let _ = doc.write(&mut std::io::sink(), to, &ConvertOptions::default());
+}
+
+/// The worker path: detect the format, then run the writer that byte 0
+/// selects.
+pub fn convert_write(data: &[u8]) {
+    let Some((selector, rest)) = data.split_first() else {
+        return;
+    };
+    let to = WRITERS[usize::from(*selector) % WRITERS.len()];
+    let Ok(doc) = Document::open_bytes(rest.to_vec(), OpenOptions::new()) else {
+        return;
+    };
+    let _ = doc.write(&mut std::io::sink(), to, &ConvertOptions::default());
+}

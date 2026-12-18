@@ -1,0 +1,189 @@
+[package]
+name = "omnidoc-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "cargo-fuzz targets for the parsers that a host runs on untrusted files."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+omnidoc = { path = "../crates/omnidoc" }
+omnidoc-docx = { path = "../crates/docx" }
+omnidoc-xlsx = { path = "../crates/xlsx" }
+omnidoc-xls = { path = "../crates/xls" }
+omnidoc-html = { path = "../crates/html" }
+
+# This crate is its own workspace; the root workspace excludes `fuzz`.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "open_docx"
+path = "fuzz_targets/open_docx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_xlsx"
+path = "fuzz_targets/open_xlsx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_xls"
+path = "fuzz_targets/open_xls.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_pptx"
+path = "fuzz_targets/open_pptx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_pdf"
+path = "fuzz_targets/open_pdf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_rtf"
+path = "fuzz_targets/open_rtf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_html"
+path = "fuzz_targets/open_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_epub"
+path = "fuzz_targets/open_epub.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_csv"
+path = "fuzz_targets/open_csv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_tsv"
+path = "fuzz_targets/open_tsv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_md"
+path = "fuzz_targets/open_md.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_txt"
+path = "fuzz_targets/open_txt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_png"
+path = "fuzz_targets/open_png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_jpeg"
+path = "fuzz_targets/open_jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_webp"
+path = "fuzz_targets/open_webp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_heic"
+path = "fuzz_targets/open_heic.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "open_svg"
+path = "fuzz_targets/open_svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "convert_write"
+path = "fuzz_targets/convert_write.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "docx_reader"
+path = "fuzz_targets/docx_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xlsx_reader"
+path = "fuzz_targets/xlsx_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xlsx_edit_save"
+path = "fuzz_targets/xlsx_edit_save.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xls_reader"
+path = "fuzz_targets/xls_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html_parse"
+path = "fuzz_targets/html_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "make_seeds"
+path = "src/bin/make_seeds.rs"
