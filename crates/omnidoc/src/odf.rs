@@ -39,6 +39,12 @@ const MAX_REPEATED_BYTES: usize = 64 << 20;
 /// The cap on the depth of nested elements.
 pub(crate) const MAX_DEPTH: usize = 256;
 
+/// The cap on the nested output contexts (the body, and each open row,
+/// cell, text box, shape, note citation and note body). The content of a
+/// context is copied into its parent at its end, so each level copies the
+/// content again; the cap bounds that work.
+pub(crate) const MAX_CONTEXTS: usize = 16;
+
 /// The cap on the spaces of one `text:s`.
 const MAX_SPACES: usize = 1000;
 
@@ -822,6 +828,8 @@ struct Converter<'p, 'a> {
     /// The header, footer and date declarations that were skipped: master
     /// pages are not read, so their text shows nowhere.
     declarations: usize,
+    /// The elements skipped by [`MAX_CONTEXTS`].
+    deep_contexts: usize,
 }
 
 impl<'p, 'a> Converter<'p, 'a> {
@@ -871,6 +879,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             first_master: None,
             speaker_notes: 0,
             declarations: 0,
+            deep_contexts: 0,
         }
     }
 
@@ -1069,6 +1078,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                 });
                 Open::Note
             }
+            (TEXT, "note-citation" | "note-body") if !self.context_fits() => return,
             (TEXT, "note-citation") => {
                 self.ctx.push(Ctx {
                     raw: Some(String::new()),
@@ -1119,6 +1129,9 @@ impl<'p, 'a> Converter<'p, 'a> {
                     self.cut_table(true);
                     return;
                 }
+                if !self.context_fits() {
+                    return;
+                }
                 self.rows.push(RowState {
                     repeat: repeat_of(el, "number-rows-repeated"),
                     cells_before: self.cells,
@@ -1141,6 +1154,8 @@ impl<'p, 'a> Converter<'p, 'a> {
                 });
                 Open::Frame
             }
+            (DRAW, "text-box") if !self.context_fits() => return,
+            _ if is_shape(&el.name) && !self.context_fits() => return,
             (DRAW, "text-box") => {
                 if self.opens.last() == Some(&Open::Frame) {
                     match self.frames.last_mut() {
@@ -1434,6 +1449,9 @@ impl<'p, 'a> Converter<'p, 'a> {
             self.cut_table(true);
             return None;
         }
+        if !self.context_fits() {
+            return None;
+        }
         let header = self.tables.last().is_some_and(|t| t.header > 0);
         let (start, end) = if header {
             ("<th", "</th>")
@@ -1600,6 +1618,17 @@ impl<'p, 'a> Converter<'p, 'a> {
             self.cur().out.extend_from_slice(blank);
         }
         n == pending
+    }
+
+    /// Whether a new context fits under [`MAX_CONTEXTS`]. When not, the
+    /// element that just started is skipped with its content, and counted.
+    fn context_fits(&mut self) -> bool {
+        if self.ctx.len() < MAX_CONTEXTS {
+            return true;
+        }
+        self.deep_contexts = self.deep_contexts.saturating_add(1);
+        self.skip_element(SkipKind::Silent);
+        false
     }
 
     /// A text box or a shape: a new context, given in place or after the
@@ -1856,6 +1885,12 @@ impl<'p, 'a> Converter<'p, 'a> {
         if let Some(first) = first_object {
             tracing::warn!(
                 "odf: skipping {objects} embedded object(s) with no picture, the first: {first}"
+            );
+        }
+        if self.deep_contexts > 0 {
+            tracing::warn!(
+                "odf: skipping {} table rows, cells, text boxes, shapes and notes nested more than {MAX_CONTEXTS} deep, with their content",
+                self.deep_contexts
             );
         }
         if self.declarations > 0 {
@@ -2426,6 +2461,51 @@ mod tests {
         assert_eq!(
             log,
             ["odf: skipping text:span and the content nested deeper than 256 elements"]
+        );
+    }
+
+    /// Each nested row, cell, box and note is copied into its parent at
+    /// its end, so their nesting has a cap: the deeper ones are skipped
+    /// with one counted line. The twin at the cap keeps each box.
+    #[test]
+    fn nested_contexts_have_a_cap() {
+        let boxes = |n: usize, tail: &str| {
+            let mut s = String::new();
+            for i in 0..n {
+                s.push_str(&format!("<draw:frame><draw:text-box><text:p>L{i}</text:p>"));
+            }
+            s.push_str(tail);
+            s.push_str(&"</draw:text-box></draw:frame>".repeat(n));
+            s
+        };
+        let deep = boxes(
+            MAX_CONTEXTS - 1,
+            &format!("{}{}", boxes(3, ""), boxes(1, "")),
+        );
+        let (html, log) = body("", &deep);
+        let last = MAX_CONTEXTS - 2;
+        let mut want = String::new();
+        for i in 0..=last {
+            want.push_str(&format!("<div>\n<p>L{i}</p>\n"));
+        }
+        want.push_str(&"</div>\n".repeat(last + 1));
+        assert_eq!(html, want);
+        assert_eq!(
+            log,
+            ["odf: skipping 2 table rows, cells, text boxes, shapes and notes nested more than 16 deep, with their content"]
+        );
+        let (html, log) = body("", &boxes(MAX_CONTEXTS - 1, ""));
+        assert_eq!(html, want);
+        assert_eq!(log, Vec::<String>::new());
+        // A row and a cell are contexts too: in 14 boxes, the row fits and
+        // its cell does not.
+        let table = r#"<table:table><table:table-row><table:table-cell><text:p>C</text:p></table:table-cell></table:table-row></table:table>"#;
+        let (html, log) = body("", &boxes(MAX_CONTEXTS - 2, table));
+        assert!(html.contains("<p>L13</p>\n<table>\n</table>\n"), "{html}");
+        assert!(!html.contains("<p>C</p>"), "{html}");
+        assert_eq!(
+            log,
+            ["odf: skipping 1 table rows, cells, text boxes, shapes and notes nested more than 16 deep, with their content"]
         );
     }
 
