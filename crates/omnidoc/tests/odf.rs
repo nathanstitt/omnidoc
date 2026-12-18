@@ -213,16 +213,18 @@ fn skipped_parts_have_their_lines() {
         r#"<text:p text:style-name="P1">Kept<text:change text:change-id="ct1"/> text"#,
         r#"<office:annotation><dc:creator>B</dc:creator><text:p>Comment words</text:p></office:annotation>.</text:p>"#,
         r#"<text:p><draw:frame draw:name="i1" svg:width="2cm" svg:height="1cm">"#,
-        r#"<draw:image xlink:href="Pictures/missing.png"/></draw:frame>After picture.</text:p>"#,
+        r#"<draw:image xlink:href="Pictures/missing.png"/></draw:frame>After picture."#,
+        r#"<office:annotation><text:p>Second comment</text:p></office:annotation></text:p>"#,
     );
     let (text, log) = output(odt(&content(styles, body), &[]), Format::Text);
     assert_eq!(text, "Kept text.\n\nAfter picture.\n");
+    // The skips of a kind are counted: one line for each kind.
     assert_eq!(
         log,
         [
-            "odf: skipping text:deletion (a tracked deletion)",
-            "odf: skipping office:annotation (a comment)",
-            "odf: skipping draw:image Pictures/missing.png: not in the package",
+            "odf: skipping draw:image \"Pictures/missing.png\": not in the package",
+            "odf: skipping 1 text:deletion (tracked deletions)",
+            "odf: skipping 2 office:annotation (comments)",
             "odf: the styles of text and paragraphs (fonts, colours, sizes) are not read",
         ]
     );

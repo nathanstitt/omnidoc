@@ -7,8 +7,9 @@
 //!
 //! The styles of runs and paragraphs (fonts, colours, sizes) are not read.
 //! Comments, tracked deletions and pictures that cannot be shown are left
-//! out. Each such case is one `tracing` WARN line that names the ODF
-//! element.
+//! out. Each such case gives a `tracing` WARN line that names the ODF
+//! element; comments and tracked deletions give one line for each kind,
+//! with the count, at the end of the document.
 
 use std::collections::HashMap;
 
@@ -35,6 +36,10 @@ pub(crate) const MAX_DEPTH: usize = 256;
 
 /// The cap on the spaces of one `text:s`.
 const MAX_SPACES: usize = 1000;
+
+/// The cap on the spaces that `text:s` gives in one document: past it,
+/// each `text:s` gives one space.
+const MAX_EXPANDED_SPACES: usize = 1 << 20;
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
@@ -297,20 +302,29 @@ impl Styles {
     }
 }
 
-/// Reads the list styles of `styles.xml`. A part that is not well-formed
-/// keeps the styles before the error, with a log line.
+/// Reads the list styles of `office:styles` in `styles.xml`: the body
+/// cannot name the automatic styles of `styles.xml` (ODF 1.3 Part 3,
+/// 3.15.3). A part that is not well-formed keeps the styles before the
+/// error, with a log line.
 fn read_styles(data: &[u8], styles: &mut Styles) {
     let mut dec = NsDecoder::new(data);
     let mut current: Option<String> = None;
+    let mut in_styles = false;
     loop {
         match dec.token() {
             Ok(Some(NsToken::Start(el))) => {
-                if is(&el.name, TEXT, "list-style") {
-                    current = el.attr_in("name", &[STYLE]).map(str::to_string);
+                if is(&el.name, OFFICE, "styles") {
+                    in_styles = true;
+                } else if is(&el.name, TEXT, "list-style") {
+                    current = el
+                        .attr_in("name", &[STYLE])
+                        .filter(|_| in_styles)
+                        .map(str::to_string);
                 } else {
                     styles.take(&el, current.as_deref());
                 }
             }
+            Ok(Some(NsToken::End(name))) if is(&name, OFFICE, "styles") => in_styles = false,
             Ok(Some(NsToken::End(name))) if is(&name, TEXT, "list-style") => current = None,
             Ok(Some(_)) => {}
             Ok(None) => return,
@@ -341,12 +355,13 @@ fn length_px(s: &str) -> Option<f64> {
     (px.is_finite() && px > 0.0).then_some(px)
 }
 
-/// The MIME type of a picture that the HTML pipeline shows, or `None`.
-fn picture_mime(data: &[u8], name: &str) -> Option<&'static str> {
+/// The MIME type of a picture that the HTML pipeline shows, or `None`. The
+/// content decides, not the name: a name can be false.
+fn picture_mime(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
         return Some("image/gif");
     }
-    match crate::detect::detect_format(data, name) {
+    match crate::detect::detect_format(data, "") {
         Format::Png => Some("image/png"),
         Format::Jpeg => Some("image/jpeg"),
         Format::Svg => Some("image/svg+xml"),
@@ -605,6 +620,13 @@ struct Converter<'p, 'a> {
     /// The text of an `office:binary-data`.
     binary: String,
     depth_logged: bool,
+    cap_logged: bool,
+    /// The spaces that `text:s` gave, for [`MAX_EXPANDED_SPACES`].
+    spaces: usize,
+    spaces_logged: bool,
+    /// The `office:annotation` and the `text:deletion` that were skipped.
+    annotations: usize,
+    deletions: usize,
     /// The last element started, for an error.
     element: String,
 }
@@ -635,6 +657,11 @@ impl<'p, 'a> Converter<'p, 'a> {
             counters: HashMap::new(),
             binary: String::new(),
             depth_logged: false,
+            cap_logged: false,
+            spaces: 0,
+            spaces_logged: false,
+            annotations: 0,
+            deletions: 0,
             element: String::new(),
         }
     }
@@ -652,7 +679,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                     self.depth += 1;
                     if let Some(skip) = &self.skip {
                         if skip.kind == SkipKind::TrackedChanges && is(&el.name, TEXT, "deletion") {
-                            tracing::warn!("odf: skipping text:deletion (a tracked deletion)");
+                            self.deletions += 1;
                         }
                         continue;
                     }
@@ -750,11 +777,16 @@ impl<'p, 'a> Converter<'p, 'a> {
                 Open::Nothing
             }
             (OFFICE, "annotation") => {
-                tracing::warn!("odf: skipping office:annotation (a comment)");
+                self.annotations += 1;
                 self.skip_element(SkipKind::Silent);
                 return;
             }
             (OFFICE, "binary-data") if self.opens.last() == Some(&Open::Image) => Open::BinaryData,
+            // Data that is not of a picture is not text.
+            (OFFICE, "binary-data") => {
+                self.skip_element(SkipKind::Silent);
+                return;
+            }
             (TEXT, "tracked-changes") => {
                 self.skip_element(SkipKind::TrackedChanges);
                 return;
@@ -775,6 +807,19 @@ impl<'p, 'a> Converter<'p, 'a> {
                     .and_then(|c| c.trim().parse::<usize>().ok())
                     .unwrap_or(1)
                     .clamp(1, MAX_SPACES);
+                // A hostile file of `text:s` would grow its HTML many times.
+                let n = if self.spaces_logged || self.spaces + n > MAX_EXPANDED_SPACES {
+                    if !self.spaces_logged {
+                        tracing::warn!(
+                            "odf: text:s gives one space after {MAX_EXPANDED_SPACES} spaces in the document"
+                        );
+                        self.spaces_logged = true;
+                    }
+                    1
+                } else {
+                    self.spaces += n;
+                    n
+                };
                 let spaces = " ".repeat(n);
                 self.write(&format!(
                     "<span style=\"white-space:pre-wrap\">{spaces}</span>"
@@ -827,6 +872,10 @@ impl<'p, 'a> Converter<'p, 'a> {
                 Open::Close("</rt>")
             }
             (TABLE, "table") => {
+                if self.cells_capped() {
+                    self.skip_element(SkipKind::Silent);
+                    return;
+                }
                 self.write("<table>\n");
                 self.tables.push(0);
                 Open::Table
@@ -839,6 +888,11 @@ impl<'p, 'a> Converter<'p, 'a> {
                 Open::HeaderRows
             }
             (TABLE, "table-row") => {
+                // At the cap, the row is not opened: no empty row.
+                if self.cells_capped() {
+                    self.cut_table();
+                    return;
+                }
                 self.write("<tr>");
                 Open::Close("</tr>\n")
             }
@@ -896,6 +950,11 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         if is(&el.name, TEXT, "list-style") {
             self.list_style = el.attr_in("name", &[STYLE]).map(str::to_string);
+            // A list style of content.xml replaces one of styles.xml with
+            // the same name as a whole: its levels are not mixed in.
+            if let Some(name) = &self.list_style {
+                self.styles.lists.remove(name);
+            }
             return Open::ListStyle;
         }
         self.styles.take(el, self.list_style.as_deref());
@@ -928,7 +987,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         if ordered && continues {
             let key = (style.clone().unwrap_or_default(), level);
             if let Some(n) = self.counters.get(&key) {
-                next = n + 1;
+                next = n.saturating_add(1);
             }
         }
         let tag = if ordered {
@@ -983,27 +1042,46 @@ impl<'p, 'a> Converter<'p, 'a> {
         Open::Close("</li>\n")
     }
 
+    /// Whether the cap on cells is reached; the first time, the line for
+    /// the document is written.
+    fn cells_capped(&mut self) -> bool {
+        if self.cells < self.cell_cap {
+            return false;
+        }
+        if !self.cap_logged {
+            tracing::warn!(
+                "odf: skipping the rest of table:table and the later tables: more than {} cells in the document",
+                self.cell_cap
+            );
+            self.cap_logged = true;
+        }
+        true
+    }
+
+    /// Closes the innermost open table, and skips the rest of it, from the
+    /// element that just started (a row or a cell).
+    fn cut_table(&mut self) {
+        let Some(table) = self.opens.iter().rposition(|o| *o == Open::Table) else {
+            self.skip_element(SkipKind::Silent);
+            return;
+        };
+        while self.opens.len() > table {
+            if let Some(open) = self.opens.pop() {
+                self.end(open);
+            }
+        }
+        // The table is at depth `table + 1`: its end tag ends the skip.
+        self.skip = Some(Skip {
+            until: table,
+            kind: SkipKind::Silent,
+        });
+    }
+
     /// A table cell, or `None` when the cap on cells is reached: then the
     /// rest of the table is skipped.
     fn cell(&mut self, el: &StartElement) -> Option<Open> {
-        if self.cells >= self.cell_cap {
-            let Some(table) = self.opens.iter().rposition(|o| *o == Open::Table) else {
-                self.skip_element(SkipKind::Silent);
-                return None;
-            };
-            tracing::warn!(
-                "odf: skipping the rest of table:table: more than {} cells in the document",
-                self.cell_cap
-            );
-            while self.opens.len() > table + 1 {
-                if let Some(open) = self.opens.pop() {
-                    self.end(open);
-                }
-            }
-            self.skip = Some(Skip {
-                until: table + 1,
-                kind: SkipKind::Silent,
-            });
+        if self.cells_capped() {
+            self.cut_table();
             return None;
         }
         self.cells += 1;
@@ -1072,7 +1150,11 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
         match self.picture(&href) {
             Ok((mime, data)) => self.give_image(mime, &data),
-            Err(reason) => self.frame_failure(format!("odf: skipping draw:image {href}: {reason}")),
+            // The name is quoted and escaped: a new line in it cannot
+            // start a false log line.
+            Err(reason) => {
+                self.frame_failure(format!("odf: skipping draw:image {href:?}: {reason}"))
+            }
         }
         self.skip_element(SkipKind::Silent);
         None
@@ -1092,7 +1174,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             }
         }
         let data = data.map_err(|e| e.reason())?;
-        let mime = picture_mime(&data, &name).ok_or("not a PNG, JPEG, GIF or SVG picture")?;
+        let mime = picture_mime(&data).ok_or("not a PNG, JPEG, GIF or SVG picture")?;
         Ok((mime, data))
     }
 
@@ -1142,7 +1224,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                 match list {
                     Some(l) if l.ordered => {
                         let key = (l.style.unwrap_or_default(), l.level);
-                        self.counters.insert(key, l.next - 1);
+                        self.counters.insert(key, l.next.saturating_sub(1));
                         self.write("</ol>\n");
                     }
                     _ => self.write("</ul>\n"),
@@ -1199,7 +1281,7 @@ impl<'p, 'a> Converter<'p, 'a> {
                     .collect();
                 self.binary.clear();
                 let data = base64::engine::general_purpose::STANDARD.decode(text.as_bytes());
-                let mime = data.as_deref().ok().and_then(|d| picture_mime(d, ""));
+                let mime = data.as_deref().ok().and_then(picture_mime);
                 match (data, mime) {
                     (Ok(d), Some(mime)) => self.give_image(mime, &d),
                     (Err(_), _) => self.frame_failure(
@@ -1246,6 +1328,20 @@ impl<'p, 'a> Converter<'p, 'a> {
 
     /// The HTML document: the body, then the notes.
     fn finish(mut self) -> Vec<u8> {
+        // One line for each kind, with the count: a hostile file of many
+        // comments does not flood the log.
+        if self.deletions > 0 {
+            tracing::warn!(
+                "odf: skipping {} text:deletion (tracked deletions)",
+                self.deletions
+            );
+        }
+        if self.annotations > 0 {
+            tracing::warn!(
+                "odf: skipping {} office:annotation (comments)",
+                self.annotations
+            );
+        }
         if self.styles.has_styles {
             tracing::warn!(
                 "odf: the styles of text and paragraphs (fonts, colours, sizes) are not read"
@@ -1503,6 +1599,8 @@ mod tests {
             r#"<text:p><draw:frame><draw:image xlink:href="Pictures/a.bmp"/></draw:frame></text:p>"#,
             r#"<text:p><draw:frame><draw:image xlink:href="https://example.org/a.png"/></draw:frame></text:p>"#,
             r#"<text:p><draw:frame><draw:image xlink:href="../outside.png"/></draw:frame></text:p>"#,
+            // A new line in the name cannot start a false log line.
+            r#"<text:p><draw:frame><draw:image xlink:href="a&#10;odf: forged"/></draw:frame></text:p>"#,
             r#"<text:p><draw:frame><draw:object xlink:href="./Object 1"/></draw:frame></text:p>"#,
             r#"<text:p><draw:frame><draw:image><office:binary-data>@@</office:binary-data></draw:image></draw:frame></text:p>"#,
             r#"<text:p><draw:frame><draw:image><office:binary-data>Qk0=</office:binary-data></draw:image></draw:frame></text:p>"#,
@@ -1518,9 +1616,10 @@ mod tests {
         assert_eq!(
             log,
             [
-                "odf: skipping draw:image Pictures/a.bmp: not a PNG, JPEG, GIF or SVG picture",
-                "odf: skipping draw:image https://example.org/a.png: not in the package",
-                "odf: skipping draw:image ../outside.png: not in the package",
+                "odf: skipping draw:image \"Pictures/a.bmp\": not a PNG, JPEG, GIF or SVG picture",
+                "odf: skipping draw:image \"https://example.org/a.png\": not in the package",
+                "odf: skipping draw:image \"../outside.png\": not in the package",
+                "odf: skipping draw:image \"a\\nodf: forged\": not in the package",
                 "odf: skipping draw:object (an embedded object with no picture)",
                 "odf: skipping draw:image (embedded data): not base64",
                 "odf: skipping draw:image (embedded data): not a PNG, JPEG, GIF or SVG picture",
@@ -1568,29 +1667,160 @@ mod tests {
         );
     }
 
-    /// The cap on cells skips the rest of the table, with its line; the
-    /// table is closed and the text after it is read. The twin at the cap
-    /// keeps each cell.
+    /// The cap on cells skips the rest of the table and each later table,
+    /// with one line for the document; the table is closed and the text
+    /// after it is read. The twin at the cap keeps each cell.
     #[test]
     fn the_cell_cap_cuts_the_table() {
         let table = concat!(
             r#"<table:table><table:table-row><table:table-cell><text:p>1</text:p></table:table-cell>"#,
             r#"<table:table-cell><text:p>2</text:p></table:table-cell></table:table-row>"#,
-            r#"<table:table-row><table:table-cell><text:p>3</text:p></table:table-cell></table:table-row></table:table>"#,
+            r#"<table:table-row><table:table-cell><text:p>3</text:p></table:table-cell></table:table-row>"#,
+            r#"<table:table-row><table:table-cell><text:p>4</text:p></table:table-cell></table:table-row>"#,
+            r#"<table:table-row><table:table-cell><text:p>5</text:p></table:table-cell></table:table-row></table:table>"#,
+            r#"<text:p>Between</text:p>"#,
+            r#"<table:table><table:table-row><table:table-cell><text:p>6</text:p></table:table-cell></table:table-row></table:table>"#,
             r#"<text:p>After</text:p>"#,
         );
         let (html, log) = convert(Format::Odt, &content("", table), &[], 2);
         assert_eq!(
             html,
-            "<table>\n<tr><td><p>1</p>\n</td><td><p>2</p>\n</td></tr>\n<tr></tr>\n</table>\n<p>After</p>\n"
+            "<table>\n<tr><td><p>1</p>\n</td><td><p>2</p>\n</td></tr>\n</table>\n<p>Between</p>\n<p>After</p>\n"
         );
         assert_eq!(
             log,
-            ["odf: skipping the rest of table:table: more than 2 cells in the document"]
+            ["odf: skipping the rest of table:table and the later tables: more than 2 cells in the document"]
         );
-        let (html, log) = convert(Format::Odt, &content("", table), &[], 3);
-        assert!(html.contains("<td><p>3</p>"), "{html}");
+        // The cap reached in a row: the row keeps its cells before the cap.
+        let (html, log) = convert(Format::Odt, &content("", table), &[], 1);
+        assert_eq!(
+            html,
+            "<table>\n<tr><td><p>1</p>\n</td></tr>\n</table>\n<p>Between</p>\n<p>After</p>\n"
+        );
+        assert_eq!(log.len(), 1, "{log:?}");
+        let (html, log) = convert(Format::Odt, &content("", table), &[], 6);
+        assert!(html.contains("<td><p>6</p>"), "{html}");
         assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// A picture is known by its content, not by its name.
+    #[test]
+    fn a_picture_is_known_by_its_content() {
+        let svg = br#"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#;
+        let body = concat!(
+            r#"<text:p><draw:frame><draw:image xlink:href="Pictures/fake.png"/></draw:frame></text:p>"#,
+            r#"<text:p><draw:frame><draw:image xlink:href="Pictures/real.png"/></draw:frame></text:p>"#,
+            r#"<text:p><draw:frame><draw:image xlink:href="Pictures/real.bin"/></draw:frame></text:p>"#,
+        );
+        let (html, log) = convert(
+            Format::Odt,
+            &content("", body),
+            &[
+                ("Pictures/fake.png", b"random bytes, not a picture"),
+                ("Pictures/real.png", PNG),
+                ("Pictures/real.bin", svg),
+            ],
+            MAX_EXPANDED_CELLS,
+        );
+        assert_eq!(
+            log,
+            ["odf: skipping draw:image \"Pictures/fake.png\": not a PNG, JPEG, GIF or SVG picture"]
+        );
+        assert_eq!(html.matches("data:image/png;base64,").count(), 1, "{html}");
+        assert_eq!(
+            html.matches("data:image/svg+xml;base64,").count(),
+            1,
+            "{html}"
+        );
+    }
+
+    /// The spaces of `text:s` have a cap for each document; past it each
+    /// `text:s` gives one space, with one line. The twin under the cap has
+    /// each space and no line.
+    #[test]
+    fn the_spaces_have_a_cap() {
+        let count = |html: &str| html.bytes().filter(|b| *b == b' ').count();
+        let spaces = |n: usize| r#"<text:s text:c="1000"/>"#.repeat(n);
+        let under = MAX_EXPANDED_SPACES / 1000;
+        let (html, log) = body("", &format!("<text:p>{}</text:p>", spaces(under)));
+        let markup = count(r#"<span style="white-space:pre-wrap"></span>"#);
+        assert_eq!(count(&html), under * 1000 + under * markup);
+        assert_eq!(log, Vec::<String>::new());
+        let (html, log) = body("", &format!("<text:p>{}</text:p>", spaces(under + 3)));
+        assert_eq!(count(&html), under * 1000 + 3 + (under + 3) * markup);
+        assert_eq!(
+            log,
+            [format!(
+                "odf: text:s gives one space after {MAX_EXPANDED_SPACES} spaces in the document"
+            )]
+        );
+    }
+
+    /// `office:binary-data` that is not the data of a picture is not text.
+    #[test]
+    fn stray_binary_data_is_not_text() {
+        let (html, log) = body(
+            "",
+            "<text:p>a<office:binary-data>QUJD</office:binary-data>b</text:p>",
+        );
+        assert_eq!(html, "<p>ab</p>\n");
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// The list styles of `styles.xml` are those of `office:styles`; a
+    /// list style of `content.xml` with the same name replaces one of
+    /// them as a whole.
+    #[test]
+    fn list_styles_of_content_win() {
+        let styles_xml = format!(
+            concat!(
+                r#"<office:document-styles {}><office:styles>"#,
+                r#"<text:list-style style:name="S"><text:list-level-style-bullet text:level="1"/>"#,
+                r#"<text:list-level-style-number text:level="2"/></text:list-style></office:styles>"#,
+                r#"<office:automatic-styles><text:list-style style:name="A">"#,
+                r#"<text:list-level-style-number text:level="1"/></text:list-style></office:automatic-styles>"#,
+                r#"</office:document-styles>"#,
+            ),
+            NS
+        );
+        let auto = r#"<text:list-style style:name="S"><text:list-level-style-number text:level="1"/></text:list-style>"#;
+        let body = concat!(
+            r#"<text:list text:style-name="S"><text:list-item><text:p>s</text:p>"#,
+            r#"<text:list><text:list-item><text:p>s2</text:p></text:list-item></text:list></text:list-item></text:list>"#,
+            r#"<text:list text:style-name="A"><text:list-item><text:p>a</text:p></text:list-item></text:list>"#,
+        );
+        let (html, _) = convert(
+            Format::Odt,
+            &content(auto, body),
+            &[("styles.xml", styles_xml.as_bytes())],
+            MAX_EXPANDED_CELLS,
+        );
+        assert_eq!(
+            html,
+            concat!(
+                "<ol>\n<li><p>s</p>\n<ul>\n<li><p>s2</p>\n</li>\n</ul>\n</li>\n</ol>\n",
+                "<ul>\n<li><p>a</p>\n</li>\n</ul>\n",
+            )
+        );
+    }
+
+    #[test]
+    fn extreme_start_values_do_not_overflow() {
+        // An empty list that starts at the least number, then a list that
+        // continues it.
+        let auto = r#"<text:list-style style:name="M"><text:list-level-style-number text:level="1" text:start-value="-9223372036854775808"/></text:list-style>"#;
+        let lists = concat!(
+            r#"<text:list text:style-name="M"></text:list>"#,
+            r#"<text:list text:style-name="M" text:continue-numbering="true"><text:list-item><text:p>x</text:p></text:list-item></text:list>"#,
+        );
+        let (html, _) = body(auto, lists);
+        assert_eq!(
+            html,
+            concat!(
+                "<ol start=\"-9223372036854775808\">\n</ol>\n",
+                "<ol start=\"-9223372036854775807\">\n<li><p>x</p>\n</li>\n</ol>\n",
+            )
+        );
     }
 
     #[test]
