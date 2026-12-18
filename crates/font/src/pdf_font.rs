@@ -420,9 +420,19 @@ struct Type0Font {
     /// CID to width in em units.
     widths: HashMap<i64, f64>,
     to_unicode: Option<HashMap<u32, u32>>,
-    /// The `/CIDToGIDMap` stream; `None` is the identity.
-    cid_to_gid: Option<Vec<u8>>,
+    cid_to_gid: CidToGid,
     style: FontStyle,
+}
+
+/// How a CID selects a glyph of the program.
+enum CidToGid {
+    /// The CID is the glyph id.
+    Identity,
+    /// A `/CIDToGIDMap` stream: the glyph id of each CID in two bytes.
+    Stream(Vec<u8>),
+    /// The charset of a CID-keyed CFF program of a `CIDFontType0`: the
+    /// glyph id of each CID (ISO 32000-1, 9.7.4.2).
+    Charset(Vec<u32>),
 }
 
 impl Type0Font {
@@ -448,11 +458,21 @@ impl Type0Font {
             .and_then(number)
             .map_or(1.0, |w| w / 1000.0);
         let w = doc.get_array(cid_font.get("W"));
-        let cid_to_gid = doc.get_stream(cid_font.get("CIDToGIDMap")).and_then(|s| {
+        let stream = doc.get_stream(cid_font.get("CIDToGIDMap")).and_then(|s| {
             doc.decoded_stream(&s)
                 .ok()
                 .map(|(data, _)| data.into_owned())
         });
+        let is_type0 = doc
+            .get_name(cid_font.get("Subtype"))
+            .is_some_and(|s| s == "CIDFontType0");
+        let cid_to_gid = match stream {
+            Some(map) => CidToGid::Stream(map),
+            None => match program.cff_cid_glyphs().filter(|_| is_type0) {
+                Some(glyphs) => CidToGid::Charset(glyphs),
+                None => CidToGid::Identity,
+            },
+        };
         // The base font name of the Type 0 font is the CIDFont name with
         // the CMap name after it.
         let base_font = doc
@@ -471,11 +491,12 @@ impl Type0Font {
 
     fn gid(&self, cid: u32) -> u32 {
         let gid = match &self.cid_to_gid {
-            None => cid,
-            Some(map) => match map.get(2 * cid as usize..2 * cid as usize + 2) {
+            CidToGid::Identity => cid,
+            CidToGid::Stream(map) => match map.get(2 * cid as usize..2 * cid as usize + 2) {
                 Some(b) => u32::from(u16::from_be_bytes([b[0], b[1]])),
                 None => 0,
             },
+            CidToGid::Charset(glyphs) => glyphs.get(cid as usize).copied().unwrap_or(0),
         };
         if gid < self.program.num_glyphs() {
             gid

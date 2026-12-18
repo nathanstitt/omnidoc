@@ -68,7 +68,10 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   (FontFile3), classic Type1 (FontFile, eexec), Type0/CIDFont (Identity-H/V), and symbolic subset
   TrueType. An embedded sfnt with no `cmap` table (PDF does not require one for CIDFontType2) loads
   with an empty `cmap` added, so glyphs come from `/CIDToGIDMap`, glyph names, or raw codes; web
-  fonts without a `cmap` are still rejected, as browsers do. **A malformed font program cannot take the process down**:
+  fonts without a `cmap` are still rejected, as browsers do. A CIDFontType0 with a CID-keyed CFF
+  program (bare, or the `CFF ` table of an OpenType file) and no `/CIDToGIDMap` finds the glyph of
+  a CID through the CFF charset (ISO 32000-1, 9.7.4.2); a name-keyed CFF takes the CID as the
+  glyph id. **A malformed font program cannot take the process down**:
   the font parse (`crates/font`, on `skrifa`) checks the bounds of its tables, and a malformed
   program is a load failure, not a panic. It
   matters because a font program is untrusted document input, embedded in a PDF or fetched as a web

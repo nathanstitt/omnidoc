@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use std::fmt;
 
 use omnidoc_render::{Path, Point};
+use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::tables::os2::SelectionFlags;
 use skrifa::raw::{FontRef, TableProvider};
-use skrifa::{font::Kind, DrawMemory, Font, GlyphId, PathSink, ScalerFont};
+use skrifa::{font::Kind, DrawMemory, Font, GlyphId, PathSink, ScalerFont, Tag};
 
 use crate::glyf::{GlyfTables, Seg};
 use crate::glyph_names::glyph_to_rune;
@@ -150,6 +151,38 @@ impl Program {
 
     pub fn num_glyphs(&self) -> u32 {
         self.num_glyphs
+    }
+
+    /// The glyph id of each CID of a CID-keyed CFF program (a bare CFF, or
+    /// the `CFF ` table of an OpenType file), from its charset: the index is
+    /// the CID. A CID that no glyph has gives glyph 0; of two glyphs with
+    /// one CID, the first wins. `None` if the program is not a CID-keyed
+    /// CFF.
+    pub fn cff_cid_glyphs(&self) -> Option<Vec<u32>> {
+        let cff_data = match self.kind {
+            ProgramKind::Cff => &self.data[..],
+            ProgramKind::TrueType => self.sfnt()?.table_data(Tag::new(b"CFF "))?.as_bytes(),
+            ProgramKind::Type1 => return None,
+        };
+        let cff = CffFontRef::new_cff(cff_data, 0, None).ok()?;
+        if !cff.is_cid() {
+            return None;
+        }
+        let num_glyphs = cff.num_glyphs();
+        let mut glyphs: Vec<u32> = Vec::new();
+        for (gid, cid) in cff.charset()?.iter() {
+            let (gid, cid) = (gid.to_u32(), usize::from(cid.to_u16()));
+            if gid >= num_glyphs {
+                break;
+            }
+            if cid >= glyphs.len() {
+                glyphs.resize(cid + 1, 0);
+            }
+            if cid != 0 && glyphs[cid] == 0 {
+                glyphs[cid] = gid;
+            }
+        }
+        Some(glyphs)
     }
 
     /// The underlying font, for shaping and for the tables that this type

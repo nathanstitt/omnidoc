@@ -220,6 +220,7 @@ fn font_pdf_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
         ("seed-cff-type1c.pdf", cff_pdf::type1c()),
         ("seed-cff-cid.pdf", cff_pdf::cid()),
         ("seed-cff-opentype.pdf", cff_pdf::opentype()),
+        ("seed-cff-opentype-cid.pdf", cff_pdf::opentype_cid()),
     ];
     for (name, pdf) in cff {
         let out = corpus.join("open_pdf").join(name);

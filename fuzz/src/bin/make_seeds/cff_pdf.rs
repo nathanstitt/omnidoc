@@ -1,10 +1,11 @@
 //! PDFs that embed a small CFF font program made here (no font file of a
 //! third party): as a bare CFF of a simple font, as a CID-keyed CFF of a
-//! Type 0 font, and in an OpenType file.
+//! Type 0 font, and in an OpenType file (name-keyed and CID-keyed).
 //!
 //! The font has four glyphs: `.notdef`, `A` (a triangle), `B` (a box) and
-//! `C` (a curve). In the CID-keyed program, the CIDs of A, B and C are 1, 2
-//! and 3, the same as their glyph ids.
+//! `C` (a curve). In the CID-keyed program, the CIDs of A, B and C are
+//! [`CIDS`], not their glyph ids 1, 2 and 3: the charset maps a CID to its
+//! glyph (ISO 32000-1, 9.7.4.2).
 
 /// Type 2 charstring operators (Adobe TN 5177).
 const HLINETO: u8 = 6;
@@ -32,6 +33,12 @@ const SID_A: u16 = 34;
 const FIRST_CUSTOM_SID: i32 = 391;
 
 const GLYPHS: u16 = 4;
+/// The CIDs of the glyphs A, B and C (glyph ids 1, 2 and 3) in the
+/// CID-keyed program. CID 3 is the glyph id of C, so a reader that takes a
+/// CID for a glyph id shows the wrong outline, not an empty one.
+const CIDS: [u16; 3] = [3, 1, 2];
+/// The CIDs of A, B and C in a name-keyed program: the glyph ids.
+const GLYPH_IDS: [u16; 3] = [1, 2, 3];
 /// The advance widths of the glyphs, in the 1000-unit charstring space.
 const WIDTHS: [i32; 4] = [500, 600, 600, 800];
 
@@ -206,10 +213,11 @@ fn cff(cid_keyed: bool) -> Vec<u8> {
     };
     let global_subrs = index(&[]);
     let charset = if cid_keyed {
-        // Format 2: one range of CIDs 1 to 3.
-        let mut c = vec![2];
-        c.extend(1u16.to_be_bytes());
-        c.extend((GLYPHS - 2).to_be_bytes());
+        // Format 0: the CID of each glyph after .notdef.
+        let mut c = vec![0];
+        for cid in CIDS {
+            c.extend(cid.to_be_bytes());
+        }
         c
     } else {
         // Format 0: a name id for each glyph after .notdef.
@@ -272,9 +280,9 @@ fn cff(cid_keyed: bool) -> Vec<u8> {
     out
 }
 
-/// An OpenType file with the name-keyed CFF program: head, hhea, maxp,
-/// hmtx and a cmap of A, B and C. It has no name, OS/2 or post table.
-fn otf() -> Vec<u8> {
+/// An OpenType file with the CFF program: head, hhea, maxp, hmtx and a
+/// cmap of A, B and C. It has no name, OS/2 or post table.
+fn otf(cid_keyed: bool) -> Vec<u8> {
     let mut head = Vec::new();
     head.extend(0x0001_0000u32.to_be_bytes()); // version
     head.extend(0x0001_0000u32.to_be_bytes()); // fontRevision
@@ -331,7 +339,7 @@ fn otf() -> Vec<u8> {
     cmap.extend(sub);
 
     sfnt(&[
-        (*b"CFF ", cff(false)),
+        (*b"CFF ", cff(cid_keyed)),
         (*b"cmap", cmap),
         (*b"head", head),
         (*b"hhea", hhea),
@@ -433,17 +441,29 @@ fn page_pdf(text: &str, font: String, file: (&str, Vec<u8>), more: &[String]) ->
     pdf(&objects)
 }
 
+/// The Identity-H codes of A, B and C: their CIDs, two bytes each.
+fn cid_codes(cids: [u16; 3]) -> Vec<u8> {
+    cids.iter().flat_map(|c| c.to_be_bytes()).collect()
+}
+
 /// A Type 0 font of Identity-H codes, with the CIDFontType0 object 8 over
-/// the font file `file`.
-fn type0_pdf(file: (&str, Vec<u8>)) -> Vec<u8> {
+/// the font file `file`, whose glyphs A, B and C have the CIDs `cids`. The
+/// page shows A, B and C.
+fn type0_pdf(file: (&str, Vec<u8>), cids: [u16; 3]) -> Vec<u8> {
+    let widths: String = cids
+        .iter()
+        .zip(&WIDTHS[1..])
+        .map(|(cid, w)| format!("{cid} [{w}] "))
+        .collect();
     let cid_font = format!(
         "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Seed \
          /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
-         /FontDescriptor 6 0 R /DW {} /W [1 [{} {} {}]] >>",
-        WIDTHS[0], WIDTHS[1], WIDTHS[2], WIDTHS[3]
+         /FontDescriptor 6 0 R /DW {} /W [{widths}] >>",
+        WIDTHS[0]
     );
+    let text: String = cid_codes(cids).iter().map(|b| format!("{b:02X}")).collect();
     page_pdf(
-        "<000100020003>",
+        &format!("<{text}>"),
         "<< /Type /Font /Subtype /Type0 /BaseFont /Seed /Encoding /Identity-H \
          /DescendantFonts [8 0 R] >>"
             .to_string(),
@@ -465,12 +485,19 @@ pub fn type1c() -> Vec<u8> {
 
 /// A Type 0 font, `/CIDFontType0` with `/FontFile3 /Subtype /CIDFontType0C`.
 pub fn cid() -> Vec<u8> {
-    type0_pdf(("CIDFontType0C", cff(true)))
+    type0_pdf(("CIDFontType0C", cff(true)), CIDS)
 }
 
-/// A Type 0 font, `/CIDFontType0` with `/FontFile3 /Subtype /OpenType`.
+/// A Type 0 font, `/CIDFontType0` with `/FontFile3 /Subtype /OpenType`
+/// over the name-keyed program.
 pub fn opentype() -> Vec<u8> {
-    type0_pdf(("OpenType", otf()))
+    type0_pdf(("OpenType", otf(false)), GLYPH_IDS)
+}
+
+/// A Type 0 font, `/CIDFontType0` with `/FontFile3 /Subtype /OpenType`
+/// over the CID-keyed program.
+pub fn opentype_cid() -> Vec<u8> {
+    type0_pdf(("OpenType", otf(true)), CIDS)
 }
 
 #[cfg(test)]
@@ -517,18 +544,28 @@ mod tests {
         assert_seed_glyphs(&glyphs(pdf, b"ABC"));
     }
 
+    // The charset of a CID-keyed CFF maps a CID to its glyph; a CID is not
+    // a glyph id (ISO 32000-1, 9.7.4.2).
     #[test]
     fn a_type0_font_reads_the_cid_keyed_cff() {
         let pdf = cid();
         assert!(contains(&pdf, b"/CIDFontType0C"));
-        assert_seed_glyphs(&glyphs(pdf, &[0, 1, 0, 2, 0, 3]));
+        assert_seed_glyphs(&glyphs(pdf, &cid_codes(CIDS)));
     }
 
     #[test]
     fn a_type0_font_reads_the_cff_of_an_opentype_file() {
         let pdf = opentype();
         assert!(contains(&pdf, b"/OpenType"));
-        assert_seed_glyphs(&glyphs(pdf, &[0, 1, 0, 2, 0, 3]));
+        assert_seed_glyphs(&glyphs(pdf, &cid_codes(GLYPH_IDS)));
+    }
+
+    // The rule is the same for a CID-keyed CFF table in an OpenType file.
+    #[test]
+    fn a_type0_font_reads_the_cid_keyed_cff_of_an_opentype_file() {
+        let pdf = opentype_cid();
+        assert!(contains(&pdf, b"/OpenType"));
+        assert_seed_glyphs(&glyphs(pdf, &cid_codes(CIDS)));
     }
 
     fn contains(data: &[u8], s: &[u8]) -> bool {

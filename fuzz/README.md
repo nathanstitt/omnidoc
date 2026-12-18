@@ -71,9 +71,13 @@ one run in the fuzz build is a finding to fix in the code.
     CFF (`/FontFile3 /Subtype /Type1C`, standard encoding).
   - `seed-cff-cid.pdf`: a Type0 font (Identity-H, `/CIDFontType0`) with a
     CID-keyed CFF (`/FontFile3 /Subtype /CIDFontType0C`: ROS, FDArray,
-    FDSelect, a charset of CIDs).
+    FDSelect, a charset that gives the glyphs CIDs other than their glyph
+    ids).
   - `seed-cff-opentype.pdf`: the same Type0 font with an OpenType file
-    (`/FontFile3 /Subtype /OpenType`: CFF, cmap, head, hhea, hmtx, maxp).
+    (`/FontFile3 /Subtype /OpenType`: CFF, cmap, head, hhea, hmtx, maxp) of
+    the name-keyed CFF.
+  - `seed-cff-opentype-cid.pdf`: the same OpenType file of the CID-keyed
+    CFF.
 
   `make_seeds` makes the CFF program itself (`src/bin/make_seeds/cff_pdf.rs`,
   no font file of a third party): four glyphs, drawn with the charstring
@@ -91,8 +95,7 @@ files of `testdata/pdf-gen/`), `testdata/htmldoc/index.html` and
 keep each embedded font format: `testdata/external/pdf/pdflatex-forms.pdf` and
 `pdflatex-4-pages.pdf` (under the cap) embed Type 1 fonts (`/FontFile`), and
 the seeds above embed TrueType and CFF fonts. The CFF seeds have no
-subroutines, hints, seac accents or Type 2 arithmetic operators, and the CIDs of
-the CID-keyed program are the same as its glyph ids.
+subroutines, hints, seac accents or Type 2 arithmetic operators.
 
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the
