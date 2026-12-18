@@ -2558,7 +2558,11 @@ mod tests {
             html,
             "<section>\n<div>\n<p>one</p>\n</div>\n</section>\n<section style=\"break-before: page\">\n<div>\n<p>two</p>\n</div>\n</section>\n"
         );
-        assert!(!html.contains("Footer text") && !html.contains("Date text"));
+        assert!(
+            !html.contains("Footer text")
+                && !html.contains("Date text")
+                && !html.contains("Settings text")
+        );
         assert_eq!(
             log,
             [

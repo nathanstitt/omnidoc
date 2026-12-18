@@ -12,7 +12,7 @@ Status legend: ☐ open · ◐ in progress.
 
 ## Where it stands
 
-**41 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
+**51 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
 after the port to Rust, the code names were changed to the Rust names, and the two items that
 applied only to the Go rasterizer (per-glyph paint allocations, `over()` alpha) were removed. The
 Go defects that the port kept are listed in [port/PORTING.md](port/PORTING.md), section
@@ -212,6 +212,32 @@ trusting any entry that has aged** — grep for the claimed symptom first.
 - ☐ **L4. Encrypted workbooks.** *Low.* A `FILEPASS` record gives `omnidoc_xls::Error::Encrypted`, including
   the RC4 "VelvetSweatshop" default password Excel uses for write-protected files. Decryption is
   not implemented.
+
+## ODF reader (`crates/omnidoc/src/odf.rs`)
+
+- ☐ **O1. No ODF writer.** *Medium.* `odt`, `ods` and `odp` are input only (`UnsupportedOutput`). The work
+  that needed them (text extraction for the mail index) needs no writer, and a writer is a separate feature.
+- ☐ **O2. Flat ODF (`fodt`, `fods`, `fodp`) is not read.** *Low.* It is one XML file, not a zip, so it has no
+  `content.xml` and detection needs an XML sniff. No caller has asked for it.
+- ☐ **O3. Styles of runs and paragraphs are not read.** *Large.* Fonts, colours, sizes, bold and italic from
+  `office:automatic-styles` and `styles.xml` need a style reader with inheritance. A converted ODF has the
+  structure and the text, not the look. One log line for each document says so.
+- ☐ **O4. Hidden sheets are kept visible.** *Low.* A sheet hidden by `table:display="false"` is in the
+  output (with a log line), because the hidden state is a style and the text should be found. A caller that
+  wants to hide it has no option to do so.
+- ☐ **O5. Speaker notes are skipped.** *Low.* `presentation:notes` has the text of a talk. The PPTX frontend
+  does not read notes either; both need a place for notes in the output model.
+- ☐ **O6. Presentation header, footer and date declarations, and master pages.** *Medium.* The declarations
+  are skipped with a line, and master pages (where the placeholders live) are read only for the page size.
+  The text of a slide header or footer is not in the output.
+- ☐ **O7. Headers and footers of text documents.** *Low.* They are in `styles.xml` master pages, which are not
+  read. Silent.
+- ☐ **O8. Sections with `text:display="none"`.** *Low.* The text of a hidden section is given, as for a
+  hidden sheet, with no line.
+- ☐ **O9. Outline numbering.** *Low.* A heading has no number from the outline numbering of the document
+  (`text:outline-style`); only the heading text is given.
+- ☐ **O10. Other ODF types.** *Low.* Graphics (`odg`), chart (`odc`), formula (`odf`), text-master (`odm`)
+  and database (`odb`) are `Unknown`. The spec for the work named only text, spreadsheet and presentation.
 
 ## Pagination — structural
 

@@ -2286,3 +2286,41 @@ the per-page hot path captures nothing. Notices are warn-once **per cause, per p
 per call and never stored, so the concurrent page fan-out cannot race on them or suppress each
 other's first line. The raster/reflow backend passes the caller's `logf` through automatically.
 Attaching a logger moves no pixels.
+
+**ODF (odt, ods, odp) input** (`crates/omnidoc/src/odf.rs`, `Format::Odt`/`Ods`/`Odp`; read only, so a
+conversion to ODF gives `UnsupportedOutput`):
+
+- Reads an OpenDocument package with `omnidoc-zip` and `omnidoc-xml` (no new dependency) into HTML, as the
+  PPTX, RTF and XLSX frontends do, and the HTML pipeline does the rest. Templates (`ott`, `ots`, `otp`)
+  read as their document type. Detection reads the `mimetype` entry, or the root media type of
+  `META-INF/manifest.xml` when `mimetype` is missing. An encrypted package is the error
+  `OdfError::Encrypted`. Other ODF types (graphics, chart, formula, text-master, database) and flat ODF
+  (`fodt`, `fods`, `fodp`) are not read.
+- Text: `text:h` to `h1`-`h6`, `text:p`, `text:span`, `text:s` (at most 1000 spaces each), tabs, line breaks,
+  numbered and bulleted lists (by the list style of `content.xml` or `styles.xml`), links, tables with
+  spans and repeated cells and rows (trailing empty ones dropped), footnotes and endnotes (a marker and a
+  `section.notes` list at the end), fields (their stored text), and pictures of the package (PNG, JPEG,
+  GIF, SVG) as `data:` images. Spreadsheets give an `h2` with the sheet name and a table for each sheet
+  (a sheet with no name is "Sheet N"); a cell with a value and no text gives the value. Presentations
+  give one `section` for each page, with the page size of the first page's master page.
+- Skipped, each with one `tracing::warn!` line for each document that counts the cases (a hostile file
+  cannot write millions of lines):
+  - the styles of runs and paragraphs (fonts, colours, sizes): the output has the structure and the
+    text, not the look;
+  - `office:annotation` (comments);
+  - tracked deletions (`text:deletion`); the body already holds the current text;
+  - a picture that is not in the package, or that is not PNG, JPEG, GIF or SVG, and an embedded object
+    with no picture;
+  - speaker notes (`presentation:notes`);
+  - presentation header, footer and date declarations; master pages are not read, so the text of a slide
+    header or footer is not in the output;
+  - a hidden sheet is NOT skipped: it is given, with a line that says so (its hidden state is a style).
+- Not read, and silent (no line): headers and footers of text documents, sections with
+  `text:display="none"`, outline numbering.
+- Limits, each with a line when reached: `MAX_PART_SIZE` 256 MiB for each part, 512 MiB in total for the
+  parts that are read, `MAX_DEPTH` 256 nested elements (the deeper content is skipped), `MAX_EXPANDED_CELLS`
+  1,000,000 cells for each document, `MAX_EXPANDED_SPACES` 1,048,576 spaces from `text:s` for each document
+  (past it one `text:s` gives one space), and `MAX_REPEATED_BYTES` 64 MiB of HTML copied by repeated cells
+  and rows. A cut by the cell or repeat limit skips the rest of that table and the later tables.
+- The Text and Markdown writers collapse the spaces and tabs that `text:s` and `text:tab` give, and write
+  a line break as a space; HTML keeps them.

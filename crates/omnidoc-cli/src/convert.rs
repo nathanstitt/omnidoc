@@ -23,7 +23,7 @@ use crate::{chain, finite, parse_flags, write_help, Io};
     name = "convert",
     bin_name = "omnidoc convert",
     about = "Converts a document or web page to another format.",
-    long_about = "Converts a document or web page to another format: any of pdf, docx, xlsx, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg, webp, svg (plus heic and xls in). The formats come from the content and the extensions, or from --from and --to.",
+    long_about = "Converts a document or web page to another format: any of pdf, docx, xlsx, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg, webp, svg (plus heic, xls, odt, ods and odp in). The formats come from the content and the extensions, or from --from and --to.",
     allow_negative_numbers = true
 )]
 pub(crate) struct ConvertFlags {
@@ -36,7 +36,7 @@ pub(crate) struct ConvertFlags {
     /// Output file (alternative to the second positional argument; "-" writes to stdout and requires --to)
     #[arg(long, value_name = "FILE")]
     out: Option<String>,
-    /// Input format override: pdf, docx, xlsx, xls, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg, webp, heic, or svg (default: detected from content and extension)
+    /// Input format override: pdf, docx, xlsx, xls, pptx, odt, ods, odp, epub, rtf, html, md, txt, csv, tsv, png, jpg, webp, heic, or svg (default: detected from content and extension)
     #[arg(long, value_name = "FORMAT")]
     from: Option<String>,
     /// Output format override: pdf, docx, xlsx, pptx, epub, rtf, html, md, txt, csv, tsv, png, jpg, webp, or svg (default: from the output extension)

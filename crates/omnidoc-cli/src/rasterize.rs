@@ -24,7 +24,7 @@ pub(crate) fn default_workers() -> i64 {
     name = "rasterize",
     bin_name = "omnidoc rasterize",
     about = "Renders pages of a document to images.",
-    long_about = "Renders pages of a document to images. The input is any supported format: pdf, docx, xlsx, xls, pptx, epub, rtf, html, md, txt, csv, tsv, images, svg, or an http(s) URL.",
+    long_about = "Renders pages of a document to images. The input is any supported format: pdf, docx, xlsx, xls, pptx, odt, ods, odp, epub, rtf, html, md, txt, csv, tsv, images, svg, or an http(s) URL.",
     allow_negative_numbers = true
 )]
 pub(crate) struct RasterizeFlags {

@@ -1,0 +1,2 @@
+odf: the styles of text and paragraphs (fonts, colours, sizes) are not read
+css layout: an empty block's top and bottom margins do not collapse through it (CSS 2.1 8.3.1); the 16pt/16pt margins each collapse with a sibling instead, so the gap is up to twice what a browser gives
