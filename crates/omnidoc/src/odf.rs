@@ -31,6 +31,11 @@ pub(crate) const MAX_TOTAL_PART_BYTES: usize = 512 << 20;
 /// The cap on the table cells of one document.
 pub(crate) const MAX_EXPANDED_CELLS: usize = 1_000_000;
 
+/// The cap on the bytes that the copies of repeated cells and rows add to
+/// the output: a small cell that repeats a million times is within
+/// [`MAX_EXPANDED_CELLS`], but a large one is not within memory.
+const MAX_REPEATED_BYTES: usize = 64 << 20;
+
 /// The cap on the depth of nested elements.
 pub(crate) const MAX_DEPTH: usize = 256;
 
@@ -423,8 +428,53 @@ struct Frame {
     width: Option<f64>,
     height: Option<f64>,
     done: bool,
-    /// The log line of the first content that could not be shown.
-    failure: Option<String>,
+    /// The first content that could not be shown.
+    failure: Option<(PicKind, String)>,
+}
+
+/// The kinds of picture that the reader cannot show; each kind gives one
+/// counted line for the document.
+#[derive(Clone, Copy)]
+enum PicKind {
+    Image,
+    Object,
+}
+
+/// An open `table:table`.
+struct TableState {
+    /// The open `table:table-header-rows`.
+    header: usize,
+    /// The empty rows after the last row that has content: they are given
+    /// only when a later row has content, so that no repeat of empty rows
+    /// is expanded for nothing.
+    pending_rows: u64,
+}
+
+/// An open `table:table-row`.
+struct RowState {
+    repeat: u64,
+    /// The cells given: those of a repeat count each.
+    emitted: usize,
+    /// The empty cells after the last cell that has content, given only
+    /// when a later cell has content.
+    pending: Vec<EmptyCells>,
+}
+
+/// A run of empty cells.
+struct EmptyCells {
+    tag: String,
+    end: &'static str,
+    count: u64,
+}
+
+/// An open `table:table-cell`.
+struct CellState {
+    /// The start tag without its `>`, and the end tag.
+    tag: String,
+    end: &'static str,
+    repeat: u64,
+    /// The value of a cell that has no text.
+    value: Option<String>,
 }
 
 /// An open `text:note`.
@@ -474,6 +524,10 @@ enum Open {
     BinaryData,
     Table,
     HeaderRows,
+    Row,
+    Cell,
+    /// A `style:style`.
+    StyleDef,
 }
 
 const HEADINGS: [(&str, &str); 6] = [
@@ -584,6 +638,38 @@ fn is_object(name: &Name) -> bool {
         )
 }
 
+/// The number in a `number-*-repeated` attribute: 1 when it is absent or
+/// not a positive number.
+fn repeat_of(el: &StartElement, key: &str) -> u64 {
+    el.attr_in(key, &[TABLE])
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(1)
+}
+
+/// Whether the HTML of a cell has no content: nothing but empty
+/// paragraphs.
+fn is_blank(html: &[u8]) -> bool {
+    let mut rest = html;
+    loop {
+        rest = rest.trim_ascii_start();
+        match rest.strip_prefix(b"<p></p>") {
+            Some(r) => rest = r,
+            None => return rest.is_empty(),
+        }
+    }
+}
+
+/// The HTML of one cell.
+fn cell_html(tag: &str, inner: &[u8], end: &str) -> Vec<u8> {
+    let mut b = Vec::with_capacity(tag.len() + inner.len() + end.len() + 1);
+    b.extend_from_slice(tag.as_bytes());
+    b.push(b'>');
+    b.extend_from_slice(inner);
+    b.extend_from_slice(end.as_bytes());
+    b
+}
+
 /// The body element that a format has.
 fn body_of(format: Format) -> &'static str {
     match format {
@@ -610,10 +696,25 @@ struct Converter<'p, 'a> {
     notes: Vec<Note>,
     open_notes: Vec<Note>,
     frames: Vec<Frame>,
-    /// For each open table, the open `table:table-header-rows`.
-    tables: Vec<usize>,
+    tables: Vec<TableState>,
+    rows: Vec<RowState>,
+    cell_states: Vec<CellState>,
+    /// The cells given, for the cap `cell_cap`.
     cells: usize,
     cell_cap: usize,
+    /// The bytes that copies of repeats added.
+    repeated_bytes: usize,
+    /// Set while a table is cut: no more cells are given, and the open
+    /// rows and the table are closed with what they have.
+    cutting: bool,
+    repeat_logged: bool,
+    /// The automatic style that is being read, when it is a table style.
+    table_style: Option<String>,
+    /// The table styles with `table:display="false"`.
+    hidden_styles: Vec<String>,
+    hidden_sheets: usize,
+    /// For each [`PicKind`]: the number skipped and the first.
+    pic_skips: [(usize, Option<String>); 2],
     /// The last number of each (list style, level), for a list that
     /// continues the numbering.
     counters: HashMap<(String, usize), i64>,
@@ -652,8 +753,17 @@ impl<'p, 'a> Converter<'p, 'a> {
             open_notes: Vec::new(),
             frames: Vec::new(),
             tables: Vec::new(),
+            rows: Vec::new(),
+            cell_states: Vec::new(),
             cells: 0,
             cell_cap,
+            repeated_bytes: 0,
+            cutting: false,
+            repeat_logged: false,
+            table_style: None,
+            hidden_styles: Vec::new(),
+            hidden_sheets: 0,
+            pic_skips: [(0, None), (0, None)],
             counters: HashMap::new(),
             binary: String::new(),
             depth_logged: false,
@@ -876,13 +986,12 @@ impl<'p, 'a> Converter<'p, 'a> {
                     self.skip_element(SkipKind::Silent);
                     return;
                 }
-                self.write("<table>\n");
-                self.tables.push(0);
+                self.table_start(el);
                 Open::Table
             }
             (TABLE, "table-header-rows") => {
-                if let Some(h) = self.tables.last_mut() {
-                    *h += 1;
+                if let Some(t) = self.tables.last_mut() {
+                    t.header += 1;
                 }
                 self.write("<thead>");
                 Open::HeaderRows
@@ -890,11 +999,16 @@ impl<'p, 'a> Converter<'p, 'a> {
             (TABLE, "table-row") => {
                 // At the cap, the row is not opened: no empty row.
                 if self.cells_capped() {
-                    self.cut_table();
+                    self.cut_table(true);
                     return;
                 }
-                self.write("<tr>");
-                Open::Close("</tr>\n")
+                self.rows.push(RowState {
+                    repeat: repeat_of(el, "number-rows-repeated"),
+                    emitted: 0,
+                    pending: Vec::new(),
+                });
+                self.ctx.push(Ctx::default());
+                Open::Row
             }
             (TABLE, "table-cell") => match self.cell(el) {
                 Some(open) => open,
@@ -928,11 +1042,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             },
             _ if is_shape(&el.name) => self.open_box(),
             _ if is_object(&el.name) => {
-                let line = format!(
-                    "odf: skipping {} (an embedded object with no picture)",
-                    label(&el.name)
-                );
-                self.frame_failure(line);
+                self.frame_failure(PicKind::Object, label(&el.name));
                 self.skip_element(SkipKind::Silent);
                 return;
             }
@@ -956,6 +1066,24 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.styles.lists.remove(name);
             }
             return Open::ListStyle;
+        }
+        if is(&el.name, STYLE, "style") {
+            // A table style is not a text style: it gives no line.
+            self.table_style = el
+                .attr_in("name", &[STYLE])
+                .filter(|_| el.attr_in("family", &[STYLE]) == Some("table"))
+                .map(str::to_string);
+            if self.table_style.is_none() {
+                self.styles.take(el, None);
+            }
+            return Open::StyleDef;
+        }
+        if is(&el.name, STYLE, "table-properties")
+            && el.attr_in("display", &[TABLE]) == Some("false")
+        {
+            if let Some(name) = self.table_style.clone() {
+                self.hidden_styles.push(name);
+            }
         }
         self.styles.take(el, self.list_style.as_deref());
         Open::Nothing
@@ -1042,12 +1170,68 @@ impl<'p, 'a> Converter<'p, 'a> {
         Open::Close("</li>\n")
     }
 
+    /// Writes the start of a table: for a sheet, its name first.
+    fn table_start(&mut self, el: &StartElement) {
+        let hidden = el
+            .attr_in("style-name", &[TABLE])
+            .is_some_and(|n| self.hidden_styles.iter().any(|h| h == n));
+        if hidden {
+            self.hidden_sheets += 1;
+        }
+        if self.format == Format::Ods && self.tables.is_empty() {
+            let mut b = b"<h2>".to_vec();
+            escape_into(
+                &mut b,
+                el.attr_in("name", &[TABLE]).unwrap_or("").as_bytes(),
+            );
+            b.extend_from_slice(b"</h2>\n");
+            self.cur().out.extend_from_slice(&b);
+        }
+        self.write("<table>\n");
+        self.tables.push(TableState {
+            header: 0,
+            pending_rows: 0,
+        });
+    }
+
+    /// How many of `copies` copies of `cells_each` cells and `bytes_each`
+    /// bytes the caps allow, decided before any is written. The first time
+    /// that a cap cuts, its line is written.
+    fn afford(&mut self, copies: u64, cells_each: usize, bytes_each: usize) -> u64 {
+        if self.cutting {
+            return 0;
+        }
+        let cells_each = cells_each.max(1) as u64;
+        let bytes_each = bytes_each.max(1) as u64;
+        let by_cells = (self.cell_cap.saturating_sub(self.cells) as u64) / cells_each;
+        let by_bytes = (MAX_REPEATED_BYTES.saturating_sub(self.repeated_bytes) as u64) / bytes_each;
+        let n = copies.min(by_cells).min(by_bytes);
+        if n < copies {
+            if by_cells <= by_bytes {
+                self.cells_capped_line();
+            } else if !self.repeat_logged {
+                tracing::warn!(
+                    "odf: skipping the rest of table:table and the later tables: repeated cells and rows add more than {MAX_REPEATED_BYTES} bytes"
+                );
+                self.repeat_logged = true;
+            }
+        }
+        self.cells += (n * cells_each) as usize;
+        self.repeated_bytes += (n * bytes_each) as usize;
+        n
+    }
+
     /// Whether the cap on cells is reached; the first time, the line for
     /// the document is written.
     fn cells_capped(&mut self) -> bool {
         if self.cells < self.cell_cap {
             return false;
         }
+        self.cells_capped_line();
+        true
+    }
+
+    fn cells_capped_line(&mut self) {
         if !self.cap_logged {
             tracing::warn!(
                 "odf: skipping the rest of table:table and the later tables: more than {} cells in the document",
@@ -1055,21 +1239,25 @@ impl<'p, 'a> Converter<'p, 'a> {
             );
             self.cap_logged = true;
         }
-        true
     }
 
-    /// Closes the innermost open table, and skips the rest of it, from the
-    /// element that just started (a row or a cell).
-    fn cut_table(&mut self) {
+    /// Closes the innermost open table with what it has, and skips the
+    /// rest of it. `at_start`: the element that just started (a row or a
+    /// cell) is skipped too; else an end tag is being read.
+    fn cut_table(&mut self, at_start: bool) {
         let Some(table) = self.opens.iter().rposition(|o| *o == Open::Table) else {
-            self.skip_element(SkipKind::Silent);
+            if at_start {
+                self.skip_element(SkipKind::Silent);
+            }
             return;
         };
+        self.cutting = true;
         while self.opens.len() > table {
             if let Some(open) = self.opens.pop() {
                 self.end(open);
             }
         }
+        self.cutting = false;
         // The table is at depth `table + 1`: its end tag ends the skip.
         self.skip = Some(Skip {
             until: table,
@@ -1081,11 +1269,10 @@ impl<'p, 'a> Converter<'p, 'a> {
     /// rest of the table is skipped.
     fn cell(&mut self, el: &StartElement) -> Option<Open> {
         if self.cells_capped() {
-            self.cut_table();
+            self.cut_table(true);
             return None;
         }
-        self.cells += 1;
-        let header = self.tables.last().is_some_and(|h| *h > 0);
+        let header = self.tables.last().is_some_and(|t| t.header > 0);
         let (start, end) = if header {
             ("<th", "</th>")
         } else {
@@ -1103,9 +1290,135 @@ impl<'p, 'a> Converter<'p, 'a> {
         if let Some(n) = span("number-rows-spanned") {
             tag.push_str(&format!(" rowspan=\"{n}\""));
         }
-        tag.push('>');
-        self.write(&tag);
-        Some(Open::Close(end))
+        let value = [
+            "value",
+            "date-value",
+            "time-value",
+            "boolean-value",
+            "string-value",
+        ]
+        .iter()
+        .find_map(|k| el.attr_in(k, &[OFFICE]))
+        .map(str::to_string);
+        self.cell_states.push(CellState {
+            tag,
+            end,
+            repeat: repeat_of(el, "number-columns-repeated"),
+            value,
+        });
+        self.ctx.push(Ctx::default());
+        Some(Open::Cell)
+    }
+
+    /// The end of a cell: an empty cell waits in its row, because the
+    /// empty cells at the end of a row are dropped; a cell with content
+    /// gives the empty cells before it, then its copies.
+    fn end_cell(&mut self) {
+        let ctx = self.pop_ctx();
+        let Some(cell) = self.cell_states.pop() else {
+            return;
+        };
+        let mut inner = ctx.out;
+        if is_blank(&inner) {
+            inner = match &cell.value {
+                Some(v) => {
+                    let mut b = b"<p>".to_vec();
+                    escape_into(&mut b, v.as_bytes());
+                    b.extend_from_slice(b"</p>\n");
+                    b
+                }
+                None => Vec::new(),
+            };
+        }
+        if self.cutting {
+            return;
+        }
+        let html = cell_html(&cell.tag, &inner, cell.end);
+        let Some(row) = self.rows.last_mut() else {
+            // A cell outside a row is written as it is.
+            self.cur().out.extend_from_slice(&html);
+            return;
+        };
+        if inner.is_empty() {
+            row.pending.push(EmptyCells {
+                tag: cell.tag,
+                end: cell.end,
+                count: cell.repeat,
+            });
+            return;
+        }
+        for run in std::mem::take(&mut row.pending) {
+            let empty = cell_html(&run.tag, &[], run.end);
+            let n = self.afford(run.count, 1, empty.len());
+            self.give(&empty, n);
+            if n < run.count {
+                self.cut_table(false);
+                return;
+            }
+        }
+        let n = self.afford(cell.repeat, 1, html.len());
+        self.give(&html, n);
+        if n < cell.repeat {
+            self.cut_table(false);
+        }
+    }
+
+    /// Writes `html` `n` times into the current context, and counts the
+    /// cells of the open row.
+    fn give(&mut self, html: &[u8], n: u64) {
+        for _ in 0..n {
+            self.cur().out.extend_from_slice(html);
+        }
+        if let Some(row) = self.rows.last_mut() {
+            row.emitted += n as usize;
+        }
+    }
+
+    /// The end of a row. A row with no cells waits in its table, because
+    /// the empty rows at the end of a table are dropped; a row with cells
+    /// gives the empty rows before it, then its copies.
+    fn end_row(&mut self) {
+        let ctx = self.pop_ctx();
+        let Some(row) = self.rows.pop() else {
+            return;
+        };
+        if row.emitted == 0 {
+            if !self.cutting {
+                if let Some(t) = self.tables.last_mut() {
+                    t.pending_rows = t.pending_rows.saturating_add(row.repeat);
+                }
+            }
+            return;
+        }
+        let pending = self
+            .tables
+            .last_mut()
+            .map_or(0, |t| std::mem::take(&mut t.pending_rows));
+        if pending > 0 && !self.cutting {
+            let blank = b"<tr><td></td></tr>\n";
+            let n = self.afford(pending, 1, blank.len());
+            for _ in 0..n {
+                self.cur().out.extend_from_slice(blank);
+            }
+            if n < pending {
+                self.cut_table(false);
+                return;
+            }
+        }
+        let mut html = b"<tr>".to_vec();
+        html.extend_from_slice(&ctx.out);
+        html.extend_from_slice(b"</tr>\n");
+        self.cur().out.extend_from_slice(&html);
+        if row.repeat > 1 && !self.cutting {
+            let copies = row.repeat - 1;
+            let n = self.afford(copies, row.emitted, html.len());
+            for _ in 0..n {
+                self.cur().out.extend_from_slice(&html);
+            }
+            if n < copies {
+                self.cut_table(false);
+            }
+        }
     }
 
     /// A text box or a shape: a new context, given in place or after the
@@ -1119,16 +1432,24 @@ impl<'p, 'a> Converter<'p, 'a> {
     /// Records the first content of the frame that could not be shown; the
     /// line is written at the end of the frame when no content was given.
     /// Outside a frame, the line is written now.
-    fn frame_failure(&mut self, line: String) {
+    fn frame_failure(&mut self, kind: PicKind, detail: String) {
         let in_frame = self.opens.last() == Some(&Open::Frame);
         match self.frames.last_mut() {
             Some(f) if in_frame => {
                 if f.failure.is_none() {
-                    f.failure = Some(line);
+                    f.failure = Some((kind, detail));
                 }
             }
-            _ => tracing::warn!("{line}"),
+            _ => self.count_pic_skip(kind, detail),
         }
+    }
+
+    /// Counts a picture that was skipped; the line is written at the end
+    /// of the document, with the first detail.
+    fn count_pic_skip(&mut self, kind: PicKind, detail: String) {
+        let slot = &mut self.pic_skips[kind as usize];
+        slot.0 += 1;
+        slot.1.get_or_insert(detail);
     }
 
     /// A `draw:image`: the picture of the package that it names, or its
@@ -1152,9 +1473,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             Ok((mime, data)) => self.give_image(mime, &data),
             // The name is quoted and escaped: a new line in it cannot
             // start a false log line.
-            Err(reason) => {
-                self.frame_failure(format!("odf: skipping draw:image {href:?}: {reason}"))
-            }
+            Err(reason) => self.frame_failure(PicKind::Image, format!("{href:?}: {reason}")),
         }
         self.skip_element(SkipKind::Silent);
         None
@@ -1268,8 +1587,8 @@ impl<'p, 'a> Converter<'p, 'a> {
             }
             Open::Frame => {
                 if let Some(f) = self.frames.pop() {
-                    if let (false, Some(line)) = (f.done, f.failure) {
-                        tracing::warn!("{line}");
+                    if let (false, Some((kind, detail))) = (f.done, f.failure) {
+                        self.count_pic_skip(kind, detail);
                     }
                 }
             }
@@ -1284,12 +1603,12 @@ impl<'p, 'a> Converter<'p, 'a> {
                 let mime = data.as_deref().ok().and_then(picture_mime);
                 match (data, mime) {
                     (Ok(d), Some(mime)) => self.give_image(mime, &d),
-                    (Err(_), _) => self.frame_failure(
-                        "odf: skipping draw:image (embedded data): not base64".to_string(),
-                    ),
+                    (Err(_), _) => {
+                        self.frame_failure(PicKind::Image, "(embedded data): not base64".into())
+                    }
                     (Ok(_), None) => self.frame_failure(
-                        "odf: skipping draw:image (embedded data): not a PNG, JPEG, GIF or SVG picture"
-                            .to_string(),
+                        PicKind::Image,
+                        "(embedded data): not a PNG, JPEG, GIF or SVG picture".into(),
                     ),
                 }
             }
@@ -1299,11 +1618,16 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.write("</table>\n");
             }
             Open::HeaderRows => {
-                if let Some(h) = self.tables.last_mut() {
-                    *h = h.saturating_sub(1);
+                if let Some(t) = self.tables.last_mut() {
+                    t.header = t.header.saturating_sub(1);
+                    // The empty rows of a header do not move into the body.
+                    t.pending_rows = 0;
                 }
                 self.write("</thead>\n");
             }
+            Open::Row => self.end_row(),
+            Open::Cell => self.end_cell(),
+            Open::StyleDef => self.table_style = None,
         }
     }
 
@@ -1340,6 +1664,23 @@ impl<'p, 'a> Converter<'p, 'a> {
             tracing::warn!(
                 "odf: skipping {} office:annotation (comments)",
                 self.annotations
+            );
+        }
+        let [(images, first_image), (objects, first_object)] = &self.pic_skips;
+        if let Some(first) = first_image {
+            tracing::warn!(
+                "odf: skipping {images} draw:image (pictures that cannot be shown), the first: {first}"
+            );
+        }
+        if let Some(first) = first_object {
+            tracing::warn!(
+                "odf: skipping {objects} embedded object(s) with no picture, the first: {first}"
+            );
+        }
+        if self.hidden_sheets > 0 {
+            tracing::warn!(
+                "odf: giving {} table:table with table:display=\"false\" (hidden); its text is in the output",
+                self.hidden_sheets
             );
         }
         if self.styles.has_styles {
@@ -1616,14 +1957,16 @@ mod tests {
         assert_eq!(
             log,
             [
-                "odf: skipping draw:image \"Pictures/a.bmp\": not a PNG, JPEG, GIF or SVG picture",
-                "odf: skipping draw:image \"https://example.org/a.png\": not in the package",
-                "odf: skipping draw:image \"../outside.png\": not in the package",
-                "odf: skipping draw:image \"a\\nodf: forged\": not in the package",
-                "odf: skipping draw:object (an embedded object with no picture)",
-                "odf: skipping draw:image (embedded data): not base64",
-                "odf: skipping draw:image (embedded data): not a PNG, JPEG, GIF or SVG picture",
+                "odf: skipping 6 draw:image (pictures that cannot be shown), the first: \"Pictures/a.bmp\": not a PNG, JPEG, GIF or SVG picture",
+                "odf: skipping 1 embedded object(s) with no picture, the first: draw:object",
             ]
+        );
+        // The first of a kind is named, even when it is a odd name.
+        let body = r#"<text:p><draw:frame><draw:image xlink:href="a&#10;odf: forged"/></draw:frame></text:p>"#;
+        let (_, log) = convert(Format::Odt, &content("", body), &[], MAX_EXPANDED_CELLS);
+        assert_eq!(
+            log,
+            ["odf: skipping 1 draw:image (pictures that cannot be shown), the first: \"a\\nodf: forged\": not in the package"]
         );
         assert_eq!(html.matches("<img").count(), 1, "{html}");
     }
@@ -1724,7 +2067,7 @@ mod tests {
         );
         assert_eq!(
             log,
-            ["odf: skipping draw:image \"Pictures/fake.png\": not a PNG, JPEG, GIF or SVG picture"]
+            ["odf: skipping 1 draw:image (pictures that cannot be shown), the first: \"Pictures/fake.png\": not a PNG, JPEG, GIF or SVG picture"]
         );
         assert_eq!(html.matches("data:image/png;base64,").count(), 1, "{html}");
         assert_eq!(
@@ -1910,5 +2253,105 @@ mod tests {
         assert!(content_is_encrypted(manifest("./content.xml").as_bytes()));
         assert!(!content_is_encrypted(manifest("Pictures/a.png").as_bytes()));
         assert!(!content_is_encrypted(b"<not xml"));
+    }
+
+    fn sheet(body: &str) -> String {
+        format!(
+            r#"<office:document-content {NS}><office:body><office:spreadsheet>{body}</office:spreadsheet></office:body></office:document-content>"#
+        )
+    }
+
+    // O7
+    #[test]
+    fn spans_values_and_repeats() {
+        let table = concat!(
+            r#"<table:table table:name="S"><table:table-row>"#,
+            r#"<table:table-cell table:number-columns-spanned="2"><text:p>A</text:p></table:table-cell>"#,
+            r#"<table:covered-table-cell><text:p>hidden</text:p></table:covered-table-cell>"#,
+            r#"<table:table-cell office:value-type="float" office:value="3.5"/>"#,
+            r#"<table:table-cell table:number-columns-repeated="3"><text:p>R</text:p></table:table-cell>"#,
+            r#"<table:table-cell table:number-columns-repeated="5"/></table:table-row>"#,
+            r#"<table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="4"/></table:table-row>"#,
+            r#"<table:table-row table:number-rows-repeated="2"><table:table-cell/>"#,
+            r#"<table:table-cell><text:p>Z</text:p></table:table-cell><table:table-cell/></table:table-row>"#,
+            r#"<table:table-row table:number-rows-repeated="1000000000"><table:table-cell table:number-columns-repeated="1000"/></table:table-row>"#,
+            r#"</table:table>"#,
+        );
+        let (html, log) = convert(Format::Ods, &sheet(table), &[], MAX_EXPANDED_CELLS);
+        let r = "<td><p>R</p>\n</td>";
+        let z = "<tr><td></td><td><p>Z</p>\n</td></tr>\n";
+        assert_eq!(
+            html,
+            format!(
+                concat!(
+                    "<h2>S</h2>\n<table>\n",
+                    "<tr><td colspan=\"2\"><p>A</p>\n</td><td><p>3.5</p>\n</td>{r}{r}{r}</tr>\n",
+                    "<tr><td></td></tr>\n<tr><td></td></tr>\n{z}{z}</table>\n",
+                ),
+                r = r,
+                z = z
+            )
+        );
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    // O8
+    #[test]
+    fn a_huge_repeat_is_not_expanded() {
+        let cap = MAX_EXPANDED_CELLS;
+        let huge = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"><text:p>x</text:p></table:table-cell></table:table-row>"#;
+        let body =
+            format!(r#"<table:table table:name="S">{huge}</table:table><text:p>After</text:p>"#);
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], cap);
+        let cells = html.matches("<td>").count();
+        assert!(cells <= cap && cells > cap - 16384, "{cells}");
+        assert!(html.ends_with("<p>After</p>\n"));
+        assert_eq!(
+            log,
+            [format!("odf: skipping the rest of table:table and the later tables: more than {cap} cells in the document")]
+        );
+        // The same repeats with empty cells give nothing, and no line.
+        let empty = r#"<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>"#;
+        let body = format!(r#"<table:table table:name="S">{empty}</table:table>"#);
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], cap);
+        assert_eq!(html, "<h2>S</h2>\n<table>\n</table>\n");
+        assert_eq!(log, Vec::<String>::new());
+        // Twin: one cell less than the cap is all given.
+        let n = cap - 1;
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="{n}"><text:p>x</text:p></table:table-cell></table:table-row></table:table>"#
+        );
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], cap);
+        assert_eq!(html.matches("<td>").count(), n);
+        assert_eq!(log, Vec::<String>::new());
+    }
+
+    #[test]
+    fn large_repeats_have_a_byte_cap() {
+        let text = "y".repeat(1000);
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="100000"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>"#
+        );
+        let (html, log) = convert(Format::Ods, &sheet(&body), &[], MAX_EXPANDED_CELLS);
+        assert!(html.len() <= MAX_REPEATED_BYTES + 4096, "{}", html.len());
+        assert!(html.matches("<td>").count() > 60_000);
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].contains("add more than"), "{log:?}");
+    }
+
+    #[test]
+    fn a_hidden_sheet_is_given_with_a_line() {
+        let styles = r#"<style:style style:name="ta1" style:family="table"><style:table-properties table:display="true"/></style:style><style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>"#;
+        let content = format!(
+            r#"<office:document-content {NS}><office:automatic-styles>{styles}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Shown" table:style-name="ta1"><table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row></table:table><table:table table:name="Hid &amp; den" table:style-name="ta2"><table:table-row><table:table-cell><text:p>b</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>"#
+        );
+        let (html, log) = convert(Format::Ods, &content, &[], MAX_EXPANDED_CELLS);
+        assert!(html.contains("<h2>Hid &amp; den</h2>") && html.contains("<p>b</p>"));
+        assert_eq!(
+            log,
+            [
+                "odf: giving 1 table:table with table:display=\"false\" (hidden); its text is in the output",
+            ]
+        );
     }
 }

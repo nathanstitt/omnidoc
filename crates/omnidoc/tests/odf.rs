@@ -60,9 +60,14 @@ fn odt(content: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
 /// The output of `data` in `to`, and the log lines of the reader (those
 /// that start with "odf:").
 fn output(data: Vec<u8>, to: Format) -> (String, Vec<String>) {
+    output_of(data, Format::Odt, to)
+}
+
+/// `output` for a package that is read as `format`.
+fn output_of(data: Vec<u8>, format: Format, to: Format) -> (String, Vec<String>) {
     let (out, log) = omnidoc_testlog::messages(|| {
         let doc = Document::open_bytes(data, OpenOptions::new().bundled_fonts()).unwrap();
-        assert_eq!(doc.format(), Format::Odt);
+        assert_eq!(doc.format(), format);
         let opts = ConvertOptions {
             bundled_fonts: true,
             ..Default::default()
@@ -222,9 +227,9 @@ fn skipped_parts_have_their_lines() {
     assert_eq!(
         log,
         [
-            "odf: skipping draw:image \"Pictures/missing.png\": not in the package",
             "odf: skipping 1 text:deletion (tracked deletions)",
             "odf: skipping 2 office:annotation (comments)",
+            "odf: skipping 1 draw:image (pictures that cannot be shown), the first: \"Pictures/missing.png\": not in the package",
             "odf: the styles of text and paragraphs (fonts, colours, sizes) are not read",
         ]
     );
@@ -291,4 +296,80 @@ fn fields_give_their_text() {
     );
     let (text, _) = output(odt(&content("", body), &[]), Format::Text);
     assert_eq!(text, "Date 12/18/2026, page 7, figure 2.\n");
+}
+
+const ODS: &str = "application/vnd.oasis.opendocument.spreadsheet";
+
+/// An ods with the sheets `body` (the `table:table` elements).
+fn ods(body: &str) -> Vec<u8> {
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NS} office:version="1.3"><office:body><office:spreadsheet>{body}</office:spreadsheet></office:body></office:document-content>"#
+    );
+    package(ODS, &[("content.xml", content.as_bytes())])
+}
+
+// O6
+#[test]
+fn sheets_give_named_tables() {
+    let cell = |t: &str| format!("<table:table-cell><text:p>{t}</text:p></table:table-cell>");
+    let row = |cells: &[&str]| {
+        let cells: String = cells.iter().map(|t| cell(t)).collect();
+        format!("<table:table-row>{cells}</table:table-row>")
+    };
+    let body = format!(
+        r#"<table:table table:name="Budget">{}{}</table:table><table:table table:name="Notes">{}</table:table>"#,
+        row(&["Item", "Cost"]),
+        row(&["Rent", "900"]),
+        row(&["Pay on the first"]),
+    );
+    let (html, log) = output_of(ods(&body), Format::Ods, Format::Html);
+    let at = |s: &str| html.find(s).unwrap_or_else(|| panic!("{s} not in {html}"));
+    assert!(at("<h2>Budget</h2>") < at("<table>"));
+    assert!(at("Cost") < at("<h2>Notes</h2>"));
+    assert!(at("<h2>Notes</h2>") < at("Pay on the first"));
+    assert_eq!(html.matches("<table").count(), 2, "{html}");
+    let (text, _) = output_of(ods(&body), Format::Ods, Format::Text);
+    let order: Vec<usize> = [
+        "Budget",
+        "Item",
+        "Cost",
+        "Rent",
+        "900",
+        "Notes",
+        "Pay on the first",
+    ]
+    .iter()
+    .map(|t| {
+        text.find(t)
+            .unwrap_or_else(|| panic!("{t} not in {text:?}"))
+    })
+    .collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{text:?}");
+    assert_eq!(log, Vec::<String>::new());
+}
+
+/// The offset of the central directory entry of `name`.
+fn find_central(data: &[u8], name: &[u8]) -> Option<usize> {
+    (0..data.len().saturating_sub(46)).find(|&i| {
+        data[i..].starts_with(b"PK\x01\x02")
+            && data[i + 46..].starts_with(name)
+            && u16::from_le_bytes([data[i + 28], data[i + 29]]) as usize == name.len()
+    })
+}
+
+// O10
+#[test]
+fn a_part_over_the_limit_is_refused() {
+    let data = odt(&content("", "<text:p>Small</text:p>"), &[]);
+    // The size field of the central directory entry of content.xml.
+    let at = find_central(&data, b"content.xml").unwrap();
+    let mut big = data.clone();
+    big[at + 24..at + 28].copy_from_slice(&0x2000_0001u32.to_le_bytes());
+    assert_eq!(
+        open_error(big),
+        "read ODF: content.xml is larger than 268435456 bytes"
+    );
+    // Twin: the real size opens.
+    let (text, _) = output(data, Format::Text);
+    assert_eq!(text, "Small\n");
 }
