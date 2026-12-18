@@ -504,6 +504,9 @@ fn paint_image(dev: &mut dyn Device, it: &ImageItem, mat: Matrix) {
     if w <= 0.0 || h <= 0.0 {
         return;
     }
+    let Some(pixels) = it.img.pixels() else {
+        return;
+    };
     // An image that is larger than its box is clipped to the box.
     let clip = x < it.x_pt - EPSILON
         || y < it.y_pt - EPSILON
@@ -521,7 +524,7 @@ fn paint_image(dev: &mut dyn Device, it: &ImageItem, mat: Matrix) {
         );
     }
     let image_matrix = Matrix::scale(w, -h).then(Matrix::translate(x, y + h));
-    dev.draw_image(&it.img, image_matrix.then(mat), 1.0, BlendMode::Normal);
+    dev.draw_image(pixels, image_matrix.then(mat), 1.0, BlendMode::Normal);
     if clip {
         dev.restore();
     }

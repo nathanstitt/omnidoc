@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use omnidoc_css::{Length, LengthUnit};
-use omnidoc_layout::ObjectFit;
-use omnidoc_render::Pixmap;
+use omnidoc_layout::{Image, ObjectFit};
 use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
 
@@ -81,7 +80,7 @@ fn constrain_ratio(
 }
 
 impl<'a> Engine<'a> {
-    pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
+    pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Image>> {
         self.images.get(reference)
     }
 

@@ -13,10 +13,10 @@ use omnidoc_font::Face;
 use omnidoc_inline::{InlineBoxStyle, InlineEdge};
 use omnidoc_layout::{
     BackgroundGradient, BackgroundImageItem, BgSizeKind, BorderItem, BorderRing, BorderStyle,
-    CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, NaturalSize, ObjectFit, Page,
-    RuleItem, Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
+    CornerRadii, EdgeSide, FilterItem, GlyphItem, Image, ImageItem, Item, NaturalSize, ObjectFit,
+    Page, RuleItem, Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
 };
-use omnidoc_render::{Matrix, Path, Pixmap, Rgba8};
+use omnidoc_render::{Matrix, Path, Rgba8};
 
 use crate::boxtree::{BoxNode, PositionKind};
 use crate::control::ControlContent;
@@ -70,7 +70,7 @@ pub struct PositionedInfo {
 /// The image of a replaced box, in its content box.
 #[derive(Debug, Clone)]
 pub struct ImageContent {
-    pub img: Option<Arc<Pixmap>>,
+    pub img: Option<Arc<Image>>,
     pub cx: f64,
     pub cy: f64,
     pub cw: f64,
@@ -96,7 +96,7 @@ pub struct VectorContent {
 /// One background image layer of a box.
 #[derive(Clone, Default)]
 pub struct BackgroundImageContent {
-    pub img: Option<Arc<Pixmap>>,
+    pub img: Option<Arc<Image>>,
     pub scene: Option<Arc<dyn VectorScene>>,
     pub scene_w: f64,
     pub scene_h: f64,

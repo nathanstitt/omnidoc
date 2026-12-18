@@ -1343,3 +1343,44 @@ fn a_long_footnote_continues_on_the_next_page() {
     assert_eq!(backgrounds(&pages[2], rgb(0, 0, 255)).len(), 1);
     assert!(backgrounds(&pages[2], rgb(0, 255, 0)).is_empty());
 }
+
+/// A lossless WebP file of 44 bytes with 13319 x 9633 pixels, from the fuzz
+/// target open_webp. Its decode took 45 s in the fuzz build.
+const WEBP_128_MPX: [u8; 44] = [
+    0x52, 0x49, 0x46, 0x46, 0x3a, 0x01, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x2d, 0x01, 0x00, 0x00, 0x2f, 0x06, 0x34, 0x68, 0x09, 0xcd, 0x55, 0x20, 0x22, 0x02, 0x99, 0x99,
+    0x99, 0x99, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x8f, 0x00,
+];
+
+// A layout reads the size of an image from the header of its file; the
+// pixels are decoded only when a painter asks for them. A document that is
+// opened and written as text does not decode its images.
+#[test]
+fn layout_reads_only_the_header_of_an_image() {
+    let resource = omnidoc_resource::Resource {
+        data: WEBP_128_MPX.to_vec(),
+        content_type: "image/webp".into(),
+    };
+    let loader = omnidoc_resource::MapLoader([("a.webp".to_string(), resource)].into());
+    let html =
+        r#"<html><body style="margin:0"><img src="a.webp" style="width:100px"></body></html>"#;
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let tree = build(&doc, Some(&loader), Media::Screen);
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), Some(&loader));
+    engine.set_author_sheets(tree.author_sheets.clone());
+    let pages = engine.layout_paged(&tree.root, 400.0, 0.0).pages;
+    let images: Vec<_> = pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Image(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1);
+    let image = &images[0];
+    assert_eq!((image.img.width, image.img.height), (13319, 9633));
+    // The height follows the ratio of the size in the header.
+    assert!((image.h_pt - 100.0 * 9633.0 / 13319.0).abs() < 1e-6);
+    assert!(!image.img.is_decoded());
+}

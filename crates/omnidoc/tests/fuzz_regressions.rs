@@ -47,3 +47,14 @@ fn open_pdf_inputs_write_text() {
         open_and_write(Format::Pdf, std::fs::read(&file).unwrap());
     }
 }
+
+// A lossless WebP of 44 bytes and 13319 x 9633 pixels. Its open took 45 s
+// in the fuzz build when the layout decoded the pixels to get the size.
+#[test]
+fn open_webp_inputs_write_text() {
+    let files = inputs("open_webp");
+    assert_eq!(files.len(), 1);
+    for file in files {
+        open_and_write(Format::WebP, std::fs::read(&file).unwrap());
+    }
+}

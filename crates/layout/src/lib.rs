@@ -3,6 +3,7 @@
 //!
 //! Coordinates are in points, y down, from the top-left corner of the page.
 
+mod image;
 mod radii;
 
 use std::sync::Arc;
@@ -10,8 +11,9 @@ use std::sync::Arc;
 use omnidoc_filtereffects::Function;
 use omnidoc_font::Face;
 pub use omnidoc_font::Runes;
-use omnidoc_render::{Device, Matrix, Path, Pixmap, Rgba8};
+use omnidoc_render::{Device, Matrix, Path, Rgba8};
 
+pub use image::{DecodeImage, Image};
 pub use radii::{append_rounded_rect, CornerRadii};
 
 /// The pages of a document.
@@ -207,7 +209,7 @@ pub struct BorderRing {
 
 #[derive(Clone)]
 pub struct ImageItem {
-    pub img: Arc<Pixmap>,
+    pub img: Arc<Image>,
     pub x_pt: f64,
     pub y_pt: f64,
     pub w_pt: f64,
@@ -301,7 +303,7 @@ fn cover(r: f64, w: f64, h: f64) -> (f64, f64) {
 /// A CSS background image. One of `img`, `scene` and `gradient` is set.
 #[derive(Clone, Default)]
 pub struct BackgroundImageItem {
-    pub img: Option<Arc<Pixmap>>,
+    pub img: Option<Arc<Image>>,
     /// A vector image (SVG), with its size.
     pub scene: Option<Arc<dyn VectorScene>>,
     pub scene_w: f64,
