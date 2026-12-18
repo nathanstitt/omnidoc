@@ -341,9 +341,32 @@ pub(crate) fn decode_raw_image(
             want: row_bytes * h,
         });
     }
-    let max_val = f64::from((1u32 << bpc) - 1);
+    let max_val = (1u32 << bpc) - 1;
     let mut img = RgbaImage::new(w, h);
     let mut comps = vec![0.0; cs.n_comps];
+    // With one sample of at most 8 bits for each pixel, the colour of each
+    // sample value is found once: a per-pixel colour conversion made a
+    // large scan slow.
+    let one_sample = cs.kind == CsKind::Indexed || cs.n_comps == 1;
+    if one_sample && bpc <= 8 {
+        // Indexed by a sample of up to 8 bits; past `max_val` it is unused.
+        let mut table = [[0, 0, 0, 0xFF]; 256];
+        for (s, slot) in (0..=max_val).zip(table.iter_mut()) {
+            let c = pixel_color(cs, max_val, &mut comps, || s);
+            *slot = [c.r, c.g, c.b, 0xFF];
+        }
+        let per_byte = 8 / bpc;
+        let mask = max_val as u8;
+        let (pixels, _) = img.pix.as_chunks_mut::<4>();
+        for (row, out) in data.chunks_exact(row_bytes).zip(pixels.chunks_exact_mut(w)) {
+            for (byte, &b) in out.chunks_mut(per_byte).zip(row) {
+                for (k, px) in byte.iter_mut().enumerate() {
+                    *px = table[usize::from((b >> (8 - bpc * (k + 1))) & mask)];
+                }
+            }
+        }
+        return Ok(img);
+    }
     for y in 0..h {
         let mut bits = BitReader {
             data: &data[y * row_bytes..(y + 1) * row_bytes],
@@ -352,38 +375,48 @@ pub(crate) fn decode_raw_image(
             bit_pos: 0,
         };
         for x in 0..w {
-            let color = if cs.kind == CsKind::Indexed {
-                let sample = bits.next();
-                // ISO 32000-1 8.9.5.2: `/Decode` maps the sample range to
-                // [Dmin, Dmax], whose default is [0, 2^bpc - 1]; the index is
-                // the nearest integer.
-                let index = match cs.decode.as_ref().and_then(|d| d.get(..2)) {
-                    Some(&[lo, hi]) => {
-                        let v = (lo + f64::from(sample) * (hi - lo) / max_val).round();
-                        // A negative or NaN value is past the palette also.
-                        if v >= 0.0 {
-                            v as usize
-                        } else {
-                            usize::MAX
-                        }
-                    }
-                    _ => sample as usize,
-                };
-                cs.palette.get(index).copied().unwrap_or_default()
-            } else {
-                for (c, slot) in comps.iter_mut().enumerate() {
-                    *slot = f64::from(bits.next()) / max_val;
-                    if let Some([lo, hi]) = cs.decode.as_ref().and_then(|d| d.get(2 * c..2 * c + 2))
-                    {
-                        *slot = lo + *slot * (hi - lo);
-                    }
-                }
-                components_to_rgba(cs.kind, &comps)
-            };
+            let color = pixel_color(cs, max_val, &mut comps, || bits.next());
             img.set(x, y, Rgba8 { a: 0xFF, ..color });
         }
     }
     Ok(img)
+}
+
+/// The colour of one pixel, whose samples `next` reads; `max_val` is the
+/// largest sample and `comps` a buffer of `cs.n_comps` values.
+fn pixel_color(
+    cs: &ImageCs,
+    max_val: u32,
+    comps: &mut [f64],
+    mut next: impl FnMut() -> u32,
+) -> Rgba8 {
+    let max_val = f64::from(max_val);
+    if cs.kind == CsKind::Indexed {
+        let sample = next();
+        // ISO 32000-1 8.9.5.2: `/Decode` maps the sample range to
+        // [Dmin, Dmax], whose default is [0, 2^bpc - 1]; the index is
+        // the nearest integer.
+        let index = match cs.decode.as_ref().and_then(|d| d.get(..2)) {
+            Some(&[lo, hi]) => {
+                let v = (lo + f64::from(sample) * (hi - lo) / max_val).round();
+                // A negative or NaN value is past the palette also.
+                if v >= 0.0 {
+                    v as usize
+                } else {
+                    usize::MAX
+                }
+            }
+            _ => sample as usize,
+        };
+        return cs.palette.get(index).copied().unwrap_or_default();
+    }
+    for (c, slot) in comps.iter_mut().enumerate() {
+        *slot = f64::from(next()) / max_val;
+        if let Some([lo, hi]) = cs.decode.as_ref().and_then(|d| d.get(2 * c..2 * c + 2)) {
+            *slot = lo + *slot * (hi - lo);
+        }
+    }
+    components_to_rgba(cs.kind, comps)
 }
 
 /// The numbers of a `/Decode` array of a colour image. `None` if it is
@@ -507,9 +540,14 @@ fn decode_jbig2(
             self.x += 1;
         }
         fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            for _ in 0..chunk_count as usize * 8 {
-                self.push_pixel(black);
+            let n = chunk_count as usize * 8;
+            if black {
+                for x in self.x..self.x + n {
+                    self.black(x);
+                }
             }
+            // A white pixel is already white.
+            self.x += n;
         }
         fn next_line(&mut self) {
             (self.x, self.y) = (0, self.y + 1);
@@ -551,9 +589,13 @@ fn decode_jbig2(
         y: 0,
     };
     // White: each bit of a real pixel is 1; the padding bits stay 0.
-    for y in 0..h {
-        for x in 0..w {
-            rows.out[y * row_bytes + x / 8] |= 0x80 >> (x % 8);
+    rows.out.fill(0xFF);
+    if !w.is_multiple_of(8) {
+        let pad = 0xFFu8 << (8 - w % 8);
+        for row in rows.out.chunks_exact_mut(row_bytes) {
+            if let Some(last) = row.last_mut() {
+                *last = pad;
+            }
         }
     }
     page.decode(&mut rows).map_err(|source| ImageError::Jbig2 {
@@ -905,6 +947,19 @@ pub(crate) fn decode_inline_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_samples_of_two_and_four_bits() {
+        // Rows of 5 pixels: the last byte of each row has padding bits.
+        let cs = ImageCs::of(CsKind::Gray);
+        let img = decode_raw_image(&[0b00_01_10_11, 0b11_00_00_00, 0, 0], 5, 2, 2, &cs).unwrap();
+        let grays: Vec<u8> = img.pix.chunks_exact(4).map(|p| p[0]).collect();
+        assert_eq!(grays, [0, 85, 170, 255, 255, 0, 0, 0, 0, 0]);
+        let img = decode_raw_image(&[0x0F, 0x80, 0x10], 3, 1, 4, &cs).unwrap();
+        let grays: Vec<u8> = img.pix.chunks_exact(4).map(|p| p[0]).collect();
+        assert_eq!(grays, [0, 255, 136]);
+        assert!(img.pix.chunks_exact(4).all(|p| p[3] == 255));
+    }
 
     #[test]
     fn raw_gray_and_indexed() {
