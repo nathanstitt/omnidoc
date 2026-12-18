@@ -702,6 +702,14 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
+    /// Sets the cell to a cached error (`#DIV/0!`) with no formula.
+    pub fn set_error(&mut self, row: i64, col: i64, text: &str) -> Result<(), Error> {
+        let c = self.cell_for(row, col)?;
+        c.create_attr("t", "e");
+        c.create_element("v").set_text(text);
+        Ok(())
+    }
+
     /// Sets the cell to the serial of `t` (UTC) in the date system of the
     /// workbook, and a date format (builtin 14, or 22 with a time) unless
     /// the cell format already shows a date. A time out of the date range

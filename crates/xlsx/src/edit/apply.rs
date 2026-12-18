@@ -25,8 +25,8 @@ impl File {
     /// deleted, and a sheet that only the model has is added. The pivot tables of the file stay as they are.
     ///
     /// A case that the editor cannot write is logged as a `tracing` WARN event and skipped: a model
-    /// with no sheet, an error value with no formula, a default font that differs, and a default
-    /// row height of 0 on a sheet that has one.
+    /// with no sheet, a default font that differs, and a default row height of 0 on a sheet
+    /// that has one.
     pub fn apply_workbook(&mut self, workbook: &Workbook) -> Result<(), Error> {
         if workbook.sheets.is_empty() {
             tracing::warn!("apply_workbook: the model has no sheet, so the file is left as it is");
@@ -447,7 +447,8 @@ fn apply_cells(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
         }
         let (value, formula) = cell.map_or((&Value::Empty, ""), |c| (&c.value, c.formula.as_str()));
         if value_differs(value, formula, cur) {
-            wrote |= write_value(se, pos, value, formula)?;
+            write_value(se, pos, value, formula)?;
+            wrote = true;
         }
         if wrote {
             touched = Some(grow(touched, pos));
@@ -521,33 +522,28 @@ fn apply_style(
     Ok(true)
 }
 
-/// Writes a value and a formula. False when the editor has no setter.
+/// Writes a value and a formula.
 fn write_value(
     se: &mut SheetEdit<'_>,
     pos: (i64, i64),
     value: &Value,
     formula: &str,
-) -> Result<bool, Error> {
+) -> Result<(), Error> {
     let (row, col) = pos;
     if !formula.is_empty() {
-        se.set_formula(row, col, formula, value)?;
-        return Ok(true);
+        return se.set_formula(row, col, formula, value);
     }
     match value {
-        Value::Empty => se.clear_cell(row, col),
-        Value::String(s) => se.set_string(row, col, s)?,
-        Value::Number(n) => se.set_number(row, col, *n)?,
-        Value::Bool(b) => se.set_bool(row, col, *b)?,
-        Value::Date { time, .. } => se.set_date(row, col, *time)?,
-        Value::Error(_) => {
-            tracing::warn!(
-                "apply_workbook: sheet {}, row {row}, column {col}: the editor cannot write an error value with no formula, so the cell is left as it is",
-                se.name()
-            );
-            return Ok(false);
+        Value::Empty => {
+            se.clear_cell(row, col);
+            Ok(())
         }
+        Value::String(s) => se.set_string(row, col, s),
+        Value::Number(n) => se.set_number(row, col, *n),
+        Value::Bool(b) => se.set_bool(row, col, *b),
+        Value::Date { time, .. } => se.set_date(row, col, *time),
+        Value::Error(text) => se.set_error(row, col, text),
     }
-    Ok(true)
 }
 
 fn apply_features(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {

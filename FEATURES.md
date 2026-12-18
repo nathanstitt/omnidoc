@@ -804,8 +804,7 @@ bullet's design rationale is in its PR:
   reads each item first and calls a setter only when the item differs (a NaN equals a NaN), so a
   model that came from the file changes no part, and a changed cell dirties its own sheet only. A
   cell keeps its `xf` when the xf has the model's style. Pivot tables stay as they are. Logged
-  with a WARN and skipped: a model with no sheet, an error value with no formula, a different
-  default font, and a default row height of 0 on a sheet that has one.
+  with a WARN and skipped: a model with no sheet, a different default font, and a default row height of 0 on a sheet that has one.
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 

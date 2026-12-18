@@ -327,7 +327,7 @@ fn a_changed_shared_formula_master_keeps_its_members() {
 /// The golden workbook is a fixture of the JSON form, not a consistent file.
 /// The changes keep every field that the editor writes, and drop what no
 /// file can hold: the bytes of a rule are not XML, a number with a date
-/// format reads back as a date, an error with no formula has no writer, the
+/// format reads back as a date, the
 /// serial of a date follows the date system, and an empty padding cell has
 /// no element.
 #[cfg(feature = "serde")]
@@ -377,7 +377,6 @@ fn golden_workbook() -> Workbook {
     sheet.default_row_height = 15.0;
     // The editor gives a hidden column the default width, so a file reads it back.
     sheet.col_widths.insert(3, 8.43);
-    sheet.cells[0][4].formula = "NA()".into();
     sheet.cond_fmts[0].rules[0].raw.clear();
     sheet.cond_fmts[0].rules[0].operator = "greaterThan".into();
     sheet.cond_fmts[0].rules[0].formulas = vec!["1".into()];
@@ -686,11 +685,11 @@ fn warnings(file: &mut File, book: &Workbook) -> Vec<String> {
     lines
 }
 
-/// An error value with no formula has no setter: the cell stays as it is,
-/// and the log says so.
+/// An error value with no formula is written, over a value that the cell held,
+/// and it needs no log line.
 #[test]
-fn an_error_value_with_no_formula_is_skipped_with_a_warning() {
-    let mut sheet = sheet_of("Sheet1", &["keep"]);
+fn an_error_value_with_no_formula_round_trips() {
+    let mut sheet = sheet_of("Sheet1", &["old"]);
     sheet.cells[0].push(Cell {
         value: Value::Error("#N/A".into()),
         ..plain_cell()
@@ -700,17 +699,43 @@ fn an_error_value_with_no_formula_is_skipped_with_a_warning() {
         ..book_base()
     };
     let mut file = File::new();
+    file.sheet("Sheet1")
+        .unwrap()
+        .set_string(1, 2, "old")
+        .unwrap();
     let lines = warnings(&mut file, &book);
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(lines[0].contains("error value"), "{lines:?}");
+    assert!(lines.is_empty(), "{lines:?}");
+    let saved = file.save().unwrap();
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(
+        back.sheets[0].cells[0][1].value,
+        Value::Error("#N/A".into())
+    );
+    assert_eq!(back.sheets[0].cells[0][1].formula, "");
+
+    // The twin: the file that holds it does not change.
+    let mut again = File::edit(saved.clone()).unwrap();
+    again.apply_workbook(&back).unwrap();
+    assert!(differing(&saved, &again.save().unwrap()).is_empty());
+}
+
+/// `set_error` turns a number into an error with no formula.
+#[test]
+fn set_error_replaces_a_number() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_number(1, 1, 5.0).unwrap();
+        sheet.set_error(1, 1, "#DIV/0!").unwrap();
+        let cell = sheet.cell(1, 1);
+        assert_eq!(cell.value, Value::Error("#DIV/0!".into()));
+        assert_eq!(cell.formula, "");
+    }
     let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
     assert_eq!(
         back.sheets[0].cells[0][0].value,
-        Value::String("keep".into())
+        Value::Error("#DIV/0!".into())
     );
-    assert!(back.sheets[0].cells[0]
-        .get(1)
-        .is_none_or(|c| c.value == Value::Empty));
 }
 
 /// A workbook with no sheet cannot be held by a file, and a default font
