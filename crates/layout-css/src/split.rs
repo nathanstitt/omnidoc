@@ -26,6 +26,34 @@ pub(crate) fn total_growth(grow: &[SplitGrowth]) -> f64 {
     grow.iter().fold(0.0, |t, g| t + g.dy)
 }
 
+/// Two vertical spans (top, bottom) overlap by more than half a pixel.
+fn overlaps_on_y(band: (f64, f64), span: (f64, f64)) -> bool {
+    span.0 < band.1 - 0.5 && span.1 > band.0 + 0.5
+}
+
+/// The bands of vertical spans, sorted by top: spans that `overlaps`
+/// joins, also through other spans, are in one band.
+///
+/// The spans are sorted by top first, so a span can overlap only the last
+/// band: one test for each span. (A search of all bands for each span made
+/// a page split of a big table quadratic in its cells.)
+fn y_bands(
+    mut spans: Vec<(f64, f64)>,
+    mut overlaps: impl FnMut((f64, f64), (f64, f64)) -> bool,
+) -> Vec<(f64, f64)> {
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut bands: Vec<(f64, f64)> = Vec::new();
+    for span in spans {
+        match bands.last_mut() {
+            Some(band) if overlaps(*band, span) => {
+                *band = (band.0.min(span.0), band.1.max(span.1));
+            }
+            _ => bands.push(span),
+        }
+    }
+    bands
+}
+
 /// The result of a split: `head` stays on the page, `tail` goes to the
 /// next. With no `tail` the block fits; with no `head` it moves whole.
 #[derive(Debug, Default)]
@@ -533,19 +561,12 @@ impl<'a> Engine<'a> {
     /// table, the lines of a flex container): children that overlap on Y
     /// are in one band.
     fn child_bands(&self, id: FragId) -> Vec<(f64, f64)> {
-        let mut bands: Vec<(f64, f64)> = Vec::new();
-        for c in self.in_flow_children(id) {
-            let (t, b) = (self.fr(c).y, self.fr(c).y + self.fr(c).h);
-            match bands
-                .iter_mut()
-                .find(|band| t < band.1 - 0.5 && b > band.0 + 0.5)
-            {
-                Some(band) => *band = (band.0.min(t), band.1.max(b)),
-                None => bands.push((t, b)),
-            }
-        }
-        bands.sort_by(|a, b| a.0.total_cmp(&b.0));
-        bands
+        let spans = self
+            .in_flow_children(id)
+            .into_iter()
+            .map(|c| (self.fr(c).y, self.fr(c).y + self.fr(c).h))
+            .collect();
+        y_bands(spans, overlaps_on_y)
     }
 
     /// The parts of a fragment at a band boundary: the children above
@@ -783,5 +804,48 @@ impl<'a> Engine<'a> {
         let f = &mut self.frags.0[copy];
         (f.children, f.floats, f.positioned) = (children, floats, positioned);
         copy
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The cells of a table, row by row: `rows` rows of `cols` cells, 20 px
+    /// high each.
+    fn grid_spans(rows: usize, cols: usize) -> Vec<(f64, f64)> {
+        (0..rows)
+            .flat_map(|r| {
+                let top = r as f64 * 20.0;
+                std::iter::repeat_n((top, top + 20.0), cols)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bands_take_one_overlap_test_for_each_span() {
+        // A page split of a table takes the bands of all its cells, for each
+        // page. A test against each band for each cell made a sheet of 1025
+        // rows of 77 cells too slow to open.
+        let spans = grid_spans(1000, 80);
+        let count = spans.len();
+        let mut tests = 0usize;
+        let bands = y_bands(spans, |band, span| {
+            tests += 1;
+            overlaps_on_y(band, span)
+        });
+        assert_eq!(bands.len(), 1000);
+        assert_eq!(bands[999], (19980.0, 20000.0));
+        assert!(tests < count, "{tests} overlap tests for {count} spans");
+    }
+
+    #[test]
+    fn a_span_across_two_bands_joins_them() {
+        // Out of order, and the last span joins the first two bands.
+        let spans = vec![(40.0, 60.0), (0.0, 20.0), (20.0, 40.0), (10.0, 30.0)];
+        assert_eq!(
+            y_bands(spans, overlaps_on_y),
+            vec![(0.0, 40.0), (40.0, 60.0)]
+        );
     }
 }
