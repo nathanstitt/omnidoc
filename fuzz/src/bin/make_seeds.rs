@@ -21,7 +21,7 @@ const MAX_SOURCES: usize = 8;
 const MAX_SEED_BYTES: usize = 64 * 1024;
 
 /// The rows that a reduced XLSX seed keeps of each sheet.
-const REDUCED_ROWS: u64 = 40;
+const REDUCED_ROWS: u64 = 20;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();

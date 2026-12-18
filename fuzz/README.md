@@ -54,9 +54,10 @@ one run in the fuzz build is a finding to fix in the code.
 
 - It skips a `testdata/` file over the cap, with a line on stderr.
 - `make_seeds` writes a reduced copy of each XLSX file over the cap: the
-  first 40 rows of each sheet, with the same styles, shared strings, number
+  first 20 rows of each sheet, with the same styles, shared strings, number
   formats, pivot tables and the merges in those rows
-  (`reduced-google-export.xlsx`). A reduced copy that is still over the cap
+  (`reduced-google-export.xlsx`). A cell costs about 1 ms in the fuzz build,
+  so 40 rows of 77 cells took about 6 s. A reduced copy that is still over the cap
   is skipped, with a line on stderr. A converted seed over the cap is also
   skipped.
 - At the end, a corpus file over the cap or an empty corpus makes it fail.
