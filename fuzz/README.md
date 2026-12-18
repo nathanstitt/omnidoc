@@ -12,7 +12,7 @@ Targets send bytes only: no file, no network, `OpenOptions::new()`.
 | `open_xls` | same | none |
 | `open_pdf` | same | `pdf.dict` |
 | `open_rtf` | same | `rtf.dict` |
-| `open_html`, `open_svg`, `open_epub`, `open_md`, `open_txt` | same (`open_txt` writes Markdown) | `html.dict` |
+| `open_html`, `open_svg`, `open_epub`, `open_md`, `open_txt` | same (`open_txt` opens as plain text and writes Markdown) | `html.dict` |
 | `open_csv`, `open_tsv`, `open_png`, `open_jpeg`, `open_webp`, `open_heic` | same | none |
 | `convert_write` | `Document::open_bytes` (format detection), then the writer that byte 0 selects (`b % 15`) | none |
 | `docx_reader` | `omnidoc_docx::Document::open_bytes`, then `to_bytes` | `ooxml.dict` |
