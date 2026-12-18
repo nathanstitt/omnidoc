@@ -1,6 +1,7 @@
 //! The layout engine: block layout, floats and positioning, with the
 //! filters and box shadows of a box.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -53,6 +54,19 @@ pub struct Engine<'a> {
     pub(crate) icb_height: Option<f64>,
     /// The head and the tail of each fragment that a page break split.
     pub(crate) split_parts: HashMap<FragId, (FragId, FragId)>,
+    /// The fragments and collapsed borders that the page splits visited
+    /// one by one. A test checks that the split of a long table into pages
+    /// is linear in its rows.
+    pub(crate) split_work: Cell<usize>,
+    /// Fragments with no forced break in their subtree, and the parts of
+    /// their splits: the page split does not search them again.
+    pub(crate) no_forced_breaks: HashSet<FragId>,
+    /// Fragments with no spatial filter in their subtree, and the parts of
+    /// their splits.
+    pub(crate) no_spatial_filters: HashSet<FragId>,
+    /// For a table: its slack, if its rows split in time that follows the
+    /// rows of the page (see `Engine::sorted_table`); `None` if not.
+    pub(crate) sorted_tables: HashMap<FragId, Option<f64>>,
     /// The count of the boxes that the layout started, in tree order: the
     /// tree order of a positioned fragment (`Fragment::tree_order`).
     tree_seq: u64,
@@ -266,6 +280,10 @@ impl<'a> Engine<'a> {
             cb_height: None,
             icb_height: None,
             split_parts: HashMap::new(),
+            split_work: Cell::new(0),
+            no_forced_breaks: HashSet::new(),
+            no_spatial_filters: HashSet::new(),
+            sorted_tables: HashMap::new(),
             tree_seq: 0,
             footnote_area: Default::default(),
             note_frags: HashMap::new(),
@@ -538,7 +556,7 @@ impl<'a> Engine<'a> {
             &ed,
         );
         frag.bg_images = layers;
-        frag.collapsed = inner.collapsed_borders;
+        frag.collapsed = inner.collapsed_borders.into();
         for border in &mut frag.collapsed {
             border.y_pt += content_top_y + leading_gap;
         }

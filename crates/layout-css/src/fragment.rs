@@ -5,6 +5,7 @@
 //! is in the list of its parent, of its float context and of its stacking
 //! context.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -188,8 +189,9 @@ pub struct Fragment<'a> {
     /// [`PositionedInfo`] each.
     pub positioned: Vec<FragId>,
     pub positioned_info: Vec<PositionedInfo>,
-    /// The borders of a table with collapsed borders.
-    pub collapsed: Vec<BorderItem>,
+    /// The borders of a table with collapsed borders. A page split takes
+    /// the borders of its head from the front.
+    pub collapsed: VecDeque<BorderItem>,
     pub clips: bool,
     pub clip_rect: Rect,
     /// The `clip` of an absolutely positioned box: the top, right, bottom

@@ -476,7 +476,23 @@ impl<'a> Engine<'a> {
         (before, after)
     }
 
+    /// Whether a fragment or its subtree has a spatial filter. A fragment
+    /// with none is not searched again, and nor are the parts of its
+    /// splits: the split of each page of a long table would walk all of its
+    /// rest.
+    fn split_has_spatial_filter(&mut self, id: FragId) -> bool {
+        if self.no_spatial_filters.contains(&id) {
+            return false;
+        }
+        let found = self.has_spatial_filter(id);
+        if !found {
+            self.no_spatial_filters.insert(id);
+        }
+        found
+    }
+
     fn has_spatial_filter(&self, id: FragId) -> bool {
+        self.split_visits(1);
         let f = self.fr(id);
         f.filter.iter().any(|func| func.is_spatial())
             || f.children
@@ -610,7 +626,7 @@ impl<'a> Engine<'a> {
             if let Some(res) = split {
                 let (head, tail) = res.parts().expect("a split has two parts");
                 if !spatial_warned
-                    && (self.has_spatial_filter(head) || self.has_spatial_filter(tail))
+                    && (self.split_has_spatial_filter(head) || self.split_has_spatial_filter(tail))
                 {
                     spatial_warned = true;
                     self.log("css pagination: a spatial CSS filter (blur/drop-shadow) was split across a page break; each page's slice is filtered on its own, so the seam differs from an unbroken render");

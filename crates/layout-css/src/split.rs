@@ -5,7 +5,7 @@
 //! fragment (by index). Its own content
 //! (lines, background layers) is its own.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use omnidoc_layout::{BorderItem, EdgeSide};
 
@@ -106,31 +106,31 @@ fn is_horizontal_strip(b: &BorderItem) -> bool {
 }
 
 /// The collapsed borders above and below a split.
-fn split_collapsed_borders(
-    strips: &[BorderItem],
+fn split_collapsed_borders<'b>(
+    strips: impl IntoIterator<Item = &'b BorderItem>,
     split_y: f64,
-) -> (Vec<BorderItem>, Vec<BorderItem>) {
-    let (mut head, mut tail) = (Vec::new(), Vec::new());
+) -> (VecDeque<BorderItem>, VecDeque<BorderItem>) {
+    let (mut head, mut tail) = (VecDeque::new(), VecDeque::new());
     for b in strips {
         if is_horizontal_strip(b) {
             let mid = b.y_pt + b.h_pt / 2.0;
             if mid <= split_y + 0.5 {
-                head.push(b.clone());
+                head.push_back(b.clone());
             }
             if mid >= split_y - 0.5 {
-                tail.push(b.clone());
+                tail.push_back(b.clone());
             }
             continue;
         }
         if b.y_pt < split_y {
-            head.push(BorderItem {
+            head.push_back(BorderItem {
                 h_pt: (b.y_pt + b.h_pt).min(split_y) - b.y_pt,
                 ..b.clone()
             });
         }
         if b.y_pt + b.h_pt > split_y {
             let y = b.y_pt.max(split_y);
-            tail.push(BorderItem {
+            tail.push_back(BorderItem {
                 y_pt: y,
                 h_pt: b.y_pt + b.h_pt - y,
                 ..b.clone()
@@ -138,6 +138,20 @@ fn split_collapsed_borders(
         }
     }
     (head, tail)
+}
+
+/// The slack of a list of collapsed borders: the most that the top of a
+/// border is above the top of a border before it. A table lists its
+/// borders cell by cell, so the slack is about the width of a border; a
+/// cell that spans to the last row puts a border of the table bottom early
+/// in the list, and makes the slack large.
+fn border_slack<'b>(strips: impl IntoIterator<Item = &'b BorderItem>) -> f64 {
+    let (mut top, mut slack) = (f64::NEG_INFINITY, 0.0f64);
+    for b in strips {
+        slack = slack.max(top - b.y_pt);
+        top = top.max(b.y_pt);
+    }
+    slack
 }
 
 /// Keeps the clip of a part in the part.
@@ -160,6 +174,11 @@ fn clamp_clip_to_fragment(f: &mut Fragment) {
 impl<'a> Engine<'a> {
     pub(crate) fn fr(&self, id: FragId) -> &Fragment<'a> {
         &self.frags.0[id]
+    }
+
+    /// Counts `n` fragments or borders that a page split visits.
+    pub(crate) fn split_visits(&self, n: usize) {
+        self.split_work.set(self.split_work.get() + n);
     }
 
     fn in_flow(&self, id: FragId) -> bool {
@@ -338,6 +357,13 @@ impl<'a> Engine<'a> {
             self.split_block_for_page(b, page_bottom, widows, orphans)
         };
         if let Some((head, tail)) = res.parts() {
+            // A part has some of the subtree of the fragment.
+            if self.no_forced_breaks.contains(&b) {
+                self.no_forced_breaks.extend([head, tail]);
+            }
+            if self.no_spatial_filters.contains(&b) {
+                self.no_spatial_filters.extend([head, tail]);
+            }
             self.distribute_floats(b, head, tail, page_bottom);
             clamp_clip_to_fragment(&mut self.frags.0[head]);
             clamp_clip_to_fragment(&mut self.frags.0[tail]);
@@ -408,14 +434,23 @@ impl<'a> Engine<'a> {
     /// Splits a fragment at a forced break in it (`break-before: page` on
     /// a descendant), if there is one.
     pub(crate) fn split_at_forced_break(&mut self, b: FragId) -> Option<SplitResult> {
-        let y = self.mid_block_forced_break_y(b)?;
-        let res = self.split_any_block_for_page(b, y - 0.5, 0, 0);
+        if self.no_forced_breaks.contains(&b) {
+            return None;
+        }
+        let (y, any) = self.mid_block_forced_break_y(b);
+        if !any {
+            // The parts of its splits are not searched again: the split of
+            // each page of a long table would walk all of its rest.
+            self.no_forced_breaks.insert(b);
+        }
+        let res = self.split_any_block_for_page(b, y? - 0.5, 0, 0);
         res.parts().is_some().then_some(res)
     }
 
     /// The Y of the first forced break in a fragment that is not at its
-    /// top or bottom edge.
-    fn mid_block_forced_break_y(&self, b: FragId) -> Option<f64> {
+    /// top or bottom edge, and whether there is a forced break anywhere in
+    /// its subtree.
+    fn mid_block_forced_break_y(&self, b: FragId) -> (Option<f64>, bool) {
         let on_edge = |c: FragId, next: &dyn Fn(FragId) -> Option<FragId>| {
             let mut node = Some(b);
             while let Some(n) = node {
@@ -427,31 +462,36 @@ impl<'a> Engine<'a> {
             false
         };
         let mut best: Option<f64> = None;
+        let mut any = false;
         let mut stack = vec![b];
         while let Some(f) = stack.pop() {
             for c in self.in_flow_children(f) {
+                self.split_visits(1);
                 let (y, h) = (self.fr(c).y, self.fr(c).h);
+                let (before, after) = (
+                    is_forced_break(self.break_before(c)),
+                    is_forced_break(self.break_after(c)),
+                );
+                any |= before || after;
                 let mut consider = |v: f64| best = Some(best.map_or(v, |b| b.min(v)));
-                if is_forced_break(self.break_before(c))
-                    && !on_edge(c, &|n| self.first_in_flow_child(n))
-                {
+                if before && !on_edge(c, &|n| self.first_in_flow_child(n)) {
                     consider(y);
                 }
-                if is_forced_break(self.break_after(c))
-                    && !on_edge(c, &|n| self.last_in_flow_child(n))
-                {
+                if after && !on_edge(c, &|n| self.last_in_flow_child(n)) {
                     consider(y + h);
                 }
                 stack.push(c);
             }
         }
         let (top, bottom) = (self.fr(b).y, self.fr(b).y + self.fr(b).h);
-        best.filter(|y| *y > top + 0.5 && *y < bottom - 0.5)
+        (best.filter(|y| *y > top + 0.5 && *y < bottom - 0.5), any)
     }
 
     /// The two copies of a split fragment, with the border at the split
     /// removed.
     fn head_and_tail(&self, parent: FragId) -> (Fragment<'a>, Fragment<'a>) {
+        let f = self.fr(parent);
+        self.split_visits(2 * (f.children.len() + f.collapsed.len()));
         let (mut head, mut tail) = (self.fr(parent).clone(), self.fr(parent).clone());
         head.border[EdgeSide::Bottom as usize] = BorderEdge::default();
         tail.border[EdgeSide::Top as usize] = BorderEdge::default();
@@ -575,7 +615,8 @@ impl<'a> Engine<'a> {
             .in_flow_children(id)
             .into_iter()
             .map(|c| (self.fr(c).y, self.fr(c).y + self.fr(c).h))
-            .collect();
+            .collect::<Vec<_>>();
+        self.split_visits(spans.len());
         y_bands(spans, overlaps_on_y)
     }
 
@@ -630,6 +671,9 @@ impl<'a> Engine<'a> {
     /// Splits a table between two rows, or through the cells of the row at
     /// the break. The header rows repeat on the tail.
     fn split_table_for_page(&mut self, table: FragId, page_bottom: f64) -> SplitResult {
+        if let Some(slack) = self.sorted_table(table) {
+            return self.split_sorted_table_for_page(table, slack, page_bottom);
+        }
         let rows = self.child_bands(table);
         let (y, h) = (self.fr(table).y, self.fr(table).h);
         if rows.is_empty() {
@@ -655,6 +699,232 @@ impl<'a> Engine<'a> {
             split_collapsed_borders(&self.fr(table).collapsed, split_y);
         let added = self.repeat_header_on_tail(table, &mut tail, split_y);
         self.table_parts(table, head, tail, added)
+    }
+
+    /// The slack of the borders of a table (see `border_slack`) if its
+    /// split can visit only the rows of the page: all its children are in
+    /// flow and in the order of their tops, it has no floats, no
+    /// positioned fragments and no header to repeat, and its borders have
+    /// finite tops. Each split of a long table into pages took the time of
+    /// all its rest (quadratic in the rows); the parts of a split table are
+    /// known to be sorted, so the check runs one time for each table.
+    fn sorted_table(&mut self, table: FragId) -> Option<f64> {
+        if let Some(found) = self.sorted_tables.get(&table) {
+            return *found;
+        }
+        let f = self.fr(table);
+        self.split_visits(f.children.len() + f.collapsed.len());
+        let sorted = f.floats.is_empty()
+            && f.positioned.is_empty()
+            && f.header_bottom <= f.y
+            && f.children.iter().all(|c| self.in_flow(*c))
+            && f.children
+                .windows(2)
+                .all(|w| self.fr(w[0]).y <= self.fr(w[1]).y)
+            && f.collapsed.iter().all(|b| b.y_pt.is_finite());
+        let slack = sorted.then(|| border_slack(&f.collapsed));
+        self.sorted_tables.insert(table, slack);
+        slack
+    }
+
+    /// The bands of the first children of a sorted table, up to the first
+    /// band that ends below `page_bottom`, and the count of the children
+    /// that make them. The children after them start below all of these
+    /// bands, so they do not change them (the same bands as
+    /// `child_bands`).
+    fn leading_bands(&self, table: FragId, page_bottom: f64) -> (Vec<(f64, f64)>, usize) {
+        let children = &self.fr(table).children;
+        let mut bands: Vec<(f64, f64)> = Vec::new();
+        let mut bottom = f64::NEG_INFINITY;
+        for (i, &c) in children.iter().enumerate() {
+            let span = (self.fr(c).y, self.fr(c).y + self.fr(c).h);
+            if bottom > page_bottom + 0.5 && span.0 >= bottom - 0.5 {
+                return (bands, i);
+            }
+            self.split_visits(1);
+            match bands.last_mut() {
+                Some(band) if overlaps_on_y(*band, span) => {
+                    *band = (band.0.min(span.0), band.1.max(span.1));
+                }
+                _ => bands.push(span),
+            }
+            bottom = bottom.max(span.1);
+        }
+        (bands, children.len())
+    }
+
+    /// `split_table_for_page` for a sorted table (see `sorted_table`): it
+    /// visits the children of the rows of the page and of the row after
+    /// them, and the borders above the split; the rest of the children and
+    /// of the borders moves to the tail whole.
+    fn split_sorted_table_for_page(
+        &mut self,
+        table: FragId,
+        slack: f64,
+        page_bottom: f64,
+    ) -> SplitResult {
+        let (y, h) = (self.fr(table).y, self.fr(table).h);
+        let (rows, scanned) = self.leading_bands(table, page_bottom);
+        if rows.is_empty() {
+            return if y + h <= page_bottom + 0.5 {
+                SplitResult::fits(table)
+            } else {
+                SplitResult::moves(table)
+            };
+        }
+        let k = rows.iter().take_while(|r| r.1 <= page_bottom + 0.5).count();
+        if k >= rows.len() {
+            return SplitResult::fits(table);
+        }
+        if let Some(res) =
+            self.split_sorted_row_through_cells(table, slack, rows[k], scanned, page_bottom)
+        {
+            return res;
+        }
+        if k == 0 {
+            return SplitResult::moves(table);
+        }
+        let split_y = rows[k].0;
+        let children = &self.fr(table).children;
+        let at = children[..scanned]
+            .iter()
+            .take_while(|c| self.fr(**c).y < split_y - 0.5)
+            .count();
+        self.split_visits(at);
+        let (mut head, mut tail) = self.head_and_tail_without_rows(table);
+        let mut rest = std::mem::take(&mut self.frags.0[table].children);
+        head.children = rest.drain(..at).collect();
+        tail.children = rest;
+        head.h = rows[k - 1].1 - y;
+        tail.y = split_y;
+        tail.h = y + h - split_y;
+        let slacks = self.split_sorted_borders(table, slack, split_y, &mut head, &mut tail);
+        self.sorted_parts(table, head, tail, slacks, (0, 0))
+    }
+
+    /// `split_table_row_through_cells` for a sorted table: the children
+    /// from `scanned` on start below the row, so they are in the tail.
+    fn split_sorted_row_through_cells(
+        &mut self,
+        table: FragId,
+        slack: f64,
+        row: (f64, f64),
+        scanned: usize,
+        page_bottom: f64,
+    ) -> Option<SplitResult> {
+        let (mut head_cells, mut tail_cells) = (Vec::new(), Vec::new());
+        let mut split = false;
+        for i in 0..scanned {
+            self.split_visits(1);
+            let c = self.fr(table).children[i];
+            let (cy, ch) = (self.fr(c).y, self.fr(c).h);
+            if cy + ch <= row.0 + 0.5 {
+                head_cells.push(c);
+            } else if cy >= row.1 - 0.5 || !self.line_splittable(c) {
+                tail_cells.push(c);
+            } else {
+                match self.split_any_block_for_page(c, page_bottom, 0, 0).parts() {
+                    Some((h, t)) => {
+                        head_cells.push(h);
+                        tail_cells.push(t);
+                        split = true;
+                    }
+                    None => tail_cells.push(c),
+                }
+            }
+        }
+        if !split || head_cells.is_empty() {
+            return None;
+        }
+        let (y, h) = (self.fr(table).y, self.fr(table).h);
+        let (mut head, mut tail) = self.head_and_tail_without_rows(table);
+        let rest = std::mem::take(&mut self.frags.0[table].children);
+        // The rest is sorted: its first child has the top of the rest.
+        let rest_top = rest.get(scanned).map(|c| self.fr(*c).y);
+        let top = self.first_child_top(&tail_cells);
+        tail.y = match (tail_cells.is_empty(), rest_top) {
+            (true, Some(r)) => r,
+            (false, Some(r)) => top.min(r),
+            (_, None) => top,
+        };
+        let new = (head_cells.len(), tail_cells.len());
+        tail_cells.extend_from_slice(&rest[scanned..]);
+        head.h = self.last_child_bottom(&head_cells) - y;
+        tail.h = y + h - tail.y;
+        (head.children, tail.children) = (head_cells, tail_cells);
+        let slacks = self.split_sorted_borders(table, slack, page_bottom, &mut head, &mut tail);
+        Some(self.sorted_parts(table, head, tail, slacks, new))
+    }
+
+    /// The two copies of a split table with no children and no borders:
+    /// the split gives each part its own.
+    fn head_and_tail_without_rows(&mut self, table: FragId) -> (Fragment<'a>, Fragment<'a>) {
+        let f = &mut self.frags.0[table];
+        let children = std::mem::take(&mut f.children);
+        let collapsed = std::mem::take(&mut f.collapsed);
+        let parts = self.head_and_tail(table);
+        let f = &mut self.frags.0[table];
+        (f.children, f.collapsed) = (children, collapsed);
+        parts
+    }
+
+    /// Splits the borders of a sorted table at `split_y` into its parts,
+    /// and gives the slack of each part. Only the borders whose top is at
+    /// most `split_y + 0.5 + slack` are visited: the tops of the borders
+    /// after them are below `split_y + 0.5`, so they are in the tail as
+    /// they are. The table gives up its borders.
+    fn split_sorted_borders(
+        &mut self,
+        table: FragId,
+        slack: f64,
+        split_y: f64,
+        head: &mut Fragment<'a>,
+        tail: &mut Fragment<'a>,
+    ) -> (f64, f64) {
+        let mut rest = std::mem::take(&mut self.frags.0[table].collapsed);
+        let limit = split_y + 0.5 + slack;
+        let cut = rest
+            .iter()
+            .position(|b| b.y_pt > limit)
+            .unwrap_or(rest.len());
+        self.split_visits(cut);
+        let front: Vec<BorderItem> = rest.drain(..cut).collect();
+        let (head_borders, tail_front) = split_collapsed_borders(&front, split_y);
+        let tail_slack = slack.max(border_slack(&tail_front));
+        for b in tail_front.into_iter().rev() {
+            rest.push_front(b);
+        }
+        let head_slack = border_slack(&head_borders);
+        (head.collapsed, tail.collapsed) = (head_borders, rest);
+        (head_slack, tail_slack)
+    }
+
+    /// The parts of a sorted table. The first `new` children of a part
+    /// (`(head, tail)`) are the parts of the cells that the split cut; the
+    /// others keep the order of the table. A part is sorted if its first
+    /// `new` children and the child after them are in the order of their
+    /// tops.
+    fn sorted_parts(
+        &mut self,
+        table: FragId,
+        head: Fragment<'a>,
+        tail: Fragment<'a>,
+        (head_slack, tail_slack): (f64, f64),
+        (head_new, tail_new): (usize, usize),
+    ) -> SplitResult {
+        let in_order = |e: &Self, f: &Fragment<'a>, new: usize| {
+            let first = &f.children[..(new + 1).min(f.children.len())];
+            e.split_visits(first.len());
+            first.windows(2).all(|w| e.fr(w[0]).y <= e.fr(w[1]).y)
+        };
+        let head_slack = in_order(self, &head, head_new).then_some(head_slack);
+        let tail_slack = in_order(self, &tail, tail_new).then_some(tail_slack);
+        let res = self.table_parts(table, head, tail, 0.0);
+        if let Some((head, tail)) = res.parts() {
+            self.sorted_tables.insert(head, head_slack);
+            self.sorted_tables.insert(tail, tail_slack);
+        }
+        res
     }
 
     fn table_parts(
@@ -777,7 +1047,7 @@ impl<'a> Engine<'a> {
             if top < header_top - 0.5 || bottom > header_bottom + 0.5 {
                 continue;
             }
-            tail.collapsed.push(BorderItem {
+            tail.collapsed.push_back(BorderItem {
                 y_pt: b.y_pt + (tail.y - header_top),
                 ..b.clone()
             });
@@ -855,6 +1125,43 @@ mod tests {
         // item after it is inside the line, not a new band at y=20.
         let spans = vec![(0.0, 40.0), (0.0, 0.0), (0.0, 20.0)];
         assert_eq!(y_bands(spans, overlaps_on_y), vec![(0.0, 40.0), (0.0, 0.0)]);
+    }
+
+    /// The pages of a table of `rows` rows of 12 empty cells with collapsed
+    /// borders (the table of a spreadsheet), and the work of their split.
+    fn table_split_work(rows: usize) -> (usize, usize) {
+        let row = format!("<tr>{}</tr>", "<td></td>".repeat(12));
+        let html = format!(
+            "<html><head><style>table {{ border-collapse: collapse }} \
+             td {{ border: 1px solid #d0d7de; padding: 6px 13px }}</style></head>\
+             <body style='margin:0'><table>{}</table></body></html>",
+            row.repeat(rows)
+        );
+        let doc = omnidoc_html::Document::parse(html.as_bytes()).expect("the HTML parses");
+        let mut tree = crate::build(&doc, None, omnidoc_css::Media::Screen);
+        crate::propagate_canvas_background(&mut tree.root);
+        let mut engine = Engine::new(
+            std::sync::Arc::new(omnidoc_layout_font::FaceCache::new()),
+            None,
+        );
+        engine.set_author_sheets(tree.author_sheets.clone());
+        let pages = engine.layout_paged(&tree.root, 800.0, 300.0).pages;
+        (pages.len(), engine.split_work.get())
+    }
+
+    #[test]
+    fn page_split_of_a_long_table_is_linear_in_its_rows() {
+        // Each page split of a long table walked all of its rest: the
+        // fragments for a forced break and for a spatial filter, the bands
+        // and the cells of the rest, and its borders. A sheet of 16000
+        // rows took 3.3 s to open, 25 times the time of 2000 rows.
+        let (pages_a, work_a) = table_split_work(300);
+        let (pages_b, work_b) = table_split_work(1200);
+        assert!(pages_b > 3 * pages_a, "{pages_a} and {pages_b} pages");
+        assert!(
+            work_b < 5 * work_a,
+            "{work_a} visits for 300 rows, {work_b} for 1200"
+        );
     }
 
     #[test]
