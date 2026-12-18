@@ -22,12 +22,21 @@ pub(crate) fn is_paragraph(b: &BoxNode) -> bool {
     b.kind == BoxKind::Replaced || (is_block_container(b) && has_inline_content(b))
 }
 
-/// The box has children, and all of them are inline-level.
+/// The box has children, and all of them are inline-level. An atomic
+/// inline (an inline-block) with no content or with inline content only is
+/// a run of the line, so the text around it stays in the paragraph; one
+/// with blocks in it stays a block of its own.
 pub(crate) fn has_inline_content(b: &BoxNode) -> bool {
     !b.children.is_empty()
-        && b.children
-            .iter()
-            .all(|c| !c.kind.is_block_level() || c.display == DisplayKind::Inline)
+        && b.children.iter().all(|c| {
+            let atomic = matches!(
+                c.display,
+                DisplayKind::InlineBlock | DisplayKind::InlineFlex | DisplayKind::InlineGrid
+            );
+            !c.kind.is_block_level()
+                || c.display == DisplayKind::Inline
+                || (atomic && (c.children.is_empty() || has_inline_content(c)))
+        })
 }
 
 /// The rows of a table in document order, with a flag
@@ -541,5 +550,24 @@ mod tests {
             log,
             ["table: 1 cell makes the grid larger than 4194304 slots; dropped"]
         );
+    }
+
+    // An inline-block with no content or with text is a run of its line:
+    // the paragraph around it keeps its text. One with a block in it stays
+    // a block.
+    #[test]
+    fn an_inline_block_of_text_is_inline_content() {
+        let text = BoxNode {
+            kind: BoxKind::Text,
+            display: DisplayKind::Inline,
+            text: "word".into(),
+            ..Default::default()
+        };
+        let atom = |children| node(DisplayKind::InlineBlock, children);
+        let p = |c| node(DisplayKind::Block, vec![text.clone(), c]);
+        assert!(has_inline_content(&p(atom(Vec::new()))));
+        assert!(has_inline_content(&p(atom(vec![text.clone()]))));
+        let block = node(DisplayKind::Block, vec![text.clone()]);
+        assert!(!has_inline_content(&p(atom(vec![block]))));
     }
 }

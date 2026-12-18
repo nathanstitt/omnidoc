@@ -134,4 +134,21 @@ impl Document {
         })?;
         Document::open_bytes(&data)
     }
+
+    /// The `w:footnotePr` and the `w:endnotePr` of the settings part (the
+    /// defaults of the document, which a section can override): `None`
+    /// for each that the settings do not have, or with no settings part.
+    pub fn note_settings(&self) -> (Option<NoteProps>, Option<NoteProps>) {
+        let Some(part) = self
+            .layout_parts
+            .values()
+            .find(|p| p.content_type.ends_with(".settings+xml"))
+        else {
+            return (None, None);
+        };
+        parse::parse_note_settings(&part.data).unwrap_or_else(|e| {
+            tracing::warn!("docx: the note settings are not read: {e}");
+            (None, None)
+        })
+    }
 }

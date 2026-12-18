@@ -186,6 +186,13 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   additionally resolves bundled-only today: the `OsFontProvider` seam exists and the other reflow
   formats install it (`default_font_provider`), but `docx_document` (`crates/omnidoc/src/document.rs`)
   does not.
+- ☐ **M6. Notes that the render does not place as Word does** — restart `eachPage`, footnotes
+  `beneathText`, number formats past the common ones, `customMarkFollows`, the run style of the
+  mark in a note, notes of a header or text box, widow control of the last note of a page.
+  *Medium.* See `docs/DOCX.md`.
+- ☐ **M7. Comments in a margin area** — Word's print view shows balloons in an added margin; the
+  render lists the comments after the endnotes. Replies are not threaded; a comment with no
+  reference is not listed (logged); the range is not shaded. *Medium.* See `docs/DOCX.md`.
 
 ## XLSX editor
 

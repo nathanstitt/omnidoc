@@ -56,6 +56,10 @@ pub struct Engine<'a> {
     /// The count of the boxes that the layout started, in tree order: the
     /// tree order of a positioned fragment (`Fragment::tree_order`).
     tree_seq: u64,
+    /// The separators of the footnotes of a paged layout.
+    pub(crate) footnote_area: crate::paginate::FootnoteArea<'a>,
+    /// The fragment of each footnote body, by its box and the width.
+    pub(crate) note_frags: HashMap<(*const BoxNode, u64), FragId>,
     pub frags: Frags<'a>,
 }
 
@@ -263,6 +267,8 @@ impl<'a> Engine<'a> {
             icb_height: None,
             split_parts: HashMap::new(),
             tree_seq: 0,
+            footnote_area: Default::default(),
+            note_frags: HashMap::new(),
             frags: Frags::default(),
         }
     }

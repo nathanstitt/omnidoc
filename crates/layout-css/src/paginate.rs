@@ -31,6 +31,19 @@ pub struct PagedConfig<'a> {
     pub pages: Stylesheet,
     /// The boxes with `position: running(name)`.
     pub running: Option<&'a BTreeMap<String, BoxNode>>,
+    /// The separators of the footnote area ([`BoxNode::footnote`]).
+    pub footnotes: FootnoteArea<'a>,
+}
+
+/// The separators above the footnotes at the foot of a page. A page with
+/// no footnotes has no separator.
+#[derive(Clone, Copy, Default)]
+pub struct FootnoteArea<'a> {
+    /// The block above the notes of a page; `None`: no separator.
+    pub separator: Option<&'a BoxNode>,
+    /// The block above the notes of a page whose first note continues from
+    /// the page before; `None`: the separator.
+    pub continuation: Option<&'a BoxNode>,
 }
 
 /// The geometry of one page.
@@ -94,6 +107,11 @@ impl PagedConfig<'_> {
 pub(crate) struct PageBucket {
     pub top: f64,
     pub blocks: Vec<FragId>,
+    /// The footnote bodies at the foot of the page, in order; the first can
+    /// be the rest of a note of the page before.
+    pub notes: Vec<FragId>,
+    /// The first note continues from the page before.
+    pub continued: bool,
 }
 
 /// The positioned fragments of one page, of the root and of the body.
@@ -296,6 +314,7 @@ impl<'a> Engine<'a> {
     /// sizes, margins, named pages, margin boxes, marks and bleed.
     pub fn layout_paged_doc(&mut self, root: &'a BoxNode, cfg: &PagedConfig<'a>) -> Pages {
         self.set_margin_base(root);
+        self.footnote_area = cfg.footnotes;
         if !cfg.paged {
             return self.layout(root, cfg.fallback_w);
         }
@@ -502,7 +521,11 @@ impl<'a> Engine<'a> {
                 }
             };
             let reserve = reserve_at(&cur, wrapper_bottom);
-            let mut overflow = !cur.blocks.is_empty() && (by + bh + reserve) - cur.top > page_h;
+            // The footnotes of the page with those of this block.
+            let b_notes = self.notes_in(b, cb_width);
+            let notes_h = self.notes_need(&cur, &b_notes, cb_width);
+            let mut overflow =
+                !cur.blocks.is_empty() && (by + bh + reserve) - cur.top > page_h - notes_h;
             // `break-*: avoid`: the blocks of a chain go to the next page
             // together, if they fit there.
             if overflow
@@ -521,10 +544,18 @@ impl<'a> Engine<'a> {
                     if (by + bh) - self.fr(first).y <= page_h {
                         let moved = cur.blocks.split_off(run_start);
                         let top = self.fr(first).y - self.used_top_margin(first, cb_width);
-                        buckets.push(std::mem::replace(
-                            &mut cur,
-                            PageBucket { top, blocks: moved },
-                        ));
+                        let mut moved_notes = Vec::new();
+                        for &m in &moved {
+                            moved_notes.extend(self.notes_in(m, cb_width));
+                        }
+                        cur.notes.retain(|n| !moved_notes.contains(n));
+                        let next = PageBucket {
+                            top,
+                            blocks: moved,
+                            ..PageBucket::default()
+                        };
+                        self.close_page(&mut buckets, &mut cur, next, page_h);
+                        cur.notes.extend(moved_notes);
                         overflow = false;
                     } else {
                         self.log("css pagination: break-*: avoid chain could not be kept together (exceeds a page); breaking");
@@ -539,7 +570,7 @@ impl<'a> Engine<'a> {
                 split = self.split_at_forced_break(b);
                 if split.is_some() {
                     if forced_before && !cur.blocks.is_empty() {
-                        buckets.push(std::mem::take(&mut cur));
+                        self.close_page(&mut buckets, &mut cur, PageBucket::default(), page_h);
                     }
                     if cur.blocks.is_empty() {
                         cur.top = by;
@@ -549,13 +580,13 @@ impl<'a> Engine<'a> {
             if split.is_none() && overflow && !forced_before && !cur.blocks.is_empty() && splittable
             {
                 let (widows, orphans) = self.widows_orphans(b);
-                let res =
-                    self.split_any_block_for_page(b, cur.top + page_h - reserve, widows, orphans);
+                let limit = self.split_limit(&cur, b, page_h - reserve, cb_width);
+                let res = self.split_any_block_for_page(b, limit, widows, orphans);
                 split = res.parts().is_some().then_some(res);
             }
             if split.is_none() {
                 if (forced_before || overflow) && !cur.blocks.is_empty() {
-                    buckets.push(std::mem::take(&mut cur));
+                    self.close_page(&mut buckets, &mut cur, PageBucket::default(), page_h);
                 }
                 if cur.blocks.is_empty() {
                     cur.top = if overflow && !forced_before {
@@ -565,14 +596,14 @@ impl<'a> Engine<'a> {
                     };
                 }
                 let reserve = reserve_at(&cur, wrapper_bottom);
-                if cur.blocks.is_empty() && splittable && (by + bh + reserve) - cur.top > page_h {
+                let notes_h = self.notes_need(&cur, &b_notes, cb_width);
+                if cur.blocks.is_empty()
+                    && splittable
+                    && (by + bh + reserve) - cur.top > page_h - notes_h
+                {
                     let (widows, orphans) = self.widows_orphans(b);
-                    let res = self.split_any_block_for_page(
-                        b,
-                        cur.top + page_h - reserve,
-                        widows,
-                        orphans,
-                    );
+                    let limit = self.split_limit(&cur, b, page_h - reserve, cb_width);
+                    let res = self.split_any_block_for_page(b, limit, widows, orphans);
                     split = res.parts().is_some().then_some(res);
                 }
             }
@@ -585,15 +616,15 @@ impl<'a> Engine<'a> {
                     self.log("css pagination: a spatial CSS filter (blur/drop-shadow) was split across a page break; each page's slice is filtered on its own, so the seam differs from an unbroken render");
                 }
                 cur.blocks.push(head);
+                let head_notes = self.notes_in(head, cb_width);
+                cur.notes.extend(head_notes);
                 // The top edge of the tail is at the page top.
                 let top = self.fr(tail).y;
-                buckets.push(std::mem::replace(
-                    &mut cur,
-                    PageBucket {
-                        top,
-                        blocks: Vec::new(),
-                    },
-                ));
+                let next = PageBucket {
+                    top,
+                    ..PageBucket::default()
+                };
+                self.close_page(&mut buckets, &mut cur, next, page_h);
                 work.insert(i + 1, tail);
                 let dy = total_growth(&res.grow);
                 if dy > 0.0 {
@@ -611,14 +642,21 @@ impl<'a> Engine<'a> {
                 self.log(format!("css pagination: block taller than page ({bh:.0}pt > {page_h:.0}pt); overflowing, not splitting"));
             }
             cur.blocks.push(b);
+            cur.notes.extend(b_notes);
             prev_block = Some(b);
             if forced_after {
-                buckets.push(std::mem::take(&mut cur));
+                self.close_page(&mut buckets, &mut cur, PageBucket::default(), page_h);
             }
             i += 1;
         }
-        if !cur.blocks.is_empty() {
-            buckets.push(cur);
+        // The rest of the notes goes on pages of its own.
+        while !cur.blocks.is_empty() || !cur.notes.is_empty() {
+            let top = cur.top;
+            let next = PageBucket {
+                top,
+                ..PageBucket::default()
+            };
+            self.close_page(&mut buckets, &mut cur, next, page_h);
         }
         if buckets.is_empty() {
             buckets.push(PageBucket::default());
@@ -812,6 +850,12 @@ impl<'a> Engine<'a> {
         b.children = bucket.blocks.clone();
         (b.positioned, b.positioned_info) = (positioned.body_frags, positioned.body_infos);
         children.push(page_body);
+        let body_x = self.fr(body).x
+            + self.fr(body).node.map_or(0.0, |n| {
+                let ed = used_edges(n, g.content_w);
+                ed.bl + ed.pl
+            });
+        children.extend(self.place_notes(bucket, g.content_h, body_x));
         // A positioned body is in the positioned list of the root: its copy
         // takes its place there. (With named pages the body can be of
         // another layout than the root; the place is that of the body of

@@ -1410,6 +1410,29 @@ fn sect_pr(sb: &mut String, s: &SectionProps, lost: &mut BTreeSet<String>) {
     sb.push_str("</w:sectPr>");
 }
 
+/// A `w:footnotePr` or `w:endnotePr` (`name`), its children in schema
+/// order (§17.11.11).
+fn note_pr(sb: &mut String, name: &str, p: &NoteProps) {
+    let _ = write!(sb, "<w:{name}>");
+    if !p.pos.is_empty() {
+        let _ = write!(sb, "<w:pos w:val=\"{}\"/>", escape::attr(&p.pos));
+    }
+    if !p.num_fmt.is_empty() {
+        let _ = write!(sb, "<w:numFmt w:val=\"{}\"/>", escape::attr(&p.num_fmt));
+    }
+    if let Some(start) = p.num_start {
+        let _ = write!(sb, "<w:numStart w:val=\"{start}\"/>");
+    }
+    if !p.num_restart.is_empty() {
+        let _ = write!(
+            sb,
+            "<w:numRestart w:val=\"{}\"/>",
+            escape::attr(&p.num_restart)
+        );
+    }
+    let _ = write!(sb, "</w:{name}>");
+}
+
 /// The children of the `w:sectPr` of `s`.
 pub(crate) fn sect_children(s: &SectionProps) -> String {
     let zero = SectionProps {
@@ -1425,9 +1448,15 @@ pub(crate) fn sect_children(s: &SectionProps) -> String {
         gutter: Twips(0),
         header_ref_default: String::new(),
         footer_ref_default: String::new(),
+        footnote_pr: s.footnote_pr.clone(),
+        endnote_pr: s.endnote_pr.clone(),
         kept: s.kept.clone(),
     };
-    let default = SectionProps::default();
+    let default = SectionProps {
+        footnote_pr: s.footnote_pr.clone(),
+        endnote_pr: s.endnote_pr.clone(),
+        ..SectionProps::default()
+    };
     let s = if *s == zero { &default } else { s };
     let mut sb = String::new();
     if !s.header_ref_default.is_empty() {
@@ -1443,6 +1472,11 @@ pub(crate) fn sect_children(s: &SectionProps) -> String {
             "<w:footerReference w:type=\"default\" r:id=\"{}\"/>",
             escape::attr(&s.footer_ref_default)
         );
+    }
+    for (name, p) in [("footnotePr", &s.footnote_pr), ("endnotePr", &s.endnote_pr)] {
+        if let Some(p) = p {
+            note_pr(&mut sb, name, p);
+        }
     }
     if !s.break_type.is_empty() {
         let _ = write!(sb, "<w:type w:val=\"{}\"/>", escape::attr(&s.break_type));

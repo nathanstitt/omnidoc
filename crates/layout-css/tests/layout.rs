@@ -525,6 +525,7 @@ fn doc_pages(html: &str, w: f64, h: f64) -> Vec<Page> {
         explicit_size: false,
         pages: tree.pages.clone(),
         running: Some(&tree.running),
+        ..PagedConfig::default()
     };
     engine.layout_paged_doc(&tree.root, &cfg).pages
 }
@@ -1156,4 +1157,189 @@ fn split_formatting_context_gives_each_float_to_its_part() {
     assert_eq!(count(rgb(0, 255, 0)), [0, 1, 0]);
     let p = raster(&pages[1], 200, 100);
     assert_eq!(pixel(&p, 10, 70), [0, 255, 0]);
+}
+
+/// The text of the glyphs of a page, in paint order.
+fn page_text(page: &Page) -> String {
+    page.items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Glyph(g) => Some(g.runes.as_slice().iter().collect::<String>()),
+            _ => None,
+        })
+        .collect()
+}
+
+// A paragraph with an atomic inline (an inline-block) that a page break
+// splits keeps its lines in two parts: each line is on one page, and the
+// atomic is on the page of its line. Before, the atomic made the paragraph
+// split as a block of children, and both parts had all the lines.
+#[test]
+fn split_paragraph_with_an_atomic_inline_splits_its_lines() {
+    let words: Vec<String> = (0..40).map(|i| format!("w{i:02}")).collect();
+    let html = format!(
+        "<html><body style='margin:0'><p style='margin:0; font-size:10px; line-height:20px'>\
+         {} <span style='display:inline-block; width:4px; height:4px; \
+         background:rgb(255,0,0)'></span> {}</p></body></html>",
+        words[..20].join(" "),
+        words[20..].join(" ")
+    );
+    let pages = pages(&html, 60.0, 100.0);
+    assert!(pages.len() >= 2, "{}", pages.len());
+    let texts: Vec<String> = pages.iter().map(page_text).collect();
+    for w in &words {
+        let on: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].contains(w)).collect();
+        assert_eq!(on.len(), 1, "{w} is on pages {on:?}: {texts:?}");
+    }
+    let red: usize = pages
+        .iter()
+        .map(|p| backgrounds(p, rgb(255, 0, 0)).len())
+        .sum();
+    assert_eq!(red, 1, "the inline-block is painted {red} times");
+}
+
+/// The body box of an HTML document.
+fn body_box(html: &str) -> omnidoc_layout_css::BoxNode {
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let tree = build(&doc, None, Media::Print);
+    tree.root.children.last().cloned().expect("a body")
+}
+
+/// Gives the notes, in order, to the inline-block boxes of `node`.
+fn attach_notes(node: &mut omnidoc_layout_css::BoxNode, notes: &mut Vec<String>) {
+    for c in &mut node.children {
+        if c.display == omnidoc_layout_css::DisplayKind::InlineBlock && !notes.is_empty() {
+            c.footnote = Some(Arc::new(body_box(&notes.remove(0))));
+        }
+        attach_notes(c, notes);
+    }
+}
+
+/// The pages of 200 by 100 points, with no margins, of a body whose
+/// inline-blocks are the calls of `notes`; the separators have the
+/// backgrounds green (2 points high) and blue (the continuation).
+fn note_pages(body: &str, notes: &[&str]) -> Vec<Page> {
+    let html = format!(
+        "<html><head><style>@page {{ size: 200px 100px; margin: 0 }}</style></head>\
+         <body style='margin:0'>{body}</body></html>"
+    );
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let mut tree = build(&doc, None, Media::Print);
+    let mut notes: Vec<String> = notes
+        .iter()
+        .map(|n| format!("<html><body style='margin:0'>{n}</body></html>"))
+        .collect();
+    attach_notes(&mut tree.root, &mut notes);
+    assert!(notes.is_empty(), "a note has no call");
+    let sep = body_box(
+        "<html><body style='margin:0'><div style='height:2px; background:rgb(0,255,0)'></div>\
+         </body></html>",
+    );
+    let cont = body_box(
+        "<html><body style='margin:0'><div style='height:2px; background:rgb(0,0,255)'></div>\
+         </body></html>",
+    );
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), None);
+    let cfg = PagedConfig {
+        paged: true,
+        fallback_w: 200.0,
+        fallback_h: 100.0,
+        pages: tree.pages.clone(),
+        footnotes: omnidoc_layout_css::FootnoteArea {
+            separator: Some(&sep),
+            continuation: Some(&cont),
+        },
+        ..PagedConfig::default()
+    };
+    engine.layout_paged_doc(&tree.root, &cfg).pages
+}
+
+const CALL: &str = "<span style='display:inline-block'></span>";
+
+/// A paragraph of 10 point lines with the text `text`.
+fn line_p(text: &str) -> String {
+    format!("<p style='margin:0; font-size:10px; line-height:10px'>{text}</p>")
+}
+
+/// A block of `h` points with the background `rgb`.
+fn colored(h: u32, rgb: &str) -> String {
+    format!("<div style='height:{h}px; background:rgb({rgb})'></div>")
+}
+
+// A footnote is at the foot of the page of its call, under the separator,
+// and not on the other pages.
+#[test]
+fn footnote_is_at_the_foot_of_the_page_of_its_call() {
+    let body = format!(
+        "{}{}{}",
+        colored(60, "9,9,9"),
+        colored(60, "9,9,9"),
+        line_p(&format!("x{CALL}"))
+    );
+    let pages = note_pages(&body, &[&colored(20, "255,0,0")]);
+    assert_eq!(pages.len(), 2);
+    let on = |page: &Page, c| -> Vec<_> { backgrounds(page, c).iter().map(rect).collect() };
+    assert!(on(&pages[0], rgb(255, 0, 0)).is_empty());
+    assert_eq!(on(&pages[1], rgb(255, 0, 0)), [(0.0, 80.0, 200.0, 20.0)]);
+    assert_eq!(on(&pages[1], rgb(0, 255, 0)), [(0.0, 78.0, 200.0, 2.0)]);
+    assert!(on(&pages[0], rgb(0, 255, 0)).is_empty());
+}
+
+// Two notes of one page are in the order of their calls.
+#[test]
+fn two_footnotes_of_a_page_are_in_call_order() {
+    let body = line_p(&format!("a{CALL} b{CALL}"));
+    let pages = note_pages(&body, &[&colored(10, "255,0,0"), &colored(10, "0,0,200")]);
+    assert_eq!(pages.len(), 1);
+    let red = rect(&backgrounds(&pages[0], rgb(255, 0, 0))[0]);
+    let blue = rect(&backgrounds(&pages[0], rgb(0, 0, 200))[0]);
+    assert_eq!((red.1, blue.1), (80.0, 90.0));
+}
+
+// A note that cannot split (no lines) and does not fit under its call
+// takes the line of its call to the next page.
+#[test]
+fn a_call_whose_whole_note_does_not_fit_moves_with_it() {
+    let body = format!(
+        "{}{}{}",
+        colored(60, "9,9,9"),
+        colored(60, "9,9,9"),
+        line_p(&format!("x{CALL}"))
+    );
+    let pages = note_pages(&body, &[&colored(40, "255,0,0")]);
+    assert_eq!(pages.len(), 3);
+    assert!(!page_text(&pages[1]).contains('x'));
+    assert!(page_text(&pages[2]).contains('x'));
+    let red: Vec<_> = backgrounds(&pages[2], rgb(255, 0, 0))
+        .iter()
+        .map(rect)
+        .collect();
+    assert_eq!(red, [(0.0, 60.0, 200.0, 40.0)]);
+}
+
+// A note of lines that does not fit under its call splits: its first lines
+// stay with the call, the rest is at the foot of the next page under the
+// continuation separator. The text of the page ends above the notes.
+#[test]
+fn a_long_footnote_continues_on_the_next_page() {
+    let body = format!(
+        "{}{}{}",
+        colored(60, "9,9,9"),
+        colored(60, "9,9,9"),
+        line_p(&format!("x{CALL}"))
+    );
+    let words: Vec<String> = (1..=6).map(|i| format!("n{i}")).collect();
+    let pages = note_pages(&body, &[&line_p(&words.join("<br>"))]);
+    assert_eq!(pages.len(), 3);
+    let texts: Vec<String> = pages.iter().map(page_text).collect();
+    assert!(texts[1].contains('x'));
+    assert!(texts[1].contains("n1"), "{texts:?}");
+    assert!(texts[2].contains("n6"), "{texts:?}");
+    for w in &words {
+        let on: Vec<usize> = (0..texts.len()).filter(|&i| texts[i].contains(w)).collect();
+        assert_eq!(on.len(), 1, "{w} is on pages {on:?}: {texts:?}");
+    }
+    assert_eq!(backgrounds(&pages[1], rgb(0, 255, 0)).len(), 1);
+    assert_eq!(backgrounds(&pages[2], rgb(0, 0, 255)).len(), 1);
+    assert!(backgrounds(&pages[2], rgb(0, 255, 0)).is_empty());
 }

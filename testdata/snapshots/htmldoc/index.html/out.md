@@ -16,7 +16,7 @@ Block stacking, inline wrapping, three font families, and inline atoms sharing o
 
 Body copy is set in `TeX Gyre Termes`, a serif. Headings switch to `TeX Gyre Heros`, a grotesque. This paragraph carries enough text to wrap across several lines at the page measure, so greedy line‑breaking, leading, and left alignment are all visible. Short inline runs such as `display:inline-block` sit on the same line as the surrounding prose.
 
-BADGE
+An inline‑block atom BADGE shrinks to fit its content and rests on the text baseline — the words _before_ and _after_ it stay on the same line and the same baseline.
 
 > “Accept interfaces, return concrete types.” A pull‑quote drawn with a gold left rule and the sans family.
 

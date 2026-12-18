@@ -960,6 +960,18 @@ pub struct SectionProps {
     /// The `r:id` of the default header and footer, or "".
     pub header_ref_default: String,
     pub footer_ref_default: String,
+    /// The `w:footnotePr` of the section; `None` when it has none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub footnote_pr: Option<NoteProps>,
+    /// The `w:endnotePr` of the section; `None` when it has none.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub endnote_pr: Option<NoteProps>,
     /// The markup that the model does not read (read mode `keep_unknown`):
     /// the other references, the columns, the grid and the rest.
     #[cfg_attr(
@@ -967,6 +979,31 @@ pub struct SectionProps {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub kept: Option<Box<Kept>>,
+}
+
+/// The note properties of a section (`w:footnotePr`, `w:endnotePr`,
+/// ECMA-376 Part 1, 17.11.11 and 17.11.4) or of the document (the same
+/// elements in `settings.xml`). Each value is as written; "" or `None`
+/// when the element does not set it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(rename_all = "camelCase", deny_unknown_fields)
+)]
+pub struct NoteProps {
+    /// `w:pos`: `pageBottom`, `beneathText`, `sectEnd` or `docEnd`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pos: String,
+    /// `w:numFmt` (ST_NumberFormat): `decimal`, `lowerRoman`, `chicago`, ….
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub num_fmt: String,
+    /// `w:numStart`: the number of the first note.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub num_start: Option<i64>,
+    /// `w:numRestart`: `continuous`, `eachSect` or `eachPage`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub num_restart: String,
 }
 
 impl Default for SectionProps {
@@ -985,6 +1022,8 @@ impl Default for SectionProps {
             gutter: Twips(0),
             header_ref_default: String::new(),
             footer_ref_default: String::new(),
+            footnote_pr: None,
+            endnote_pr: None,
             kept: None,
         }
     }
