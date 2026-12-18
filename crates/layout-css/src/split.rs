@@ -34,21 +34,31 @@ fn overlaps_on_y(band: (f64, f64), span: (f64, f64)) -> bool {
 /// The bands of vertical spans, sorted by top: spans that `overlaps`
 /// joins, also through other spans, are in one band.
 ///
-/// The spans are sorted by top first, so a span can overlap only the last
-/// band: one test for each span. (A search of all bands for each span made
-/// a page split of a big table quadratic in its cells.)
+/// The spans are sorted by top first, so a span can overlap only the band
+/// that reaches lowest: one test for each span. (A search of all bands for
+/// each span made a page split of a big table quadratic in its cells.) That
+/// band is not always the last one: an empty span (a flex item of no
+/// height) makes a band of its own that overlaps nothing.
 fn y_bands(
     mut spans: Vec<(f64, f64)>,
     mut overlaps: impl FnMut((f64, f64), (f64, f64)) -> bool,
 ) -> Vec<(f64, f64)> {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut bands: Vec<(f64, f64)> = Vec::new();
+    // The index of the band with the largest bottom (none while `bands` is
+    // empty). A span that joins it keeps it the lowest.
+    let mut lowest = 0;
     for span in spans {
-        match bands.last_mut() {
+        match bands.get_mut(lowest) {
             Some(band) if overlaps(*band, span) => {
                 *band = (band.0.min(span.0), band.1.max(span.1));
             }
-            _ => bands.push(span),
+            _ => {
+                if bands.get(lowest).is_none_or(|band| span.1 > band.1) {
+                    lowest = bands.len();
+                }
+                bands.push(span);
+            }
         }
     }
     bands
@@ -837,6 +847,14 @@ mod tests {
         assert_eq!(bands.len(), 1000);
         assert_eq!(bands[999], (19980.0, 20000.0));
         assert!(tests < count, "{tests} overlap tests for {count} spans");
+    }
+
+    #[test]
+    fn an_empty_span_does_not_split_a_band() {
+        // A flex line with `align-items: flex-start` and an empty item: the
+        // item after it is inside the line, not a new band at y=20.
+        let spans = vec![(0.0, 40.0), (0.0, 0.0), (0.0, 20.0)];
+        assert_eq!(y_bands(spans, overlaps_on_y), vec![(0.0, 40.0), (0.0, 0.0)]);
     }
 
     #[test]
