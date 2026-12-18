@@ -7,6 +7,14 @@ root="$(cd "$here/.." && pwd)"
 corpus="$here/corpus"
 cap=300
 convert_cap=200
+# No seed is over 64 KiB (see "Seed size cap" in README.md). make_seeds.rs has
+# the same value (MAX_SEED_BYTES) and writes reduced copies of the large XLSX
+# files.
+max_bytes=65536
+
+size() {
+    wc -c <"$1" | tr -d ' '
+}
 
 # `files <ext>...` prints the matching files, sorted, without the snapshot
 # copies (they repeat the sources).
@@ -20,11 +28,17 @@ files() {
 }
 
 # `fill <target> <ext>...` copies up to $cap files into the corpus of a target.
+# A file over $max_bytes is skipped, with a line on stderr.
 fill() {
-    local target="$1" i=0 f
+    local target="$1" i=0 f bytes
     shift
     mkdir -p "$corpus/$target"
     while IFS= read -r f; do
+        bytes="$(size "$f")"
+        if [ "$bytes" -gt "$max_bytes" ]; then
+            echo "seed.sh: $target: skip ${f#"$root"/}, $bytes bytes, over the seed cap" >&2
+            continue
+        fi
         i=$((i + 1))
         [ "$i" -gt "$cap" ] && break
         cp "$f" "$corpus/$target/$(printf '%04d' "$i")-$(basename "$f")"
@@ -62,6 +76,8 @@ mkdir -p "$corpus/convert_write"
 i=0
 while IFS= read -r f; do
     [ "$i" -ge "$convert_cap" ] && break
+    # The selector byte must not take the seed over the cap.
+    [ "$(size "$f")" -ge "$max_bytes" ] && continue
     out="$corpus/convert_write/$(printf '%04d' "$i")"
     { printf "\\x$(printf '%02x' $((i % 15)))"; cat "$f"; } >"$out"
     i=$((i + 1))
@@ -80,4 +96,8 @@ for dir in "$here"/fuzz_targets/*.rs; do
         status=1
     fi
 done
+while IFS= read -r f; do
+    echo "seed.sh: ${f#"$corpus"/} is over the seed cap of $max_bytes bytes" >&2
+    status=1
+done < <(find "$corpus" -type f -size +"$max_bytes"c | LC_ALL=C sort)
 exit "$status"

@@ -40,6 +40,37 @@ The `open_webp` corpus has the one WebP file of `testdata/` and WebP files that
 write HEIC, and the repository has no generator of HEIF containers (only of raw
 HEVC streams, which are not containers), so more HEIC seeds need a new builder.
 
+## Seed size cap
+
+No seed is over 64 KiB. libFuzzer works on small inputs: it mutates them
+well and runs each one many times per second. A large input is slow in the
+fuzz build (ASan and coverage make it 80 to 140 times slower than a normal
+release build). For example, the sheet `testdata/xlsx/google-export.xlsx`
+(79 000 cells, 197 KB) took 85 s for one run under ASan, and no step of the
+code was at fault. A seed that is not over the cap and takes more than 5 s for
+one run in the fuzz build is a finding to fix in the code.
+
+`seed.sh` applies the cap to each target:
+
+- It skips a `testdata/` file over the cap, with a line on stderr.
+- `make_seeds` writes a reduced copy of each XLSX file over the cap: the
+  first 40 rows of each sheet, with the same styles, shared strings, number
+  formats, pivot tables and the merges in those rows
+  (`reduced-google-export.xlsx`). A reduced copy that is still over the cap
+  is skipped, with a line on stderr. A converted seed over the cap is also
+  skipped.
+- At the end, a corpus file over the cap or an empty corpus makes it fail.
+
+The full files keep their coverage in the normal test suite: the snapshot
+test `crates/omnidoc/tests/corpus.rs` opens each `testdata/` file. A step that
+is slow only for inputs larger than the cap is not found by fuzzing.
+
+The files that the cap skips are large PDFs (scans and the embedded-font
+files of `testdata/pdf-gen/`), `testdata/htmldoc/index.html`,
+`testdata/wpt/tests.txt` and `testdata/external/xlsx/filter_type.xlsx` (its
+size is in its pivot caches, not in its rows). Each of these formats keeps
+other seeds.
+
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the
 target calls (see the fuzz plan), not a file here.

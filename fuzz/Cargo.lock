@@ -919,6 +919,7 @@ dependencies = [
  "omnidoc-html",
  "omnidoc-xls",
  "omnidoc-xlsx",
+ "omnidoc-zip",
 ]
 
 [[package]]
