@@ -64,9 +64,10 @@ pub struct Engine<'a> {
     /// Fragments with no spatial filter in their subtree, and the parts of
     /// their splits.
     pub(crate) no_spatial_filters: HashSet<FragId>,
-    /// For a table: its slack, if its rows split in time that follows the
-    /// rows of the page (see `Engine::sorted_table`); `None` if not.
-    pub(crate) sorted_tables: HashMap<FragId, Option<f64>>,
+    /// For a table: its border facts, if its rows split in time that
+    /// follows the rows of the page (see `Engine::sorted_table`); `None` if
+    /// not.
+    pub(crate) sorted_tables: HashMap<FragId, Option<crate::split::SortedTable>>,
     /// The count of the boxes that the layout started, in tree order: the
     /// tree order of a positioned fragment (`Fragment::tree_order`).
     tree_seq: u64,

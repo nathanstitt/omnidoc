@@ -11,7 +11,7 @@ use crate::boxtree::{BoxKind, BoxNode, PositionKind};
 use crate::engine::Engine;
 use crate::fragment::{translate_items, BorderEdge, FragId, Fragment, PositionedInfo};
 use crate::geom::{is_auto, len_or_zero, used_edges};
-use crate::split::{is_avoid_break, is_forced_break, total_growth, SplitGrowth, SplitResult};
+use crate::split::{is_avoid_break, is_forced_break, SplitResult};
 
 /// The inset of the page in its media box when it has marks and no bleed.
 const DEFAULT_MARK_INSET: f64 = 8.0;
@@ -408,10 +408,7 @@ impl<'a> Engine<'a> {
     ) -> Vec<PageBucket> {
         let blocks = self.fr(body).children.clone();
         let wrapper_bottom = self.wrapper_decoration_bottom(&[root, body]);
-        let (mut buckets, grown) =
-            self.bucket_blocks_growing(&blocks, page_h, cb_width, wrapper_bottom);
-        let floats = self.fr(root).floats.clone();
-        self.apply_split_growth(&grown, &floats, &[root, body]);
+        let mut buckets = self.bucket_blocks(&blocks, page_h, cb_width, wrapper_bottom);
         self.start_at_wrapper_top(&mut buckets, &[root, body]);
         self.start_at_root_extras(&mut buckets, root);
         buckets
@@ -425,24 +422,6 @@ impl<'a> Engine<'a> {
                 .filter(|f| has_decoration(f))
             {
                 first.top = first.top.min(w.y);
-            }
-        }
-    }
-
-    fn apply_split_growth(
-        &mut self,
-        grown: &[SplitGrowth],
-        floats: &[FragId],
-        wrappers: &[FragId],
-    ) {
-        for g in grown {
-            for &float in floats {
-                if self.fr(float).y >= g.at - 0.5 {
-                    self.frags.translate(float, 0.0, g.dy);
-                }
-            }
-            for &w in wrappers {
-                self.frags.0[w].h += g.dy;
             }
         }
     }
@@ -503,19 +482,17 @@ impl<'a> Engine<'a> {
     }
 
     /// Puts blocks in pages of height `page_h`: a block that does not fit
-    /// goes to the next page, or is split. Gives the pages and the growth
-    /// of the blocks that grew when they were split.
-    fn bucket_blocks_growing(
+    /// goes to the next page, or is split.
+    fn bucket_blocks(
         &mut self,
         blocks: &[FragId],
         page_h: f64,
         cb_width: f64,
-        mut wrapper_bottom: f64,
-    ) -> (Vec<PageBucket>, Vec<SplitGrowth>) {
+        wrapper_bottom: f64,
+    ) -> Vec<PageBucket> {
         if blocks.is_empty() {
-            return (vec![PageBucket::default()], Vec::new());
+            return vec![PageBucket::default()];
         }
-        let mut grown: Vec<SplitGrowth> = Vec::new();
         let mut work = blocks.to_vec();
         let mut buckets: Vec<PageBucket> = Vec::new();
         let mut cur = PageBucket::default();
@@ -642,14 +619,6 @@ impl<'a> Engine<'a> {
                 };
                 self.close_page(&mut buckets, &mut cur, next, page_h);
                 work.insert(i + 1, tail);
-                let dy = total_growth(&res.grow);
-                if dy > 0.0 {
-                    self.frags.shift_all(&work[i + 2..], dy);
-                    grown.extend(res.grow);
-                    if wrapper_bottom > 0.0 {
-                        wrapper_bottom += dy;
-                    }
-                }
                 prev_block = Some(head);
                 i += 1;
                 continue;
@@ -677,7 +646,7 @@ impl<'a> Engine<'a> {
         if buckets.is_empty() {
             buckets.push(PageBucket::default());
         }
-        (buckets, grown)
+        buckets
     }
 
     /// The page of each block and of its descendants.
@@ -1017,9 +986,7 @@ impl<'a> Engine<'a> {
             } else {
                 0.0
             };
-            let (mut buckets, grown) =
-                self.bucket_blocks_growing(run_blocks, geom.content_h, cb, wrapper_bottom);
-            self.apply_split_growth(&grown, &[], &[body]);
+            let mut buckets = self.bucket_blocks(run_blocks, geom.content_h, cb, wrapper_bottom);
             if all.is_empty() {
                 self.start_at_wrapper_top(&mut buckets, &[frag, body]);
                 self.start_at_root_extras(&mut buckets, base);
@@ -1039,7 +1006,6 @@ impl<'a> Engine<'a> {
                 .filter(|f| owns(self, *f))
                 .collect();
             attributed.extend(&own_floats);
-            self.apply_split_growth(&grown, &own_floats, &[]);
             let mut run_floats = vec![Vec::new(); buckets.len()];
             for &float in &own_floats {
                 let page = page_for_y(self.fr(float).y, &buckets);
