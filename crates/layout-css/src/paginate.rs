@@ -1,7 +1,7 @@
 //! Pagination: the blocks of the body in pages, with the page model, the
 //! named strings of each page and the crop marks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use omnidoc_css::{Stylesheet, UsedPage};
 use omnidoc_layout::{BorderStyle, EdgeSide, Item, Page, Pages, RuleItem};
@@ -380,7 +380,7 @@ impl<'a> Engine<'a> {
     fn body_with_blocks(&self, root: FragId) -> Option<FragId> {
         self.fr(root)
             .children
-            .last()
+            .back()
             .copied()
             .filter(|b| !self.fr(*b).children.is_empty())
     }
@@ -417,7 +417,7 @@ impl<'a> Engine<'a> {
         page_h: f64,
         cb_width: f64,
     ) -> Vec<PageBucket> {
-        let blocks = self.fr(body).children.clone();
+        let blocks: Vec<FragId> = self.fr(body).children.iter().copied().collect();
         let wrapper_bottom = self.wrapper_decoration_bottom(&[root, body]);
         let mut buckets = self.bucket_blocks(&blocks, page_h, cb_width, wrapper_bottom);
         self.start_at_wrapper_top(&mut buckets, &[root, body]);
@@ -686,7 +686,7 @@ impl<'a> Engine<'a> {
     /// that a page break split (rule fragment-relative-split). The flag is
     /// true for a fragment of the body.
     fn positioned_leaves(&self, root: FragId) -> Vec<(FragId, (PositionedInfo, bool))> {
-        let body = self.fr(root).children.last().copied();
+        let body = self.fr(root).children.back().copied();
         let owners = std::iter::once((root, false)).chain(body.map(|b| (b, true)));
         let mut out = Vec::new();
         for (owner, on_body) in owners {
@@ -793,7 +793,8 @@ impl<'a> Engine<'a> {
     /// body, so on the first page.
     fn root_extras(&self, root: FragId) -> Vec<FragId> {
         let children = &self.fr(root).children;
-        children[..children.len().saturating_sub(1)].to_vec()
+        let extras = children.len().saturating_sub(1);
+        children.range(..extras).copied().collect()
     }
 
     /// The first page starts at the top of the other children of the root.
@@ -845,7 +846,7 @@ impl<'a> Engine<'a> {
         self.frags.shift_all(&children, -bucket.top);
         self.frags.shift_all(&bucket.blocks, -bucket.top);
         let b = &mut self.frags.0[page_body];
-        b.children = bucket.blocks.clone();
+        b.children = bucket.blocks.iter().copied().collect();
         (b.positioned, b.positioned_info) = (positioned.body_frags, positioned.body_infos);
         children.push(page_body);
         let body_x = self.fr(body).x
@@ -859,7 +860,7 @@ impl<'a> Engine<'a> {
         // another layout than the root; the place is that of the body of
         // the root.)
         let root_f = self.fr(root);
-        let root_body = root_f.children.last().copied();
+        let root_body = root_f.children.back().copied();
         let body_entry = self.fr(body).is_positioned.then(|| {
             let i = root_f.positioned.iter().position(|&p| Some(p) == root_body);
             let info = i.and_then(|i| root_f.positioned_info.get(i).cloned());
@@ -872,7 +873,7 @@ impl<'a> Engine<'a> {
             infos.insert(i, info);
         }
         let r = &mut self.frags.0[page_root];
-        r.children = children;
+        r.children = children.into();
         (r.positioned, r.positioned_info, r.floats) = (frags, infos, floats);
         self.frags
             .translate(page_root, g.margin_l + g.bleed, g.margin_t + g.bleed);
@@ -918,7 +919,7 @@ impl<'a> Engine<'a> {
         pages
     }
 
-    fn group_runs(&self, blocks: &[FragId]) -> Vec<PageRun<'a>> {
+    fn group_runs(&self, blocks: &VecDeque<FragId>) -> Vec<PageRun<'a>> {
         let name = |id: FragId| self.fr(id).node.map_or("", |b| b.style.page.as_str());
         let mut runs: Vec<PageRun<'a>> = Vec::new();
         for (i, &b) in blocks.iter().enumerate() {
@@ -962,7 +963,7 @@ impl<'a> Engine<'a> {
             positioned: PagePositioned,
             body: FragId,
         }
-        let body_of = |e: &Engine, frag: FragId| e.fr(frag).children.last().copied();
+        let body_of = |e: &Engine, frag: FragId| e.fr(frag).children.back().copied();
         let base_width = body_of(self, base).map_or(0.0, |b| {
             self.content_width(b, cfg.resolve_page_geom(0, "").content_w)
         });
@@ -988,7 +989,7 @@ impl<'a> Engine<'a> {
             let Some(body) = body_of(self, frag) else {
                 continue;
             };
-            let blocks = self.fr(body).children.clone();
+            let blocks: Vec<FragId> = self.fr(body).children.iter().copied().collect();
             if run.end > blocks.len() {
                 continue;
             }

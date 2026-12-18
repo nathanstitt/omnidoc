@@ -161,7 +161,7 @@ pub struct Fragment<'a> {
     /// By [`EdgeSide`].
     pub border: [BorderEdge; 4],
     pub lines: Vec<LineFragment>,
-    pub children: Vec<FragId>,
+    pub children: VecDeque<FragId>,
     pub image: Option<ImageContent>,
     pub vector: Option<VectorContent>,
     pub control: Option<Box<ControlContent>>,

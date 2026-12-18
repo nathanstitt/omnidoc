@@ -537,7 +537,7 @@ impl<'a> Engine<'a> {
             w: border_w,
             h: border_h,
             background: s.background_color,
-            children: inner.children,
+            children: inner.children.into(),
             lines: inner.lines,
             debug_tag: debug_tag(b),
             node: Some(b),

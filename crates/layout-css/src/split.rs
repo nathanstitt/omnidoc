@@ -32,7 +32,7 @@ struct TableHeader {
     /// The bottom of the header rows (`Fragment::header_bottom`).
     bottom: f64,
     /// The children of the table, or the first of them.
-    children: Vec<FragId>,
+    children: VecDeque<FragId>,
     /// The borders of the table, or those of the first of its children.
     borders: Vec<BorderItem>,
     /// The children are in the order of their tops.
@@ -283,15 +283,15 @@ impl<'a> Engine<'a> {
             || self.is_flex_or_grid(id)
     }
 
-    fn last_child_bottom(&self, list: &[FragId]) -> f64 {
-        list.iter()
+    fn last_child_bottom<'l>(&self, list: impl IntoIterator<Item = &'l FragId>) -> f64 {
+        list.into_iter()
             .filter(|c| self.in_flow(**c))
             .fold(0.0, |b, c| b.max(self.fr(*c).y + self.fr(*c).h))
     }
 
-    fn first_child_top(&self, list: &[FragId]) -> f64 {
+    fn first_child_top<'l>(&self, list: impl IntoIterator<Item = &'l FragId>) -> f64 {
         let tops = list
-            .iter()
+            .into_iter()
             .filter(|c| self.in_flow(**c))
             .map(|c| self.fr(*c).y);
         tops.fold(None, |top: Option<f64>, y| {
@@ -316,9 +316,9 @@ impl<'a> Engine<'a> {
             .filter(|c| !self.in_flow(**c))
         {
             if self.fr(c).y + self.fr(c).h <= split_y + 0.5 {
-                head.children.push(c);
+                head.children.push_back(c);
             } else {
-                tail.children.push(c);
+                tail.children.push_back(c);
             }
         }
     }
@@ -541,10 +541,10 @@ impl<'a> Engine<'a> {
         }
         let (py, ph) = (self.fr(parent).y, self.fr(parent).h);
         let (mut head, mut tail) = self.head_and_tail(parent);
-        head.children = inflow[..k].to_vec();
-        tail.children = inflow[k..].to_vec();
+        head.children = inflow[..k].iter().copied().collect();
+        tail.children = inflow[k..].iter().copied().collect();
         if let Some((child_head, child_tail)) = child {
-            head.children.push(child_head);
+            head.children.push_back(child_head);
             tail.children[0] = child_tail;
         }
         head.h = self.last_child_bottom(&head.children) - py;
@@ -713,8 +713,9 @@ impl<'a> Engine<'a> {
             && f.positioned.is_empty()
             && f.children.iter().all(|c| self.in_flow(*c))
             && f.children
-                .windows(2)
-                .all(|w| self.fr(w[0]).y <= self.fr(w[1]).y)
+                .iter()
+                .zip(f.children.iter().skip(1))
+                .all(|(a, b)| self.fr(*a).y <= self.fr(*b).y)
             && f.collapsed.iter().all(|b| b.y_pt.is_finite());
         let found = sorted.then(|| SortedTable {
             slack: border_slack(&f.collapsed),
@@ -783,12 +784,14 @@ impl<'a> Engine<'a> {
         }
         let split_y = rows[k].0;
         let children = &self.fr(table).children;
-        let at = children[..scanned]
-            .iter()
+        let at = children
+            .range(..scanned)
             .take_while(|c| self.fr(**c).y < split_y - 0.5)
             .count();
         self.split_visits(at);
         let (mut head, mut tail) = self.head_and_tail_without_rows(table);
+        // A drain from the front of the deque moves the children of the
+        // head only, not the rest of the table.
         let mut rest = std::mem::take(&mut self.frags.0[table].children);
         head.children = rest.drain(..at).collect();
         tail.children = rest;
@@ -866,7 +869,7 @@ impl<'a> Engine<'a> {
         }
         let (y, h) = (self.fr(table).y, self.fr(table).h);
         let (mut head, mut tail) = self.head_and_tail_without_rows(table);
-        let rest = std::mem::take(&mut self.frags.0[table].children);
+        let mut rest = std::mem::take(&mut self.frags.0[table].children);
         // The rest is sorted: its first child has the top of the rest.
         let rest_top = rest.get(scanned).map(|c| self.fr(*c).y);
         let top = self.first_child_top(&tail_cells);
@@ -876,10 +879,15 @@ impl<'a> Engine<'a> {
             (_, None) => top,
         };
         let (head_new, tail_new) = (head_cells.len(), tail_cells.len());
-        tail_cells.extend_from_slice(&rest[scanned..]);
+        // The scanned children leave the front of the deque, and the parts
+        // of the cut cells go in their place: the rest does not move.
+        rest.drain(..scanned);
+        for c in tail_cells.into_iter().rev() {
+            rest.push_front(c);
+        }
         head.h = self.last_child_bottom(&head_cells) - y;
         tail.h = y + h - tail.y;
-        (head.children, tail.children) = (head_cells, tail_cells);
+        (head.children, tail.children) = (head_cells.into(), rest);
         let mut parts = self.split_sorted_borders(table, sorted, page_bottom, &mut head, &mut tail);
         let (header, lifted) =
             self.repeat_sorted_header(table, &head, &mut tail, page_bottom, &mut parts.1);
@@ -958,9 +966,12 @@ impl<'a> Engine<'a> {
         lifted: f64,
     ) -> SplitResult {
         let in_order = |e: &Self, f: &Fragment<'a>, new: usize| {
-            let first = &f.children[..(new + 1).min(f.children.len())];
+            let first = f.children.range(..(new + 1).min(f.children.len()));
             e.split_visits(first.len());
-            first.windows(2).all(|w| e.fr(w[0]).y <= e.fr(w[1]).y)
+            first
+                .clone()
+                .zip(first.skip(1))
+                .all(|(a, b)| e.fr(*a).y <= e.fr(*b).y)
         };
         let head_sorted = in_order(self, &head, head_new).then_some(head_sorted);
         let tail_sorted = in_order(self, &tail, tail_new).then_some(tail_sorted);
@@ -1017,7 +1028,7 @@ impl<'a> Engine<'a> {
         head.h = self.last_child_bottom(&head_cells) - y;
         tail.y = self.first_child_top(&tail_cells);
         tail.h = y + h - tail.y;
-        (head.children, tail.children) = (head_cells, tail_cells);
+        (head.children, tail.children) = (head_cells.into(), tail_cells.into());
         (head.collapsed, tail.collapsed) =
             split_collapsed_borders(&self.fr(table).collapsed, page_bottom);
         self.distribute_out_of_flow(table, &mut head, &mut tail, page_bottom);
@@ -1100,8 +1111,9 @@ impl<'a> Engine<'a> {
             return (0, 0.0);
         }
         let count = repeated.len();
-        repeated.append(&mut tail.children);
-        tail.children = repeated;
+        for c in repeated.into_iter().rev() {
+            tail.children.push_front(c);
+        }
         let mut copies = Vec::new();
         for b in &header.borders {
             let (mut top, mut bottom) = (b.y_pt, b.y_pt + b.h_pt);
@@ -1140,7 +1152,7 @@ impl<'a> Engine<'a> {
             let f = self.fr(id);
             (f.children.clone(), f.floats.clone(), f.positioned.clone())
         };
-        let children: Vec<FragId> = children
+        let children: VecDeque<FragId> = children
             .into_iter()
             .map(|c| self.clone_deep(c, seen))
             .collect();
