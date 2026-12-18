@@ -373,3 +373,118 @@ fn a_part_over_the_limit_is_refused() {
     let (text, _) = output(data, Format::Text);
     assert_eq!(text, "Small\n");
 }
+
+const ODP: &str = "application/vnd.oasis.opendocument.presentation";
+
+/// A page layout `pm1` of `w` x `h` and a master page `Default` that uses
+/// it, as `styles.xml` of a presentation holds them.
+fn styles_xml(w: &str, h: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-styles {NS} office:version="1.3"><office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="{w}" fo:page-height="{h}"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Default" style:page-layout-name="pm1"/></office:master-styles></office:document-styles>"#
+    )
+}
+
+/// An odp with the pages `body` (the `draw:page` elements) and the other
+/// `parts`.
+fn odp(body: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let content = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" office:version="1.3"><office:body><office:presentation>{body}</office:presentation></office:body></office:document-content>"#
+    );
+    let mut all: Vec<(&str, &[u8])> = vec![("content.xml", content.as_bytes())];
+    all.extend_from_slice(parts);
+    package(ODP, &all)
+}
+
+/// A page with the master page `master` and one text box.
+fn page(master: &str, text: &str) -> String {
+    format!(
+        r#"<draw:page draw:name="p" draw:master-page-name="{master}"><draw:frame svg:width="10cm" svg:height="2cm"><draw:text-box><text:p>{text}</text:p></draw:text-box></draw:frame></draw:page>"#
+    )
+}
+
+fn open_odp(data: Vec<u8>) -> Document {
+    Document::open_bytes(data, OpenOptions::new().bundled_fonts()).unwrap()
+}
+
+// P1
+#[test]
+fn pages_give_sections() {
+    let body = format!(
+        "{}{}",
+        page("Default", "First slide"),
+        page("Default", "Second slide")
+    );
+    // With a page size the pipeline pages the output: one page for each
+    // section.
+    let styles = styles_xml("28cm", "15.75cm");
+    let sized = odp(&body, &[("styles.xml", styles.as_bytes())]);
+    assert_eq!(open_odp(sized).page_count(), 2);
+    let data = odp(&body, &[]);
+    let (text, log) = output_of(data, Format::Odp, Format::Text);
+    let first = text.find("First slide").unwrap();
+    let second = text.find("Second slide").unwrap();
+    assert!(first < second, "{text:?}");
+    assert_eq!(log, Vec::<String>::new());
+}
+
+// P2
+#[test]
+fn the_page_size_is_the_layout() {
+    let body = page("Default", "Slide");
+    let styles = styles_xml("28cm", "15.75cm");
+    let doc = open_odp(odp(&body, &[("styles.xml", styles.as_bytes())]));
+    let (w, h) = doc.page_size(0).unwrap();
+    assert!(
+        (w - 793.7).abs() < 0.1 && (h - 446.5).abs() < 0.1,
+        "{w} x {h}"
+    );
+
+    // The twins: no layout, no master page, or a value that is not a
+    // length give the default page size of the HTML pipeline.
+    let plain = open_odp(odp(&body, &[])).page_size(0).unwrap();
+    assert!((plain.0 - 793.7).abs() > 1.0, "{plain:?}");
+    let no_master = open_odp(odp(
+        &page("Other", "Slide"),
+        &[("styles.xml", styles.as_bytes())],
+    ));
+    assert_eq!(no_master.page_size(0).unwrap(), plain);
+    let bad = styles_xml("wide", "15.75cm");
+    let bad = open_odp(odp(&body, &[("styles.xml", bad.as_bytes())]));
+    assert_eq!(bad.page_size(0).unwrap(), plain);
+}
+
+// P2: the layout of the FIRST page decides.
+#[test]
+fn the_first_page_names_the_master() {
+    let styles = styles_xml("20cm", "10cm");
+    let body = format!("{}{}", page("Default", "A"), page("Other", "B"));
+    let doc = open_odp(odp(&body, &[("styles.xml", styles.as_bytes())]));
+    let (w, h) = doc.page_size(0).unwrap();
+    assert!(
+        (w - 566.9).abs() < 0.1 && (h - 283.5).abs() < 0.1,
+        "{w} x {h}"
+    );
+}
+
+// P3
+#[test]
+fn pictures_and_notes() {
+    let body = format!(
+        r#"<draw:page draw:master-page-name="Default"><draw:frame svg:width="2cm" svg:height="2cm"><draw:image xlink:href="Pictures/a.png"/></draw:frame><presentation:notes><draw:page-thumbnail/><draw:frame><draw:text-box><text:p>Say this aloud</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>{}"#,
+        r#"<draw:page draw:master-page-name="Default"><presentation:notes><draw:frame><draw:text-box><text:p>And this</text:p></draw:text-box></draw:frame></presentation:notes><draw:frame><draw:text-box><text:p>Visible</text:p></draw:text-box></draw:frame></draw:page>"#
+    );
+    let png = png();
+    let data = odp(&body, &[("Pictures/a.png", &png)]);
+    let (html, log) = output_of(data, Format::Odp, Format::Html);
+    assert!(html.contains("data:image/png;base64,"), "{html}");
+    assert!(!html.contains("Say this aloud") && !html.contains("And this"));
+    assert!(html.contains("Visible"));
+    assert_eq!(log, ["odf: skipping 2 presentation:notes (speaker notes)"]);
+    // The twin: a page with no notes has no line.
+    let (_, log) = output_of(
+        odp(&page("Default", "Plain"), &[]),
+        Format::Odp,
+        Format::Text,
+    );
+    assert_eq!(log, Vec::<String>::new());
+}

@@ -57,7 +57,10 @@ const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 const PRESENTATION: &str = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 
 /// The namespaces of the log lines and errors, with their usual prefix.
-const PREFIXES: [(&str, &str); 9] = [
+const FO: &str = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+
+const PREFIXES: [(&str, &str); 10] = [
+    (FO, "fo"),
     (OFFICE, "office"),
     (STYLE, "style"),
     (TEXT, "text"),
@@ -127,9 +130,10 @@ pub(crate) fn to_html(data: &[u8], format: Format) -> Result<OdfHtml, OdfError> 
     }
     let mut c = Converter::new(&mut pkg, format, styles, MAX_EXPANDED_CELLS);
     c.run(&content)?;
+    let page_size_pt = c.page_size();
     Ok(OdfHtml {
         html: c.finish(),
-        page_size_pt: None,
+        page_size_pt,
     })
 }
 
@@ -263,6 +267,11 @@ struct Styles {
     lists: HashMap<String, HashMap<usize, ListLevel>>,
     /// The package has paragraph or text styles, which are not read.
     has_styles: bool,
+    /// The page layout of each master page.
+    masters: HashMap<String, String>,
+    /// The size in points of each page layout that has a valid width and
+    /// height.
+    layouts: HashMap<String, (f64, f64)>,
 }
 
 impl Styles {
@@ -315,10 +324,29 @@ fn read_styles(data: &[u8], styles: &mut Styles) {
     let mut dec = NsDecoder::new(data);
     let mut current: Option<String> = None;
     let mut in_styles = false;
+    let mut layout: Option<String> = None;
     loop {
         match dec.token() {
             Ok(Some(NsToken::Start(el))) => {
-                if is(&el.name, OFFICE, "styles") {
+                if is(&el.name, STYLE, "master-page") {
+                    if let (Some(name), Some(layout)) = (
+                        el.attr_in("name", &[STYLE]),
+                        el.attr_in("page-layout-name", &[STYLE]),
+                    ) {
+                        styles.masters.insert(name.to_string(), layout.to_string());
+                    }
+                } else if is(&el.name, STYLE, "page-layout") {
+                    layout = el.attr_in("name", &[STYLE]).map(str::to_string);
+                } else if is(&el.name, STYLE, "page-layout-properties") {
+                    let size = (
+                        el.attr_in("page-width", &[FO]).and_then(length_px),
+                        el.attr_in("page-height", &[FO]).and_then(length_px),
+                    );
+                    if let (Some(name), (Some(w), Some(h))) = (layout.clone(), size) {
+                        // CSS pixels are 1/96 inch; points are 1/72.
+                        styles.layouts.insert(name, (w * 0.75, h * 0.75));
+                    }
+                } else if is(&el.name, OFFICE, "styles") {
                     in_styles = true;
                 } else if is(&el.name, TEXT, "list-style") {
                     current = el
@@ -331,6 +359,7 @@ fn read_styles(data: &[u8], styles: &mut Styles) {
             }
             Ok(Some(NsToken::End(name))) if is(&name, OFFICE, "styles") => in_styles = false,
             Ok(Some(NsToken::End(name))) if is(&name, TEXT, "list-style") => current = None,
+            Ok(Some(NsToken::End(name))) if is(&name, STYLE, "page-layout") => layout = None,
             Ok(Some(_)) => {}
             Ok(None) => return,
             Err(e) => {
@@ -609,6 +638,11 @@ fn gives_nothing(name: &Name) -> bool {
                 | "control"
         ),
         SVG => matches!(l, "title" | "desc"),
+        // The footer, header and date texts that the master pages show.
+        PRESENTATION => matches!(
+            l,
+            "header-decl" | "footer-decl" | "date-time-decl" | "settings"
+        ),
         _ => false,
     }
 }
@@ -741,6 +775,12 @@ struct Converter<'p, 'a> {
     deletions: usize,
     /// The last element started, for an error.
     element: String,
+    /// The `draw:page` elements so far.
+    pages: usize,
+    /// The master page of the first `draw:page`.
+    first_master: Option<String>,
+    /// The `presentation:notes` that were skipped.
+    speaker_notes: usize,
 }
 
 impl<'p, 'a> Converter<'p, 'a> {
@@ -786,7 +826,18 @@ impl<'p, 'a> Converter<'p, 'a> {
             annotations: 0,
             deletions: 0,
             element: String::new(),
+            pages: 0,
+            first_master: None,
+            speaker_notes: 0,
         }
+    }
+
+    /// The size in points of the page layout of the master page of the
+    /// first `draw:page`; `None` when a link of that chain is missing or
+    /// the size is not a length.
+    fn page_size(&self) -> Option<(f64, f64)> {
+        let layout = self.styles.masters.get(self.first_master.as_deref()?)?;
+        self.styles.layouts.get(layout).copied()
     }
 
     fn run(&mut self, content: &[u8]) -> Result<(), OdfError> {
@@ -898,6 +949,23 @@ impl<'p, 'a> Converter<'p, 'a> {
                     );
                 }
                 Open::Nothing
+            }
+            // One section for each page; each page after the first starts
+            // a new page of the output.
+            (DRAW, "page") => {
+                if self.pages == 0 {
+                    self.first_master = el.attr_in("master-page-name", &[DRAW]).map(str::to_string);
+                    self.write("<section>\n");
+                } else {
+                    self.write("<section style=\"break-before: page\">\n");
+                }
+                self.pages += 1;
+                Open::Close("</section>\n")
+            }
+            (PRESENTATION, "notes") => {
+                self.speaker_notes += 1;
+                self.skip_element(SkipKind::Silent);
+                return;
             }
             (OFFICE, "annotation") => {
                 self.annotations += 1;
@@ -1729,6 +1797,12 @@ impl<'p, 'a> Converter<'p, 'a> {
                 "odf: skipping {objects} embedded object(s) with no picture, the first: {first}"
             );
         }
+        if self.speaker_notes > 0 {
+            tracing::warn!(
+                "odf: skipping {} presentation:notes (speaker notes)",
+                self.speaker_notes
+            );
+        }
         if self.hidden_sheets > 0 {
             tracing::warn!(
                 "odf: giving {} table:table with table:display=\"false\" (hidden); its text is in the output",
@@ -2453,6 +2527,26 @@ mod tests {
             )
         );
         assert_eq!(log, Vec::<String>::new());
+    }
+
+    #[test]
+    fn pages_are_sections_and_notes_are_counted() {
+        let page = |t: &str| {
+            format!(
+                r#"<draw:page draw:master-page-name="M"><draw:frame><draw:text-box><text:p>{t}</text:p></draw:text-box></draw:frame><presentation:notes><draw:frame><draw:text-box><text:p>note {t}</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>"#
+            )
+        };
+        let content = format!(
+            r#"<office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation><presentation:footer-decl presentation:name="f">Footer text</presentation:footer-decl>{}{}</office:presentation></office:body></office:document-content>"#,
+            page("one"),
+            page("two")
+        );
+        let (html, log) = convert(Format::Odp, &content, &[], MAX_EXPANDED_CELLS);
+        assert_eq!(
+            html,
+            "<section>\n<div>\n<p>one</p>\n</div>\n</section>\n<section style=\"break-before: page\">\n<div>\n<p>two</p>\n</div>\n</section>\n"
+        );
+        assert_eq!(log, ["odf: skipping 2 presentation:notes (speaker notes)"]);
     }
 
     #[test]
