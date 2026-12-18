@@ -1421,9 +1421,10 @@ impl<'p, 'a> Converter<'p, 'a> {
     /// Records the master page that a paragraph, heading or table of the
     /// body (not of a cell, box or note) starts. The first of them starts
     /// the first page: with no master page of its own, it uses the default
-    /// one. `space` is the namespace of its `style-name`.
+    /// one. `space` is the namespace of its `style-name`. A presentation
+    /// has its master pages on its pages, not here.
     fn note_master(&mut self, el: &StartElement, space: &str) {
-        if self.format != Format::Odt || self.styles_pass || self.ctx.len() != 1 {
+        if self.format == Format::Odp || self.styles_pass || self.ctx.len() != 1 {
             return;
         }
         let named = el
@@ -1443,12 +1444,13 @@ impl<'p, 'a> Converter<'p, 'a> {
         }
     }
 
-    /// Reads the headers and footers of the master pages that the text
-    /// document uses, from `styles` (`styles.xml`), after the body. An
-    /// error of the part was logged when its styles were read: the header
-    /// or footer open at the error is dropped, the others are kept.
+    /// Reads the headers and footers of the master pages that a text
+    /// document or a spreadsheet uses, from `styles` (`styles.xml`), after
+    /// the body. An error of the part was logged when its styles were
+    /// read: the header or footer open at the error is dropped, the others
+    /// are kept.
     fn run_masters(&mut self, styles: &[u8]) {
-        if self.format != Format::Odt {
+        if self.format == Format::Odp {
             return;
         }
         // A body with no paragraph still has a first page.
@@ -1538,6 +1540,9 @@ impl<'p, 'a> Converter<'p, 'a> {
             ("<header>\n", "</header>\n")
         };
         let mut b = Vec::new();
+        if self.format != Format::Odt {
+            return b;
+        }
         for m in &self.used_masters {
             let mut of: Vec<&Region> = self
                 .regions
@@ -2287,6 +2292,14 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.hidden_sheets
             );
         }
+        // The headers and footers of a sheet hold the sheet name and the
+        // page number of a print, not text of the sheet.
+        if self.format == Format::Ods && !self.regions.is_empty() {
+            tracing::warn!(
+                "odf: skipping {} headers and footers of the master pages of a spreadsheet (print headers)",
+                self.regions.len()
+            );
+        }
         if self.styles.has_styles {
             tracing::warn!(
                 "odf: the styles of text and paragraphs (fonts, colours, sizes) are not read"
@@ -2945,6 +2958,54 @@ mod tests {
             MAX_EXPANDED_CELLS,
         );
         assert_eq!(html, "<p>One</p>\n");
+    }
+
+    /// The headers and footers of a spreadsheet are print headers (the
+    /// sheet name and the page number): they are not given, with one
+    /// counted line. The twin with empty ones has no line.
+    #[test]
+    fn spreadsheet_print_headers_are_counted() {
+        let styles = |header: &str| {
+            format!(
+                concat!(
+                    r#"<office:document-styles {}><office:master-styles>"#,
+                    r#"<style:master-page style:name="Default" style:page-layout-name="pm1">"#,
+                    r#"<style:header>{}</style:header><style:footer><text:p>Page <text:page-number>1</text:page-number></text:p></style:footer></style:master-page>"#,
+                    r#"<style:master-page style:name="Report"><style:header><text:p>Report</text:p></style:header></style:master-page>"#,
+                    r#"</office:master-styles></office:document-styles>"#,
+                ),
+                NS, header
+            )
+        };
+        let sheet = sheet(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell><text:p>a</text:p></table:table-cell></table:table-row></table:table>"#,
+        );
+        let with = styles(r#"<text:p><text:sheet-name>???</text:sheet-name></text:p>"#);
+        let (html, log) = convert(
+            Format::Ods,
+            &sheet,
+            &[("styles.xml", with.as_bytes())],
+            MAX_EXPANDED_CELLS,
+        );
+        assert_eq!(
+            html,
+            "<h2>S</h2>\n<table>\n<tr><td><p>a</p>\n</td></tr>\n</table>\n"
+        );
+        assert_eq!(
+            log,
+            ["odf: skipping 2 headers and footers of the master pages of a spreadsheet (print headers)"]
+        );
+        let without = styles("").replace(
+            r#"<style:footer><text:p>Page <text:page-number>1</text:page-number></text:p></style:footer>"#,
+            "<style:footer/>",
+        );
+        let (_, log) = convert(
+            Format::Ods,
+            &sheet,
+            &[("styles.xml", without.as_bytes())],
+            MAX_EXPANDED_CELLS,
+        );
+        assert_eq!(log, Vec::<String>::new());
     }
 
     /// A section with `text:display="none"` is hidden: it is skipped, with
