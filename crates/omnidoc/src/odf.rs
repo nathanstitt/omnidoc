@@ -46,6 +46,28 @@ const MAX_SPACES: usize = 1000;
 /// each `text:s` gives one space.
 const MAX_EXPANDED_SPACES: usize = 1 << 20;
 
+/// The caps of one conversion: the constants of this module, which the
+/// tests make small.
+#[derive(Clone, Copy)]
+struct Caps {
+    /// [`MAX_EXPANDED_CELLS`].
+    cells: usize,
+    /// [`MAX_REPEATED_BYTES`].
+    repeated_bytes: usize,
+    /// [`MAX_EXPANDED_SPACES`].
+    spaces: usize,
+}
+
+impl Default for Caps {
+    fn default() -> Caps {
+        Caps {
+            cells: MAX_EXPANDED_CELLS,
+            repeated_bytes: MAX_REPEATED_BYTES,
+            spaces: MAX_EXPANDED_SPACES,
+        }
+    }
+}
+
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
@@ -128,7 +150,7 @@ pub(crate) fn to_html(data: &[u8], format: Format) -> Result<OdfHtml, OdfError> 
         Err(PartError::Missing) => {}
         Err(e) => tracing::warn!("odf: skipping styles.xml: {}", e.reason()),
     }
-    let mut c = Converter::new(&mut pkg, format, styles, MAX_EXPANDED_CELLS);
+    let mut c = Converter::new(&mut pkg, format, styles, Caps::default());
     c.run(&content)?;
     let page_size_pt = c.page_size();
     Ok(OdfHtml {
@@ -499,6 +521,18 @@ struct EmptyCells {
     count: u64,
 }
 
+/// Adds `count` empty cells of `tag` to the runs of a row.
+/// A run of the same tag grows its count: a row of many single empty
+/// cells keeps one entry, not one for each cell.
+fn push_empty(pending: &mut Vec<EmptyCells>, tag: String, end: &'static str, count: u64) {
+    match pending.last_mut() {
+        Some(last) if last.tag == tag && last.end == end => {
+            last.count = last.count.saturating_add(count);
+        }
+        _ => pending.push(EmptyCells { tag, end, count }),
+    }
+}
+
 /// An open `table:table-cell`.
 struct CellState {
     /// `cells` at the start, for the cells of nested tables.
@@ -735,9 +769,9 @@ struct Converter<'p, 'a> {
     tables: Vec<TableState>,
     rows: Vec<RowState>,
     cell_states: Vec<CellState>,
-    /// The cells given, for the cap `cell_cap`.
+    /// The cells given, for the cap `caps.cells`.
     cells: usize,
-    cell_cap: usize,
+    caps: Caps,
     /// The bytes that copies of repeats added.
     repeated_bytes: usize,
     /// Set while a table is cut: no more cells are given, and the open
@@ -764,7 +798,7 @@ struct Converter<'p, 'a> {
     binary: String,
     depth_logged: bool,
     cap_logged: bool,
-    /// The spaces that `text:s` gave, for [`MAX_EXPANDED_SPACES`].
+    /// The spaces that `text:s` gave, for the cap `caps.spaces`.
     spaces: usize,
     spaces_logged: bool,
     /// The `office:annotation` and the `text:deletion` that were skipped.
@@ -788,7 +822,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         pkg: &'p mut Package<'a>,
         format: Format,
         styles: Styles,
-        cell_cap: usize,
+        caps: Caps,
     ) -> Converter<'p, 'a> {
         Converter {
             pkg,
@@ -807,7 +841,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             rows: Vec::new(),
             cell_states: Vec::new(),
             cells: 0,
-            cell_cap,
+            caps,
             repeated_bytes: 0,
             cutting: false,
             repeat_logged: false,
@@ -1005,10 +1039,11 @@ impl<'p, 'a> Converter<'p, 'a> {
                     .unwrap_or(1)
                     .clamp(1, MAX_SPACES);
                 // A hostile file of `text:s` would grow its HTML many times.
-                let n = if self.spaces_logged || self.spaces + n > MAX_EXPANDED_SPACES {
+                let n = if self.spaces_logged || self.spaces + n > self.caps.spaces {
                     if !self.spaces_logged {
                         tracing::warn!(
-                            "odf: text:s gives one space after {MAX_EXPANDED_SPACES} spaces in the document"
+                            "odf: text:s gives one space after {} spaces in the document",
+                            self.caps.spaces
                         );
                         self.spaces_logged = true;
                     }
@@ -1294,15 +1329,19 @@ impl<'p, 'a> Converter<'p, 'a> {
 
     /// How many of `copies` copies of `cells_each` cells and `bytes_each`
     /// bytes the caps allow, decided before any is written. The first time
-    /// that a cap cuts, its line is written.
+    /// that a cap cuts, its line is written. `bytes_each` is 0 for content
+    /// that is not a copy: only copies count against the byte cap.
     fn afford(&mut self, copies: u64, cells_each: usize, bytes_each: usize) -> u64 {
         if self.cutting {
             return 0;
         }
         let cells_each = cells_each.max(1) as u64;
-        let bytes_each = bytes_each.max(1) as u64;
-        let by_cells = (self.cell_cap.saturating_sub(self.cells) as u64) / cells_each;
-        let by_bytes = (MAX_REPEATED_BYTES.saturating_sub(self.repeated_bytes) as u64) / bytes_each;
+        let by_cells = (self.caps.cells.saturating_sub(self.cells) as u64) / cells_each;
+        let by_bytes = match bytes_each as u64 {
+            0 => u64::MAX,
+            each => (self.caps.repeated_bytes.saturating_sub(self.repeated_bytes) as u64) / each,
+        };
+        let bytes_each = bytes_each as u64;
         let n = copies.min(by_cells).min(by_bytes);
         if n < copies {
             self.truncated = true;
@@ -1310,7 +1349,8 @@ impl<'p, 'a> Converter<'p, 'a> {
                 self.cells_capped_line();
             } else if !self.repeat_logged {
                 tracing::warn!(
-                    "odf: skipping the rest of table:table and the later tables: repeated cells and rows add more than {MAX_REPEATED_BYTES} bytes"
+                    "odf: skipping the rest of table:table and the later tables: repeated cells and rows add more than {} bytes",
+                    self.caps.repeated_bytes
                 );
                 self.repeat_logged = true;
             }
@@ -1328,7 +1368,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         if self.truncated {
             return true;
         }
-        if self.cells < self.cell_cap {
+        if self.cells < self.caps.cells {
             return false;
         }
         self.cells_capped_line();
@@ -1339,7 +1379,7 @@ impl<'p, 'a> Converter<'p, 'a> {
         if !self.cap_logged {
             tracing::warn!(
                 "odf: skipping the rest of table:table and the later tables: more than {} cells in the document",
-                self.cell_cap
+                self.caps.cells
             );
             self.cap_logged = true;
         }
@@ -1446,11 +1486,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             return;
         };
         if inner.is_empty() {
-            row.pending.push(EmptyCells {
-                tag: cell.tag,
-                end: cell.end,
-                count: cell.repeat,
-            });
+            push_empty(&mut row.pending, cell.tag, cell.end, cell.repeat);
             return;
         }
         for run in std::mem::take(&mut row.pending) {
@@ -1462,9 +1498,10 @@ impl<'p, 'a> Converter<'p, 'a> {
                 return;
             }
         }
-        // The first copy counts only itself: its nested cells are counted.
+        // The first copy counts only itself as one cell: its nested cells
+        // are counted, and it is not a copy, so its bytes do not count.
         // Each other copy has them again.
-        let n = self.afford(1, 1, html.len());
+        let n = self.afford(1, 1, 0);
         self.give(&html, n);
         if n == 0 {
             self.cut_table(false);
@@ -1927,6 +1964,20 @@ mod tests {
         parts: &[(&str, &[u8])],
         cap: usize,
     ) -> (String, Vec<String>) {
+        let caps = Caps {
+            cells: cap,
+            ..Caps::default()
+        };
+        convert_caps(format, content, parts, caps)
+    }
+
+    /// `convert` with the caps `caps`.
+    fn convert_caps(
+        format: Format,
+        content: &str,
+        parts: &[(&str, &[u8])],
+        caps: Caps,
+    ) -> (String, Vec<String>) {
         let mut all = vec![("content.xml", content.as_bytes())];
         all.extend_from_slice(parts);
         let data = package(&all);
@@ -1937,7 +1988,7 @@ mod tests {
             if let Ok(s) = pkg.read(b"styles.xml") {
                 read_styles(&s, &mut styles);
             }
-            let mut c = Converter::new(&mut pkg, format, styles, cap);
+            let mut c = Converter::new(&mut pkg, format, styles, caps);
             c.run(&content).unwrap();
             let html = String::from_utf8(c.finish()).unwrap();
             let start = html.find("<body>\n").unwrap() + 7;
@@ -2479,7 +2530,8 @@ mod tests {
         );
         let (html, log) = convert(Format::Ods, &sheet(&body), &[], MAX_EXPANDED_CELLS);
         // A cell is 1017 bytes: `<td>`, `<p>`, the text, `</p>\n`, `</td>`.
-        assert_eq!(html.matches("<td>").count(), MAX_REPEATED_BYTES / 1017);
+        // The first cell is not a copy, so it does not count.
+        assert_eq!(html.matches("<td>").count(), 1 + MAX_REPEATED_BYTES / 1017);
         assert!(!html.contains("late"), "the later table is skipped");
         assert_eq!(
             log,
@@ -2493,6 +2545,56 @@ mod tests {
         assert_eq!(html.matches("<td>").count(), 60_001);
         assert!(html.contains("late"));
         assert_eq!(log, Vec::<String>::new());
+    }
+
+    /// Cells that are not copies do not count against the cap on repeated
+    /// bytes: a large table with no repeat is not cut. The twin repeats
+    /// one cell and is cut at the cap.
+    #[test]
+    fn distinct_cells_are_not_repeats() {
+        let caps = Caps {
+            repeated_bytes: 1000,
+            ..Caps::default()
+        };
+        let text = "z".repeat(200);
+        let cell = format!(r#"<table:table-cell><text:p>{text}</text:p></table:table-cell>"#);
+        let nested = format!(
+            r#"<table:table-cell><table:table><table:table-row>{}</table:table-row></table:table></table:table-cell>"#,
+            cell.repeat(3)
+        );
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row>{}{nested}</table:table-row></table:table>"#,
+            cell.repeat(10)
+        );
+        let (html, log) = convert_caps(Format::Ods, &sheet(&body), &[], caps);
+        assert_eq!(html.matches(text.as_str()).count(), 13, "{html}");
+        assert_eq!(log, Vec::<String>::new());
+
+        // The twin: a cell is 217 bytes, so 4 copies fit in 1000 bytes.
+        let body = format!(
+            r#"<table:table table:name="S"><table:table-row><table:table-cell table:number-columns-repeated="10"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>"#
+        );
+        let (html, log) = convert_caps(Format::Ods, &sheet(&body), &[], caps);
+        assert_eq!(html.matches(text.as_str()).count(), 5, "{html}");
+        assert_eq!(
+            log,
+            ["odf: skipping the rest of table:table and the later tables: repeated cells and rows add more than 1000 bytes"]
+        );
+    }
+
+    /// A run of empty cells with the same tag is one entry with a count.
+    #[test]
+    fn empty_cells_of_one_tag_merge() {
+        let mut pending = Vec::new();
+        push_empty(&mut pending, "<td".into(), "</td>", 2);
+        push_empty(&mut pending, "<td".into(), "</td>", u64::MAX);
+        push_empty(&mut pending, "<td colspan=\"2\"".into(), "</td>", 1);
+        push_empty(&mut pending, "<td".into(), "</td>", 1);
+        let runs: Vec<(&str, u64)> = pending.iter().map(|r| (r.tag.as_str(), r.count)).collect();
+        assert_eq!(
+            runs,
+            [("<td", u64::MAX), ("<td colspan=\"2\"", 1), ("<td", 1)]
+        );
     }
 
     #[test]
