@@ -224,33 +224,13 @@ fn apply_view(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
     {
         se.set_tab_color(&sheet.tab_color_rgb);
     }
-    if read_frozen(se) != (sheet.frozen_rows, sheet.frozen_cols) {
+    if se.frozen() != (sheet.frozen_rows, sheet.frozen_cols) {
         se.set_frozen(sheet.frozen_rows, sheet.frozen_cols)?;
     }
     if se.show_grid_lines() == sheet.hide_grid_lines {
         se.set_show_grid_lines(!sheet.hide_grid_lines);
     }
     Ok(())
-}
-
-/// The frozen rows and columns as the reader of the model counts them: a
-/// split of `2.0` is 2 (`SheetEdit::frozen` reads only an integer).
-fn read_frozen(se: &mut SheetEdit<'_>) -> (i64, i64) {
-    let pane = se
-        .doc()
-        .ok()
-        .and_then(|r| r.child("sheetViews"))
-        .and_then(|v| v.child("sheetView"))
-        .and_then(|v| v.child("pane"));
-    let split = |p: &crate::dom::Element, key: &str| {
-        parse_float(p.attr_or(key, "")).map_or(0, |f| f as i64)
-    };
-    match pane {
-        Some(p) if matches!(p.attr_or("state", ""), "frozen" | "frozenSplit") => {
-            (split(p, "ySplit"), split(p, "xSplit"))
-        }
-        _ => (0, 0),
-    }
 }
 
 /// What a row element says.
@@ -286,11 +266,15 @@ fn read_layout(se: &mut SheetEdit<'_>) -> Layout {
             if number < 1 {
                 continue;
             }
+            // As the reader: a row style needs a custom format and an `s`.
             let custom = on_off(row.attr_or("customFormat", ""));
             layout.rows.entry(number).or_insert_with(|| RowFacts {
                 height: parse_float(row.attr_or("ht", "")),
                 hidden: on_off(row.attr_or("hidden", "")),
-                style: custom.then(|| int_or_limit(row.attr_or("s", "0"))),
+                style: row
+                    .attr("s")
+                    .map(int_or_limit)
+                    .filter(|s| custom && *s >= 0),
             });
         }
     }
@@ -321,8 +305,15 @@ fn apply_sizes(se: &mut SheetEdit<'_>, sheet: &Sheet) -> Result<(), Error> {
             );
         }
     }
-    // A width of 0 is not set (the field is never 0 in a model that was read).
-    if sheet.default_col_width > 0.0 && !same_f64(se.default_col_width(), sheet.default_col_width) {
+    // A file always has a default column width (declared, or from the
+    // default font), so a model width of 0 cannot be written.
+    if sheet.default_col_width <= 0.0 {
+        tracing::warn!(
+            "apply_workbook: sheet {}: the default column width {} cannot be written",
+            se.name(),
+            sheet.default_col_width
+        );
+    } else if !same_f64(se.default_col_width(), sheet.default_col_width) {
         se.set_default_col_width(sheet.default_col_width)?;
     }
     let merges: Vec<Range> = sheet.merges.iter().map(merge_range).collect();
@@ -393,6 +384,10 @@ fn apply_cols(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<
         let hidden = sheet.hidden_cols.contains(&index);
         if facts.is_some_and(|f| f.hidden) != hidden {
             se.set_col_hidden(col, hidden)?;
+            // A newly hidden column gets the default width; the model has none.
+            if hidden && !sheet.col_widths.contains_key(&index) {
+                se.clear_col_width(col)?;
+            }
         }
     }
     Ok(())

@@ -201,7 +201,8 @@ impl<'a> SheetEdit<'a> {
         tc.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
     }
 
-    /// The frozen rows and columns; (0, 0) when no pane is frozen.
+    /// The frozen rows and columns; (0, 0) when no pane is frozen. A split
+    /// is a `double` in the schema, so `2.0` is 2, as the reader reads it.
     pub fn frozen(&mut self) -> (i64, i64) {
         let pane = self
             .doc()
@@ -209,11 +210,12 @@ impl<'a> SheetEdit<'a> {
             .and_then(|r| r.child("sheetViews"))
             .and_then(|v| v.child("sheetView"))
             .and_then(|v| v.child("pane"));
+        let split =
+            |p: &Element, key: &str| parse_float(p.attr_or(key, "")).map_or(0, |f| f as i64);
         match pane {
-            Some(p) if matches!(p.attr_or("state", ""), "frozen" | "frozenSplit") => (
-                int_or_limit(p.attr_or("ySplit", "0")),
-                int_or_limit(p.attr_or("xSplit", "0")),
-            ),
+            Some(p) if matches!(p.attr_or("state", ""), "frozen" | "frozenSplit") => {
+                (split(p, "ySplit"), split(p, "xSplit"))
+            }
             _ => (0, 0),
         }
     }

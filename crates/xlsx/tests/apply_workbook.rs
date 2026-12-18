@@ -340,9 +340,8 @@ fn a_changed_shared_formula_master_keeps_its_members() {
 /// The golden workbook is a fixture of the JSON form, not a consistent file.
 /// The changes keep every field that the editor writes, and drop what no
 /// file can hold: the bytes of a rule are not XML, a number with a date
-/// format reads back as a date, the
-/// serial of a date follows the date system, and an empty padding cell has
-/// no element.
+/// format reads back as a date, the serial of a date follows the date
+/// system, and an empty padding cell has no element.
 #[cfg(feature = "serde")]
 fn golden_workbook() -> Workbook {
     let text = std::fs::read_to_string(
@@ -388,15 +387,23 @@ fn golden_workbook() -> Workbook {
     };
     // A blank file declares a default row height of 15, and no editor call removes it.
     sheet.default_row_height = 15.0;
-    // The editor gives a hidden column the default width, so a file reads it back.
-    sheet.col_widths.insert(3, 8.43);
     sheet.cond_fmts[0].rules[0].raw.clear();
     sheet.cond_fmts[0].rules[0].operator = "greaterThan".into();
     sheet.cond_fmts[0].rules[0].formulas = vec!["1".into()];
     if let Some(af) = sheet.auto_filter.as_mut() {
         af.extra.clear();
     }
-    book.sheets.push(sheet_of("Other", &["x", "y"]));
+    // The golden sheet keeps the default of these fields; this sheet does not.
+    let mut other = sheet_of("Other", &["x", "y"]);
+    other.hide_grid_lines = true;
+    other.frozen_cols = 2;
+    other.default_col_width = 10.0;
+    other.cells[0].push(Cell {
+        value: Value::Number(2.0),
+        formula: "1+1".into(),
+        ..plain_cell()
+    });
+    book.sheets.push(other);
     book
 }
 
@@ -1115,4 +1122,116 @@ fn a_cached_date_of_a_formula_follows_its_time() {
         "{:?}",
         got.value
     );
+}
+
+/// I3: a hidden column with no width reads back with no width, and a
+/// second apply changes nothing.
+#[test]
+fn a_hidden_column_with_no_width_round_trips() {
+    let mut sheet = sheet_of("Sheet1", &["a"]);
+    sheet.hidden_cols.insert(3);
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    };
+    let saved = saved_from(&book);
+    let back = Workbook::open_bytes(&saved).unwrap();
+    assert_eq!(back.sheets[0].hidden_cols, book.sheets[0].hidden_cols);
+    assert_eq!(back.sheets[0].col_widths, book.sheets[0].col_widths);
+
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert!(differing(&saved, &file.save().unwrap()).is_empty());
+
+    // The twin: a width of the model is written with the hidden column.
+    let mut wide = book.clone();
+    wide.sheets[0].col_widths.insert(3, 20.0);
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&wide).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(back.sheets[0].col_widths, wide.sheets[0].col_widths);
+    assert_eq!(back.sheets[0].hidden_cols, wide.sheets[0].hidden_cols);
+}
+
+/// I5: a default size of 0 cannot be written, so each is logged and
+/// skipped.
+#[test]
+fn a_default_size_of_zero_is_logged() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_default_row_height(15.0).unwrap();
+        sheet.set_default_col_width(8.43).unwrap();
+    }
+    let blank = file.save().unwrap();
+    let mut book = Workbook {
+        sheets: vec![sheet_of("Sheet1", &[])],
+        ..book_base()
+    };
+    book.sheets[0].default_row_height = 0.0;
+    let lines = warnings(&mut file, &book);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("default row height"), "{lines:?}");
+
+    book.sheets[0].default_row_height = 15.0;
+    book.sheets[0].default_col_width = 0.0;
+    let lines = warnings(&mut file, &book);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("default column width"), "{lines:?}");
+    assert!(differing(&blank, &file.save().unwrap()).is_empty());
+
+    // The twin: sizes that the file can hold are written with no log line.
+    book.sheets[0].default_row_height = 20.0;
+    book.sheets[0].default_col_width = 12.0;
+    assert!(warnings(&mut file, &book).is_empty());
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(back.sheets[0].default_row_height, 20.0);
+    assert_eq!(back.sheets[0].default_col_width, 12.0);
+}
+
+/// M3: the frozen panes of a split written as a decimal (`2.0`) are read as
+/// the reader reads them.
+#[test]
+fn a_frozen_split_with_a_decimal_point_is_read() {
+    let mut file = File::new();
+    file.sheet("Sheet1").unwrap().set_frozen(1, 2).unwrap();
+    let source = with_sheet1(&file.save().unwrap(), |t| {
+        t.replace("xSplit=\"2\"", "xSplit=\"2.0\"")
+            .replace("ySplit=\"1\"", "ySplit=\"1.0\"")
+    });
+    let read = Workbook::open_bytes(&source).unwrap();
+    assert_eq!(
+        (read.sheets[0].frozen_rows, read.sheets[0].frozen_cols),
+        (1, 2)
+    );
+    let mut file = File::edit(source).unwrap();
+    assert_eq!(file.sheet("Sheet1").unwrap().frozen(), (1, 2));
+}
+
+/// M4: a row with a custom format and no style index has no row style, as
+/// the reader reads it, so the model that the reader gives changes nothing.
+#[test]
+fn a_custom_format_row_with_no_style_does_not_change() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_string(1, 1, "a").unwrap();
+        sheet.set_row_height(3, 20.0).unwrap();
+    }
+    let source = with_sheet1(&file.save().unwrap(), |t| {
+        t.replace("<row r=\"3\"", "<row r=\"3\" customFormat=\"1\"")
+    });
+    let book = Workbook::open_bytes(&source).unwrap();
+    assert!(book.sheets[0].row_styles.is_empty());
+    let mut file = File::edit(source.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert!(differing(&source, &file.save().unwrap()).is_empty());
+
+    // The twin: a row style of the model is written.
+    let mut styled = book.clone();
+    styled.sheets[0].row_styles.insert(2, Arc::new(yellow()));
+    let mut file = File::edit(source).unwrap();
+    file.apply_workbook(&styled).unwrap();
+    let back = Workbook::open_bytes(&file.save().unwrap()).unwrap();
+    assert_eq!(back.sheets[0].row_styles, styled.sheets[0].row_styles);
 }
