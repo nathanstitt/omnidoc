@@ -20,6 +20,7 @@ mod gzip;
 mod image_config;
 mod image_out;
 mod markdown;
+mod odf;
 mod pptx;
 mod rtf;
 mod sniff;

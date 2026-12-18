@@ -28,9 +28,12 @@ pub enum Format {
     Heic,
     WebP,
     Svg,
+    Odt,
+    Ods,
+    Odp,
 }
 
-const ALL: [Format; 17] = [
+const ALL: [Format; 20] = [
     Format::Pdf,
     Format::Docx,
     Format::Html,
@@ -48,6 +51,9 @@ const ALL: [Format; 17] = [
     Format::Heic,
     Format::WebP,
     Format::Svg,
+    Format::Odt,
+    Format::Ods,
+    Format::Odp,
 ];
 
 impl Format {
@@ -77,6 +83,9 @@ impl Format {
             Format::Heic => "heic",
             Format::WebP => "webp",
             Format::Svg => "svg",
+            Format::Odt => "odt",
+            Format::Ods => "ods",
+            Format::Odp => "odp",
         }
     }
 
@@ -85,7 +94,9 @@ impl Format {
     fn caps(self) -> Option<(bool, bool)> {
         match self {
             Format::Unknown => None,
-            Format::Xls | Format::Heic => Some((true, false)),
+            Format::Xls | Format::Heic | Format::Odt | Format::Ods | Format::Odp => {
+                Some((true, false))
+            }
             _ => Some((true, true)),
         }
     }
@@ -123,6 +134,9 @@ impl Format {
             "heic" | "heif" => Format::Heic,
             "webp" => Format::WebP,
             "svg" | "svgz" => Format::Svg,
+            "odt" | "ott" => Format::Odt,
+            "ods" | "ots" => Format::Ods,
+            "odp" | "otp" => Format::Odp,
             _ => return Err(Repr::FormatName(s.to_string()).into()),
         })
     }
@@ -154,8 +168,19 @@ impl Format {
             "image/webp" => Format::WebP,
             "image/svg+xml" => Format::Svg,
             "application/vnd.ms-excel" => Format::Xls,
+            "application/vnd.oasis.opendocument.text"
+            | "application/vnd.oasis.opendocument.text-template" => Format::Odt,
+            "application/vnd.oasis.opendocument.spreadsheet"
+            | "application/vnd.oasis.opendocument.spreadsheet-template" => Format::Ods,
+            "application/vnd.oasis.opendocument.presentation"
+            | "application/vnd.oasis.opendocument.presentation-template" => Format::Odp,
             // Known types that omnidoc does not read.
-            "application/msword"
+            "application/vnd.oasis.opendocument.graphics"
+            | "application/vnd.oasis.opendocument.chart"
+            | "application/vnd.oasis.opendocument.formula"
+            | "application/vnd.oasis.opendocument.text-master"
+            | "application/vnd.oasis.opendocument.database"
+            | "application/msword"
             | "application/vnd.ms-word"
             | "application/vnd.ms-powerpoint"
             | "image/heic-sequence"
@@ -192,6 +217,9 @@ impl Format {
             Format::Heic => "image/heic",
             Format::WebP => "image/webp",
             Format::Svg => "image/svg+xml",
+            Format::Odt => "application/vnd.oasis.opendocument.text",
+            Format::Ods => "application/vnd.oasis.opendocument.spreadsheet",
+            Format::Odp => "application/vnd.oasis.opendocument.presentation",
         }
     }
 
@@ -215,6 +243,9 @@ impl Format {
             ".heic" | ".heif" => Format::Heic,
             ".webp" => Format::WebP,
             ".svg" | ".svgz" => Format::Svg,
+            ".odt" | ".ott" => Format::Odt,
+            ".ods" | ".ots" => Format::Ods,
+            ".odp" | ".otp" => Format::Odp,
             _ => Format::Unknown,
         }
     }
@@ -249,4 +280,80 @@ pub fn can_convert(from: Format, to: Format) -> Result<(), Error> {
         return Err(Repr::SameFormat(from).into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorKind;
+
+    const TEXT: &str = "application/vnd.oasis.opendocument.text";
+    const SHEET: &str = "application/vnd.oasis.opendocument.spreadsheet";
+    const SLIDES: &str = "application/vnd.oasis.opendocument.presentation";
+
+    #[test]
+    fn odf_names_and_types() {
+        let parsed = |s: &str| Format::parse(s).unwrap_or(Format::Unknown);
+        assert_eq!(parsed("ODT"), Format::Odt);
+        assert_eq!(parsed(".ott"), Format::Odt);
+        assert_eq!(parsed("ods"), Format::Ods);
+        assert_eq!(parsed("ots"), Format::Ods);
+        assert_eq!(parsed("odp"), Format::Odp);
+        assert_eq!(parsed("otp"), Format::Odp);
+        assert_eq!(Format::from_path("a.ODS"), Format::Ods);
+        assert_eq!(Format::from_path("a.ott"), Format::Odt);
+        assert_eq!(Format::from_path("a.otp"), Format::Odp);
+        assert_eq!(
+            Format::from_mime("application/vnd.oasis.opendocument.presentation; charset=x"),
+            Format::Odp
+        );
+        for (mime, f) in [
+            (TEXT, Format::Odt),
+            (
+                "application/vnd.oasis.opendocument.text-template",
+                Format::Odt,
+            ),
+            (SHEET, Format::Ods),
+            (
+                "application/vnd.oasis.opendocument.spreadsheet-template",
+                Format::Ods,
+            ),
+            (SLIDES, Format::Odp),
+            (
+                "application/vnd.oasis.opendocument.presentation-template",
+                Format::Odp,
+            ),
+        ] {
+            assert_eq!(Format::from_mime(mime), f, "{mime}");
+        }
+        for (f, name, mime) in [
+            (Format::Odt, "odt", TEXT),
+            (Format::Ods, "ods", SHEET),
+            (Format::Odp, "odp", SLIDES),
+        ] {
+            assert_eq!(f.as_str(), name);
+            assert_eq!(f.mime(), mime);
+            assert!(f.valid_input(), "{name} input");
+            assert!(!f.valid_output(), "{name} output");
+        }
+        assert_eq!(Format::all().len(), 20);
+    }
+
+    #[test]
+    fn other_odf_types_are_unknown() {
+        for kind in ["graphics", "chart", "formula", "text-master", "database"] {
+            let mime = format!("application/vnd.oasis.opendocument.{kind}");
+            assert_eq!(Format::from_mime(&mime), Format::Unknown, "{mime}");
+        }
+        // Guard against a test that passes because the list above matched
+        // nothing at all: the known type next to them is read.
+        assert_eq!(Format::from_mime(TEXT), Format::Odt);
+    }
+
+    #[test]
+    fn can_convert_odf_to_text() {
+        assert!(can_convert(Format::Odt, Format::Text).is_ok());
+        let err = can_convert(Format::Text, Format::Odt).err();
+        assert_eq!(err.map(|e| e.kind()), Some(ErrorKind::UnsupportedFormat));
+    }
 }

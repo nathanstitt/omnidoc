@@ -166,6 +166,8 @@ pub(crate) enum Repr {
     Pptx(#[source] crate::pptx::PptxError),
     #[error("read EPUB")]
     Epub(#[source] crate::epub::EpubError),
+    #[error("read ODF")]
+    Odf(#[source] crate::odf::OdfError),
     #[error("read image")]
     ImageConfig(#[source] crate::image_config::ConfigError),
     #[error("animated WebP images are not supported")]

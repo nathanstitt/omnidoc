@@ -1,0 +1,1 @@
+odf: the styles of text and paragraphs (fonts, colours, sizes) are not read

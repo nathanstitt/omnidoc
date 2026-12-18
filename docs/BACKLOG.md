@@ -12,7 +12,7 @@ Status legend: ☐ open · ◐ in progress.
 
 ## Where it stands
 
-**41 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
+**52 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
 after the port to Rust, the code names were changed to the Rust names, and the two items that
 applied only to the Go rasterizer (per-glyph paint allocations, `over()` alpha) were removed. The
 Go defects that the port kept are listed in [port/PORTING.md](port/PORTING.md), section
@@ -80,6 +80,14 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   (`warn_collapse_through`, `engine.rs`). Clearance and the
   `min-height` interaction are still silent; both need collapse state carried across the split point,
   which is the same plumbing this entry is about.
+- ☐ **E4. A list marker before a block child is on its own line.** *Medium.* In `<li><p>Text</p></li>` the
+  marker is on one line and the text is on the next, with the margin of the `<p>` between them; a browser
+  puts the marker on the first line of the `<p>` (CSS 2.1 §12.5.1). Reason: `walk` in
+  `crates/layout-css/src/counters.rs` inserts the marker as an inline text box at the start of the
+  children of the list item, so before a block child it is in an anonymous block of its own. The fix
+  places an outside marker beside the first line box of the list item, also when that line box is in a
+  descendant block. Silent (no line). It shows in each frontend that gives a paragraph in a list item:
+  the ODF reader (`testdata/snapshots/odf/sample.odt/p1.png`, both lists) and plain HTML.
 
 ## HTML/CSS — tables
 
@@ -212,6 +220,35 @@ trusting any entry that has aged** — grep for the claimed symptom first.
 - ☐ **L4. Encrypted workbooks.** *Low.* A `FILEPASS` record gives `omnidoc_xls::Error::Encrypted`, including
   the RC4 "VelvetSweatshop" default password Excel uses for write-protected files. Decryption is
   not implemented.
+
+## ODF reader (`crates/omnidoc/src/odf.rs`)
+
+- ☐ **O1. No ODF writer.** *Medium.* `odt`, `ods` and `odp` are input only (`UnsupportedOutput`). The work
+  that needed them (text extraction for the mail index) needs no writer, and a writer is a separate feature.
+- ☐ **O2. Flat ODF (`fodt`, `fods`, `fodp`) is not read.** *Low.* It is one XML file, not a zip, so it has no
+  `content.xml` and detection needs an XML sniff. No caller has asked for it.
+- ☐ **O3. Styles of runs and paragraphs are not read.** *Large.* Fonts, colours, sizes, bold and italic from
+  `office:automatic-styles` and `styles.xml` need a style reader with inheritance. A converted ODF has the
+  structure and the text, not the look. One log line for each document says so.
+- ☐ **O4. Hidden sheets are kept visible.** *Low.* A sheet hidden by `table:display="false"` is in the
+  output (with a log line), because the hidden state is a style and the text should be found. A caller that
+  wants to hide it has no option to do so.
+- ☐ **O5. Speaker notes are skipped.** *Low.* `presentation:notes` has the text of a talk. The PPTX frontend
+  does not read notes either; both need a place for notes in the output model.
+- ☐ **O6. Presentation header, footer and date declarations, and master pages.** *Medium.* The declarations
+  are skipped with a line, and master pages (where the placeholders live) are read only for the page size.
+  The text of a slide header or footer is not in the output.
+- ☐ **O9. Outline numbering.** *Low.* A heading has no number from the outline numbering of the document
+  (`text:outline-style`); only the heading text is given, with one counted line. The number needs the
+  counters of each level and the prefix, suffix and level display of the outline style.
+- ☐ **O10. Other ODF types.** *Low.* Graphics (`odg`), chart (`odc`), formula (`odf`), text-master (`odm`)
+  and database (`odb`) are `Unknown`. The spec for the work named only text, spreadsheet and presentation.
+- ☐ **O11. Sections with a condition.** *Low.* A section with `text:display="condition"` is given, with one
+  counted line: its `text:condition` is a formula of the user fields of the document, which the reader does
+  not evaluate.
+- ☐ **O12. Print headers of spreadsheets.** *Low.* The headers and footers of the master pages of a
+  spreadsheet are skipped, with one counted line. They hold print fields (the sheet name, the page
+  number), not text of the sheets; a caller that wants them has no option to get them.
 
 ## Pagination — structural
 

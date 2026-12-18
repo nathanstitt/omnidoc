@@ -33,13 +33,16 @@ input of a filter, and a gradient that cannot describe its own geometry. Each
 gradient from a PDF `/Shading` is in the second group. CSS and SVG gradients become
 `<linearGradient>` and `<radialGradient>`. See [docs/SVG.md](docs/SVG.md).
 
-Two formats are input-only: **`heic`** and **`xls`**.
+Five formats are input-only: **`heic`**, **`xls`**, **`odt`**, **`ods`** and **`odp`**.
 
 - HEIF/HEIC still images decode through the HEVC intra decoder in the
   `omnidoc-hevc` crate. Thus an iPhone photo converts to each of the fifteen outputs,
   and goes into an HTML or EPUB `<img>` with no change.
 - Legacy Excel `.xls` workbooks (BIFF8, and BIFF5/BIFF7) are read by the
   `omnidoc-cfb` and `omnidoc-xls` crates into the same model as `.xlsx`.
+- OpenDocument text, spreadsheets and presentations (`.odt`, `.ods`, `.odp`, and
+  their templates) are read to HTML, which the HTML pipeline then converts. The text
+  and the structure are read, not the styles. See `FEATURES.md` for each skip.
 
 WebP input can be lossy VP8, lossless VP8L, and alpha. WebP output is lossless
 VP8L, so it replaces PNG, not JPEG.

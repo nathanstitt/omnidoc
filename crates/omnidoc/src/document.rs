@@ -1004,6 +1004,18 @@ pub(crate) fn open_detected(
                 format: Format::Svg,
             })
         }
+        Format::Odt | Format::Ods | Format::Odp => {
+            // The resources of a package are in it (the pictures are data:
+            // URLs), so the loader of the directory is not used, as for an
+            // EPUB; a loader of the caller is kept.
+            let odf = crate::odf::to_html(&data, format).map_err(Repr::Odf)?;
+            // The page size of a presentation; a size of the caller wins.
+            let opts = match odf.page_size_pt {
+                Some((w, h)) => opts.with_page_size_first(w, h),
+                None => opts,
+            };
+            html_document(&odf.html, opts).map(|d| d.with_format(format))
+        }
         Format::Unknown => Err(Repr::Undetected.into()),
     }
 }
@@ -1137,6 +1149,51 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn odf_input_that_is_not_a_zip_is_a_read_error() {
+        for format in [Format::Odt, Format::Ods, Format::Odp] {
+            let err = Document::open_bytes_as(format, b"x".to_vec(), OpenOptions::default())
+                .err()
+                .map(|e| (e.kind(), e.to_string()));
+            assert_eq!(
+                err,
+                Some((crate::ErrorKind::Other, "read ODF".to_string())),
+                "{format}"
+            );
+        }
+    }
+
+    /// The resources of an ODF file are in its package (its pictures are
+    /// `data:` URLs), so the folder of the file gives no loader, as for an
+    /// EPUB. A loader of the caller is kept.
+    #[test]
+    fn odf_input_has_no_folder_loader() {
+        let (t, d) = omnidoc_zip::dos_time(2026, 12, 18, 0, 0, 0);
+        let mut w = omnidoc_zip::Writer::new();
+        let parts: [(&[u8], &[u8]); 2] = [
+            (b"mimetype", b"application/vnd.oasis.opendocument.text"),
+            (
+                b"content.xml",
+                br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:text/></office:body></office:document-content>"#,
+            ),
+        ];
+        for (name, data) in parts {
+            w.add_stored(name, data, t, d).unwrap();
+        }
+        let data = w.finish().unwrap();
+        let doc = open_detected(
+            Format::Odt,
+            data.clone(),
+            "/a/folder",
+            OpenOptions::default(),
+        )
+        .unwrap();
+        assert!(doc.source_loader().is_none());
+        let opts = OpenOptions::default().resource_loader(Arc::new(DataUriLoader));
+        let doc = open_detected(Format::Odt, data, "/a/folder", opts).unwrap();
+        assert!(doc.source_loader().is_some());
+    }
 
     #[test]
     fn docx_section_breaks_place_each_marker_on_its_own_page() {

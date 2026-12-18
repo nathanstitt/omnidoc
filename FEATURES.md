@@ -2286,3 +2286,65 @@ the per-page hot path captures nothing. Notices are warn-once **per cause, per p
 per call and never stored, so the concurrent page fan-out cannot race on them or suppress each
 other's first line. The raster/reflow backend passes the caller's `logf` through automatically.
 Attaching a logger moves no pixels.
+
+**ODF (odt, ods, odp) input** (`crates/omnidoc/src/odf.rs`, `Format::Odt`/`Ods`/`Odp`; read only, so a
+conversion to ODF gives `UnsupportedOutput`):
+
+- Reads an OpenDocument package with `omnidoc-zip` and `omnidoc-xml` (no new dependency) into HTML, as the
+  PPTX, RTF and XLSX frontends do, and the HTML pipeline does the rest. Templates (`ott`, `ots`, `otp`)
+  read as their document type. Detection reads the `mimetype` entry, or the root media type of
+  `META-INF/manifest.xml` when `mimetype` is missing. An encrypted package is the error
+  `OdfError::Encrypted`: encryption data for `content.xml`, or for `encrypted-package` (an ODF 1.4 package
+  that is encrypted as a whole). Other ODF types (graphics, chart, formula, text-master, database) and
+  flat ODF (`fodt`, `fods`, `fodp`) are not read.
+- All the resources are in the package (pictures are `data:` URLs), so the folder of the file gives no
+  loader and no fonts, as for EPUB; a loader of the caller is kept.
+- Text: `text:h` to `h1`-`h6`, `text:p`, `text:span`, `text:s` (at most 1000 spaces each) and tabs (adjacent
+  ones in one `white-space: pre-wrap` span), line breaks, numbered and bulleted lists (by the list style of
+  `content.xml` or `styles.xml`), links, tables with spans and repeated cells and rows (trailing empty ones
+  dropped), footnotes and endnotes (a marker and a `section.notes` list at the end), fields (their stored
+  text), and pictures of the package (PNG, JPEG, GIF, SVG) as `data:` images (each picture is read once,
+  also when many frames show it). Spreadsheets give an `h2` with the sheet name and a table for each sheet
+  (a sheet with no name is "Sheet N"); a cell with a value and no text gives the value. Presentations give
+  one `section` for each page, with the page size of the first page's master page.
+- Headers and footers of a text document: the master pages that the body uses (the master page of the
+  paragraph, heading or table style that starts a page; the first page uses that of the first block, else
+  "Standard", else the first master page) give their `style:header` and `style:footer`, and the `-first` and
+  `-left` forms, except those with `style:display="false"`. The headers come before the body and the
+  footers after it (the footers after the notes), once for each document and not on each page: each
+  master page that the body uses is given one time, in the order of its first use, with its first-page,
+  page and left forms in that order.
+- Skipped, each with one `tracing::warn!` line for each document that counts the cases (a hostile file
+  cannot write millions of lines):
+  - the styles of runs and paragraphs (fonts, colours, sizes): the output has the structure and the
+    text, not the look;
+  - `office:annotation` (comments);
+  - tracked deletions (`text:deletion`); the body already holds the current text;
+  - sections with `text:display="none"` (hidden sections);
+  - a picture that is not in the package, that is not PNG, JPEG, GIF or SVG, or that is past
+    `MAX_PICTURE_BYTES`, and an embedded object with no picture;
+  - speaker notes (`presentation:notes`) that hold text; the empty notes that LibreOffice writes for each
+    page are not counted;
+  - presentation header, footer and date declarations; the master pages of a presentation are read only
+    for the page size, so the text of a slide header or footer is not in the output;
+  - the headers and footers of the master pages of a spreadsheet (print headers: the sheet name and the
+    page number);
+  - rows, cells, text boxes, shapes and notes nested more than `MAX_CONTEXTS` (16) deep, with their
+    content.
+- Given, with a counted line: a hidden sheet (`table:display="false"` in its table style; the hidden state
+  is a style), and a section with `text:display="condition"` (the condition is not evaluated).
+- Not applied, with a counted line: the outline numbering. A heading at a level of the outline style that
+  has a number format is given with no number, unless it holds a stored `text:number` (then that is its
+  text) or it is in a list (then the list numbers it).
+- Limits of `content.xml`, each an error of the open: `MAX_PART_SIZE` (256 MiB), and the budget of 512 MiB
+  for all the parts read ("the parts of the ODF file are larger than … bytes in all").
+- Limits with a line when reached: `META-INF/manifest.xml` at most 1 MiB, as in detection (a larger one is
+  skipped, and the check for encryption is not made); `styles.xml` and each picture at most `MAX_PART_SIZE`
+  and within the budget; `MAX_DEPTH` 256 nested elements (the deeper content is skipped); `MAX_CONTEXTS` 16
+  nested rows, cells, boxes and notes; `MAX_EXPANDED_CELLS` 1,000,000 cells for each document;
+  `MAX_EXPANDED_SPACES` 1,048,576 spaces and tabs from `text:s` and `text:tab` for each document (past it
+  each gives one plain space or tab); `MAX_REPEATED_BYTES` 64 MiB of HTML that the copies of repeated cells
+  and rows add (the first copy of a cell does not count); and `MAX_PICTURE_BYTES` 512 MiB of `data:` URLs
+  for each document. A cut by the cell or repeat limit skips the rest of that table and the later tables.
+- The Text and Markdown writers collapse the spaces and tabs that `text:s` and `text:tab` give, and write
+  a line break as a space; HTML keeps them.
