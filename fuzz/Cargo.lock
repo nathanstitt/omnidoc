@@ -917,6 +917,7 @@ dependencies = [
  "omnidoc",
  "omnidoc-docx",
  "omnidoc-html",
+ "omnidoc-resource",
  "omnidoc-xls",
  "omnidoc-xlsx",
  "omnidoc-zip",

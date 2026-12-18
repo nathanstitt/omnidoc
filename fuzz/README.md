@@ -55,11 +55,18 @@ one run in the fuzz build is a finding to fix in the code.
 - It skips a `testdata/` file over the cap, with a line on stderr.
 - `make_seeds` writes a reduced copy of each XLSX file over the cap: the
   first 20 rows of each sheet, with the same styles, shared strings, number
-  formats, pivot tables and the merges in those rows
-  (`reduced-google-export.xlsx`). A cell costs about 1 ms in the fuzz build,
+  formats, pivot tables, pivot filters and the merges in those rows
+  (`reduced-google-export.xlsx`). It also removes the OLAP hierarchies
+  (`cacheHierarchies`) of each pivot cache, which omnidoc does not read
+  (`reduced-filter_type.xlsx`). A cell costs about 1 ms in the fuzz build,
   so 40 rows of 77 cells took about 6 s. A reduced copy that is still over the cap
   is skipped, with a line on stderr. A converted seed over the cap is also
   skipped.
+- `make_seeds` writes a PDF seed for each TrueType font of `testdata/fonts/`
+  into `open_pdf` (`seed-font-webfont.pdf`, `seed-font-composite.pdf`): an
+  HTML page in that font,
+  converted by the PDF writer of omnidoc, which embeds a subset TrueType
+  (Type0, CIDFontType2, `/FontFile2`).
 - At the end, a corpus file over the cap or an empty corpus makes it fail.
 
 The full files keep their coverage in the normal test suite: the snapshot
@@ -67,10 +74,18 @@ test `crates/omnidoc/tests/corpus.rs` opens each `testdata/` file. A step that
 is slow only for inputs larger than the cap is not found by fuzzing.
 
 The files that the cap skips are large PDFs (scans and the embedded-font
-files of `testdata/pdf-gen/`), `testdata/htmldoc/index.html`,
-`testdata/wpt/tests.txt` and `testdata/external/xlsx/filter_type.xlsx` (its
-size is in its pivot caches, not in its rows). Each of these formats keeps
-other seeds.
+files of `testdata/pdf-gen/`), `testdata/htmldoc/index.html` and
+`testdata/wpt/tests.txt`. HTML and plain text keep other seeds. The PDF seeds
+have these gaps:
+
+- No seed embeds a CFF font (`/FontFile3`, `/OpenType` or bare `/Type1C`).
+  The PDF writer embeds the whole CFF program of an OpenType face, and the
+  only OpenType-CFF font of the repository
+  (`testdata/gen/fonts/SourceSans3-Regular.otf`) gives a PDF of about 200 KB.
+- No seed embeds a Type 1 font (`/FontFile`). The Type 1 fonts of the
+  repository are 110 KB or larger.
+
+The snapshot test reads the PDFs that embed these fonts.
 
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the

@@ -15,6 +15,7 @@ omnidoc-docx = { path = "../crates/docx" }
 omnidoc-xlsx = { path = "../crates/xlsx" }
 omnidoc-xls = { path = "../crates/xls" }
 omnidoc-html = { path = "../crates/html" }
+omnidoc-resource = { path = "../crates/resource" }
 omnidoc-zip = { path = "../crates/zip" }
 
 # This crate is its own workspace; the root workspace excludes `fuzz`.

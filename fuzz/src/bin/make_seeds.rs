@@ -11,7 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use omnidoc::{convert, ConvertOptions, Format};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use omnidoc::{convert, ConvertOptions, Format, OpenOptions};
+use omnidoc_resource::{MapLoader, Resource};
 
 /// Sources for each pair; a few files give a corpus that mutation can use.
 const MAX_SOURCES: usize = 8;
@@ -106,7 +110,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    if let Err(message) = reduced_xlsx_seeds(root, corpus) {
+    if let Err(message) =
+        reduced_xlsx_seeds(root, corpus).and_then(|()| font_pdf_seeds(root, corpus))
+    {
         eprintln!("{message}");
         return ExitCode::FAILURE;
     }
@@ -143,6 +149,67 @@ fn reduced_xlsx_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
                 .join(format!("reduced-{}", name.to_string_lossy()));
             fs::write(&out, &reduced).map_err(|e| format!("{}: {e}", out.display()))?;
         }
+    }
+    Ok(())
+}
+
+/// A PDF of a short text in the font `ttf`, which the PDF writer embeds as
+/// a subset TrueType (Type0, CIDFontType2, `/FontFile2`).
+fn font_pdf(ttf: &[u8]) -> Result<Vec<u8>, String> {
+    const HTML: &str = "<!DOCTYPE html><html><head><style>\
+         @font-face { font-family: Seed; src: url(seed.ttf); }\
+         body { font-family: Seed; }\
+         </style></head><body><p>Hamburgefonstiv</p>\
+         <p>The quick brown fox jumps over the lazy dog</p></body></html>";
+    let font = Resource {
+        data: ttf.to_vec(),
+        content_type: "font/ttf".into(),
+    };
+    let loader = MapLoader(HashMap::from([("seed.ttf".to_string(), font)]));
+    let mut out = Vec::new();
+    let opts = ConvertOptions {
+        from: Format::Html,
+        to: Format::Pdf,
+        open: OpenOptions::new().resource_loader(Arc::new(loader)),
+        // No font of the operating system: the seed is the same on each
+        // machine.
+        bundled_fonts: true,
+        ..ConvertOptions::default()
+    };
+    convert(HTML.as_bytes(), &mut out, &opts).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Writes a PDF seed with an embedded TrueType font for each TTF file of
+/// `testdata/fonts/`: the PDFs of `testdata/` that embed fonts are over the
+/// seed cap.
+fn font_pdf_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
+    let mut files = Vec::new();
+    walk(&root.join("testdata/fonts"), "ttf", &mut files);
+    files.sort();
+    for file in files {
+        let ttf = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let pdf = font_pdf(&ttf).map_err(|e| format!("{}: {e}", file.display()))?;
+        if !pdf.windows(10).any(|w| w == b"/FontFile2") {
+            return Err(format!(
+                "{}: the PDF embeds no TrueType font",
+                file.display()
+            ));
+        }
+        if pdf.len() > MAX_SEED_BYTES {
+            return Err(format!(
+                "{}: the PDF is {} bytes, over the seed cap",
+                file.display(),
+                pdf.len()
+            ));
+        }
+        let Some(stem) = file.file_stem() else {
+            continue;
+        };
+        let out = corpus
+            .join("open_pdf")
+            .join(format!("seed-font-{}.pdf", stem.to_string_lossy()));
+        fs::write(&out, &pdf).map_err(|e| format!("{}: {e}", out.display()))?;
     }
     Ok(())
 }
@@ -194,10 +261,18 @@ fn reduce_xlsx(data: &[u8], keep: u64) -> Result<Vec<u8>, String> {
     let mut out = omnidoc_zip::Writer::new();
     for f in &archive.files {
         let sheet = f.name.starts_with(b"xl/worksheets/") && f.name.ends_with(b".xml");
-        let done = if sheet {
+        let cache =
+            f.name.starts_with(b"xl/pivotCache/pivotCacheDefinition") && f.name.ends_with(b".xml");
+        let done = if sheet || cache {
             let xml = archive.read(f, u64::MAX).map_err(|e| e.to_string())?;
             let xml = String::from_utf8(xml).map_err(|e| e.to_string())?;
-            let reduced = clamp_dimension(&drop_merges(&cut_rows(&xml, keep), keep), keep);
+            let reduced = if sheet {
+                clamp_dimension(&drop_merges(&cut_rows(&xml, keep), keep), keep)
+            } else {
+                // The OLAP hierarchies of a cache (optional in the schema)
+                // can be most of a workbook; omnidoc does not read them.
+                remove_element(&xml, "cacheHierarchies")
+            };
             out.add_deflated(
                 &f.name,
                 reduced.as_bytes(),
@@ -281,6 +356,10 @@ fn drop_merges(xml: &str, keep: u64) -> String {
         rest = &rest[at + len..];
     }
     out.push_str(rest);
+    if kept == 0 {
+        // The schema needs at least one mergeCell in a mergeCells.
+        return remove_element(&out, "mergeCells");
+    }
     let key = " count=\"";
     let count = out.find("<mergeCells").and_then(|at| {
         let start = at + out[at..].find(key)? + key.len();
@@ -291,6 +370,33 @@ fn drop_merges(xml: &str, keep: u64) -> String {
         out.replace_range(count, &kept.to_string());
     }
     out
+}
+
+/// The XML without the first element `name` (its start tag, content and end
+/// tag, or its empty tag).
+fn remove_element(xml: &str, name: &str) -> String {
+    let start_tag = format!("<{name}");
+    let Some(at) = xml.find(&start_tag).filter(|&at| {
+        matches!(
+            xml.as_bytes().get(at + start_tag.len()),
+            Some(b' ' | b'>' | b'/')
+        )
+    }) else {
+        return xml.to_string();
+    };
+    let Some(tag_end) = xml[at..].find('>').map(|i| at + i + 1) else {
+        return xml.to_string();
+    };
+    let end = if xml[..tag_end].ends_with("/>") {
+        tag_end
+    } else {
+        let end_tag = format!("</{name}>");
+        match xml[tag_end..].find(&end_tag) {
+            Some(i) => tag_end + i + end_tag.len(),
+            None => return xml.to_string(),
+        }
+    };
+    format!("{}{}", &xml[..at], &xml[end..])
 }
 
 /// The sheet XML with the declared used range ending at row `keep` or
@@ -306,9 +412,18 @@ fn clamp_dimension(xml: &str, keep: u64) -> String {
         return xml.to_string();
     }
     let (first, last) = range.split_once(':').unwrap_or((range, range));
-    let column = last.trim_end_matches(|c: char| c.is_ascii_digit());
+    let column = |cell: &str| {
+        cell.trim_end_matches(|c: char| c.is_ascii_digit())
+            .to_string()
+    };
+    // A range that starts past the kept rows starts at row 1 of its column.
+    let first = if last_row(first).is_some_and(|r| r <= keep) {
+        first.to_string()
+    } else {
+        format!("{}1", column(first))
+    };
     let old = format!("ref=\"{range}\"");
-    let new = format!("ref=\"{first}:{column}{keep}\"");
+    let new = format!("ref=\"{first}:{}{keep}\"", column(last));
     xml.replacen(&old, &new, 1)
 }
 
@@ -350,11 +465,60 @@ mod tests {
     }
 
     #[test]
+    fn a_font_pdf_embeds_a_subset_truetype_font() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let ttf = fs::read(root.join("testdata/fonts/webfont.ttf")).unwrap();
+        let pdf = font_pdf(&ttf).unwrap();
+        let has = |s: &str| pdf.windows(s.len()).any(|w| w == s.as_bytes());
+        assert!(
+            has("/FontFile2") && has("/CIDFontType2"),
+            "no embedded TrueType"
+        );
+        assert!(pdf.len() <= MAX_SEED_BYTES, "{} bytes", pdf.len());
+    }
+
+    #[test]
     fn a_sheet_with_few_rows_does_not_change() {
         let full = workbook(5);
         let reduced = reduce_xlsx(&full, 10).unwrap();
         let book = Workbook::open_bytes(&reduced).unwrap();
         assert_eq!(book.sheets[0].cells.len(), 5);
         assert_eq!(book.sheets[0].merges.len(), 2);
+    }
+
+    #[test]
+    fn a_dimension_of_one_cell_past_the_rows_starts_at_row_1() {
+        let xml = r#"<worksheet><dimension ref="A100"/></worksheet>"#;
+        assert_eq!(
+            clamp_dimension(xml, 20),
+            r#"<worksheet><dimension ref="A1:A20"/></worksheet>"#
+        );
+        let xml = r#"<dimension ref="B30:C40"/>"#;
+        assert_eq!(clamp_dimension(xml, 20), r#"<dimension ref="B1:C20"/>"#);
+    }
+
+    #[test]
+    fn no_merge_left_drops_the_merge_list() {
+        // The schema needs at least one mergeCell in a mergeCells.
+        let xml = r#"<sheetData/><mergeCells count="1"><mergeCell ref="A30:B30"/></mergeCells><pageMargins/>"#;
+        assert_eq!(drop_merges(xml, 20), "<sheetData/><pageMargins/>");
+    }
+
+    #[test]
+    fn a_workbook_large_by_its_pivot_caches_is_reduced() {
+        // filter_type.xlsx is large by the OLAP hierarchies of its five
+        // pivot caches, not by its rows.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let full = fs::read(root.join("testdata/external/xlsx/filter_type.xlsx")).unwrap();
+        let reduced = reduce_xlsx(&full, REDUCED_ROWS).unwrap();
+        assert!(reduced.len() <= MAX_SEED_BYTES, "{} bytes", reduced.len());
+        let archive = omnidoc_zip::Archive::new(&reduced).unwrap();
+        let pivots = archive
+            .files
+            .iter()
+            .filter(|f| f.name.starts_with(b"xl/pivotTables/pivotTable"))
+            .count();
+        assert_eq!(pivots, 5);
+        assert!(Workbook::open_bytes(&reduced).is_ok());
     }
 }
