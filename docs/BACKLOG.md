@@ -230,14 +230,17 @@ trusting any entry that has aged** — grep for the claimed symptom first.
 - ☐ **O6. Presentation header, footer and date declarations, and master pages.** *Medium.* The declarations
   are skipped with a line, and master pages (where the placeholders live) are read only for the page size.
   The text of a slide header or footer is not in the output.
-- ☐ **O7. Headers and footers of text documents.** *Low.* They are in `styles.xml` master pages, which are not
-  read. Silent.
-- ☐ **O8. Sections with `text:display="none"`.** *Low.* The text of a hidden section is given, as for a
-  hidden sheet, with no line.
 - ☐ **O9. Outline numbering.** *Low.* A heading has no number from the outline numbering of the document
-  (`text:outline-style`); only the heading text is given.
+  (`text:outline-style`); only the heading text is given, with one counted line. The number needs the
+  counters of each level and the prefix, suffix and level display of the outline style.
 - ☐ **O10. Other ODF types.** *Low.* Graphics (`odg`), chart (`odc`), formula (`odf`), text-master (`odm`)
   and database (`odb`) are `Unknown`. The spec for the work named only text, spreadsheet and presentation.
+- ☐ **O11. Sections with a condition.** *Low.* A section with `text:display="condition"` is given, with one
+  counted line: its `text:condition` is a formula of the user fields of the document, which the reader does
+  not evaluate.
+- ☐ **O12. Print headers of spreadsheets.** *Low.* The headers and footers of the master pages of a
+  spreadsheet are skipped, with one counted line. They hold print fields (the sheet name, the page
+  number), not text of the sheets; a caller that wants them has no option to get them.
 
 ## Pagination — structural
 

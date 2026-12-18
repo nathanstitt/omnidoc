@@ -20,10 +20,10 @@ box tree that the reflow engine uses. Thus the structure writers also work for a
 ## The reflow pipeline
 
 **Reflowable documents** share a second pipeline. These are DOCX, HTML, and each format
-that lowers to HTML first: Markdown, text, CSV/TSV, XLSX, XLS, RTF, PPTX, EPUB and
-images. The frontends that lower to HTML are in the `omnidoc` crate (`frontends.rs`,
-`markdown.rs`, `rtf.rs`, `pptx.rs`, `epub.rs`, `xlsx.rs`). This pipeline meets the PDF
-pipeline at `Device`.
+that lowers to HTML first: Markdown, text, CSV/TSV, XLSX, XLS, RTF, PPTX, EPUB, ODF
+(ODT, ODS, ODP) and images. The frontends that lower to HTML are in the `omnidoc` crate
+(`frontends.rs`, `markdown.rs`, `rtf.rs`, `pptx.rs`, `epub.rs`, `xlsx.rs`, `odf.rs`).
+This pipeline meets the PDF pipeline at `Device`.
 
 There is **one recursive, format-neutral box model**: `BoxNode` in
 `omnidoc-layout-css`. Each node has a resolved `ComputedStyle` (from `omnidoc-css`).
