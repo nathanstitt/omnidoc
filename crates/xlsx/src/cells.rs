@@ -33,8 +33,10 @@ impl Cells {
         }
     }
 
-    /// The cells of `rows`, each a row of the range; a short row is padded
-    /// with default cells.
+    /// The cells of `rows`, each a row of the range. A row shorter than the
+    /// longest is padded with default cells, so the range is a rectangle
+    /// and a ragged input writes back (`Serialize`) at the full width; a
+    /// ragged input is not an error.
     pub fn from_rows(rows: Vec<Vec<Cell>>) -> Cells {
         let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
         let mut cells = Cells::new(rows.len(), cols, Cell::default());
@@ -190,7 +192,9 @@ impl PartialEq for Cells {
     }
 }
 
-/// The JSON form is the dense grid: an array of rows of cells.
+/// The JSON form is the dense grid: an array of rows of cells, one cell for
+/// each place of the range. A large sparse range writes a large form (a
+/// cell at XFD1048576 gives 2^34 cells); the caller checks the range first.
 #[cfg(feature = "serde")]
 impl serde::Serialize for Cells {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

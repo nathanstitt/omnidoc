@@ -166,9 +166,15 @@ bullet's design rationale is in its PR:
   and last-child, but an EMPTY block's own top and bottom margins do not collapse THROUGH it
   (CSS 2.1 §8.3.1), so an empty `<div style="margin:40px 0">` between two paragraphs opens a gap up
   to twice a browser's. That now logs once per layout rather than diverging silently.
-- **Replaced content + images** (`crates/layout-css/src/images.rs`+`replaced.rs`): `<img>` decodes through
-  `png`, `zune-jpeg` and `gif` for PNG/JPEG/GIF, `crates/heif` for HEIC, and `image-webp` for WebP, then goes through CSS
-  replaced-sizing and paints via `Device::draw_image`, honoring `object-fit`/`object-position`.
+- **Replaced content + images** (`crates/layout-css/src/images.rs`+`replaced.rs`): the size of an
+  `<img>` comes from the header of its file, with no decode of the pixels. The CSS replaced-sizing
+  uses that size, and the pixels decode on the first paint through `png`, `zune-jpeg` and `gif`
+  for PNG/JPEG/GIF, `crates/heif` for HEIC, and `image-webp` for WebP. The image paints via
+  `Device::draw_image`, honoring `object-fit`/`object-position`. A header that gives more than
+  2^27 pixels (the cap of the raster) is an error: the image lays out as an image that failed to
+  load, and the decode refuses the same sizes. **Degrades:** a file with a valid header and bad
+  pixel data lays out at the size of its header, and its box paints no image; the failed decode
+  logs a warning at the first paint, not at the layout.
   A decode error has the text of the former Go decoders for the container checks
   (`crates/layout-css/src/decode_errors.rs`).
 - **Floats + clear** (`crates/layout-css/src/floats.rs`): a per-BFC float context, narrowing and wrapping,
@@ -251,9 +257,12 @@ bullet's design rationale is in its PR:
   Y is recorded on the table fragment as `header_bottom` and the cells above it are deep-cloned onto
   each tail. The tail's own `header_bottom` is then re-anchored to its copy, so a table spanning three
   or more pages keeps repeating. A top `<caption>` stays with the table's first part and is not
-  repeated. Each repeat makes the tail taller, and that growth is carried to everything after the
-  table (later siblings at any depth, later blocks, root floats, and the html/body wrapper), so the
-  content that follows starts below the table's last row. A `border-collapse: collapse` table
+  repeated. The copy of the header goes above the split line, and the top of the tail moves up by
+  the height of the header: the rows of the tail and the content after the table do not move, so
+  a split costs the rows of its page, not the rest of the document. The page of the tail starts
+  at the top of the copy, so the rows land where they would if they moved down. A float or a
+  positioned box takes its page from the split line, not from the top of the copy, so a box just
+  above the split stays on its page. A `border-collapse: collapse` table
   keeps its grid lines on every page: the strips are divided at the split (a row rule on the
   split line closes the head and opens the tail; a column rule through a row split mid-cell is
   clipped to each side), and the header's rules repeat with the header.
@@ -864,6 +873,12 @@ bullet's design rationale is in its PR:
   string, and an `Arc<Style>` is written as a value (two cells that shared one style read back
   with two equal `Arc`s). A key that the type does not have is an error, in a struct and in an
   enum object. A missing field is an error, except an `Option` field, which reads as `None`.
+  The `cells` of a sheet is the dense grid: an array of rows with one cell for each place of the
+  used range, blank places too. A row that is shorter than the longest row reads back padded
+  with default cells (`Cell::default()`), so it writes back at the full length; ragged rows are
+  not an error. **Caution:** the JSON form of a sheet with a large sparse range is large. A sheet
+  of one cell at XFD1048576 writes 2^34 cells, so a caller checks `cells.rows() * cells.cols()`
+  before it writes the form of a workbook that it did not make.
   A finite float is a JSON number; NaN and the two infinities are the texts `"NaN"`,
   `"Infinity"` and `"-Infinity"`, and the reader refuses any other text in a float field. A
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
@@ -1155,6 +1170,17 @@ bullet's design rationale is in its PR:
   instead of every visible sheet. A single selected sheet drops its heading, an explicitly named
   hidden sheet renders, and an unknown name fails with `ErrorKind::SheetNotFound`. `sheets` is an
   option of `OpenOptions` and stays inert for non-XLSX inputs.
+- **Sparse cells**: `Sheet::cells` is a `Cells` (`crates/xlsx/src/cells.rs`). It keeps the cells
+  of the file, plus one blank cell for each row or column style and one for the rest of the used
+  range. A sheet of one cell at XFD1048576 is one cell, so the XLSX and XLS readers have no cap on
+  a used range.
+- **Sheet cell budget** (`OpenOptions::sheet_cell_budget`, XLSX and XLS input): the most cells
+  that the rendered sheets may lay out, summed over the sheets. The frontend writes each place of
+  a used range as a bordered `td`, so the count is the count of laid-out cells, not of cells with
+  content. Over the budget, the open fails before the layout with the `GridTooLarge { rows, cols,
+  limit }` error of the reader (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`): the used range of
+  the sheet that passed the budget, and the budget. The default is `omnidoc_xlsx::MAX_GRID_CELLS`
+  (2^23 cells); the fuzz targets set 50 000.
 
 **XLSX output** (`crates/omnidoc/src/write/xlsx.rs`, `Document::write_xlsx`, `XlsxOptions`, `convert.. out.xlsx`):
 
@@ -1205,8 +1231,10 @@ bullet's design rationale is in its PR:
 - Not read (BACKLOG L1–L4): formula source text (`Cell::formula` is empty), defined names,
   hyperlinks, notes, conditional formats, autofilters — skipped silently, as the reader has no
   logger. Number formats beyond dates and percents show as General, as in the XLSX reader.
-- A used range above `MAX_GRID_CELLS` (8M cells) gives `Error::TooLarge`, so a small file cannot force
-  a huge grid.
+- The cells are sparse, as in the XLSX reader, so the reader has no cap on a used range. The
+  omnidoc open caps the cells that it lays out with `OpenOptions::sheet_cell_budget` (see XLSX
+  input), and over the budget fails with `Error::GridTooLarge { rows, cols, limit }`, so a small
+  file cannot force a huge grid.
 - `detect_format`: a compound file with a `Workbook`/`Book` stream is `xls`; a readable compound
   file without one (`.doc`, `.ppt`) is unknown even when named `.xls`; a damaged one falls back
   on the extension so the reader reports the damage. `.xls` extension, `--from xls`, and

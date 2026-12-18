@@ -10,12 +10,42 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `omnidoc_xlsx::Sheet::cells` is a `Cells`, not a `Vec<Vec<Cell>>`. `Cells` is sparse: it
+  keeps the cells of the file and one blank cell for each row style, each column style and the
+  rest of the used range. Read a cell with `get(row, col)`, a row with `row(r)`, all rows with
+  `iter_rows()`, and the cells of the file with `stored()`. `Cells::from_rows` builds one from
+  rows. The JSON form (feature `serde`) is the same dense array of rows as before.
+- `omnidoc_xls::Error::GridTooLarge` has a third field, `limit`. The xls reader no longer gives
+  it: the omnidoc open gives it when the sheets pass `OpenOptions::sheet_cell_budget`.
+- `omnidoc_layout_css::Fragment::children` is a `VecDeque<FragId>`, not a `Vec<FragId>`.
+
+### Added
+
+- `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX or XLS input may
+  lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
+- `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
+
+### Changed
+
+- The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
+  as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
+- The size of an `<img>` comes from the header of its file, and the pixels decode on the first
+  paint. An image whose header gives more than 2^27 pixels lays out as an image that failed to
+  load.
+
 ### Fixed
 
 - The JSON form of the xlsx model did not read when the build had the feature
   `arbitrary_precision` of `serde_json` on: that feature gives a number to a float field as a
   one-key map, and each float field refused it (the first was `defaultFont.size`). A float field
   now takes that map, and only the text of a JSON number in it.
+- A float or a positioned box just above the page split of a table with a repeated header went
+  to the next page.
+- A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
+  CFF program, for its glyphs. The map is for a CIDFontType2 font only.
+- Speed: the page split of a long table is linear in its rows, with or without a repeated header.
 
 ## [2.0.0] — 2026-12-05
 
