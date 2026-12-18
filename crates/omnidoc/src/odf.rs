@@ -56,9 +56,9 @@ const XLINK: &str = "http://www.w3.org/1999/xlink";
 const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 const PRESENTATION: &str = "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0";
 
-/// The namespaces of the log lines and errors, with their usual prefix.
 const FO: &str = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
 
+/// The namespaces of the log lines and errors, with their usual prefix.
 const PREFIXES: [(&str, &str); 10] = [
     (FO, "fo"),
     (OFFICE, "office"),
@@ -638,11 +638,8 @@ fn gives_nothing(name: &Name) -> bool {
                 | "control"
         ),
         SVG => matches!(l, "title" | "desc"),
-        // The footer, header and date texts that the master pages show.
-        PRESENTATION => matches!(
-            l,
-            "header-decl" | "footer-decl" | "date-time-decl" | "settings"
-        ),
+        // Settings hold no slide text.
+        PRESENTATION => l == "settings",
         _ => false,
     }
 }
@@ -781,6 +778,9 @@ struct Converter<'p, 'a> {
     first_master: Option<String>,
     /// The `presentation:notes` that were skipped.
     speaker_notes: usize,
+    /// The header, footer and date declarations that were skipped: master
+    /// pages are not read, so their text shows nowhere.
+    declarations: usize,
 }
 
 impl<'p, 'a> Converter<'p, 'a> {
@@ -829,6 +829,7 @@ impl<'p, 'a> Converter<'p, 'a> {
             pages: 0,
             first_master: None,
             speaker_notes: 0,
+            declarations: 0,
         }
     }
 
@@ -961,6 +962,11 @@ impl<'p, 'a> Converter<'p, 'a> {
                 }
                 self.pages += 1;
                 Open::Close("</section>\n")
+            }
+            (PRESENTATION, "header-decl" | "footer-decl" | "date-time-decl") => {
+                self.declarations += 1;
+                self.skip_element(SkipKind::Silent);
+                return;
             }
             (PRESENTATION, "notes") => {
                 self.speaker_notes += 1;
@@ -1797,6 +1803,12 @@ impl<'p, 'a> Converter<'p, 'a> {
                 "odf: skipping {objects} embedded object(s) with no picture, the first: {first}"
             );
         }
+        if self.declarations > 0 {
+            tracing::warn!(
+                "odf: skipping {} presentation header, footer and date declarations",
+                self.declarations
+            );
+        }
         if self.speaker_notes > 0 {
             tracing::warn!(
                 "odf: skipping {} presentation:notes (speaker notes)",
@@ -2537,7 +2549,7 @@ mod tests {
             )
         };
         let content = format!(
-            r#"<office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation><presentation:footer-decl presentation:name="f">Footer text</presentation:footer-decl>{}{}</office:presentation></office:body></office:document-content>"#,
+            r#"<office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation><presentation:footer-decl presentation:name="f">Footer text</presentation:footer-decl><presentation:date-time-decl presentation:name="d">Date text</presentation:date-time-decl><presentation:settings presentation:force-manual="true">Settings text</presentation:settings>{}{}</office:presentation></office:body></office:document-content>"#,
             page("one"),
             page("two")
         );
@@ -2546,7 +2558,22 @@ mod tests {
             html,
             "<section>\n<div>\n<p>one</p>\n</div>\n</section>\n<section style=\"break-before: page\">\n<div>\n<p>two</p>\n</div>\n</section>\n"
         );
-        assert_eq!(log, ["odf: skipping 2 presentation:notes (speaker notes)"]);
+        assert!(!html.contains("Footer text") && !html.contains("Date text"));
+        assert_eq!(
+            log,
+            [
+                "odf: skipping 2 presentation header, footer and date declarations",
+                "odf: skipping 2 presentation:notes (speaker notes)",
+            ]
+        );
+
+        // The twin: no declarations, no line for them.
+        let plain = format!(
+            r#"<office:document-content {NS} xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"><office:body><office:presentation><presentation:settings/>{}</office:presentation></office:body></office:document-content>"#,
+            page("one")
+        );
+        let (_, log) = convert(Format::Odp, &plain, &[], MAX_EXPANDED_CELLS);
+        assert_eq!(log, ["odf: skipping 1 presentation:notes (speaker notes)"]);
     }
 
     #[test]
