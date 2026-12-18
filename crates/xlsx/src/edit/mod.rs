@@ -3,6 +3,7 @@
 //! parts through the XML tree, so the parts and the XML that the editor
 //! does not know stay as they were.
 
+mod apply;
 mod features;
 mod pivots;
 mod sheet;
@@ -315,7 +316,12 @@ impl File {
         }
         let sheets = self.sheet_elements()?;
         let mut part_num = 1;
-        while self.part_exists(&format!("xl/worksheets/sheet{part_num}.xml")) {
+        // A part that this session deleted keeps its name: `save` leaves out
+        // each part of that name, so a new sheet there would be lost.
+        while {
+            let taken = format!("xl/worksheets/sheet{part_num}.xml");
+            self.part_exists(&taken) || self.deleted.contains(&taken)
+        } {
             part_num += 1;
         }
         let part_name = format!("xl/worksheets/sheet{part_num}.xml");

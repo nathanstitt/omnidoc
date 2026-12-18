@@ -1144,4 +1144,24 @@ mod tests {
             4294967295
         );
     }
+
+    /// A pivot table added after the pivot tables were removed in the same
+    /// session gets parts that `save` writes: a removed part name is not
+    /// used again, since `save` leaves out each part of that name.
+    #[test]
+    fn a_pivot_table_added_after_a_remove_is_saved() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/external/xlsx/ExcelPivotTableSample.xlsx"
+        );
+        let mut file = File::edit(std::fs::read(path).unwrap()).unwrap();
+        let tables = file.pivot_tables();
+        assert_eq!(tables.len(), 2);
+        file.remove_pivot_tables().unwrap();
+        file.add_pivot_table(&tables[0]).unwrap();
+        let saved = file.save().unwrap();
+        let back = File::edit(saved).unwrap().pivot_tables();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].name, tables[0].name);
+    }
 }

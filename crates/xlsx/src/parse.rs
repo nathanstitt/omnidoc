@@ -231,6 +231,11 @@ impl StyleTable {
             .clone()
     }
 
+    /// The number of `xf` records.
+    pub(crate) fn xf_count(&self) -> usize {
+        self.resolved.len()
+    }
+
     /// The number-format id of an `xf` (0: General).
     pub(crate) fn num_fmt_id(&self, xf: i64) -> i64 {
         usize::try_from(xf)

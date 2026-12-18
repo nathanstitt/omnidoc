@@ -797,6 +797,28 @@ bullet's design rationale is in its PR:
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
   float can change by 1 ULP (`JSON.parse` of JavaScript is exact).
   `crates/docx/tests/serde_golden.json` and `crates/xlsx/tests/serde_golden.json` pin the form.
+- **`omnidoc_xlsx::File::apply_workbook`** makes an editor file hold a whole `Workbook`: sheets
+  (add, delete, rename, order, visibility), cell values, formulas and styles, merges, row and
+  column sizes and hidden state, row styles, default sizes, frozen panes, tab colour, grid lines,
+  comments, hyperlinks, conditional formats, auto filter, defined names and `date1904`. It reads
+  each item first and calls a setter only when the item differs (a NaN equals a NaN), so a model
+  that came from the file changes no part, and a changed cell dirties its own sheet only. A model
+  sheet matches the file sheet of the same name (else of the same name in another case); the
+  sheets left over on both sides match by position, as renames. Extra file sheets are deleted, new
+  model sheets are added, and `move_sheet` puts the sheets in the order of the model, so a delete
+  or a reorder moves no sheet part: the data that the model does not hold (tables, pivot tables,
+  drawings, charts, images, data validation, protection, page setup) stays with its sheet name.
+  A cell keeps its `xf` when the xf has the model's style. A cell outside the model grid is
+  removed, so it takes the style of its row or column. A changed cached value of a formula
+  rewrites only the value, so an array or shared formula stays one; a cached date is written
+  from its time in the date system of the file. A hidden column with no width in the model gets
+  no width. An error value must be an Excel error code (`SheetEdit::set_error` and
+  `set_formula` refuse another text). A sheet list that a file cannot hold (a name that is
+  empty, longer than 31 characters, with `[ ] : * ? / \`, with an apostrophe at an end, or
+  `History`; two names that differ only in case; no visible sheet) is an error before the first
+  change; after another error the file can be partly changed and the caller drops it. Logged
+  with a WARN and skipped: a model with no sheet, a different default font, a default row
+  height of 0 on a sheet that has one, and a default column width of 0 (a file always has one).
 
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 

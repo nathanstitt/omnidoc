@@ -1190,11 +1190,13 @@ name = "omnidoc-xlsx"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "omnidoc-testlog",
  "omnidoc-xml",
  "omnidoc-zip",
  "serde",
  "serde_json",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
