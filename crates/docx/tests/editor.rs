@@ -572,3 +572,108 @@ fn a_main_part_with_another_name_keeps_its_name() {
     assert_eq!(back.media.get("word/media/pic.png"), Some(&vec![1, 2, 3]));
     assert_eq!(back.headers.len(), 1);
 }
+
+fn fixture(name: &str) -> Vec<u8> {
+    let path = fixtures()
+        .into_iter()
+        .find(|p| p.file_name().is_some_and(|n| n == name))
+        .unwrap();
+    std::fs::read(path).unwrap()
+}
+
+fn names(zip: &[u8]) -> Vec<String> {
+    entries(zip).into_iter().map(|(n, _)| n).collect()
+}
+
+/// `source` saved after `change` of its model.
+fn save_changed(source: &[u8], change: impl FnOnce(&mut Document)) -> Vec<u8> {
+    let mut editor = Editor::open(source).unwrap();
+    let mut doc = editor.document().clone();
+    change(&mut doc);
+    editor.set_document(doc);
+    editor.save().unwrap()
+}
+
+#[test]
+fn removed_comments_remove_their_parts_and_relationships() {
+    for name in ["comment.docx", "CommentReply.docx"] {
+        let source = fixture(name);
+        let saved = save_changed(&source, |doc| {
+            assert!(doc.comments.is_some(), "{name}");
+            doc.comments = None;
+        });
+        // The comments part and its companion (commentsExtended) go, with
+        // their relationships and content types.
+        let names = names(&saved);
+        assert!(!names.iter().any(|n| n.contains("comments")), "{names:?}");
+        let rels = text(&saved, "word/_rels/document.xml.rels");
+        assert!(!rels.contains("comments"), "{name}: {rels}");
+        let types = text(&saved, "[Content_Types].xml");
+        assert!(!types.contains("comments"), "{name}: {types}");
+        // The twin: the other parts stay, as stored.
+        assert!(rels.contains("Target=\"styles.xml\""), "{name}: {rels}");
+        assert!(types.contains("/word/styles.xml"), "{name}: {types}");
+        for part in ["word/styles.xml", "word/settings.xml", "_rels/.rels"] {
+            assert_eq!(entry(&saved, part), entry(&source, part), "{name} {part}");
+        }
+        let back = Document::open_bytes(&saved).unwrap();
+        assert!(back.comments.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn removed_notes_remove_their_part_and_relationship() {
+    for (name, kind, other) in [
+        ("footnotes.docx", "footnotes", "endnotes"),
+        ("endnotes.docx", "endnotes", "footnotes"),
+    ] {
+        let source = fixture(name);
+        let saved = save_changed(&source, |doc| {
+            let notes = match kind {
+                "footnotes" => &mut doc.footnotes,
+                _ => &mut doc.endnotes,
+            };
+            assert!(notes.is_some(), "{name}");
+            *notes = None;
+        });
+        let part = format!("word/{kind}.xml");
+        assert!(!names(&saved).contains(&part), "{name}");
+        let rels = text(&saved, "word/_rels/document.xml.rels");
+        assert!(!rels.contains(&format!("relationships/{kind}\"")), "{rels}");
+        let types = text(&saved, "[Content_Types].xml");
+        assert!(!types.contains(&format!("/{part}\"")), "{types}");
+        // The twin: the other notes part stays, as stored.
+        assert!(rels.contains(&format!("relationships/{other}\"")), "{rels}");
+        let other_part = format!("word/{other}.xml");
+        assert!(types.contains(&format!("/{other_part}\"")), "{types}");
+        assert_eq!(entry(&saved, &other_part), entry(&source, &other_part));
+    }
+}
+
+#[test]
+fn a_part_name_matches_its_override_in_any_case() {
+    // OPC part names compare without case: the override of
+    // `/Word/Header1.xml` is that of `word/header1.xml`.
+    let parts: Vec<(String, String)> = entries(&fixed_package())
+        .into_iter()
+        .map(|(name, data)| {
+            let mut data = String::from_utf8(data).unwrap();
+            if name == "[Content_Types].xml" {
+                data = data.replace("/word/header1.xml", "/Word/Header1.xml");
+            }
+            (name, data)
+        })
+        .collect();
+    let parts: Vec<(&str, &str)> = parts
+        .iter()
+        .map(|(n, d)| (n.as_str(), d.as_str()))
+        .collect();
+    let source = zip_of(&parts);
+    assert!(text(&source, "[Content_Types].xml").contains("/Word/Header1.xml"));
+    let saved = save_changed(&source, |doc| {
+        doc.headers.remove("rId1");
+    });
+    let types = text(&saved, "[Content_Types].xml");
+    assert!(!types.to_lowercase().contains("header1"), "{types}");
+    assert!(types.contains("/docProps/core.xml"), "{types}");
+}

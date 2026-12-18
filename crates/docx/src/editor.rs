@@ -22,7 +22,9 @@ use omnidoc_zip::{path, Archive, Writer};
 
 use crate::keep;
 use crate::package::Package;
-use crate::write::{self, rels_part_name, REL_FOOTER, REL_HEADER};
+use crate::write::{
+    self, rels_part_name, REL_COMMENTS, REL_ENDNOTES, REL_FOOTER, REL_FOOTNOTES, REL_HEADER,
+};
 use crate::{Block, Document, Error, ReadOptions, SectionProps};
 
 const CONTENT_TYPES: &str = "[Content_Types].xml";
@@ -78,7 +80,7 @@ impl Editor {
     /// read is kept; a part that the model no longer has is removed with
     /// its relationships part and its content type.
     pub fn save(&self) -> Result<Vec<u8>, Error> {
-        let current = self.prepared();
+        let (current, companions) = self.prepared();
         let (old, _) = self.rendered(&self.original)?;
         let (new, notes) = self.rendered(&current)?;
         let old_map: HashMap<&str, &[u8]> = old
@@ -98,6 +100,7 @@ impl Editor {
         let (old_names, new_names) = (names(&old_map), names(&new_map));
         let added: Vec<&String> = new_names.difference(&old_names).collect();
         let mut removed: BTreeSet<String> = old_names.difference(&new_names).cloned().collect();
+        removed.extend(companions);
         // The relationships of a removed part (a header with an image) go
         // with it.
         let removed_rels: Vec<String> = removed.iter().map(|n| rels_part_name(n)).collect();
@@ -162,9 +165,13 @@ impl Editor {
         write::parts_noted(doc, &self.main)
     }
 
-    /// The current model with the relationships of the headers and footers
-    /// that it removed taken away, and the section references to them.
-    fn prepared(&self) -> Cow<'_, Document> {
+    /// The current model with the main relationships of the parts that it
+    /// removed taken away: the headers and footers (and the section
+    /// references to them), the notes and the comments. With it, the names
+    /// of the parts that go with removed comments (`commentsExtended`,
+    /// `commentsIds`, `commentsExtensible`): the model does not read them,
+    /// and they describe comments that are no longer there.
+    fn prepared(&self) -> (Cow<'_, Document>, Vec<String>) {
         let gone: BTreeSet<&String> = (self.original.headers.keys())
             .filter(|id| !self.current.headers.contains_key(*id))
             .chain(
@@ -174,12 +181,30 @@ impl Editor {
                     .filter(|id| !self.current.footers.contains_key(*id)),
             )
             .collect();
-        if gone.is_empty() {
-            return Cow::Borrowed(&self.current);
+        let (old, new) = (&self.original, &self.current);
+        let has_comments = |d: &Document| d.comments.as_ref().is_some_and(|c| !c.is_empty());
+        let mut gone_kinds: Vec<&str> = Vec::new();
+        if old.footnotes.is_some() && new.footnotes.is_none() {
+            gone_kinds.push(REL_FOOTNOTES);
         }
+        if old.endnotes.is_some() && new.endnotes.is_none() {
+            gone_kinds.push(REL_ENDNOTES);
+        }
+        if has_comments(old) && !has_comments(new) {
+            gone_kinds.extend([REL_COMMENTS].iter().chain(COMMENT_COMPANIONS));
+        }
+        if gone.is_empty() && gone_kinds.is_empty() {
+            return (Cow::Borrowed(&self.current), Vec::new());
+        }
+        let companions = (self.current.rels.values())
+            .filter(|r| !r.external && COMMENT_COMPANIONS.contains(&r.kind.as_str()))
+            .filter(|r| gone_kinds.contains(&r.kind.as_str()))
+            .map(|r| r.target.clone())
+            .collect();
         let mut doc = self.current.clone();
         doc.rels.retain(|id, rel| {
-            !(gone.contains(id) && (rel.kind == REL_HEADER || rel.kind == REL_FOOTER))
+            let part = gone.contains(id) && (rel.kind == REL_HEADER || rel.kind == REL_FOOTER);
+            !part && !gone_kinds.contains(&rel.kind.as_str())
         });
         let clear = |s: &mut SectionProps| {
             if gone.contains(&s.header_ref_default) {
@@ -208,9 +233,17 @@ impl Editor {
                 }
             }
         }
-        Cow::Owned(doc)
+        (Cow::Owned(doc), companions)
     }
 }
+
+/// The relationship types of the parts that Word writes next to the
+/// comments part, about the same comments.
+const COMMENT_COMPANIONS: &[&str] = &[
+    "http://schemas.microsoft.com/office/2011/relationships/commentsExtended",
+    "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds",
+    "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible",
+];
 
 /// Tells what the part `name`, written again from the model, loses of its
 /// source: one line for each note of the writer.
@@ -237,9 +270,11 @@ fn content_types(
     let mut defaults: Vec<(String, String)> = kids(&src, "Default")
         .map(|e| (attr_str(e, "Extension"), attr_str(e, "ContentType")))
         .collect();
+    // OPC part names compare without ASCII case.
+    let same = |a: &str, b: &str| part_name(a.as_bytes()).eq_ignore_ascii_case(b);
     let mut overrides: Vec<(String, String)> = kids(&src, "Override")
         .map(|e| (attr_str(e, "PartName"), attr_str(e, "ContentType")))
-        .filter(|(part, _)| !removed.contains(&part_name(part.as_bytes())))
+        .filter(|(part, _)| !removed.iter().any(|r| same(part, r)))
         .collect();
     let new = root(rendered).map_err(malformed)?;
     let new_overrides: BTreeMap<String, String> = kids(&new, "Override")
@@ -260,9 +295,7 @@ fn content_types(
         .collect();
     for name in added {
         if let Some(ct) = new_overrides.get(name.as_str()) {
-            let has = overrides
-                .iter()
-                .any(|(p, _)| part_name(p.as_bytes()) == **name);
+            let has = overrides.iter().any(|(p, _)| same(p, name));
             if !has {
                 overrides.push((format!("/{name}"), ct.clone()));
             }
