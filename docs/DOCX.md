@@ -28,8 +28,28 @@ NOT done.
   element keeps the source order and puts a new child in its schema position (`w:trPr` takes
   the order of Word). A source in another order stays in that order.
 - **Editor: other references to a removed part** — a removed header or footer takes its
-  relationship and the default section references with it. A removed note, comment or media
-  part keeps the references that the body still has (the host must remove them).
+  relationship and the default section references with it; removed notes or comments take
+  their relationship (and the comment parts `commentsExtended`, `commentsIds`,
+  `commentsExtensible`). The body keeps its note references and comment marks (the host must
+  remove them). A media part stays when the last drawing that names it goes, also when the
+  removed part was a header with an image: the media part and the relationships of the other
+  parts to it are kept.
+- **Editor: ids that a copy repeats** — a host that clones a paragraph or a content control
+  clones its `Kept`: the copy has the `w14:paraId` and the `w:sdtPr`/`w:id` of the source, and
+  Word can repair or drop one of the two. A cloned `RawXml` or `AlternateContent` node keeps
+  the `wp:docPr` id of the drawing in it (only kept image frames get a new id). The id that
+  tells two equal content controls apart (`SdtWrap`) counts in one part, so after a move of a
+  block between parts, two adjacent controls with the same markup and id are written as one
+  control.
+- **Editor: the errors of the ZIP copy** — a stored entry that the save cannot read raw is
+  `Error::NotZip`, and a failure of the ZIP writer (an entry over 4 GB) is `Error::TooLarge`;
+  neither names the part. A variant that names the part needs an `Error` change.
+- **Render: the images of headers, footers, notes and comments** — the model holds the
+  relationships of each part (`HeaderFooter::rels`, `Notes::rels`, `Document::comment_rels`),
+  but the lowering in `crates/omnidoc/src/docx.rs` (`media_loader`) loads images by the ids of
+  the main part only, so an image in a header or a note shows the media that the main part's id
+  names, or none. The fix changes the render of such files, so it is a change of its own: a
+  loader for each part, keyed by part and id.
 - **Editor: the text split around a run-level unknown element** — in the mode `keep_unknown`,
   `<w:t>a</w:t><w:lastRenderedPageBreak/><w:t>b</w:t>` is three runs (`a`, the element, `b`); the
   default read gives one run `ab`. The layout makes two text boxes of `a` and `b`. The pixels of

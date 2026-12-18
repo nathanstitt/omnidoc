@@ -788,14 +788,22 @@ bullet's design rationale is in its PR:
 - **DOCX editor** (`omnidoc_docx::Editor`: `open`, `document`, `set_document`, `save`): a host
   opens an existing package, replaces the model, and saves into the same package. The save
   renders each part from the current model and from the model as read and compares the bytes:
-  an equal part keeps its stored ZIP entry (not decompressed), so an unchanged document saves
-  with each entry equal to the source. Each part that the model does not read (document
-  properties, custom XML items and their properties, comment extensions, a glossary, the
-  relationships of a header) is copied as stored. A header or footer that the model removes
-  goes with its relationship, its relationships part, its content type and the section
-  references to it; a new image (`Document::add_image`) adds its part, its relationship and the
-  default content type of its extension. `[Content_Types].xml` changes only when a part is
-  added or removed, and keeps the entries of the parts that the model does not read. The editor
+  an equal part keeps its stored ZIP entry (not decompressed, same compression method), so an
+  unchanged document saves with each entry equal to the source. Each part that the model does
+  not read (document properties, custom XML items and their properties, comment extensions, a
+  glossary) is copied as stored. Each header, footer, notes and comments part has its own
+  relationships in the model (`HeaderFooter::rels`, `Notes::rels`, `Document::comment_rels`,
+  in both read modes): an image or hyperlink in it names an id of its own part, the writer
+  checks it there and writes the relationships part of that part, and
+  `Document::add_image_in(&Story, ..)` adds an image relationship to a header, footer, notes or
+  comments part. A header or footer that the model removes goes with its relationship, its
+  relationships part, its content type and the section references to it; removed footnotes,
+  endnotes or comments go with their relationship, relationships part and content type, and
+  removed comments also take the parts that describe them (`commentsExtended`, `commentsIds`,
+  `commentsExtensible`). A new image (`Document::add_image`) adds its part, its relationship
+  and the default content type of its extension. `[Content_Types].xml` changes only when a
+  part is added or removed, keeps the entries of the parts that the model does not read, and
+  matches part names without ASCII case. The editor
   reads with `ReadOptions { keep_unknown: true }` (also `Document::open_bytes_with`): each
   element that the model does not read at body, cell, paragraph, revision and run level (for
   example bookmarks, proofing marks, fields, `w14:` elements, a drawing that is not an image)
