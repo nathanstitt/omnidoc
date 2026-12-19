@@ -612,8 +612,11 @@ impl<'a> Engine<'a> {
                     split = res.parts().is_some().then_some(res);
                 }
             }
-            if let Some(res) = split {
-                let (head, tail) = res.parts().expect("a split has two parts");
+            // Each split above has two parts; one without them places the
+            // block whole.
+            if let Some((lifted, (head, tail))) =
+                split.and_then(|res| Some((res.lifted, res.parts()?)))
+            {
                 if !spatial_warned
                     && (self.split_has_spatial_filter(head) || self.split_has_spatial_filter(tail))
                 {
@@ -625,7 +628,7 @@ impl<'a> Engine<'a> {
                 cur.notes.extend(head_notes);
                 // The top edge of the tail is at the page top.
                 let top = self.fr(tail).y;
-                let flow_top = (res.lifted > 0.0).then_some(top + res.lifted);
+                let flow_top = (lifted > 0.0).then_some(top + lifted);
                 let next = PageBucket {
                     top,
                     flow_top,
