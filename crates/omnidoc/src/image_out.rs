@@ -3,7 +3,7 @@
 
 use std::io::Write;
 
-use omnidoc_render::{AlphaKind, Pixmap};
+use omnidoc_render::{AlphaKind, Pixmap, Rgba8};
 
 use crate::crop::{self, Rect};
 use crate::error::{Op, Repr};
@@ -23,7 +23,12 @@ pub struct ImageOptions {
     /// The page that a conversion writes (an output holds one image).
     /// [`Document::write_image`] takes its page as a parameter.
     pub page: usize,
-    /// The rasterization of the page.
+    /// The rasterization of the page. For a document that is one raster
+    /// image (a PNG, JPEG, WebP or HEIC input), an unset `dpi` and an unset
+    /// largest raster give an output of the pixel size of the source, and an
+    /// unset `background` keeps its alpha (a JPEG output gets the white
+    /// page). A `dpi`, a largest raster or a `background` of the caller
+    /// wins. Any other input is rasterized at 150 dpi on opaque white.
     pub raster: RasterOptions,
     /// When set, the image is cropped and resized to exactly
     /// `width` × `height` before it is encoded.
@@ -63,7 +68,13 @@ impl Document {
         index: usize,
         opts: &ImageOptions,
     ) -> Result<Rect, Error> {
-        let img = self.rasterize_page(index, &opts.raster)?;
+        let mut raster = opts.raster.clone();
+        // An image keeps its alpha when the target has one. A JPEG has none,
+        // so it gets the white page of every other input.
+        if raster.background.is_none() && self.is_raster_image() && opts.format() != Format::Jpeg {
+            raster.background = Some(Rgba8::new(0, 0, 0, 0));
+        }
+        let img = self.rasterize_page(index, &raster)?;
         encode_image_rect(out, &img, opts)
     }
 }

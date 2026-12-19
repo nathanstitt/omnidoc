@@ -9,9 +9,6 @@ use crate::convert::{open_input, render_pages};
 use crate::crop::crop_options;
 use crate::{finite, parse_flags, resolve_input, write_help, Io};
 
-/// The resolution of an image output when `--dpi` is not given.
-const DEFAULT_DPI: f64 = 150.0;
-
 /// The default of `--workers`: the available parallelism, or 1 if it is
 /// not known.
 pub(crate) fn default_workers() -> i64 {
@@ -43,7 +40,7 @@ pub(crate) struct RasterizeFlags {
     /// Output file or pattern (use %d for page number when rendering a range)
     #[arg(long, value_name = "FILE")]
     out: Option<String>,
-    /// Render resolution in DPI (default 150; with --max-width/--max-height: a resolution ceiling)
+    /// Render resolution in DPI (default 150, or 72 for an image input, which keeps its pixel size; with --max-width/--max-height: a resolution ceiling)
     #[arg(long, value_parser = finite)]
     dpi: Option<f64>,
     /// Fit the render within this many pixels wide, aspect preserved (0 = off)
@@ -155,7 +152,7 @@ pub(crate) fn rasterize_cmd(args: &[String], io: &mut Io) -> Result<(), String> 
         quality: quality(flags.quality),
         crop,
         raster: RasterOptions {
-            dpi: fit_dpi(flags.dpi, max_width, max_height),
+            dpi: flags.dpi,
             max_width_px: pixels(max_width),
             max_height_px: pixels(max_height),
             workers: usize::try_from(workers).ok().and_then(NonZeroUsize::new),
@@ -191,16 +188,6 @@ pub(crate) fn quality(q: i64) -> Option<u8> {
 /// is no limit.
 pub(crate) fn pixels(n: i64) -> Option<NonZeroU32> {
     NonZeroU32::new(u32::try_from(n).unwrap_or(u32::MAX))
-}
-
-/// The DPI of a render. With `--max-width` or `--max-height`, a DPI is a
-/// ceiling, so the default of `--dpi` must not become one: an unset `--dpi`
-/// is `None` (the page fills the box).
-pub(crate) fn fit_dpi(dpi: Option<f64>, max_width: i64, max_height: i64) -> Option<f64> {
-    match dpi {
-        None if max_width <= 0 && max_height <= 0 => Some(DEFAULT_DPI),
-        dpi => dpi,
-    }
 }
 
 /// Whether the input is an http(s) URL.
@@ -373,14 +360,6 @@ mod tests {
         assert_eq!((f.format, f.dpi, f.quality), (None, None, 90));
         assert!(flags(&["-dpi", "72"]).is_err());
         assert!(flags(&["--dpi", "x"]).is_err());
-    }
-
-    #[test]
-    fn dpi() {
-        assert_eq!(fit_dpi(None, 0, 0), Some(DEFAULT_DPI));
-        assert_eq!(fit_dpi(None, 100, 0), None);
-        assert_eq!(fit_dpi(Some(72.0), 100, 0), Some(72.0));
-        assert_eq!(fit_dpi(Some(72.0), 0, 0), Some(72.0));
     }
 
     #[test]

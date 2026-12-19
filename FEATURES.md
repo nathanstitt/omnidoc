@@ -1462,6 +1462,14 @@ PR 3/3:
   embedded as a data: URI through the reflow pipeline. image→PDF fills the page edge to edge,
   image→JPEG transcodes, markdown carries a data: URI, and plain-text and tables-only
   outputs are empty by design. png→png stays `ErrorKind::SameFormat`.
+- image→image keeps the source pixel size: with no `RasterOptions::dpi` and no largest raster, the
+  page of an image document (one point for each pixel) rasterizes at 72 dpi, so a W×H input gives
+  a W×H output (the CLI sets no default dpi itself). A 1:1 raster is pixel-exact; a PNG or WebP
+  target keeps the alpha (an unset background is transparent), and a translucent colour can
+  differ by 255/(2·alpha) steps because the raster is premultiplied. A JPEG target has the white
+  page. An explicit `dpi`, largest raster or background wins; other inputs keep 150 dpi on white.
+  A page size of the caller does not apply to an image input. EXIF orientation is not applied
+  (as before).
 
 **HEIF/HEIC input — in-tree HEVC intra decoder** (`crates/heif`, the crate `omnidoc-heif`; `crates/hevc`):
 
