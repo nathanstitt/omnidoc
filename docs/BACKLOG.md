@@ -12,7 +12,7 @@ Status legend: ☐ open · ◐ in progress.
 
 ## Where it stands
 
-**52 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
+**53 open · 2 in progress**, audited against the code on 2026-09-01 (see below). On 2026-12-05,
 after the port to Rust, the code names were changed to the Rust names, and the two items that
 applied only to the Go rasterizer (per-glyph paint allocations, `over()` alpha) were removed. The
 Go defects that the port kept are listed in [port/PORTING.md](port/PORTING.md), section
@@ -88,6 +88,11 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   places an outside marker beside the first line box of the list item, also when that line box is in a
   descendant block. Silent (no line). It shows in each frontend that gives a paragraph in a list item:
   the ODF reader (`testdata/snapshots/odf/sample.odt/p1.png`, both lists) and plain HTML.
+- ☐ **E5. `background-clip: text`.** *Medium.* The background must paint only inside the glyphs of
+  the text of the box (CSS Backgrounds 4, usually with `color: transparent` for gradient text). `bg_box`
+  in `crates/layout-css/src/background.rs` does not know the keyword and uses the padding box, so the
+  background paints as a full rectangle and transparent text does not show. The fix clips the
+  background to the glyph outlines of the box, in each backend (raster, PDF, SVG). Silent (no line).
 
 ## HTML/CSS — tables
 
