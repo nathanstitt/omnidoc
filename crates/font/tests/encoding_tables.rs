@@ -142,6 +142,21 @@ fn generate() -> String {
         out.push('\n');
     }
     out.push_str("];\n");
+    out.push_str(
+        "\n/// The characters of `GLYPH_NAMES` and their names, sorted by the\n\
+         /// character.\n\
+         #[rustfmt::skip]\npub(super) const RUNE_NAMES: &[(u32, &str)] = &[\n",
+    );
+    let mut by_rune: Vec<_> = names.iter().map(|(name, r)| (*r, name)).collect();
+    by_rune.sort();
+    for chunk in by_rune.chunks(5) {
+        out.push_str("   ");
+        for (r, name) in chunk {
+            let _ = write!(out, " (0x{r:04X}, {name:?}),");
+        }
+        out.push('\n');
+    }
+    out.push_str("];\n");
     out
 }
 

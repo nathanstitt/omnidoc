@@ -5,7 +5,7 @@
 #[path = "encoding_tables.rs"]
 mod tables;
 
-use tables::{GLYPH_NAMES, MAC_ROMAN_HIGH, STANDARD_HIGH, STANDARD_LOW, WIN_ANSI_HIGH};
+use tables::{GLYPH_NAMES, MAC_ROMAN_HIGH, RUNE_NAMES, STANDARD_HIGH, STANDARD_LOW, WIN_ANSI_HIGH};
 
 /// A base encoding of a simple font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,11 +64,20 @@ pub fn is_standard_latin(r: char) -> bool {
 
 /// The Latin glyph name of a character; empty if it has none.
 pub(crate) fn rune_to_glyph_name(r: u32) -> &'static str {
+    name_of_rune(r, &mut 0)
+}
+
+/// [`rune_to_glyph_name`]; `probes` counts the table entries looked at.
+fn name_of_rune(r: u32, probes: &mut usize) -> &'static str {
     if r == 0 {
         return "";
     }
-    // No two names of the table have the same character.
-    GLYPH_NAMES.iter().find(|e| e.1 == r).map_or("", |e| e.0)
+    RUNE_NAMES
+        .binary_search_by(|e| {
+            *probes += 1;
+            e.0.cmp(&r)
+        })
+        .map_or("", |i| RUNE_NAMES[i].1)
 }
 
 /// The character of a glyph name: the Latin names, then `uniXXXX` and
@@ -109,6 +118,24 @@ mod tests {
         assert!(GLYPH_NAMES
             .windows(2)
             .all(|w| w[0].0.as_bytes() < w[1].0.as_bytes()));
+        assert!(RUNE_NAMES.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(RUNE_NAMES.len(), GLYPH_NAMES.len());
+    }
+
+    /// The name of a character is a search of the table, not a walk: it
+    /// runs for each glyph of a text with a bundled face, and a walk of the
+    /// whole table was 7% of a PDF conversion in the fuzz build.
+    #[test]
+    fn the_name_of_a_character_is_a_binary_search() {
+        let limit = GLYPH_NAMES.len().ilog2() as usize + 2;
+        for &(name, r) in GLYPH_NAMES {
+            let mut probes = 0;
+            assert_eq!(name_of_rune(r, &mut probes), name);
+            assert!(probes <= limit, "{probes} probes for {name}, limit {limit}");
+        }
+        let mut probes = 0;
+        assert_eq!(name_of_rune(0x4E00, &mut probes), "");
+        assert!(probes <= limit, "{probes} probes for U+4E00, limit {limit}");
     }
 
     #[test]
