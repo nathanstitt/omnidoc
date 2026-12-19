@@ -161,6 +161,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The PDF structure extraction read letter-spaced text (a gap of more than 0.15 em after each
   glyph) one letter at a time: "S p a c e d". The letter-spacing of a line is now subtracted
   from each gap before the word-gap test.
+- The PDF structure extraction measured a word gap in the size of the first glyph of the word,
+  so after a large word the spaces of the smaller text that followed were lost ("Bigandmore").
+  The gap is measured in the smaller size of the two glyphs at it.
 
 
 ### Performance

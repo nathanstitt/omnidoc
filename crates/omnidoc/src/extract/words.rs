@@ -91,6 +91,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     let mut wstyle = FontStyle::default();
     let mut started = false;
     let mut prev_x1 = 0.0;
+    let mut prev_size = 0.0;
     let spacing = letter_spacing(&glyphs);
     let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size, style| {
         if *started && !text.is_empty() {
@@ -114,7 +115,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
             continue;
         }
         let gap = g.x - prev_x1 - spacing;
-        if started && gap > WORD_GAP_FRAC * g.size.max(wsize) {
+        if started && gap > WORD_GAP_FRAC * gap_size(prev_size, g.size) {
             end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
         }
         if started {
@@ -127,6 +128,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
         text.push(rune_or_placeholder(g.rune));
         wx1 = g.x1;
         prev_x1 = g.x1;
+        prev_size = g.size;
     }
     end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
 
@@ -141,6 +143,18 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
         x1: line_right(&words),
         size: median(&sizes),
         words,
+    }
+}
+
+/// The font size that sets the word gap between two glyphs: the smaller of
+/// their sizes (a space after large text is in the size of the text after
+/// it, and before it in the size of the text before it); the other one if
+/// a size is not above 0.
+fn gap_size(before: f64, after: f64) -> f64 {
+    if before > 0.0 && after > 0.0 {
+        before.min(after)
+    } else {
+        before.max(after)
     }
 }
 
@@ -298,6 +312,19 @@ pub(crate) mod tests {
         gs.extend(glyph_string("out", 46.0, 100.0, 5.0, 2.0));
         gs.extend(glyph_string("words", 71.0, 100.0, 5.0, 2.0));
         assert_eq!(build_lines(&gs)[0].text(), "spaced out words");
+    }
+
+    /// The word gap after a large glyph is the space of the smaller text
+    /// that follows: the test uses the sizes of the two glyphs at the gap,
+    /// not the size of the large word.
+    #[test]
+    fn gap_after_large_text_is_a_word_gap() {
+        let mut gs = glyph_string("Big", 0.0, 100.0, 15.0, 0.0);
+        gs.iter_mut().for_each(|g| g.size = 30.0);
+        // 3 points: a space at 10 points, a tenth of the large size.
+        gs.extend(glyph_string("and", 48.0, 100.0, 5.0, 0.0));
+        gs.extend(glyph_string("more", 66.0, 100.0, 5.0, 0.0));
+        assert_eq!(build_lines(&gs)[0].text(), "Big and more");
     }
 
     /// Gaps that are all equal are word gaps (one-letter words), not

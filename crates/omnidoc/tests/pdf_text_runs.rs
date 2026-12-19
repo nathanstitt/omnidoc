@@ -311,3 +311,16 @@ fn letter_spacing_keeps_the_words() {
     ));
     assert_eq!(got.trim(), text, "{got}");
 }
+
+#[test]
+fn mixed_sizes_keep_the_words() {
+    let got = round_trip_text(
+        "<body style=\"font-family: Times\"><p><span style=\"font-size: 30px\">Big</span> \
+         and <sup>super</sup> and <sub>sub</sub> and <small>small</small> on one line.</p></body>",
+    );
+    assert_eq!(
+        got.trim(),
+        "Big and super and sub and small on one line.",
+        "{got}"
+    );
+}

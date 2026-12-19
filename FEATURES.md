@@ -1068,6 +1068,8 @@ bullet's design rationale is in its PR:
   are not spaces, when that gap is above 0 and at most half an em and the gaps are not all equal
   (equal gaps are the word gaps of one-letter words, as poppler reads them). So letter-spaced
   text (CSS `letter-spacing`, or `Tc`) keeps its words and is not read one letter at a time.
+  The em of a gap is the smaller size of the two glyphs at it, so the space after a large word
+  (a drop cap, a `30px` span) in smaller text is a word gap.
 - **Bounded**: a ruling grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) makes no table, with a
   log line. The images that the extraction of a document keeps have a budget of 512 MiB of RGBA
   pixels; an image past it is dropped, with one log line. An image made upright has at most
