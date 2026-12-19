@@ -56,7 +56,7 @@ fill docx_editor docx
 for f in "$corpus/docx_editor"/*; do
     if [ "$(size "$f")" -lt "$max_bytes" ]; then
         for b in 00 01; do
-            { printf "\\x$b"; cat "$f"; } >"$f-$b"
+            { printf '%b' "\\x$b"; cat "$f"; } >"$f-$b"
         done
     fi
     rm "$f"
@@ -88,7 +88,23 @@ fill open_heic heic
 # text reader (b / 15 % 4: Markdown, Text, CSV, TSV, as TEXT_READERS in
 # src/lib.rs).
 mkdir -p "$corpus/convert_write"
+# A command substitution, not a process substitution: with its own `set -e`
+# (bash does not pass errexit into it) a failure of the listing stops the
+# script, where a process substitution failed with no sign and left the loop a
+# shorter list.
+convert_sources="$(
+    set -e
+    for t in open_docx open_xlsx open_xls open_pdf open_html open_md open_txt open_svg \
+        open_png open_jpeg open_webp open_heic open_rtf open_pptx open_epub open_csv open_tsv; do
+        # sed reads all of its input. `head` closed the pipe early, and the
+        # SIGPIPE of sort then ended the listing (pipefail, errexit), so a run
+        # lost the seeds of the later targets.
+        find "$corpus/$t" -type f | LC_ALL=C sort | sed -n '1,12p'
+    done
+)"
 i=0
+# The seeds of each text reader (Markdown, Text, CSV, TSV).
+reader_seeds=(0 0 0 0)
 while IFS= read -r f; do
     [ "$i" -ge "$convert_cap" ] && break
     # The selector byte must not take the seed over the cap.
@@ -100,17 +116,17 @@ while IFS= read -r f; do
         *) reader=0 ;;
     esac
     out="$corpus/convert_write/$(printf '%04d' "$i")"
-    { printf "\\x$(printf '%02x' $((i % 15 + 15 * reader)))"; cat "$f"; } >"$out"
+    { printf '%b' "\\x$(printf '%02x' $((i % 15 + 15 * reader)))"; cat "$f"; } >"$out"
     i=$((i + 1))
-done < <(
-    for t in open_docx open_xlsx open_xls open_pdf open_html open_md open_txt open_svg \
-        open_png open_jpeg open_webp open_heic open_rtf open_pptx open_epub open_csv open_tsv; do
-        # sed reads all of its input. `head` closed the pipe early, and the
-        # SIGPIPE of sort then ended this subshell (pipefail, errexit), so
-        # a run lost the seeds of the later targets.
-        find "$corpus/$t" -type f | LC_ALL=C sort | sed -n '1,12p'
-    done
-)
+    reader_seeds[reader]=$((reader_seeds[reader] + 1))
+done <<<"$convert_sources"
+# Each text reader must have seeds: a short list fails here, not in silence.
+for reader in 0 1 2 3; do
+    if [ "${reader_seeds[reader]}" -eq 0 ]; then
+        echo "seed.sh: convert_write has no seed for text reader $reader" >&2
+        exit 1
+    fi
+done
 
 status=0
 for dir in "$here"/fuzz_targets/*.rs; do
