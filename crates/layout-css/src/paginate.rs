@@ -109,7 +109,8 @@ pub(crate) struct PageBucket {
     /// The Y where the flow of the page starts, if it is below `top`: a
     /// page that starts with the copy of a repeated table header has the
     /// copy above the split line (see `SplitResult::lifted`). The page of
-    /// a float or a positioned box comes from this line.
+    /// a float or a positioned box comes from this line. A page of notes
+    /// only has no flow: its line is infinite, so no box goes to it.
     pub flow_top: Option<f64>,
     pub blocks: Vec<FragId>,
     /// The footnote bodies at the foot of the page, in order; the first can
@@ -652,6 +653,7 @@ impl<'a> Engine<'a> {
             let top = cur.top;
             let next = PageBucket {
                 top,
+                flow_top: Some(f64::INFINITY),
                 ..PageBucket::default()
             };
             self.close_page(&mut buckets, &mut cur, next, page_h);

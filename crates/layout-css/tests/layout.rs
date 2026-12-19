@@ -1344,6 +1344,29 @@ fn a_long_footnote_continues_on_the_next_page() {
     assert!(backgrounds(&pages[2], rgb(0, 255, 0)).is_empty());
 }
 
+// The rest of a long note goes on a page of notes only. That page has no
+// flow, so a float of the last page of the text stays on that page.
+#[test]
+fn a_float_stays_on_its_page_when_the_notes_run_on() {
+    let float = "<div style='float:right; width:10px; height:5px; background:rgb(255,0,0)'></div>";
+    let body = format!("{float}{}", line_p(&format!("x{CALL}")));
+    let words: Vec<String> = (1..=15).map(|i| format!("n{i}")).collect();
+    let pages = note_pages(&body, &[&line_p(&words.join("<br>"))]);
+    assert!(pages.len() >= 2, "{}", pages.len());
+    assert!(page_text(&pages[0]).contains('x'));
+    assert!(!page_text(&pages[1]).contains('x'));
+    let red: Vec<usize> = pages
+        .iter()
+        .map(|p| backgrounds(p, rgb(255, 0, 0)).len())
+        .collect();
+    assert_eq!(red[0], 1, "the float is on pages {red:?}");
+    assert_eq!(
+        red.iter().sum::<usize>(),
+        1,
+        "the float is on pages {red:?}"
+    );
+}
+
 // The copy of a repeated table header goes above the flow of the next page,
 // but the page starts at the split line: a positioned box or a float whose
 // top is just above the line stays on the page before it.
