@@ -52,6 +52,10 @@ pub(crate) enum ImageError {
     /// The JBIG2 decode passed its work budget (in checks of the decoder).
     #[error("JBIG2 decode over its work budget of {max_checks} checks")]
     Jbig2WorkBudget { max_checks: u64 },
+    /// The JBIG2 decode passed its memory limit (in bytes that the decoder
+    /// holds at once).
+    #[error("JBIG2 decode over its memory limit of {max_bytes} bytes")]
+    Jbig2MemoryLimit { max_bytes: usize },
     #[error("unsupported image filter {0}")]
     Filter(String),
     #[error("image stream")]
@@ -560,6 +564,41 @@ fn jbig2_work_checks(w: usize, h: usize) -> u64 {
         .saturating_add(JBIG2_FIXED_CHECKS)
 }
 
+/// The bitmaps of the image that a JBIG2 decode may hold at once: the page,
+/// a region as large as the page, and the reference bitmaps of refinement.
+const JBIG2_PAGE_BITMAPS: usize = 4;
+
+/// The memory that a JBIG2 decode may hold past its page bitmaps: the
+/// symbols of its dictionaries and the patterns of a halftone region. The
+/// symbols of a valid dictionary are the shapes of glyphs, small next to
+/// the page (those of jbig2-scan.pdf hold 45 000 pixels for a page of 8.4
+/// million).
+const JBIG2_EXTRA_BYTES: usize = 16 << 20;
+
+/// The bounds of one JBIG2 decode.
+#[derive(Debug, Clone, Copy)]
+struct Jbig2Budget {
+    /// The checks of the decoder that the decode may make.
+    max_checks: u64,
+    /// The bytes that the decoder may hold at once (`memory_limit` of
+    /// `hayro-jbig2`).
+    max_bytes: usize,
+}
+
+impl Jbig2Budget {
+    /// The budget of a JBIG2 image of `w` by `h` pixels.
+    fn of(w: usize, h: usize) -> Jbig2Budget {
+        // A bitmap of the decoder has rows of 32-bit words.
+        let page_bytes = w.div_ceil(32).saturating_mul(4).saturating_mul(h);
+        Jbig2Budget {
+            max_checks: jbig2_work_checks(w, h),
+            max_bytes: page_bytes
+                .saturating_mul(JBIG2_PAGE_BITMAPS)
+                .saturating_add(JBIG2_EXTRA_BYTES),
+        }
+    }
+}
+
 /// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black).
 fn decode_jbig2(
     data: &[u8],
@@ -567,18 +606,18 @@ fn decode_jbig2(
     w: usize,
     h: usize,
 ) -> Result<Vec<u8>, ImageError> {
-    decode_jbig2_within(data, globals, w, h, jbig2_work_checks(w, h))
+    decode_jbig2_within(data, globals, w, h, Jbig2Budget::of(w, h))
 }
 
-/// [`decode_jbig2`] with a work budget of `max_checks` checks of the
-/// decoder. Over the budget the decode stops with
-/// [`ImageError::Jbig2WorkBudget`] and a warning.
+/// [`decode_jbig2`] within `budget`. Over its checks the decode stops with
+/// [`ImageError::Jbig2WorkBudget`], over its bytes with
+/// [`ImageError::Jbig2MemoryLimit`], each with a warning.
 fn decode_jbig2_within(
     data: &[u8],
     globals: Option<&[u8]>,
     w: usize,
     h: usize,
-    max_checks: u64,
+    budget: Jbig2Budget,
 ) -> Result<Vec<u8>, ImageError> {
     use hayro_jbig2::{CancelHandle, DecodeError, DecodeSettings, File, Globals, Page};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -595,24 +634,38 @@ fn decode_jbig2_within(
         });
     }
 
+    let Jbig2Budget {
+        max_checks,
+        max_bytes,
+    } = budget;
     let counter = Arc::new(AtomicU64::new(0));
     let settings = DecodeSettings {
         cancel: Some(CancelHandle::new(move || {
             counter.fetch_add(1, Ordering::Relaxed) >= max_checks
         })),
+        memory_limit: Some(max_bytes),
         ..DecodeSettings::default()
     };
-    let error = |stage, source| {
-        if matches!(source, DecodeError::Cancelled) {
+    let error = |stage, source| match source {
+        DecodeError::Cancelled => {
             log(|| {
                 format!(
                     "raster: JBIG2 image of {w} x {h} pixels stopped: its decode passed the \
                      work budget of {max_checks} checks"
                 )
             });
-            return ImageError::Jbig2WorkBudget { max_checks };
+            ImageError::Jbig2WorkBudget { max_checks }
         }
-        ImageError::Jbig2 { stage, source }
+        DecodeError::MemoryLimitExceeded => {
+            log(|| {
+                format!(
+                    "raster: JBIG2 image of {w} x {h} pixels stopped: its decode passed the \
+                     memory limit of {max_bytes} bytes"
+                )
+            });
+            ImageError::Jbig2MemoryLimit { max_bytes }
+        }
+        source => ImageError::Jbig2 { stage, source },
     };
     let new_decoder = |source| error("new decoder", source);
     let globals = match globals {
@@ -1154,7 +1207,12 @@ mod tests {
         let (w, h) = (2550, 3305);
         let page = decode_jbig2(data, None, w, h).unwrap();
         assert!(page.iter().any(|&b| b != 0xFF), "a blank page");
-        let (res, logs) = omnidoc_testlog::messages(|| decode_jbig2_within(data, None, w, h, 2));
+        let budget = Jbig2Budget {
+            max_checks: 2,
+            ..Jbig2Budget::of(w, h)
+        };
+        let (res, logs) =
+            omnidoc_testlog::messages(|| decode_jbig2_within(data, None, w, h, budget));
         assert!(
             matches!(res, Err(ImageError::Jbig2WorkBudget { max_checks: 2 })),
             "{:?}",
@@ -1164,6 +1222,28 @@ mod tests {
             logs.iter().any(|m| m.contains("work budget of 2 checks")),
             "{logs:?}"
         );
+    }
+
+    // A fuzz input (open_pdf: jbig2-scan.pdf cut short in its symbol data)
+    // has a symbol dictionary of 1620 symbols past the end of its data, up
+    // to 11 035 x 323 pixels each: 2.8 billion pixels for a page of 8.4
+    // million. Within the work budget that took 37 s in the fuzz build; the
+    // memory limit stops it after a small part of those symbols.
+    #[test]
+    fn jbig2_symbols_past_the_memory_limit_stop_the_decode() {
+        let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-5.bin");
+        let (w, h) = (2550, 3305);
+        let max_bytes = Jbig2Budget::of(w, h).max_bytes;
+        assert_eq!(max_bytes, 4 * 80 * 4 * 3305 + (16 << 20));
+        let (res, logs) =
+            omnidoc_testlog::messages(|| decode_jbig2(jbig2_stream(&pdf), None, w, h));
+        assert!(
+            matches!(res, Err(ImageError::Jbig2MemoryLimit { max_bytes: m }) if m == max_bytes),
+            "{:?}",
+            res.as_ref().err()
+        );
+        let want = format!("memory limit of {max_bytes} bytes");
+        assert!(logs.iter().any(|m| m.contains(&want)), "{logs:?}");
     }
 
     #[test]

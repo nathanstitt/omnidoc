@@ -84,6 +84,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   pixel each) for each pixel of the image, at least 2^26, and an allowance for the checks of
   the decoder at each row (16 for each row of the image) and segment (4096). Over the budget
   the image fails to decode with a warning.
+- A JBIG2 image whose symbol dictionary went on past the end of its data decoded symbols of 2.8
+  billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The
+  decoder may now hold at most four page bitmaps and 16 MiB more at once (`memory_limit` of
+  `hayro-jbig2`, which was 1 GiB); over it the image fails to decode with a warning.
 
 ### Performance
 

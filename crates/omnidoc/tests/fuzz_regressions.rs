@@ -41,11 +41,14 @@ fn open_and_write(format: Format, data: Vec<u8>) {
 // fixes of the raster and image extraction code. In open_pdf-4 the symbol
 // data is damaged: hayro-jbig2 0.4 read 2^32 empty height classes of a
 // symbol dictionary past the end of its data (28 s natively, a timeout in
-// the fuzz build).
+// the fuzz build). In open_pdf-5 the symbol data is cut short: its symbol
+// dictionary decoded 2.8 billion pixels of symbols past the end of its data
+// within the work budget (37 s in the fuzz build) until the decoder got a
+// memory limit.
 #[test]
 fn open_pdf_inputs_write_text() {
     let files = inputs("open_pdf");
-    assert_eq!(files.len(), 4);
+    assert_eq!(files.len(), 5);
     for file in files {
         open_and_write(Format::Pdf, std::fs::read(&file).unwrap());
     }
