@@ -458,7 +458,7 @@ pub(crate) fn render_pages(
     let mut first_err = None;
     let mut written = 0;
     for chunk in indices.chunks(opts.raster.workers.map_or(1, NonZeroUsize::get)) {
-        for r in doc.rasterize_pages(chunk, &opts.raster) {
+        for r in doc.image_pixels_pages(chunk, opts) {
             let image = match r.image {
                 Ok(image) => image,
                 Err(e) => {

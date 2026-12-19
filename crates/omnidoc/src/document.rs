@@ -95,7 +95,7 @@ impl OpenOptions {
     }
 
     /// The layout width of a document with no page
-    /// size. A value of 0 or less is ignored.
+    /// size. A value of 0 or less is ignored. An image input ignores it.
     pub fn viewport_width(mut self, px: f64) -> Self {
         self.size_calls.push(SizeCall::Viewport(px));
         if px > 0.0 {
@@ -105,7 +105,8 @@ impl OpenOptions {
     }
 
     /// Pages of this size, which wins over `@page`. A size that is not
-    /// above 0 is ignored.
+    /// above 0 is ignored. An image input ignores it: an image is one page
+    /// of its own pixel size.
     pub fn page_size(mut self, width_pt: f64, height_pt: f64) -> Self {
         self.size_calls.push(SizeCall::Page(width_pt, height_pt));
         if width_pt > 0.0 && height_pt > 0.0 {
@@ -117,7 +118,8 @@ impl OpenOptions {
         self
     }
 
-    /// US Letter pages unless `@page` gives a size.
+    /// US Letter pages unless `@page` gives a size. An image input ignores
+    /// it.
     pub fn default_paged(mut self) -> Self {
         self.size_calls.push(SizeCall::DefaultPaged);
         self.paged = true;
@@ -286,6 +288,12 @@ impl RasterOptions {
             Some(d) if d > 0.0 || d.is_nan() => d,
             _ => 150.0,
         }
+    }
+
+    /// Whether the caller set no resolution: `None`, or a value that is not
+    /// above 0 (NaN too). An image document then takes its own size.
+    pub(crate) fn dpi_unset(&self) -> bool {
+        !matches!(self.dpi, Some(d) if d > 0.0)
     }
 
     fn font_provider(&self) -> Option<Arc<dyn omnidoc_font::Provider>> {
@@ -668,7 +676,7 @@ impl Document {
         let mut opts = self
             .fit_raster(index, opts)
             .map_err(|e| e.context(Op::Rasterize(index)))?;
-        if opts.dpi.is_none() && self.is_raster_image() {
+        if opts.dpi_unset() && self.is_raster_image() {
             opts.dpi = Some(IMAGE_PAGE_DPI);
         }
         // The dpi that the render uses, after the fit and the image default.

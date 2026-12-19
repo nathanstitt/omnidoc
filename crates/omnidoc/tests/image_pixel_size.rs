@@ -1,11 +1,11 @@
 //! An image converted to an image keeps its pixel size and its pixels. The
 //! page of an image document maps 1:1 to the source pixels, so a default
-//! raster (no `dpi`) must not rescale it to 150 dpi (a 1.5625x upscale).
+//! raster (no `dpi`) must not rescale it to 150 dpi (a 2.083x upscale).
 //! A non-image input keeps the 150 dpi default.
 
 use omnidoc::{
     convert, encode_image, AlphaKind, ConvertOptions, Document, Format, ImageOptions, OpenOptions,
-    Pixmap, RasterOptions,
+    Pixmap, RasterOptions, Rgba8,
 };
 
 const W: u32 = 37;
@@ -238,4 +238,122 @@ fn a_page_size_of_the_caller_does_not_resize_an_image() {
         (f64::from(W), f64::from(H))
     );
     assert_eq!(doc.page_count(), 1);
+}
+
+fn convert_with(input: &[u8], to: Format, image: ImageOptions) -> Vec<u8> {
+    let mut out = Vec::new();
+    let opts = ConvertOptions {
+        to,
+        bundled_fonts: true,
+        image,
+        ..Default::default()
+    };
+    convert(input, &mut out, &opts).expect("the conversion works");
+    out
+}
+
+fn with_raster(raster: RasterOptions) -> ImageOptions {
+    ImageOptions {
+        raster,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_dpi_that_is_not_above_zero_is_unset_for_an_image() {
+    let webp = to_image(&translucent_png(), Format::WebP);
+    let (_, _, want) = decode(&webp, Format::WebP);
+    for dpi in [0.0, -5.0, f64::NAN] {
+        let raster = RasterOptions {
+            dpi: Some(dpi),
+            ..Default::default()
+        };
+        let png = convert_with(&webp, Format::Png, with_raster(raster.clone()));
+        let (w, h, got) = decode(&png, Format::Png);
+        assert_eq!((w, h), (W, H), "dpi {dpi}");
+        assert_same_pixels(&got, &want, &format!("dpi {dpi}"));
+        let doc = Document::open_bytes(webp.clone(), OpenOptions::new()).expect("opens");
+        let pix = doc.rasterize_page(0, &raster).expect("rasterizes");
+        assert_eq!((pix.width, pix.height), (W, H), "rasterize at dpi {dpi}");
+    }
+}
+
+#[test]
+fn an_opaque_source_keeps_the_white_page_at_a_set_dpi() {
+    // 150 dpi: the page is 77.08 px wide, so the last column is partly
+    // covered by the image; it is white behind it, not transparent.
+    let png = convert_with(
+        &encode(Format::WebP),
+        Format::Png,
+        with_raster(RasterOptions {
+            dpi: Some(150.0),
+            ..Default::default()
+        }),
+    );
+    let (w, h, px) = decode(&png, Format::Png);
+    assert_eq!((w, h), (78, 48));
+    let i = (w as usize) * 4 - 1;
+    assert_eq!(px[i], 255, "alpha of the last column");
+}
+
+#[test]
+fn a_translucent_source_to_jpeg_is_flattened_on_white() {
+    let src = translucent_png();
+    let (_, _, want) = decode(&src, Format::Png);
+    let (w, h, got) = decode(&to_image(&src, Format::Jpeg), Format::Jpeg);
+    assert_eq!((w, h), (W, H));
+    let i = ((11 * W + 10) * 4) as usize;
+    let a = u32::from(want[i + 3]);
+    for c in 0..3 {
+        let over_white = (u32::from(want[i + c]) * a + 255 * (255 - a)) / 255;
+        let diff = u32::from(got[i + c]).abs_diff(over_white);
+        assert!(diff <= 16, "channel {c}: {} want {over_white}", got[i + c]);
+    }
+    assert_eq!(got[i + 3], 255);
+}
+
+#[test]
+fn an_explicit_background_wins_for_an_image() {
+    let raster = RasterOptions {
+        background: Some(Rgba8::new(255, 0, 0, 255)),
+        ..Default::default()
+    };
+    let webp = convert_with(&translucent_png(), Format::WebP, with_raster(raster));
+    let (_, _, got) = decode(&webp, Format::WebP);
+    // The source pixel (0, 0) is (0, 0, 0) at alpha 100, over red.
+    let want = (255 * (255 - 100) / 255) as u8;
+    assert!(got[0].abs_diff(want) <= 2, "red {} want {want}", got[0]);
+    assert_eq!(got[3], 255);
+}
+
+#[test]
+fn a_set_dpi_keeps_the_alpha_of_a_translucent_source() {
+    let raster = RasterOptions {
+        dpi: Some(144.0),
+        ..Default::default()
+    };
+    let png = convert_with(
+        &to_image(&translucent_png(), Format::WebP),
+        Format::Png,
+        with_raster(raster),
+    );
+    let (w, h, got) = decode(&png, Format::Png);
+    assert_eq!((w, h), (W * 2, H * 2));
+    assert!(got[3].abs_diff(100) <= 1, "alpha {}", got[3]);
+}
+
+#[test]
+fn a_crop_applies_to_the_source_pixels() {
+    let image = ImageOptions {
+        crop: Some(omnidoc::crop::Options {
+            width: 10,
+            height: 10,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let webp = convert_with(&translucent_png(), Format::WebP, image);
+    let (w, h, got) = decode(&webp, Format::WebP);
+    assert_eq!((w, h), (10, 10));
+    assert!(got.chunks_exact(4).all(|p| p[3] < 255), "alpha is kept");
 }

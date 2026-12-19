@@ -251,6 +251,37 @@ mod tests {
         (r.info().width, r.info().height)
     }
 
+    /// A translucent PNG goes to WebP and back through the CLI with each
+    /// pixel exact: the CLI takes the pixels from the library, which does not
+    /// flatten the alpha on white.
+    #[test]
+    fn a_translucent_image_round_trips_through_webp() {
+        let dir = scratch("alpha");
+        let mut buf = Vec::new();
+        let mut enc = png::Encoder::new(&mut buf, 37, 23);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().expect("PNG header");
+        w.write_image_data(&[200, 30, 60, 128].repeat(37 * 23))
+            .expect("PNG data");
+        w.finish().expect("PNG end");
+        std::fs::write(dir.join("in.png"), buf).expect("input");
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        run_args(&["convert", &path("in.png"), &path("mid.webp")]).expect("to webp");
+        run_args(&["convert", &path("mid.webp"), &path("out.png")]).expect("to png");
+        let mut r = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(dir.join("out.png")).expect("PNG file"),
+        ))
+        .read_info()
+        .expect("PNG header");
+        let mut px = vec![0; r.output_buffer_size().expect("PNG size")];
+        let info = r.next_frame(&mut px).expect("PNG frame");
+        assert_eq!((info.width, info.height), (37, 23));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(px[..4], [200, 30, 60, 128]);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
     /// An image converted or rasterized to an image keeps its pixel size,
     /// unless `--dpi` asks for another size.
     #[test]
