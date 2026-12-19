@@ -93,7 +93,11 @@ cargo install cargo-fuzz
 ```
 
 To fill the seed corpora from `testdata/`, and to run one target with its dictionary, run
-these commands from the repository root (CI does the same):
+these commands from the repository root (CI runs from the same working directory). CI does not
+use the dictionary. Its `Seed corpora` step runs `fuzz/seed.sh`. Its `Seed maker and harness
+tests` step runs `cargo +nightly test --manifest-path fuzz/Cargo.toml --lib --bin make_seeds`.
+Its `Replay seeds` step replays the seeds of each target with
+`-runs=0 -timeout=30 -rss_limit_mb=2048` and no dictionary:
 
 ```sh
 fuzz/seed.sh

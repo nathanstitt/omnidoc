@@ -57,7 +57,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - An image is a PNG in its smallest exact form: 1-bit gray for black and white, 8-bit gray, RGB
   or RGBA. This applies to the data URI of an extracted image in the Markdown and HTML output,
   to the images of the SVG writer, and to the PNG that the DOCX, PPTX, EPUB and RTF writers make
-  of a WebP, GIF or HEIC image. Before, each was 8-bit RGB or RGBA. An extracted black-and-white
+  of a WebP or HEIC image (and of a GIF for RTF only; the other three keep a GIF as it is). Before, each was 8-bit RGB or RGBA. An extracted black-and-white
   image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
   The pixels of a PNG do not change.
 
