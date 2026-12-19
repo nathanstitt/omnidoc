@@ -151,6 +151,11 @@ pub enum Error {
     /// The styles part has no `cellXfs` element.
     #[error("styles part has no cellXfs")]
     NoCellXfs,
+    /// A stored child position of an XML tree that no longer holds an
+    /// element. The editor does not give it for any input; it is the
+    /// error in place of a panic.
+    #[error("a stored XML child position holds no element")]
+    StaleIndex,
     /// A date before 1900 or after 9999, which a cell cannot hold.
     #[error("date {0} out of range")]
     DateOutOfRange(String),

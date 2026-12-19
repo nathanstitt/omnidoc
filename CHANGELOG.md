@@ -65,6 +65,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_layout_css::LazySrc` and `ReplacedContent::lazy_src`, `src` and `has_src`: a `src`
   made when a reader first asks for it. `omnidoc_content::Resources::image_size` (default
   `None`): the declared size of an image XObject.
+- `omnidoc_xlsx::Error::StaleIndex`, in place of a panic on a stored XML child position. The
+  editor does not give it for any input. `omnidoc_zip::OwnedArchive` implements `Default` (an
+  archive with no entries).
 
 ### Changed
 
@@ -80,6 +83,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Breaking, kind only: an HTML tree with more than 512 open elements is
   `ErrorKind::TooDeeplyNested`, no longer `ErrorKind::Other`. So is a PDF whose objects or
   page tree nest past the reader limits (`omnidoc_pdf::Error::is_too_deep`).
+- The `omnidoc_xlsx` crate has no `expect` and no `unreachable!` on a production path. No public
+  function changed its signature. `File::new` makes the blank workbook from its parts with no
+  archive round trip, so the entries of its saved package are in name order.
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
 - The XLSX reader reads a `<col>` width that is the default column width of the sheet and has

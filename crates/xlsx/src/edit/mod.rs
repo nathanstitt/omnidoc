@@ -82,7 +82,22 @@ impl File {
 
     /// A blank workbook with one visible sheet, "Sheet1".
     pub fn new() -> File {
-        File::edit(blank_workbook()).expect("the blank workbook opens")
+        // The parts are new parts of an empty package, so no archive has to
+        // be written and read back.
+        File {
+            zip: OwnedArchive::default(),
+            parsed: HashMap::new(),
+            dirty: HashSet::new(),
+            added: BLANK_PARTS
+                .iter()
+                .map(|(name, data)| (name.to_string(), data.as_bytes().to_vec()))
+                .collect(),
+            deleted: HashSet::new(),
+            calc_invalidated: false,
+            shared: None,
+            style_gen: 0,
+            style_cache: None,
+        }
     }
 
     /// The current bytes of a part: a new part, else the first entry of
@@ -258,15 +273,16 @@ impl File {
     /// The workbook `sheet` element with the name, for a change (the
     /// workbook becomes dirty).
     fn sheet_element_mut(&mut self, name: &str) -> Result<&mut Element, Error> {
+        // The check first, so that a missing sheet does not dirty the part.
         self.sheet_element(name)?;
-        let sheets = self
-            .root_mut(WORKBOOK)?
+        self.root_mut(WORKBOOK)?
             .child_mut("sheets")
-            .expect("checked by sheet_element");
-        Ok(sheets
-            .elements_mut()
-            .find(|s| s.attr_or("name", "") == name)
-            .expect("checked by sheet_element"))
+            .and_then(|sheets| {
+                sheets
+                    .elements_mut()
+                    .find(|s| s.attr_or("name", "") == name)
+            })
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))
     }
 
     /// The worksheet part of a sheet element.
@@ -352,7 +368,7 @@ impl File {
         let attr = rel_id_attr(wb);
         let el = wb
             .child_mut("sheets")
-            .expect("checked by sheet_elements")
+            .ok_or(NotXlsx::NoSheets)?
             .create_element("sheet");
         el.create_attr("name", name);
         el.create_attr("sheetId", &sheet_id.to_string());
@@ -383,7 +399,7 @@ impl File {
         let sheets = self
             .root_mut(WORKBOOK)?
             .child_mut("sheets")
-            .expect("checked by sheet_element");
+            .ok_or(NotXlsx::NoSheets)?;
         if let Some(i) = sheets
             .element_indices()
             .into_iter()
@@ -460,7 +476,7 @@ impl File {
         let sheets = self
             .root_mut(WORKBOOK)?
             .child_mut("sheets")
-            .expect("checked by sheet_element");
+            .ok_or(NotXlsx::NoSheets)?;
         let positions = sheets.element_indices();
         // The first element with the name, as `sheet_element` finds it.
         let from = positions
@@ -470,9 +486,9 @@ impl File {
                     .element_at(i)
                     .is_some_and(|e| e.attr_or("name", "") == name)
             })
-            .expect("the sheet is in the list");
+            .ok_or_else(|| Error::SheetNotFound(name.to_string()))?;
         let crate::dom::Node::Element(moved) = sheets.remove_at(positions[from]) else {
-            unreachable!()
+            return Err(Error::StaleIndex);
         };
         let remaining = sheets.element_indices();
         match remaining.get(index as usize) {
@@ -557,10 +573,14 @@ impl File {
         let Ok(root) = self.root_mut(WORKBOOK) else {
             return;
         };
-        let views = root.child_mut("bookViews").expect("read above");
+        let Some(views) = root.child_mut("bookViews") else {
+            return;
+        };
         let idx = views.indices_named("workbookView");
         for (vi, attr, n) in changes {
-            found_mut(views, idx[vi]).create_attr(attr, &n.to_string());
+            if let Ok(view) = found_mut(views, idx[vi]) {
+                view.create_attr(attr, &n.to_string());
+            }
         }
     }
 
@@ -594,13 +614,19 @@ impl File {
             Ok(r) => r,
             Err(_) => return,
         };
-        let dn = root.child_mut("definedNames").expect("read above");
+        let Some(dn) = root.child_mut("definedNames") else {
+            return;
+        };
         let idx = dn.indices_named("definedName");
         let mut drop = Vec::new();
         for (i, n) in changes {
             match n {
                 None => drop.push(idx[i]),
-                Some(n) => found_mut(dn, idx[i]).create_attr("localSheetId", &n.to_string()),
+                Some(n) => {
+                    if let Ok(name) = found_mut(dn, idx[i]) {
+                        name.create_attr("localSheetId", &n.to_string());
+                    }
+                }
             }
         }
         for i in drop.into_iter().rev() {
@@ -629,7 +655,7 @@ impl File {
             let data = self.raw_part("xl/sharedStrings.xml");
             self.shared = Some(crate::parse::parse_shared_strings(data.as_deref()));
         }
-        let shared = self.shared.as_ref().expect("set above");
+        let shared = self.shared.as_deref().unwrap_or_default();
         usize::try_from(idx)
             .ok()
             .and_then(|i| shared.get(i))
@@ -643,20 +669,27 @@ fn is_visible(el: &Element) -> bool {
     matches!(el.attr_or("state", ""), "" | "visible")
 }
 
-/// The child element at a token index that a search of the children of
-/// `parent` gave (`index_of`, `indices_named`, `element_indices`). Such an
-/// index holds an element until the children change.
-pub(crate) fn found(parent: &Element, index: usize) -> &Element {
+/// The child elements with the local name, each with its token index.
+pub(crate) fn indexed<'a>(
+    parent: &'a Element,
+    local: &'a str,
+) -> impl Iterator<Item = (usize, &'a Element)> {
     parent
-        .element_at(index)
-        .expect("a found token index holds an element")
+        .children
+        .iter()
+        .enumerate()
+        .filter_map(move |(i, n)| match n {
+            crate::dom::Node::Element(e) if e.tag == local => Some((i, e)),
+            _ => None,
+        })
 }
 
-/// [`found`], for a change.
-pub(crate) fn found_mut(parent: &mut Element, index: usize) -> &mut Element {
-    parent
-        .element_at_mut(index)
-        .expect("a found token index holds an element")
+/// The child element at a token index that a search of the children of
+/// `parent` gave (`index_of`, `indices_named`, `element_indices`). Such an
+/// index holds an element until the children change; an index that does
+/// not is [`Error::StaleIndex`].
+pub(crate) fn found_mut(parent: &mut Element, index: usize) -> Result<&mut Element, Error> {
+    parent.element_at_mut(index).ok_or(Error::StaleIndex)
 }
 
 /// Removes the child elements that `drop` selects.
@@ -721,24 +754,15 @@ pub(crate) fn rel_id_attr(root: &mut Element) -> String {
     format!("{prefix}:id")
 }
 
-/// The package that [`File::new`] opens.
-fn blank_workbook() -> Vec<u8> {
-    let parts: [(&str, &str); 6] = [
+/// The parts of the package that [`File::new`] makes.
+const BLANK_PARTS: [(&str, &str); 6] = [
         ("[Content_Types].xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\n<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\n<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\n</Types>\n"),
         ("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\n</Relationships>\n"),
         ("xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>\n"),
         ("xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>\n<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\n</Relationships>\n"),
         ("xl/worksheets/sheet1.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>\n"),
         ("xl/styles.xml", MINIMAL_STYLES),
-    ];
-    let mut w = Writer::new();
-    let (time, date) = dos_time(2000, 1, 1, 0, 0, 0);
-    for (name, data) in parts {
-        w.add_deflated(name.as_bytes(), data.as_bytes(), time, date)
-            .expect("a small archive");
-    }
-    w.finish().expect("a small archive")
-}
+];
 
 fn part_error(name: &str, source: crate::dom::XmlError) -> Error {
     Error::Part {
@@ -773,6 +797,20 @@ mod tests {
     fn next_rel_id_does_not_wrap() {
         let p = rels(&["rId1", "rId9223372036854775807", "rId3"]);
         assert_eq!(next_rel_id(p.root().unwrap()), "rId2");
+    }
+
+    // The blank workbook is built from its parts, not from an archive that is
+    // read back; the saved package opens, with every part.
+    #[test]
+    fn blank_workbook_saves_and_opens() {
+        let saved = File::new().save().unwrap();
+        let mut back = File::edit(saved.clone()).unwrap();
+        assert_eq!(back.sheet_names(), ["Sheet1"]);
+        for (name, _) in BLANK_PARTS {
+            assert!(back.part_exists(name), "{name}");
+        }
+        let wb = crate::Workbook::open_bytes(&saved).unwrap();
+        assert_eq!(wb.sheets.len(), 1);
     }
 
     fn sheet_ids(f: &mut File) -> Vec<String> {

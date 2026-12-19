@@ -139,18 +139,17 @@ impl File {
     /// The style table of the current styles tree,
     /// built again after each change through `styles_root`.
     pub(crate) fn resolved_styles(&mut self) -> &StyleTable {
-        if self
-            .style_cache
-            .as_ref()
-            .is_none_or(|(g, _)| *g != self.style_gen)
-        {
-            let data = match self.parsed.get(STYLES) {
-                Some(p) => Some(p.to_bytes()),
-                None => self.raw_part(STYLES),
-            };
-            self.style_cache = Some((self.style_gen, crate::parse::parse_styles(data.as_deref())));
-        }
-        &self.style_cache.as_ref().expect("set above").1
+        let cached = match self.style_cache.take() {
+            Some(c) if c.0 == self.style_gen => c,
+            _ => {
+                let data = match self.parsed.get(STYLES) {
+                    Some(p) => Some(p.to_bytes()),
+                    None => self.raw_part(STYLES),
+                };
+                (self.style_gen, crate::parse::parse_styles(data.as_deref()))
+            }
+        };
+        &self.style_cache.insert(cached).1
     }
 
     /// The default font of the workbook (the font of the Normal style).
@@ -176,9 +175,8 @@ impl File {
         self.root_mut(CONTENT_TYPES)?;
         self.set_part(STYLES, MINIMAL_STYLES.as_bytes())?;
         let rels = self.root_mut(WORKBOOK_RELS)?;
-        rels.create_element("Relationship");
         let id = next_rel_id(rels);
-        let rel = rels.elements_mut().last().expect("just added");
+        let rel = rels.create_element("Relationship");
         rel.create_attr("Id", &id);
         rel.create_attr("Type", REL_STYLES);
         rel.create_attr("Target", "styles.xml");
@@ -386,14 +384,14 @@ impl SheetEdit<'_> {
     pub(super) fn cell_style_index(&mut self, row: i64, col: i64) -> Result<(i64, bool), Error> {
         check_cell(row, col)?;
         let row_el = self.ensure_row(row)?;
-        let c = ensure_cell(row_el, row, col);
+        let c = ensure_cell(row_el, row, col)?;
         Ok((attr_int(c, "s"), c.has_attr("s")))
     }
 
     pub(super) fn set_cell_s(&mut self, row: i64, col: i64, s: i64) -> Result<(), Error> {
         let row_el = self.ensure_row(row)?;
         if let Some(i) = find_cell(row_el, row, col) {
-            super::found_mut(row_el, i).create_attr("s", &s.to_string());
+            super::found_mut(row_el, i)?.create_attr("s", &s.to_string());
         }
         Ok(())
     }
@@ -607,10 +605,7 @@ fn apply_font_patch(font: &mut Element, p: &FontPatch) {
 
 fn apply_fill_patch(fill: &mut Element, p: &FillPatch) {
     // The first child with the local tag `patternFill`.
-    let pf = match fill.index_of("patternFill") {
-        Some(i) => super::found_mut(fill, i),
-        None => fill.create_element("patternFill"),
-    };
+    let pf = fill.ensure_child_in_order("patternFill", &["patternFill"]);
     if let Some(pattern) = &p.pattern {
         if pattern.is_empty() {
             pf.create_attr("patternType", "none");
@@ -693,23 +688,18 @@ pub(super) fn num_fmt_id_for(root: &mut Element, code: &str) -> i64 {
         return id;
     }
     let mut used = Vec::new();
-    match root.child("numFmts") {
-        Some(nfs) => {
-            for nf in nfs.children_named("numFmt") {
-                let id = attr_int(nf, "numFmtId");
-                if nf.attr_or("formatCode", "") == code {
-                    return id;
-                }
-                used.push(id);
+    if let Some(nfs) = root.child("numFmts") {
+        for nf in nfs.children_named("numFmt") {
+            let id = attr_int(nf, "numFmtId");
+            if nf.attr_or("formatCode", "") == code {
+                return id;
             }
-        }
-        None => {
-            root.ensure_child_in_order("numFmts", STYLE_SHEET_ORDER);
+            used.push(id);
         }
     }
     // `numFmtId` is an `xsd:unsignedInt`; the ids below 164 are builtin.
     let id = next_free_id(used, 164, i64::from(u32::MAX));
-    let nfs = root.child_mut("numFmts").expect("present or added");
+    let nfs = root.ensure_child_in_order("numFmts", STYLE_SHEET_ORDER);
     let nf = nfs.create_element("numFmt");
     nf.create_attr("numFmtId", &id.to_string());
     nf.create_attr("formatCode", code);
