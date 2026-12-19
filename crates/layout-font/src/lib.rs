@@ -6,5 +6,5 @@ mod cache;
 mod scan;
 mod system;
 
-pub use cache::FaceCache;
+pub use cache::{FaceCache, DEFAULT_PROVIDER_BUDGET};
 pub use system::{ChainFontProvider, DiskFontProvider, OsFontProvider, SystemFontProvider};

@@ -329,3 +329,31 @@ fn an_svgz_that_inflates_past_its_cap_is_too_large() {
         .expect("over the cap");
     assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
 }
+
+/// An installed font that does not fit the installed font budget is not
+/// loaded: the text takes the bundled serif, with a log line.
+#[test]
+fn installed_font_over_the_budget_is_skipped() {
+    let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../layout-font/testdata");
+    let provider = std::sync::Arc::new(omnidoc_layout_font::DiskFontProvider { dir: fonts.into() });
+    let html = b"<p style=\"font-family: webfont\">text</p>";
+    let open = |opts: OpenOptions| {
+        omnidoc_testlog::capture(|| {
+            Document::open_bytes_as(
+                Format::Html,
+                html.to_vec(),
+                opts.system_font_provider(provider.clone()),
+            )
+            .expect("it opens")
+        })
+        .1
+    };
+    let fits = open(OpenOptions::new());
+    assert!(!fits.contains("budget"), "{fits}");
+    let over = open(OpenOptions::new().installed_font_budget(1000));
+    assert!(
+        over.contains("\"webfont\": skipped") && over.contains("budget of 1000 bytes"),
+        "{over}"
+    );
+    assert!(over.contains("no face for \"webfont\""), "{over}");
+}

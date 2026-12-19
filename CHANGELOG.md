@@ -73,6 +73,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   archive with no entries).
 - `omnidoc_font::Face::load_sfnt_vec` (a face that keeps the bytes of an SFNT with no copy) and
   `omnidoc_font::Face::sfnt_family_name` (the family name from the `name` table only).
+- `OpenOptions::installed_font_budget`: the most bytes of installed font files that an HTML
+  document may load. A file that does not fit is skipped with a log line, as if its family were
+  not installed. The default is `omnidoc_layout_font::DEFAULT_PROVIDER_BUDGET` (512 MiB), set on
+  a `FaceCache` with `FaceCache::set_provider_budget`.
 
 ### Changed
 

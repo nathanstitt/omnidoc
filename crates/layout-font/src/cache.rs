@@ -30,7 +30,20 @@ struct State {
     /// lookups share one face, so the memory is one copy of each file that
     /// was used, not one for each lookup.
     provider_faces: Vec<Arc<Face>>,
+    /// The most bytes of font files that the faces of the provider may
+    /// hold; see [`FaceCache::set_provider_budget`].
+    provider_budget: usize,
+    /// The bytes of font files that `provider_faces` hold.
+    provider_bytes: usize,
 }
+
+/// The default of [`FaceCache::set_provider_budget`]: 512 MiB. It holds
+/// the largest emoji font of a common system (Apple Color Emoji, 192 MB)
+/// and about five large CJK collections beside it (STHeiti, Apple SD
+/// Gothic Neo and Songti on macOS are 55 to 67 MB each), which is more
+/// scripts than a normal document has. It stops a document that names
+/// every installed family from loading every font of the system.
+pub const DEFAULT_PROVIDER_BUDGET: usize = 512 << 20;
 
 /// Resolves a family name and a style to a face, and keeps the answer (a
 /// miss too). It is safe to use from more than one thread.
@@ -159,7 +172,10 @@ impl FaceCache {
                 .push(ff.clone());
         }
         FaceCache {
-            state: Mutex::new(State::default()),
+            state: Mutex::new(State {
+                provider_budget: DEFAULT_PROVIDER_BUDGET,
+                ..State::default()
+            }),
             font_faces,
             loader,
             sys,
@@ -195,6 +211,15 @@ impl FaceCache {
         state.fallback_dir = Some(dir.into());
         state.dir_faces = None;
         state.fallbacks.clear();
+    }
+
+    /// Sets the most bytes of font files that the faces from the font
+    /// provider (the installed fonts) may hold together. A file that does
+    /// not fit is skipped with a log line, and the lookup goes on to the
+    /// next family, as for a family that is not installed. A file that
+    /// was loaded stays. The default is [`DEFAULT_PROVIDER_BUDGET`].
+    pub fn set_provider_budget(&self, bytes: usize) {
+        self.lock().provider_budget = bytes;
     }
 
     /// A face that has a glyph for the character `r`, for text whose own
@@ -365,9 +390,25 @@ impl FaceCache {
         {
             return Some(face.clone());
         }
+        let size = raw.len();
+        if state
+            .provider_bytes
+            .checked_add(size)
+            .is_none_or(|n| n > state.provider_budget)
+        {
+            let (used, budget) = (state.provider_bytes, state.provider_budget);
+            self.log(|| {
+                format!(
+                    "font provider {family:?}: skipped, its {size} bytes pass the budget of \
+                     {budget} bytes for installed fonts ({used} used)"
+                )
+            });
+            return None;
+        }
         match Face::load_sfnt_vec(raw) {
             Ok(face) => {
                 let face = Arc::new(face);
+                state.provider_bytes += size;
                 state.provider_faces.push(face.clone());
                 Some(face)
             }
@@ -642,6 +683,63 @@ mod tests {
             assert!(Arc::ptr_eq(&first, &fallback), "fallback {style:?}");
             assert!(Arc::ptr_eq(&first, &named), "family {style:?}");
         }
+    }
+
+    /// A provider of some families, each one file.
+    struct Families(Vec<(&'static str, Vec<u8>)>);
+
+    impl Provider for Families {
+        fn load_styled(&self, family: &str, _: bool, _: bool) -> Option<Vec<u8>> {
+            self.0
+                .iter()
+                .find(|(f, _)| *f == family)
+                .map(|(_, d)| d.clone())
+        }
+    }
+
+    impl SystemFontProvider for Families {
+        fn load_local(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+        fn as_provider(&self) -> Option<&dyn Provider> {
+            Some(self)
+        }
+    }
+
+    // The installed fonts that a document may load are bounded: a
+    // document that names (or falls back to) many installed families
+    // must not load each font of the system. Over the budget a face is
+    // skipped with a log line, and the lookup goes on to the next family.
+    #[test]
+    fn provider_budget() {
+        let composite = std::fs::read(fonts_dir().join("composite.ttf")).unwrap();
+        let (web, comp) = (
+            Face::load_sfnt(&webfont()).unwrap(),
+            Face::load_sfnt(&composite).unwrap(),
+        );
+        let r = (' '..='\u{FFFF}')
+            .find(|&r| has_glyph(&comp, r) && !has_glyph(&web, r))
+            .unwrap();
+        let families = Arc::new(Families(vec![
+            ("Noto Sans", webfont()),
+            ("DejaVu Sans", composite),
+        ]));
+        // With room for both files, the second family has the character.
+        let c = FaceCache::with_fonts(&[], None, Some(families.clone()));
+        assert!(c.resolve_fallback(r, "Nonesuch", REGULAR).is_some());
+
+        let c = FaceCache::with_fonts(&[], None, Some(families));
+        c.set_provider_budget(webfont().len());
+        let logs = omnidoc_testlog::lines(|| {
+            assert!(c.resolve_fallback(r, "Nonesuch", REGULAR).is_none());
+        });
+        assert_eq!(logs.len(), 1, "{logs:?}");
+        assert!(
+            logs[0].contains("DejaVu Sans") && logs[0].contains("budget"),
+            "{logs:?}"
+        );
+        // A face that is loaded costs nothing more for a second lookup.
+        assert!(c.resolve("Noto Sans", BOLD).unwrap().is_open_type());
     }
 
     #[test]

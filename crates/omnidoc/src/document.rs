@@ -9,6 +9,7 @@ use omnidoc_layout::Pages;
 use omnidoc_layout_css::{build, propagate_canvas_background, BoxNode, Engine, PagedConfig};
 use omnidoc_layout_font::{
     ChainFontProvider, DiskFontProvider, FaceCache, OsFontProvider, SystemFontProvider,
+    DEFAULT_PROVIDER_BUDGET,
 };
 use omnidoc_layout_paint::paint_page;
 use omnidoc_raster::RasterDevice;
@@ -55,6 +56,8 @@ pub struct OpenOptions {
     image_pixel_limit: u64,
     /// See [`OpenOptions::jbig2_dictionary_bytes`].
     jbig2_dictionary_bytes: usize,
+    /// See [`OpenOptions::installed_font_budget`].
+    installed_font_budget: usize,
     /// The size options in the order of the calls: a frontend that puts a
     /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
@@ -84,6 +87,7 @@ impl Default for OpenOptions {
             sheet_cell_budget: omnidoc_xlsx::MAX_GRID_CELLS,
             image_pixel_limit: MAX_IMAGE_PIXELS,
             jbig2_dictionary_bytes: omnidoc_raster::JBIG2_DICTIONARY_BYTES,
+            installed_font_budget: DEFAULT_PROVIDER_BUDGET,
             size_calls: Vec::new(),
         }
     }
@@ -246,6 +250,18 @@ impl OpenOptions {
     /// (32 MiB).
     pub fn jbig2_dictionary_bytes(mut self, bytes: usize) -> Self {
         self.jbig2_dictionary_bytes = bytes;
+        self
+    }
+
+    /// The most bytes of installed font files (the faces of the system
+    /// font provider) that an HTML document may load, summed over the
+    /// files. Each file counts once, for all its styles and lookups. A
+    /// file that does not fit is skipped with a log line, and the text
+    /// takes the next family or fallback, as if the family were not
+    /// installed. The default is
+    /// [`omnidoc_layout_font::DEFAULT_PROVIDER_BUDGET`] (512 MiB).
+    pub fn installed_font_budget(mut self, bytes: usize) -> Self {
+        self.installed_font_budget = bytes;
         self
     }
 
@@ -1311,6 +1327,7 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
         None => default_font_provider(&opts),
     };
     let faces = Arc::new(FaceCache::with_fonts(&tree.faces, loader.clone(), sys));
+    faces.set_provider_budget(opts.installed_font_budget);
     if let Some(dir) = &opts.fallback_font_dir {
         faces.set_fallback_dir(dir.as_str());
     }

@@ -728,7 +728,10 @@ bullet's design rationale is in its PR:
   Bundled mode (`OpenOptions::bundled_fonts`) skips installed fonts, unless the caller supplies a provider,
   but keeps the supplied directory. A directory face serves every style (no bold/italic
   selection). The directory skips font collections (`.ttc`, `.otc`) and unreadable files with a log. Answers cache
-  per (rune, family list, style). A fallback glyph carries the face it resolved from, since a GID is
+  per (rune, family list, style). The installed font files that a document loads are bounded by
+  `OpenOptions::installed_font_budget` (default 512 MiB, each file counted once): a file that does
+  not fit is skipped with a log line, and the lookup goes on as if the family were not installed.
+  A fallback glyph carries the face it resolved from, since a GID is
   only meaningful against its own face.
 - **Vertical font metrics** (`crates/font` `program.rs`, `face.rs`): `Face::glyph_v_advance` and
   `Face::v_metrics` expose `vmtx`/`vhea` alongside the horizontal `glyph_advance`/`metrics`, for
