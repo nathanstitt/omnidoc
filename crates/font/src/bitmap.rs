@@ -3,6 +3,8 @@
 
 use omnidoc_render::{AlphaKind, Pixmap};
 
+use crate::sfnt::TableBytes;
+
 /// A colour glyph as an image, from one strike of the font.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorBitmap {
@@ -90,13 +92,14 @@ fn strike_order(n: usize, first: usize) -> impl Iterator<Item = usize> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct SbixTable {
-    raw: Vec<u8>,
+    raw: TableBytes,
     /// (ppem, offset of the strike)
     strikes: Vec<(f64, usize)>,
 }
 
 impl SbixTable {
-    pub(crate) fn parse(b: &[u8], num_glyphs: usize) -> Option<SbixTable> {
+    pub(crate) fn parse(raw: TableBytes, num_glyphs: usize) -> Option<SbixTable> {
+        let b: &[u8] = &raw;
         if b.len() < 8 || num_glyphs == 0 {
             return None;
         }
@@ -110,10 +113,12 @@ impl SbixTable {
             .map(|off| (f64::from(be16(b, off)), off))
             .filter(|&(ppem, _)| ppem > 0.0)
             .collect();
-        (!strikes.is_empty()).then(|| SbixTable {
-            raw: b.to_vec(),
-            strikes,
-        })
+        (!strikes.is_empty()).then_some(SbixTable { raw, strikes })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn buffers(&self) -> Vec<&[u8]> {
+        vec![&self.raw]
     }
 
     pub(crate) fn bitmap_for(
@@ -177,35 +182,41 @@ struct CbdtStrike {
 
 #[derive(Debug, Clone)]
 pub(crate) struct CbdtTable {
-    cblc: Vec<u8>,
-    cbdt: Vec<u8>,
+    cblc: TableBytes,
+    cbdt: TableBytes,
     strikes: Vec<CbdtStrike>,
 }
 
 impl CbdtTable {
-    pub(crate) fn parse(cblc: &[u8], cbdt: &[u8]) -> Option<CbdtTable> {
-        if cblc.len() < 8 || cbdt.len() < 4 {
+    pub(crate) fn parse(cblc: TableBytes, cbdt: TableBytes) -> Option<CbdtTable> {
+        let loc: &[u8] = &cblc;
+        if loc.len() < 8 || cbdt.len() < 4 {
             return None;
         }
-        let n = be32(cblc, 4) as usize;
-        if n == 0 || !within(cblc, 8, n.checked_mul(48)?) {
+        let n = be32(loc, 4) as usize;
+        if n == 0 || !within(loc, 8, n.checked_mul(48)?) {
             return None;
         }
         // A BitmapSize record is 48 bytes; ppemX is at 44.
         let strikes: Vec<_> = (0..n)
             .map(|i| 8 + i * 48)
-            .filter(|&r| cblc[r + 44] > 0)
+            .filter(|&r| loc[r + 44] > 0)
             .map(|r| CbdtStrike {
-                ppem: f64::from(cblc[r + 44]),
-                index_array: be32(cblc, r) as usize,
-                num_index_sub_tables: be32(cblc, r + 8) as usize,
+                ppem: f64::from(loc[r + 44]),
+                index_array: be32(loc, r) as usize,
+                num_index_sub_tables: be32(loc, r + 8) as usize,
             })
             .collect();
-        (!strikes.is_empty()).then(|| CbdtTable {
-            cblc: cblc.to_vec(),
-            cbdt: cbdt.to_vec(),
+        (!strikes.is_empty()).then_some(CbdtTable {
+            cblc,
+            cbdt,
             strikes,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn buffers(&self) -> Vec<&[u8]> {
+        vec![&self.cblc, &self.cbdt]
     }
 
     pub(crate) fn bitmap_for(&self, gid: u16, size_pt: f64) -> Option<ColorBitmap> {
@@ -311,11 +322,12 @@ mod tests {
     // Malformed bitmap tables give no table.
     #[test]
     fn malformed_tables() {
-        assert!(SbixTable::parse(&[0; 7], 10).is_none());
-        assert!(SbixTable::parse(&[0; 64], 0).is_none());
-        assert!(SbixTable::parse(&[0, 1, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF], 10).is_none());
-        assert!(CbdtTable::parse(&[0; 7], &[0; 4]).is_none());
-        assert!(CbdtTable::parse(&[0, 3, 0, 0, 0, 0, 0, 9, 0, 0], &[0; 4]).is_none());
+        let t = TableBytes::from_slice;
+        assert!(SbixTable::parse(t(&[0; 7]), 10).is_none());
+        assert!(SbixTable::parse(t(&[0; 64]), 0).is_none());
+        assert!(SbixTable::parse(t(&[0, 1, 0, 1, 0xFF, 0xFF, 0xFF, 0xFF]), 10).is_none());
+        assert!(CbdtTable::parse(t(&[0; 7]), t(&[0; 4])).is_none());
+        assert!(CbdtTable::parse(t(&[0, 3, 0, 0, 0, 0, 0, 9, 0, 0]), t(&[0; 4])).is_none());
         assert!(decode_png(b"not a png").is_none());
     }
 }

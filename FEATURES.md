@@ -524,7 +524,11 @@ bullet's design rationale is in its PR:
   preferring a larger one so the image is downscaled rather than enlarged; these do NOT scale like
   outlines. A `.ttc` collection resolves its first face's tables. Emoji in ordinary prose reach an
   **installed** colour font through the script-fallback chain (Apple Color Emoji, Segoe UI Emoji,
-  Noto Color Emoji…), because a colour emoji font is far too large to bundle. On a host with none,
+  Noto Color Emoji…), because a colour emoji font is far too large to bundle. A face holds its font
+  file once: the colour tables are ranges of it, an installed collection face is read table by
+  table, and each installed file is one face for all styles and lookups, so the memory of emoji
+  text is about the size of the emoji font (192 MB for Apple Color Emoji), not a multiple of it. On
+  a host with none,
   the run degrades to the missing-glyph path. A colour glyph keeps the FONT's palette rather than
   the CSS `color`, unless the font opts a layer into the foreground via the palette sentinel.
   Showcase §36. Not modeled: **sweep (conic) gradients** and **composite paints**, refused as a
@@ -929,7 +933,9 @@ bullet's design rationale is in its PR:
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 
 - A second `Device` (`PageDevice`) that emits a real PDF with **selectable/searchable text**. TrueType goes
-  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`; the bundled substitutes
+  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`. An embedded SFNT has no
+  colour or bitmap tables (`sbix`, `CBDT`/`CBLC`, `COLR`/`CPAL`, `SVG `, `EBDT`/`EBLC`/`EBSC`,
+  `bdat`): a reader draws only outlines, and the writer draws colour glyphs itself. The bundled substitutes
   go out as simple `/Type1` with `/FontFile` (codes in the order of first use, at most 256); an
   OpenType CFF face goes out as `/FontFile3 /OpenType`. Every face carries `/ToUnicode`. Pages are painted
   on `PdfOptions::workers` threads, and the output does not change with the number of threads.

@@ -3,6 +3,8 @@
 
 use omnidoc_render::Rgba8;
 
+use crate::sfnt::TableBytes;
+
 /// One layer of a colour glyph: an outline glyph and its fill.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColorLayer {
@@ -104,7 +106,7 @@ fn within(b: &[u8], off: usize, n: usize) -> bool {
 #[derive(Debug, Clone)]
 pub(crate) struct ColrTable {
     version: u16,
-    raw: Vec<u8>,
+    raw: TableBytes,
     base_v0: usize,
     layers_v0: usize,
     num_base: usize,
@@ -154,7 +156,13 @@ impl CpalTable {
 }
 
 impl ColrTable {
-    pub(crate) fn parse(b: &[u8]) -> Option<ColrTable> {
+    #[cfg(test)]
+    pub(crate) fn buffers(&self) -> Vec<&[u8]> {
+        vec![&self.raw]
+    }
+
+    pub(crate) fn parse(raw: TableBytes) -> Option<ColrTable> {
+        let b: &[u8] = &raw;
         if b.len() < 14 {
             return None;
         }
@@ -175,7 +183,7 @@ impl ColrTable {
         }
         Some(ColrTable {
             version,
-            raw: b.to_vec(),
+            raw,
             base_v0,
             layers_v0,
             num_base,
@@ -635,11 +643,12 @@ mod tests {
     // Malformed COLR and CPAL tables give no table.
     #[test]
     fn malformed_tables() {
-        assert!(ColrTable::parse(&[0; 13]).is_none());
-        assert!(ColrTable::parse(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).is_none()); // v1, too short
+        let t = TableBytes::from_slice;
+        assert!(ColrTable::parse(t(&[0; 13])).is_none());
+        assert!(ColrTable::parse(t(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).is_none()); // v1, too short
         let mut colr = vec![0u8; 14];
         colr[3] = 9; // 9 base records at offset 0: out of range
-        assert!(ColrTable::parse(&colr).is_none());
+        assert!(ColrTable::parse(t(&colr)).is_none());
         assert!(CpalTable::parse(&[0; 11]).is_none());
         assert!(CpalTable::parse(&[0; 14]).is_none()); // no entries
     }

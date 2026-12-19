@@ -24,6 +24,12 @@ struct State {
     fallback_dir: Option<PathBuf>,
     /// The faces of the fallback directory; `None` until it is read.
     dir_faces: Option<Vec<Arc<Face>>>,
+    /// Each face that the font provider gave, one for each file. A family
+    /// with no bold or italic file gives the same file for each style, and
+    /// the same family is looked up by name and as a fallback: these
+    /// lookups share one face, so the memory is one copy of each file that
+    /// was used, not one for each lookup.
+    provider_faces: Vec<Arc<Face>>,
 }
 
 /// Resolves a family name and a style to a face, and keeps the answer (a
@@ -177,7 +183,7 @@ impl FaceCache {
         if let Some(entry) = state.faces.get(&key) {
             return entry.clone();
         }
-        let face = self.resolve_list(family, style);
+        let face = self.resolve_list(&mut state, family, style);
         state.faces.insert(key, face.clone());
         face
     }
@@ -216,9 +222,9 @@ impl FaceCache {
         let with_glyph = |face: Option<Arc<Face>>| face.filter(|f| has_glyph(f, r));
         for name in split_family_list(family) {
             let key = format!("\0single:{}", normalize_family(name));
-            let face = self.cached(state, key, style, || {
+            let face = self.cached(state, key, style, |state| {
                 self.resolve_font_face(name, style)
-                    .or_else(|| self.resolve_provider(name, style))
+                    .or_else(|| self.resolve_provider(state, name, style))
                     .or_else(|| Face::load_standard(name, style).map(Arc::new))
             });
             if let Some(face) = with_glyph(face) {
@@ -226,7 +232,7 @@ impl FaceCache {
             }
         }
         if let Some(script) = fallback_script_of(r) {
-            let face = self.cached(state, format!("\0fallback:{script}"), style, || {
+            let face = self.cached(state, format!("\0fallback:{script}"), style, |_| {
                 Face::load_script_fallback(u32::from(r), style).map(Arc::new)
             });
             if let Some(face) = with_glyph(face) {
@@ -247,7 +253,9 @@ impl FaceCache {
         };
         for name in emoji.iter().chain(&SYSTEM_FALLBACK_FAMILIES) {
             let key = format!("\0installed:{}", normalize_family(name));
-            let face = self.cached(state, key, style, || self.resolve_provider(name, style));
+            let face = self.cached(state, key, style, |state| {
+                self.resolve_provider(state, name, style)
+            });
             if let Some(face) = with_glyph(face) {
                 return Some(face);
             }
@@ -261,9 +269,15 @@ impl FaceCache {
         state: &mut State,
         key: String,
         style: Style,
-        load: impl FnOnce() -> Entry,
+        load: impl FnOnce(&mut State) -> Entry,
     ) -> Entry {
-        state.faces.entry((key, style)).or_insert_with(load).clone()
+        let key = (key, style);
+        if let Some(entry) = state.faces.get(&key) {
+            return entry.clone();
+        }
+        let entry = load(state);
+        state.faces.insert(key, entry.clone());
+        entry
     }
 
     /// The faces of the fallback directory. The directory is read one time;
@@ -307,7 +321,7 @@ impl FaceCache {
                         continue;
                     }
                 };
-                match Face::load_sfnt(&data) {
+                match Face::load_sfnt_vec(data) {
                     Ok(face) => faces.push(Arc::new(face)),
                     Err(e) => self.log(|| {
                         format!(
@@ -321,11 +335,11 @@ impl FaceCache {
         })
     }
 
-    fn resolve_list(&self, family: &str, style: Style) -> Option<Arc<Face>> {
+    fn resolve_list(&self, state: &mut State, family: &str, style: Style) -> Option<Arc<Face>> {
         for name in split_family_list(family) {
             let face = self
                 .resolve_font_face(name, style)
-                .or_else(|| self.resolve_provider(name, style))
+                .or_else(|| self.resolve_provider(state, name, style))
                 .or_else(|| Face::load_standard(name, style).map(Arc::new));
             if face.is_some() {
                 return face;
@@ -339,12 +353,24 @@ impl FaceCache {
         Some(Arc::new(face))
     }
 
-    /// A face from the font provider, by family and style.
-    fn resolve_provider(&self, family: &str, style: Style) -> Option<Arc<Face>> {
+    /// A face from the font provider, by family and style. A file that an
+    /// earlier lookup loaded gives the face of that lookup.
+    fn resolve_provider(&self, state: &mut State, family: &str, style: Style) -> Option<Arc<Face>> {
         let provider = self.sys.as_ref()?.as_provider()?;
         let raw = provider.load_styled(family, style.bold, style.italic)?;
-        match Face::load_sfnt(&raw) {
-            Ok(face) => Some(Arc::new(face)),
+        if let Some(face) = state
+            .provider_faces
+            .iter()
+            .find(|f| f.program_bytes().0 == raw.as_slice())
+        {
+            return Some(face.clone());
+        }
+        match Face::load_sfnt_vec(raw) {
+            Ok(face) => {
+                let face = Arc::new(face);
+                state.provider_faces.push(face.clone());
+                Some(face)
+            }
             Err(e) => {
                 self.log(|| {
                     format!(
@@ -385,7 +411,7 @@ impl FaceCache {
                     None
                 };
                 let Some(raw) = raw else { continue };
-                match Face::load_sfnt(&raw) {
+                match Face::load_sfnt_vec(raw) {
                     Ok(face) => return Some(Arc::new(face)),
                     Err(e) => self.log(|| {
                         format!("@font-face {family:?}: decode failed: {}", ErrorChain(&e))
@@ -573,6 +599,48 @@ mod tests {
         }
         fn as_provider(&self) -> Option<&dyn Provider> {
             Some(self)
+        }
+    }
+
+    // An installed family with one file gives the same bytes for each
+    // style. The cache keeps one face for them: an emoji font is hundreds of
+    // megabytes, and bold, italic and plain emoji in one document must not
+    // keep a copy for each style.
+    #[test]
+    fn one_face_for_the_same_file_in_each_style() {
+        let emoji = std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf"),
+        )
+        .unwrap();
+        let face = Face::load_sfnt(&emoji).unwrap();
+        let r = ('\u{1F300}'..='\u{1FAFF}')
+            .find(|&r| has_glyph(&face, r))
+            .unwrap();
+        let stub = Arc::new(Stub {
+            family: "Noto Color Emoji",
+            data: emoji,
+            calls: AtomicUsize::new(0),
+        });
+        let c = FaceCache::with_fonts(&[], None, Some(stub));
+        let styles = [
+            REGULAR,
+            BOLD,
+            Style {
+                bold: false,
+                italic: true,
+            },
+            Style {
+                bold: true,
+                italic: true,
+            },
+        ];
+        let first = c.resolve_fallback(r, "Nonesuch", REGULAR).unwrap();
+        for style in styles {
+            let fallback = c.resolve_fallback(r, "Nonesuch", style).unwrap();
+            let named = c.resolve("Noto Color Emoji", style).unwrap();
+            assert!(Arc::ptr_eq(&first, &fallback), "fallback {style:?}");
+            assert!(Arc::ptr_eq(&first, &named), "family {style:?}");
         }
     }
 

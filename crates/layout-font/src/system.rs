@@ -1,6 +1,7 @@
 //! Font providers: a directory of font files, and the fonts of the
 //! operating system.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use omnidoc_font::{Face, Provider};
@@ -129,7 +130,9 @@ impl OsFontProvider {
     /// Reports whether a font file is the family that was requested. A
     /// file whose name cannot be read is accepted.
     fn declares_family(&self, data: &[u8], family: &str, filename: &str) -> bool {
-        let Some(declared) = Face::load_sfnt(data).ok().and_then(|f| f.family_name()) else {
+        // Only the `name` table is read: a face would parse the whole font
+        // and hold a second copy of it.
+        let Some(declared) = Face::sfnt_family_name(data) else {
             return true;
         };
         if family_matches(&declared, family) {
@@ -169,8 +172,8 @@ impl Provider for OsFontProvider {
             return None;
         };
         let filename = path.to_string_lossy().into_owned();
-        let data = match std::fs::read(&path) {
-            Ok(data) => data,
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
             Err(e) => {
                 self.log(|| format!("osfont: read {filename:?} for {family:?}: {e}"));
                 return None;
@@ -178,7 +181,7 @@ impl Provider for OsFontProvider {
         };
         // The callers read the first face of a file, so the face of a
         // collection that the query found becomes a file of its own.
-        let Some(data) = collection_face(data, index) else {
+        let Some(data) = collection_face(&mut file, index) else {
             self.log(|| format!("osfont: face {index} of {filename:?} cannot be read"));
             return None;
         };
@@ -192,42 +195,63 @@ impl Provider for OsFontProvider {
 /// directory of the face and its tables are copied to a new file, each
 /// table on a 4-byte boundary (OpenType, "Font Collections"). `None` if the
 /// face is not there or its directory points past the end of the file.
-fn collection_face(data: Vec<u8>, index: u32) -> Option<Vec<u8>> {
-    if data.get(..4) != Some(b"ttcf") {
-        return (index == 0).then_some(data);
+///
+/// Only the tables of the face are read, into the one buffer that is the
+/// answer. An emoji collection is about 200 MB: to read the whole file and
+/// then copy a face out of it holds two or three copies at one time.
+fn collection_face<R: Read + Seek>(r: &mut R, index: u32) -> Option<Vec<u8>> {
+    let file_len = r.seek(SeekFrom::End(0)).ok()?;
+    r.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = [0u8; 12];
+    if file_len < 12 || r.read_exact(&mut head).is_err() || &head[..4] != b"ttcf" {
+        if index != 0 {
+            return None;
+        }
+        r.seek(SeekFrom::Start(0)).ok()?;
+        let mut data = Vec::with_capacity(usize::try_from(file_len).ok()?);
+        r.read_to_end(&mut data).ok()?;
+        return Some(data);
     }
-    let be16 = |at: usize| -> Option<usize> {
-        let b = data.get(at..at.checked_add(2)?)?;
-        Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
-    };
-    let be32 = |at: usize| -> Option<usize> {
-        let b = data.get(at..at.checked_add(4)?)?;
-        usize::try_from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok()
-    };
-    let index = usize::try_from(index).ok()?;
-    if index >= be32(8)? {
+    let be16 = |b: &[u8], at: usize| usize::from(u16::from_be_bytes([b[at], b[at + 1]]));
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    if index >= be32(&head, 8) {
         return None;
     }
-    let dir = be32(12usize.checked_add(index.checked_mul(4)?)?)?;
-    let num_tables = be16(dir.checked_add(4)?)?;
-    let records = dir.checked_add(12)?;
+    let mut word = [0u8; 4];
+    r.seek(SeekFrom::Start(12 + 4 * u64::from(index))).ok()?;
+    r.read_exact(&mut word).ok()?;
+    r.seek(SeekFrom::Start(u64::from(be32(&word, 0)))).ok()?;
+    let mut dir = [0u8; 12];
+    r.read_exact(&mut dir).ok()?;
+    let num_tables = be16(&dir, 4);
+    let mut records = vec![0u8; 16 * num_tables];
+    r.read_exact(&mut records).ok()?;
     let header_len = 12 + 16 * num_tables;
-    let mut out = data.get(dir..dir.checked_add(12)?)?.to_vec();
-    let mut tables = Vec::new();
-    let mut at = header_len;
-    for i in 0..num_tables {
-        let rec_at = records.checked_add(16 * i)?;
-        let rec = data.get(rec_at..rec_at.checked_add(16)?)?;
-        let (start, len) = (be32(rec_at + 8)?, be32(rec_at + 12)?);
-        let table = data.get(start..start.checked_add(len)?)?;
-        out.extend_from_slice(&rec[..8]);
-        out.extend_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
-        out.extend_from_slice(&rec[12..16]);
-        tables.extend_from_slice(table);
-        tables.resize(tables.len().next_multiple_of(4), 0);
-        at = header_len.checked_add(tables.len())?;
+    // The size of the answer, so that the buffer grows one time. A table
+    // past the end of the file fails below; the file length bounds the
+    // allocation for a directory that claims more.
+    let size = records.chunks_exact(16).try_fold(header_len, |n, rec| {
+        let len = usize::try_from(be32(rec, 12)).ok()?;
+        n.checked_add(len.checked_next_multiple_of(4)?)
+    })?;
+    let cap = size.min(usize::try_from(file_len).ok()?.saturating_add(header_len));
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(&dir);
+    out.resize(header_len, 0);
+    for (i, rec) in records.chunks_exact(16).enumerate() {
+        let (start, len) = (be32(rec, 8), be32(rec, 12));
+        let at = out.len();
+        r.seek(SeekFrom::Start(u64::from(start))).ok()?;
+        r.by_ref().take(u64::from(len)).read_to_end(&mut out).ok()?;
+        if out.len() - at != usize::try_from(len).ok()? {
+            return None;
+        }
+        let entry = &mut out[12 + 16 * i..28 + 16 * i];
+        entry[..8].copy_from_slice(&rec[..8]);
+        entry[8..12].copy_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
+        entry[12..].copy_from_slice(&rec[12..]);
+        out.resize(out.len().next_multiple_of(4), 0);
     }
-    out.extend_from_slice(&tables);
     Some(out)
 }
 
@@ -312,6 +336,7 @@ pub(crate) fn family_matches(declared: &str, want: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn chain_asks_in_order() {
@@ -449,17 +474,21 @@ mod tests {
         let families = fonts.each_ref().map(|f| family_of(f));
         assert_ne!(families[0], families[1]);
         let ttc = make_collection(&fonts);
+        let face_of = |data: &[u8], index: u32| collection_face(&mut Cursor::new(data), index);
         for (index, want) in families.iter().enumerate() {
-            let face = collection_face(ttc.clone(), index as u32).unwrap();
+            let face = face_of(&ttc, index as u32).unwrap();
             assert_eq!(&family_of(&face), want, "face {index}");
+            assert_eq!(
+                omnidoc_font::parse_sfnt_tables(&face).unwrap().0,
+                omnidoc_font::parse_sfnt_tables(&fonts[index]).unwrap().0,
+                "face {index}"
+            );
         }
-        assert_eq!(collection_face(ttc.clone(), 2), None);
-        assert_eq!(collection_face(ttc[..40].to_vec(), 1), None, "cut");
-        assert_eq!(
-            collection_face(fonts[0].clone(), 0).as_ref(),
-            Some(&fonts[0])
-        );
-        assert_eq!(collection_face(fonts[0].clone(), 1), None);
+        assert_eq!(face_of(&ttc, 2), None);
+        assert_eq!(face_of(&ttc[..40], 1), None, "cut");
+        assert_eq!(face_of(&ttc[..ttc.len() - 8], 1), None, "last table cut");
+        assert_eq!(face_of(&fonts[0], 0).as_ref(), Some(&fonts[0]));
+        assert_eq!(face_of(&fonts[0], 1), None);
     }
 
     /// The bold face of Helvetica is face 1 of `Helvetica.ttc` on macOS.

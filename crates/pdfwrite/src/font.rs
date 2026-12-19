@@ -163,6 +163,15 @@ impl FontEmbedder {
     }
 }
 
+/// Tables of colour glyphs and bitmap strikes. A PDF reader draws only the
+/// outlines of an embedded font (ISO 32000-1 9.9), and the writer draws a
+/// colour glyph as an image or as layers of outlines. In an emoji font
+/// these tables are almost the whole file (191 MB of the 192 MB of Apple
+/// Color Emoji), so they are not embedded.
+const COLOUR_TABLES: [&[u8; 4]; 10] = [
+    b"sbix", b"CBDT", b"CBLC", b"COLR", b"CPAL", b"SVG ", b"EBDT", b"EBLC", b"EBSC", b"bdat",
+];
+
 /// How `face` is embedded; `None` if it cannot be (a Type 1 program that
 /// cannot be decoded, data that is not an SFNT, or an SFNT with no glyf or
 /// CFF outlines). Such a face paints outlines (rule pdf-font-model).
@@ -175,14 +184,22 @@ fn model(face: &Face) -> Option<Model> {
         }
         ProgramKind::TrueType | ProgramKind::Cff => {
             let sfnt = single_sfnt(data)?;
-            let tables = parse_sfnt_tables(&sfnt)?.0;
-            if tables.contains_key(b"glyf") {
-                Some(Model::TrueType(sfnt.into_owned()))
+            let (mut tables, flavor) = parse_sfnt_tables(&sfnt)?;
+            let model = if tables.contains_key(b"glyf") {
+                Model::TrueType
             } else if tables.contains_key(b"CFF ") || tables.contains_key(b"CFF2") {
-                Some(Model::OpenType(sfnt.into_owned()))
+                Model::OpenType
             } else {
-                None
+                return None;
+            };
+            // A font with no colour table is kept as it is, so that its
+            // output does not change.
+            let before = tables.len();
+            tables.retain(|tag, _| !COLOUR_TABLES.contains(&tag));
+            if tables.len() == before {
+                return Some(model(sfnt.into_owned()));
             }
+            Some(model(build_sfnt(flavor, &tables)))
         }
     }
 }
@@ -731,6 +748,38 @@ fn composite_components(glyf: &[u8], loca: &[u32], g: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An emoji font with glyf outlines (Apple Color Emoji) is mostly its
+    // colour bitmaps: 191 MB of sbix in a 192 MB file. A PDF reader draws
+    // only the outlines of an embedded TrueType font (ISO 32000-1 9.9), and
+    // the writer draws a colour glyph as an image, so the colour tables are
+    // not embedded and not copied.
+    #[test]
+    fn colour_tables_are_not_embedded() {
+        let go = include_bytes!("../../font/assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = parse_sfnt_tables(go).unwrap();
+        let big = vec![0u8; 1 << 20];
+        for tag in [
+            b"sbix", b"CBDT", b"CBLC", b"COLR", b"CPAL", b"SVG ", b"EBDT",
+        ] {
+            tables.insert(*tag, &big);
+        }
+        let font = build_sfnt(flavor, &tables);
+        let face = Face::load_sfnt(&font).unwrap();
+        let Some(Model::TrueType(sfnt)) = model(&face) else {
+            panic!("not a TrueType model");
+        };
+        let kept = parse_sfnt_tables(&sfnt).unwrap().0;
+        let colour: Vec<_> = kept
+            .keys()
+            .filter(|tag| COLOUR_TABLES.contains(tag))
+            .map(|tag| String::from_utf8_lossy(tag).into_owned())
+            .collect();
+        assert_eq!(colour, Vec::<String>::new());
+        assert!(sfnt.len() < go.len() + 1024, "{} bytes", sfnt.len());
+        let subset = subset_true_type(&sfnt, &[1]).unwrap();
+        assert!(subset.len() < go.len(), "{} bytes", subset.len());
+    }
 
     #[test]
     fn utf16() {

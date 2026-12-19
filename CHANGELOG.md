@@ -71,6 +71,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_xlsx::Error::StaleIndex`, in place of a panic on a stored XML child position. The
   editor does not give it for any input. `omnidoc_zip::OwnedArchive` implements `Default` (an
   archive with no entries).
+- `omnidoc_font::Face::load_sfnt_vec` (a face that keeps the bytes of an SFNT with no copy) and
+  `omnidoc_font::Face::sfnt_family_name` (the family name from the `name` table only).
 
 ### Changed
 
@@ -105,6 +107,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a WebP or HEIC image (and of a GIF for RTF only; the other three keep a GIF as it is). Before, each was 8-bit RGB or RGBA. An extracted black-and-white
   image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
   The pixels of a PNG do not change.
+- The PDF writer does not embed the colour and bitmap tables of a font (`sbix`, `CBDT`, `CBLC`,
+  `COLR`, `CPAL`, `SVG `, `EBDT`, `EBLC`, `EBSC`, `bdat`). A PDF reader draws only the outlines
+  of an embedded font, and the writer draws a colour glyph as an image or as outlines. A PDF
+  of 100 emoji of Apple Color Emoji was 188 MB; it is 250 KB.
 
 ### Fixed
 
@@ -210,6 +216,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The XLSX and XLS readers made a padding cell, with a new style that was dropped at once, for
   each blank place of the used range of a sheet. A sheet keeps the cells of the file (see
   `Cells` under Breaking), and a blank cell shares the style of its row or column.
+- An HTML paragraph of emoji used about 770 MB of memory to render to PNG and 1.1 GB to convert
+  to PDF, for 100 emoji or for 5,000. The emoji font of the system (Apple Color Emoji, 192 MB)
+  was held three times by its face (the program, the shaper and the `sbix` table each had a
+  copy), and loading it read the whole collection, copied the face out, and parsed it one more
+  time to check its family name. A face now holds the font file once, the colour tables are
+  ranges of it, a collection face is read table by table, and the family check reads only the
+  `name` table. The face cache keeps one face for each file of the font provider, so a family
+  with one file in four styles, or found by name and as a fallback, is one face. The PDF writer
+  copied the font two more times to embed it whole (see Changed). Now the same paragraph uses
+  about 225 MB to render and 200 MB to convert; most of it is the one copy of the font.
 
 ## [2.0.0] — 2026-12-05
 

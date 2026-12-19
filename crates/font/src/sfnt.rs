@@ -2,6 +2,8 @@
 //! tables.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::Arc;
 
 pub(crate) const SIG_TRUETYPE: u32 = 0x0001_0000;
 pub(crate) const SIG_TRUE: u32 = 0x7472_7565; // "true"
@@ -47,6 +49,15 @@ pub fn parse_sfnt_tables(data: &[u8]) -> Option<(SfntTables<'_>, u32)> {
 /// The tables of the first face of an SFNT or a collection. A collection
 /// header that cannot be read is treated as a single-face SFNT.
 pub(crate) fn first_face_tables(data: &[u8]) -> Option<SfntTables<'_>> {
+    first_face_table_ranges(data)?
+        .into_iter()
+        .map(|(tag, range)| Some((tag, data.get(range)?)))
+        .collect()
+}
+
+/// The byte range of each table of the first face of an SFNT or a
+/// collection, as [`first_face_tables`] reads them.
+pub(crate) fn first_face_table_ranges(data: &[u8]) -> Option<BTreeMap<[u8; 4], Range<usize>>> {
     let mut dir = 0;
     if data.len() >= 16 && signature(data) == Some(SIG_TTCF) && be32(data, 8) != 0 {
         let off = be32(data, 12) as usize;
@@ -54,17 +65,69 @@ pub(crate) fn first_face_tables(data: &[u8]) -> Option<SfntTables<'_>> {
             dir = off;
         }
     }
+    if dir.checked_add(6)? > data.len() {
+        return None;
+    }
     let mut tables = BTreeMap::new();
-    for i in 0..be16(data.get(dir..)?, 4) {
+    for i in 0..be16(data, dir + 4) {
         let rec = dir + 12 + 16 * i;
         if rec + 16 > data.len() {
             return None;
         }
         let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
         let (off, len) = (be32(data, rec + 8) as usize, be32(data, rec + 12) as usize);
-        tables.insert(tag, data.get(off..off.checked_add(len)?)?);
+        let range = off..off.checked_add(len)?;
+        if range.end > data.len() {
+            return None;
+        }
+        tables.insert(tag, range);
     }
     Some(tables)
+}
+
+/// A table of a font file: a range of the bytes of the file, which it
+/// shares. A face that keeps its colour tables thus holds no second copy
+/// of them; in an emoji font they are most of the file.
+#[derive(Clone)]
+pub(crate) struct TableBytes {
+    file: Arc<Vec<u8>>,
+    range: Range<usize>,
+}
+
+impl TableBytes {
+    /// The bytes `range` of `file`; `None` if the range is not in it.
+    pub(crate) fn new(file: &Arc<Vec<u8>>, range: Range<usize>) -> Option<TableBytes> {
+        file.get(range.clone()).map(|_| TableBytes {
+            file: Arc::clone(file),
+            range,
+        })
+    }
+
+    /// A table that is not part of a font file.
+    #[cfg(test)]
+    pub(crate) fn from_slice(b: &[u8]) -> TableBytes {
+        TableBytes {
+            file: Arc::new(b.to_vec()),
+            range: 0..b.len(),
+        }
+    }
+}
+
+impl std::ops::Deref for TableBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        // `new` checked the range, and the file does not change.
+        self.file.get(self.range.clone()).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for TableBytes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableBytes")
+            .field("range", &self.range)
+            .finish()
+    }
 }
 
 /// Reports whether the table directory has the tag.
