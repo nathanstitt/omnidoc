@@ -105,7 +105,10 @@ while IFS= read -r f; do
 done < <(
     for t in open_docx open_xlsx open_xls open_pdf open_html open_md open_txt open_svg \
         open_png open_jpeg open_webp open_heic open_rtf open_pptx open_epub open_csv open_tsv; do
-        find "$corpus/$t" -type f | LC_ALL=C sort | head -n 12
+        # sed reads all of its input. `head` closed the pipe early, and the
+        # SIGPIPE of sort then ended this subshell (pipefail, errexit), so
+        # a run lost the seeds of the later targets.
+        find "$corpus/$t" -type f | LC_ALL=C sort | sed -n '1,12p'
     done
 )
 
