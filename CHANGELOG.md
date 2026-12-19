@@ -78,6 +78,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   9.7.4.2), for a bare CFF and for the CFF table of an OpenType file.
 - A float or a positioned box of the last page of text also painted on the pages of notes only
   that hold the rest of a long footnote.
+- A JBIG2 image with damaged symbol data could make the decoder read 2^32 empty height classes
+  (28 s for a 9 KB PDF). `hayro-jbig2` is 0.5, which stops at as many empty height classes as
+  new symbols, and the decode of a JBIG2 image has a work budget: 64 units (about one decoded
+  pixel each) for each pixel of the image, at least 2^26. Over the budget the image fails to
+  decode with a warning.
 
 ### Performance
 

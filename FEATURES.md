@@ -54,7 +54,9 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   `Error::NeedsPassword`; an unsupported handler returns `Error::Encrypted`.
 - **Filters** (`crates/filter`): Flate, LZW, ASCIIHex, ASCII85, and RunLength, all with PNG/TIFF predictors, plus
   CCITTFax (Group 4 / Group 3 1D+2D) and DCTDecode (JPEG, through `zune-jpeg`). JBIG2 runs through the `hayro-jbig2`
-  decoder, in the image path of `crates/raster` (`decode_image_xobject`). JPX/JPEG2000 is
+  decoder, in the image path of `crates/raster` (`decode_image_xobject`), with a work budget of 64
+  units (about one decoded pixel each) for each pixel of the image, at least 2^26; over it the image
+  fails to decode with a warning. JPX/JPEG2000 is
   pending: the image path gives an "unsupported image filter" error for it.
 - **Content interpreter** (`crates/content`): path construction and painting, graphics state,
   device color, Separation/DeviceN spot color through the tint-transform `/Function`, clipping, the

@@ -38,11 +38,14 @@ fn open_and_write(format: Format, data: Vec<u8>) {
 
 // Variants of a scanned page (a JBIG2 image of 2550 x 3305 pixels at one
 // bit) that took 5 s to 30 s in the fuzz build before the one-bit image
-// fixes of the raster and image extraction code.
+// fixes of the raster and image extraction code. In open_pdf-4 the symbol
+// data is damaged: hayro-jbig2 0.4 read 2^32 empty height classes of a
+// symbol dictionary past the end of its data (28 s natively, a timeout in
+// the fuzz build).
 #[test]
 fn open_pdf_inputs_write_text() {
     let files = inputs("open_pdf");
-    assert_eq!(files.len(), 3);
+    assert_eq!(files.len(), 4);
     for file in files {
         open_and_write(Format::Pdf, std::fs::read(&file).unwrap());
     }

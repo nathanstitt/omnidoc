@@ -49,6 +49,9 @@ pub(crate) enum ImageError {
     },
     #[error("JBIG2 file has no page")]
     Jbig2NoPage,
+    /// The JBIG2 decode passed its work budget (in checks of the decoder).
+    #[error("JBIG2 decode over its work budget of {max_checks} checks")]
+    Jbig2WorkBudget { max_checks: u64 },
     #[error("unsupported image filter {0}")]
     Filter(String),
     #[error("image stream")]
@@ -515,6 +518,34 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, ImageEr
     Ok(img)
 }
 
+/// The decode work that a JBIG2 image may cost, in units of about one
+/// decoded pixel, for each pixel of the image. A generic region costs one
+/// unit for each pixel, and the symbols and the placements of a text region
+/// cost about as much as the pixels they make, so a valid image needs a few
+/// units for each pixel. Damaged data can make the decoder work with no
+/// end: the arithmetic decoder gives the same values again past the end of
+/// its data, and a symbol dictionary can then decode 2^32 empty height
+/// classes.
+const JBIG2_WORK_PER_PIXEL: u64 = 64;
+
+/// The least decode work of a JBIG2 image, for a small image with large
+/// symbol dictionaries.
+const JBIG2_MIN_WORK: u64 = 1 << 26;
+
+/// The decoder checks its work budget each time it has done about this
+/// much work (`CHECK_INTERVAL` of `hayro-jbig2`).
+const JBIG2_WORK_PER_CHECK: u64 = 1 << 16;
+
+/// The work budget of a JBIG2 image of `w` by `h` pixels, in checks of the
+/// decoder.
+fn jbig2_work_checks(w: usize, h: usize) -> u64 {
+    let pixels = (w as u64).saturating_mul(h as u64);
+    pixels
+        .saturating_mul(JBIG2_WORK_PER_PIXEL)
+        .max(JBIG2_MIN_WORK)
+        / JBIG2_WORK_PER_CHECK
+}
+
 /// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black).
 fn decode_jbig2(
     data: &[u8],
@@ -522,54 +553,46 @@ fn decode_jbig2(
     w: usize,
     h: usize,
 ) -> Result<Vec<u8>, ImageError> {
-    use hayro_jbig2::{DecodeSettings, Decoder, File, Globals, Page};
+    decode_jbig2_within(data, globals, w, h, jbig2_work_checks(w, h))
+}
 
-    let new_decoder = |source| ImageError::Jbig2 {
-        stage: "new decoder",
-        source,
-    };
+/// [`decode_jbig2`] with a work budget of `max_checks` checks of the
+/// decoder. Over the budget the decode stops with
+/// [`ImageError::Jbig2WorkBudget`] and a warning.
+fn decode_jbig2_within(
+    data: &[u8],
+    globals: Option<&[u8]>,
+    w: usize,
+    h: usize,
+    max_checks: u64,
+) -> Result<Vec<u8>, ImageError> {
+    use hayro_jbig2::{CancelHandle, DecodeError, DecodeSettings, File, Globals, Page};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
 
     const FILE_MAGIC: [u8; 8] = [0x97, b'J', b'B', b'2', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    struct Rows {
-        row_bytes: usize,
-        w: usize,
-        h: usize,
-        /// 1 is white. A pixel that the page does not have is white.
-        out: Vec<u8>,
-        x: usize,
-        y: usize,
-    }
-    impl Rows {
-        fn black(&mut self, x: usize) {
-            if x < self.w && self.y < self.h {
-                self.out[self.y * self.row_bytes + x / 8] &= !(0x80 >> (x % 8));
-            }
+    let checks = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&checks);
+    let settings = DecodeSettings {
+        cancel: Some(CancelHandle::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed) >= max_checks
+        })),
+        ..DecodeSettings::default()
+    };
+    let error = |stage, source| {
+        if matches!(source, DecodeError::Cancelled) {
+            log(|| {
+                format!(
+                    "raster: JBIG2 image of {w} x {h} pixels stopped: its decode passed the \
+                     work budget of {max_checks} checks"
+                )
+            });
+            return ImageError::Jbig2WorkBudget { max_checks };
         }
-    }
-    impl Decoder for Rows {
-        fn push_pixel(&mut self, black: bool) {
-            if black {
-                self.black(self.x);
-            }
-            self.x += 1;
-        }
-        fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            let n = chunk_count as usize * 8;
-            if black {
-                for x in self.x..self.x + n {
-                    self.black(x);
-                }
-            }
-            // A white pixel is already white.
-            self.x += n;
-        }
-        fn next_line(&mut self) {
-            (self.x, self.y) = (0, self.y + 1);
-        }
-    }
-
-    let settings = DecodeSettings::default();
+        ImageError::Jbig2 { stage, source }
+    };
+    let new_decoder = |source| error("new decoder", source);
     let globals = match globals {
         Some(g) => Some(Globals::new(g, &settings).map_err(new_decoder)?),
         None => None,
@@ -594,30 +617,38 @@ fn decode_jbig2(
     } else {
         Page::new_embedded(data, globals.as_ref(), &settings).map_err(new_decoder)?
     };
+    let bitmap = page.decode().map_err(|source| error("decode", source))?;
     let row_bytes = w.div_ceil(8);
-    let mut rows = Rows {
-        row_bytes,
-        w,
-        h,
-        out: vec![0; row_bytes * h],
-        x: 0,
-        y: 0,
-    };
-    // White: each bit of a real pixel is 1; the padding bits stay 0.
-    rows.out.fill(0xFF);
+    // White: each bit of a real pixel is 1; the padding bits stay 0. A
+    // pixel that the page does not have is white.
+    let mut out = vec![0xFF; row_bytes * h];
     if !w.is_multiple_of(8) {
         let pad = 0xFFu8 << (8 - w % 8);
-        for row in rows.out.chunks_exact_mut(row_bytes) {
+        for row in out.chunks_exact_mut(row_bytes) {
             if let Some(last) = row.last_mut() {
                 *last = pad;
             }
         }
     }
-    page.decode(&mut rows).map_err(|source| ImageError::Jbig2 {
-        stage: "decode",
-        source,
-    })?;
-    Ok(rows.out)
+    // The rows of the page are words of 32 pixels, the first pixel in the
+    // most significant bit, 1 for black; the bits past the page width are
+    // not defined.
+    let page_w = bitmap.width() as usize;
+    for (src, dst) in bitmap.rows().zip(out.chunks_exact_mut(row_bytes)) {
+        for (bx, byte) in dst.iter_mut().enumerate() {
+            let x = bx * 8;
+            if x >= page_w {
+                break;
+            }
+            let word = src.get(bx / 4).copied().unwrap_or(0);
+            let mut black = (word >> (24 - 8 * (bx % 4))) as u8;
+            if page_w - x < 8 {
+                black &= 0xFFu8 << (8 - (page_w - x));
+            }
+            *byte &= !black;
+        }
+    }
+    Ok(out)
 }
 
 /// The segments of the first page of a JBIG2 file in the sequential
@@ -1008,6 +1039,65 @@ mod tests {
         // white.
         let small = decode_jbig2(&jbig2_blank_page(9, 1, true), None, 13, 2).unwrap();
         assert_eq!(small, [0x00, 0b0111_1000, 0xFF, 0b1111_1000]);
+    }
+
+    /// The bytes of a PDF file of the repository, by its path from this crate.
+    fn jbig2_pdf(rel: &str) -> Vec<u8> {
+        std::fs::read(format!("{}{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// The JBIG2 file in the first stream of `pdf`.
+    fn jbig2_stream(pdf: &[u8]) -> &[u8] {
+        let start = pdf.windows(4).position(|w| w == b"\x97JB2").unwrap();
+        let len = pdf[start..]
+            .windows(9)
+            .position(|w| w == b"endstream")
+            .unwrap();
+        &pdf[start..start + len]
+    }
+
+    // The symbol dictionary of this fuzz input has empty height classes with
+    // no end past the end of its data. hayro-jbig2 0.5 allows as many empty
+    // height classes as new symbols (0.4 read 2^32 of them), so the decode
+    // fails at once, within its budget.
+    #[test]
+    fn jbig2_empty_height_classes_end_the_decode() {
+        let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-4.bin");
+        let res = decode_jbig2(jbig2_stream(&pdf), None, 2550, 3305);
+        assert!(
+            matches!(
+                res,
+                Err(ImageError::Jbig2 {
+                    stage: "decode",
+                    source: hayro_jbig2::DecodeError::Symbol(hayro_jbig2::SymbolError::Invalid),
+                })
+            ),
+            "{:?}",
+            res.as_ref().err()
+        );
+    }
+
+    // A fuzz input (open_pdf: jbig2-scan.pdf with damaged symbol data) made
+    // the decoder read 2^32 empty height classes of a symbol dictionary
+    // past the end of its data: 28 s natively, over 30 s in the fuzz build.
+    // The budget stops such a decode; a valid scan decodes within it.
+    #[test]
+    fn jbig2_decode_stops_at_its_work_budget() {
+        let pdf = jbig2_pdf("/../../testdata/external/pdf/jbig2-scan.pdf");
+        let data = jbig2_stream(&pdf);
+        let (w, h) = (2550, 3305);
+        let page = decode_jbig2(data, None, w, h).unwrap();
+        assert!(page.iter().any(|&b| b != 0xFF), "a blank page");
+        let (res, logs) = omnidoc_testlog::messages(|| decode_jbig2_within(data, None, w, h, 2));
+        assert!(
+            matches!(res, Err(ImageError::Jbig2WorkBudget { max_checks: 2 })),
+            "{:?}",
+            res.as_ref().err()
+        );
+        assert!(
+            logs.iter().any(|m| m.contains("work budget of 2 checks")),
+            "{logs:?}"
+        );
     }
 
     #[test]
