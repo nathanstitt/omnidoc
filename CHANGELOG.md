@@ -76,7 +76,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `OpenOptions::installed_font_budget`: the most bytes of installed font files that an HTML
   document may load. A file that does not fit is skipped with a log line, as if its family were
   not installed. The default is `omnidoc_layout_font::DEFAULT_PROVIDER_BUDGET` (512 MiB), set on
-  a `FaceCache` with `FaceCache::set_provider_budget`.
+  a `FaceCache` with `FaceCache::set_provider_budget`. The skip is logged one time for each file.
+- `SystemFontProvider::locate(family, bold, italic)` gives the file of a family and style
+  (`Located::Found(FontId { path, index, len })`) with no read. The face cache reads each located
+  file one time for a document, and does not read a file over the budget: Apple Color Emoji was
+  read up to 8 times (once for each family name and style), each a 192 MB buffer under the cache
+  lock. The default is `Located::Unknown`, so a provider of an application keeps working, with
+  a read for each lookup.
 
 ### Changed
 

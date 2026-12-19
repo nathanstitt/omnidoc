@@ -730,7 +730,11 @@ bullet's design rationale is in its PR:
   selection). The directory skips font collections (`.ttc`, `.otc`) and unreadable files with a log. Answers cache
   per (rune, family list, style). The installed font files that a document loads are bounded by
   `OpenOptions::installed_font_budget` (default 512 MiB, each file counted once): a file that does
-  not fit is skipped with a log line, and the lookup goes on as if the family were not installed.
+  not fit is skipped with one log line for each file, and the lookup goes on as if the family were
+  not installed. A provider that implements `SystemFontProvider::locate` (the disk, installed and
+  chain providers do) names the file and face before the read: each file is read one time for a
+  document, in all styles, and a file over the budget is not read. A provider with no `locate`
+  is read for each family and style, and its files are compared by their bytes.
   A fallback glyph carries the face it resolved from, since a GID is
   only meaningful against its own face.
 - **Vertical font metrics** (`crates/font` `program.rs`, `face.rs`): `Face::glyph_v_advance` and
