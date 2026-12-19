@@ -31,8 +31,15 @@ pub(crate) struct Line {
     pub words: Vec<Word>,
 }
 
-/// A gap wider than this part of the font size starts a word.
+/// A gap wider than this part of the font size, more than the
+/// letter-spacing of the line, starts a word.
 const WORD_GAP_FRAC: f64 = 0.15;
+/// Gaps that differ by less than this part of the font size are equal
+/// (poppler `uniformSpacing`): word gaps, not letter-spacing.
+const UNIFORM_GAP_FRAC: f64 = 0.07;
+/// The largest letter-spacing that the gaps of a line give, as a part of
+/// the font size. A wider smallest gap is between the cells of a table.
+const MAX_LETTER_SPACING_FRAC: f64 = 0.5;
 /// A baseline shift larger than this part of the font size starts a line.
 const LINE_GAP_FRAC: f64 = 0.5;
 
@@ -84,6 +91,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     let mut wstyle = FontStyle::default();
     let mut started = false;
     let mut prev_x1 = 0.0;
+    let spacing = letter_spacing(&glyphs);
     let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size, style| {
         if *started && !text.is_empty() {
             words.push(Word {
@@ -105,7 +113,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
             prev_x1 = g.x1;
             continue;
         }
-        let gap = g.x - prev_x1;
+        let gap = g.x - prev_x1 - spacing;
         if started && gap > WORD_GAP_FRAC * g.size.max(wsize) {
             end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
         }
@@ -134,6 +142,34 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
         size: median(&sizes),
         words,
     }
+}
+
+/// The letter-spacing of a line (in x order): the smallest gap between two
+/// glyphs that are not spaces, when it is above 0, not above
+/// [`MAX_LETTER_SPACING_FRAC`] of the font size, and the gaps are not all
+/// equal. 0 for a line with no letter-spacing.
+///
+/// Letter-spacing puts a gap after each glyph, so the smallest gap is the
+/// spacing and the word gaps are wider by a space. Equal gaps are the word
+/// gaps of one-letter words, as poppler reads them.
+fn letter_spacing(glyphs: &[Glyph]) -> f64 {
+    let gaps: Vec<f64> = glyphs
+        .windows(2)
+        .filter(|w| !w[0].is_space && !w[1].is_space)
+        .map(|w| w[1].x - w[0].x1)
+        .collect();
+    let sizes: Vec<f64> = glyphs.iter().map(|g| g.size).filter(|&s| s > 0.0).collect();
+    let size = median(&sizes);
+    let (Some(min), Some(max)) = (
+        gaps.iter().copied().reduce(f64::min),
+        gaps.iter().copied().reduce(f64::max),
+    ) else {
+        return 0.0;
+    };
+    if min <= 0.0 || min > MAX_LETTER_SPACING_FRAC * size || max - min < UNIFORM_GAP_FRAC * size {
+        return 0.0;
+    }
+    min
 }
 
 impl Line {
@@ -251,6 +287,29 @@ pub(crate) mod tests {
         gs.push(sp);
         gs.extend(glyph_string("cd", 10.0, 100.0, 5.0, 0.0));
         assert_eq!(build_lines(&gs)[0].text(), "ab cd");
+    }
+
+    /// Letter-spacing (CSS `letter-spacing`, or `Tc`) puts a gap wider than
+    /// the word gap fraction after each glyph; the words are where the gap
+    /// is wider than that spacing.
+    #[test]
+    fn letter_spacing_keeps_words() {
+        let mut gs = glyph_string("spaced", 0.0, 100.0, 5.0, 2.0);
+        gs.extend(glyph_string("out", 46.0, 100.0, 5.0, 2.0));
+        gs.extend(glyph_string("words", 71.0, 100.0, 5.0, 2.0));
+        assert_eq!(build_lines(&gs)[0].text(), "spaced out words");
+    }
+
+    /// Gaps that are all equal are word gaps (one-letter words), not
+    /// letter-spacing; a gap wider than half an em is not letter-spacing
+    /// (the cells of a table row).
+    #[test]
+    fn equal_or_wide_gaps_are_word_gaps() {
+        let gs = glyph_string("abcd", 0.0, 100.0, 5.0, 2.0);
+        assert_eq!(build_lines(&gs)[0].text(), "a b c d");
+        let mut gs = glyph_string("12", 0.0, 100.0, 5.0, 6.0);
+        gs.extend(glyph_string("3", 30.0, 100.0, 5.0, 0.0));
+        assert_eq!(build_lines(&gs)[0].text(), "1 2 3");
     }
 
     #[test]

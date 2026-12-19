@@ -1052,6 +1052,11 @@ bullet's design rationale is in its PR:
   its baseline is within the tolerance of the largest font size of the line. So near lines do not
   mix, and a small glyph after a large one does not cut the line (the Go extractor had both
   defects; the port does not copy them).
+- **Word gaps**: a space glyph, or a gap wider than 0.15 em more than the letter-spacing of the
+  line, ends a word. The letter-spacing of a line is its smallest gap between two glyphs that
+  are not spaces, when that gap is above 0 and at most half an em and the gaps are not all equal
+  (equal gaps are the word gaps of one-letter words, as poppler reads them). So letter-spaced
+  text (CSS `letter-spacing`, or `Tc`) keeps its words and is not read one letter at a time.
 - **Bounded**: a ruling grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) makes no table, with a
   log line. The images that the extraction of a document keeps have a budget of 512 MiB of RGBA
   pixels; an image past it is dropped, with one log line. An image made upright has at most
