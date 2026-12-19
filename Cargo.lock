@@ -858,6 +858,7 @@ dependencies = [
  "omnidoc-content",
  "omnidoc-css",
  "omnidoc-docx",
+ "omnidoc-filter",
  "omnidoc-font",
  "omnidoc-heif",
  "omnidoc-html",

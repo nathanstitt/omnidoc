@@ -20,12 +20,15 @@ pub enum ErrorKind {
     PageOutOfRange,
     /// The document nests deeper than the reader accepts.
     TooDeeplyNested,
+    /// The input or the output passes a size limit or a budget of the
+    /// options, such as the cell budget of a workbook or the pixel limit of
+    /// a page; a lower limit or a smaller input is refused, not corrupt.
+    TooLarge,
     /// A region of the page cannot be written.
     RegionUnsupported,
     /// A sheet that the options name is not in the workbook.
     SheetNotFound,
-    /// A crop size or rectangle that is not valid, or a crop over a size
-    /// limit.
+    /// A crop size or rectangle that is not valid.
     InvalidSize,
     /// A URL that is not http(s).
     UnsupportedScheme,
@@ -224,6 +227,20 @@ pub(crate) enum Repr {
     NotImageFormat(Format),
 }
 
+/// An .xls error that is a size limit: the cell budget of the open, the
+/// file cap, or a stream of the container over its cap, also under the
+/// error of a sheet.
+fn xls_too_large(e: &omnidoc_xls::Error) -> bool {
+    match e {
+        omnidoc_xls::Error::GridTooLarge { .. } | omnidoc_xls::Error::FileTooLarge { .. } => true,
+        omnidoc_xls::Error::Container(omnidoc_cfb::Error::Corrupt(
+            omnidoc_cfb::Corrupt::StreamTooLarge { .. },
+        )) => true,
+        omnidoc_xls::Error::Sheet { source, .. } => xls_too_large(source),
+        _ => false,
+    }
+}
+
 impl Repr {
     fn kind(&self) -> ErrorKind {
         match self {
@@ -245,12 +262,31 @@ impl Repr {
             Repr::Markdown(_)
             | Repr::Html(omnidoc_html::ParseError::TooDeeplyNested { .. })
             | Repr::Docx(omnidoc_docx::Error::TooDeeplyNested) => ErrorKind::TooDeeplyNested,
-            Repr::SheetNotFound(_) => ErrorKind::SheetNotFound,
-            Repr::CropSize { .. }
-            | Repr::CropEmpty
-            | Repr::CropRect { .. }
+            Repr::Xls(e) if xls_too_large(e) => ErrorKind::TooLarge,
+            Repr::Xlsx(omnidoc_xlsx::Error::GridTooLarge { .. })
+            | Repr::PageTooLarge { .. }
+            | Repr::Raster(omnidoc_raster::RasterError::TooLarge { .. })
+            | Repr::SvgzTooLarge(_)
+            | Repr::Package(_, omnidoc_zip::Error::TooLarge)
+            | Repr::DocxWrite(omnidoc_docx::Error::TooLarge(_))
             | Repr::CropSaliency { .. }
-            | Repr::CropTooLarge { .. } => ErrorKind::InvalidSize,
+            | Repr::CropTooLarge { .. }
+            | Repr::Encode {
+                source: crate::image_out::EncodeError::TooLarge { .. },
+                ..
+            }
+            | Repr::ImageConfig(crate::image_config::ConfigError::Heif(
+                omnidoc_heif::Error::TooLarge { .. },
+            ))
+            | Repr::Odf(crate::odf::OdfError::TooLarge | crate::odf::OdfError::Budget(_)) => {
+                ErrorKind::TooLarge
+            }
+            Repr::Pdf(e) if e.is_too_large() => ErrorKind::TooLarge,
+            Repr::Fetch(e) if e.is_too_large() => ErrorKind::TooLarge,
+            Repr::SheetNotFound(_) => ErrorKind::SheetNotFound,
+            Repr::CropSize { .. } | Repr::CropEmpty | Repr::CropRect { .. } => {
+                ErrorKind::InvalidSize
+            }
             Repr::Scheme { .. } => ErrorKind::UnsupportedScheme,
             Repr::Fetch(e) if e.is_not_found() => ErrorKind::NotFound,
             Repr::Context { source, .. } => source.kind,
@@ -316,6 +352,136 @@ mod tests {
     fn error_is_send_and_sync() {
         fn check<T: Send + Sync + 'static>() {}
         check::<Error>();
+    }
+
+    fn kind_of(repr: Repr) -> ErrorKind {
+        Error::from(repr).kind()
+    }
+
+    #[test]
+    fn each_limit_refusal_is_too_large() {
+        let (rows, cols, limit) = (7, 7, 10);
+        let flate_limit = omnidoc_filter::decode_with_limit(
+            b"41424344>",
+            &[omnidoc_filter::Stage::new("ASCIIHexDecode")],
+            2,
+        )
+        .unwrap_err();
+        let cases = [
+            (
+                "xlsx grid",
+                Repr::Xlsx(omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }),
+            ),
+            (
+                "xls grid",
+                Repr::Xls(omnidoc_xls::Error::GridTooLarge { rows, cols, limit }),
+            ),
+            (
+                "xls file",
+                Repr::Xls(omnidoc_xls::Error::FileTooLarge {
+                    path: "a.xls".into(),
+                    size: 1,
+                }),
+            ),
+            (
+                "xls stream",
+                Repr::Xls(omnidoc_xls::Error::Container(omnidoc_cfb::Error::Corrupt(
+                    omnidoc_cfb::Corrupt::StreamTooLarge {
+                        name: "Workbook".into(),
+                        size: 1,
+                    },
+                ))),
+            ),
+            (
+                "page",
+                Repr::PageTooLarge {
+                    width: 1.0,
+                    height: 1.0,
+                    limit: 1,
+                },
+            ),
+            (
+                "raster page",
+                Repr::Raster(omnidoc_raster::RasterError::TooLarge {
+                    width: 1.0,
+                    height: 1.0,
+                }),
+            ),
+            ("svgz", Repr::SvgzTooLarge(1)),
+            (
+                "zip package",
+                Repr::Package(Format::Xlsx, omnidoc_zip::Error::TooLarge),
+            ),
+            (
+                "docx package",
+                Repr::DocxWrite(omnidoc_docx::Error::TooLarge(omnidoc_zip::Error::TooLarge)),
+            ),
+            (
+                "crop output",
+                Repr::CropTooLarge {
+                    width: 1,
+                    height: 1,
+                    limit: 1,
+                },
+            ),
+            (
+                "crop saliency",
+                Repr::CropSaliency {
+                    width: 1,
+                    height: 1,
+                    limit: 1,
+                },
+            ),
+            (
+                "pdf filter",
+                Repr::Pdf(omnidoc_pdf::Error::Filter {
+                    site: omnidoc_pdf::FilterSite::Stream,
+                    source: flate_limit,
+                }),
+            ),
+            (
+                "fetch body",
+                Repr::Fetch(omnidoc_resource::LoadError::TooLarge {
+                    url: "http://a/".into(),
+                    limit: 1,
+                }),
+            ),
+            (
+                "heif image",
+                Repr::ImageConfig(crate::image_config::ConfigError::Heif(
+                    omnidoc_heif::Error::TooLarge {
+                        width: 1,
+                        height: 1,
+                    },
+                )),
+            ),
+            (
+                "encode image",
+                Repr::Encode {
+                    format: Format::Png,
+                    source: crate::image_out::EncodeError::TooLarge {
+                        width: 1,
+                        height: 1,
+                    },
+                },
+            ),
+            ("odf part", Repr::Odf(crate::odf::OdfError::TooLarge)),
+            ("odf budget", Repr::Odf(crate::odf::OdfError::Budget(1))),
+        ];
+        for (name, repr) in cases {
+            assert_eq!(kind_of(repr), ErrorKind::TooLarge, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_crop_that_is_not_valid_is_not_too_large() {
+        assert_eq!(
+            kind_of(Repr::CropSize {
+                width: 0,
+                height: 0
+            }),
+            ErrorKind::InvalidSize
+        );
     }
 
     #[test]

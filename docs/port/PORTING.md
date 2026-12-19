@@ -1890,7 +1890,7 @@ Differences from Go:
 
 - Memory (not in Go): an output of more than 2^24 pixels (`crop::MAX_OUTPUT_PIXELS`) and a
   saliency crop of an image of more than 2^24 pixels (`MAX_SALIENCY_PIXELS`; the scores take 24
-  bytes for each pixel) give `ErrorKind::InvalidSize`. Go has no limit.
+  bytes for each pixel) give `ErrorKind::TooLarge`. Go has no limit.
 - The saliency scan: Go scores the rows on several threads, and on a tie between two windows
   other than the centred one keeps the one whose thread finishes first. Rust scans in order and
   keeps the first (no case in the recording has such a tie).

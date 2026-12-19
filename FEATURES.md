@@ -1102,6 +1102,11 @@ bullet's design rationale is in its PR:
   same kind and the same text. A sheet name that no sheet has is `ErrorKind::SheetNotFound` in
   `omnidoc` and `omnidoc_xlsx::Error::SheetNotFound` in the XLSX crate. `svg → md` gives
   `NoStructure` and does not write an empty file.
+- **A size limit or a budget is `ErrorKind::TooLarge`**, not `Other`: the sheet cell budget of
+  an XLSX or XLS open (and the reader caps of the XLS file and its streams), the pixel limit of a
+  page, the limit of a crop, an SVGZ or an ODF part that decompresses past its cap, a response body
+  or a PDF stream over its cap, a HEIF image over the size limits, an image or a package that the
+  output format cannot hold. A corrupt file stays `Other`.
 - **No cancellation.** The Rust API has no context, token or deadline: an open, a raster or a
   conversion cannot be cancelled (owner decision; see "Cancellation" in
   [docs/port/PORTING.md](docs/port/PORTING.md)). The Go `WithContext` option is not ported. The
@@ -1693,7 +1698,7 @@ read+write vocabulary for the tinycld text adoption path):
   deliberately: published YCbCr skin ranges underweight darker skin tones, so skin nudges the crop
   rather than deciding it.
 - **Bounded**: an output of more than 2^24 pixels (`crop::MAX_OUTPUT_PIXELS`) and a saliency crop
-  of an image of more than 2^24 pixels (`MAX_SALIENCY_PIXELS`) give `ErrorKind::InvalidSize`.
+  of an image of more than 2^24 pixels (`MAX_SALIENCY_PIXELS`) give `ErrorKind::TooLarge`.
 - `crop::scale_rect`, `encode_image_rect` and `Document::write_image_rect` report the source rectangle
   that was cropped. For saliency the window is chosen from image content, so it cannot be derived
   from the options; feeding the reported rect back as `Options::rect` with `Strategy::Rect` replays a

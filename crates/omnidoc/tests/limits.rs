@@ -1,7 +1,7 @@
 //! Documents built to use much memory or time. The input is user documents,
 //! so each must open and raster within the limits of the layout.
 
-use omnidoc::{Document, Format, OpenOptions, RasterOptions};
+use omnidoc::{Document, ErrorKind, Format, OpenOptions, RasterOptions};
 
 fn raster_first_page(format: Format, data: Vec<u8>) -> Document {
     let doc = Document::open_bytes_as(format, data, OpenOptions::new()).expect("it opens");
@@ -183,4 +183,64 @@ fn a_ragged_csv_of_ten_billion_cells_fails_before_its_padding() {
         Some((100_000, 100_000, limit)),
         "{err:?}"
     );
+}
+
+/// A budget refusal is a `TooLarge` error, not an `Other` one: a host
+/// tells it from a corrupt file by its kind.
+#[test]
+fn an_xlsx_over_the_cell_budget_is_too_large() {
+    let err = Document::open_bytes_as(
+        Format::Xlsx,
+        far_apart_xlsx(),
+        OpenOptions::new().sheet_cell_budget(1999),
+    )
+    .err()
+    .expect("over the budget");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn an_xls_over_the_cell_budget_is_too_large() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("open_xls-"))
+        })
+        .expect("the xls regression input");
+    let err = Document::open_bytes_as(
+        Format::Xls,
+        std::fs::read(file).unwrap(),
+        OpenOptions::new().sheet_cell_budget(3_000),
+    )
+    .err()
+    .expect("over the budget");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn a_page_over_the_pixel_limit_is_too_large() {
+    let doc = Document::open_bytes_as(Format::Html, b"<p>x</p>".to_vec(), OpenOptions::new())
+        .expect("it opens");
+    let opts = RasterOptions {
+        dpi: Some(100_000.0),
+        ..Default::default()
+    };
+    let err = doc.rasterize_page(0, &opts).expect_err("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn a_crop_over_the_output_limit_is_too_large() {
+    let img = omnidoc::Pixmap::new(4, 4, omnidoc::AlphaKind::Premultiplied);
+    let opts = omnidoc::crop::Options {
+        width: 5000,
+        height: 5000,
+        ..Default::default()
+    };
+    let err = omnidoc::crop::scale(&img, &opts).expect_err("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
 }

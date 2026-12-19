@@ -45,6 +45,14 @@ impl Error {
             e => e,
         }
     }
+
+    /// A stream decodes to more than the size limit of the filters.
+    pub fn is_too_large(&self) -> bool {
+        matches!(
+            self.root(),
+            Error::Filter { source, .. } if source.kind() == omnidoc_filter::ErrorKind::TooLarge
+        )
+    }
 }
 
 impl From<Malformed> for Error {

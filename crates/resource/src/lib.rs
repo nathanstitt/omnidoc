@@ -96,6 +96,11 @@ impl LoadError {
                 | LoadError::TooLarge { .. }
         )
     }
+
+    /// A response body larger than the limit.
+    pub fn is_too_large(&self) -> bool {
+        matches!(self, LoadError::TooLarge { .. })
+    }
 }
 
 /// Gives the bytes of a reference: a path or a URL, relative to a base
