@@ -126,7 +126,7 @@ pub(crate) fn parse_workbook(pkg: &Package<'_>) -> Result<Workbook, Error> {
         let Some(data) = pkg.read(&rel.target) else {
             continue;
         };
-        let mut sheet = parse_sheet(&data, &shared, &styles, date1904)?;
+        let mut sheet = parse_sheet(&data, &shared, &styles, date1904);
         sheet.name = name;
         sheet.visibility = match state.as_str() {
             "hidden" => Visibility::Hidden,
@@ -726,7 +726,7 @@ pub(crate) fn parse_sheet(
     shared: &[String],
     styles: &StyleTable,
     date1904: bool,
-) -> Result<Sheet, Error> {
+) -> Sheet {
     let mut sheet = Sheet::default();
     let mut cells: Vec<(usize, usize, RawCell)> = Vec::new();
     // The last row and column of a cell, when there is one.
@@ -863,7 +863,7 @@ pub(crate) fn parse_sheet(
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
     let Some((max_row, max_col)) = extent else {
-        return Ok(sheet);
+        return sheet;
     };
     let (rows, cols) = (max_row + 1, max_col + 1);
     // A cell with no `c` element has the style of its row (custom format),
@@ -893,7 +893,7 @@ pub(crate) fn parse_sheet(
         grid.insert(row, col, cell);
     }
     sheet.cells = grid;
-    Ok(sheet)
+    sheet
 }
 
 /// A one-based number of the file, 1 to `max`, as a zero-based index;
@@ -1234,7 +1234,7 @@ mod tests {
     #[test]
     fn a_sparse_sheet_keeps_its_cells_and_its_blanks() {
         let styles = StyleTable::default();
-        let sheet = parse_sheet(&far_apart(3000), &[], &styles, false).unwrap();
+        let sheet = parse_sheet(&far_apart(3000), &[], &styles, false);
         let cells = &sheet.cells;
         assert_eq!((cells.rows(), cells.cols()), (3000, 200));
         assert_eq!(cells.get(0, 0).map(|c| c.text.as_str()), Some("a"));
@@ -1260,7 +1260,7 @@ mod tests {
         let xml = "<worksheet><sheetData><row r=\"1048576\">\
                    <c r=\"XFD1048576\" t=\"inlineStr\"><is><t>z</t></is></c>\
                    </row></sheetData></worksheet>";
-        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false).unwrap();
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
         let cells = &sheet.cells;
         assert_eq!((cells.rows(), cells.cols()), (1_048_576, 16_384));
         assert_eq!(cells.stored_len(), 1);
