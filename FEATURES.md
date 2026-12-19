@@ -876,9 +876,10 @@ bullet's design rationale is in its PR:
   The `cells` of a sheet is the dense grid: an array of rows with one cell for each place of the
   used range, blank places too. A row that is shorter than the longest row reads back padded
   with default cells (`Cell::default()`), so it writes back at the full length; ragged rows are
-  not an error. **Caution:** the JSON form of a sheet with a large sparse range is large. A sheet
-  of one cell at XFD1048576 writes 2^34 cells, so a caller checks `cells.rows() * cells.cols()`
-  before it writes the form of a workbook that it did not make.
+  not an error. The dense form of a range over `MAX_GRID_CELLS` places is an error of the
+  write (`a used range of RxC cells is too large for the dense JSON form`): a sheet of one cell
+  at XFD1048576 would write 2^34 cells. `==` on `Cells` walks the places up to the same size; over it,
+  `==` compares the cells as the file has them (the stored cells and the blank cells).
   A finite float is a JSON number; NaN and the two infinities are the texts `"NaN"`,
   `"Infinity"` and `"-Infinity"`, and the reader refuses any other text in a float field. A
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
