@@ -938,7 +938,8 @@ bullet's design rationale is in its PR:
 - A second `Device` (`PageDevice`) that emits a real PDF with **selectable/searchable text**. TrueType goes
   out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`. An embedded SFNT has no
   colour or bitmap tables (`sbix`, `CBDT`/`CBLC`, `COLR`/`CPAL`, `SVG `, `EBDT`/`EBLC`/`EBSC`,
-  `bdat`): a reader draws only outlines, and the writer draws colour glyphs itself. Equal images
+  `bdat`/`bloc`, and `bhed` beside a `head`): a reader draws only outlines, and the writer draws
+  colour glyphs itself. A rebuilt SFNT has a correct `head.checkSumAdjustment`. Equal images
   are one image object in the file (a repeated emoji, a logo on each page), up to 32 MiB of
   distinct images kept to compare; after that, an image is written again for each page. The bundled substitutes
   go out as simple `/Type1` with `/FontFile` (codes in the order of first use, at most 256); an

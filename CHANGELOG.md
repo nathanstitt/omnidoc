@@ -112,9 +112,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
   The pixels of a PNG do not change.
 - The PDF writer does not embed the colour and bitmap tables of a font (`sbix`, `CBDT`, `CBLC`,
-  `COLR`, `CPAL`, `SVG `, `EBDT`, `EBLC`, `EBSC`, `bdat`). A PDF reader draws only the outlines
-  of an embedded font, and the writer draws a colour glyph as an image or as outlines. A PDF
-  of 100 emoji of Apple Color Emoji was 188 MB; it is 250 KB.
+  `COLR`, `CPAL`, `SVG `, `EBDT`, `EBLC`, `EBSC`, `bdat`, `bloc`, and `bhed` beside a `head`).
+  A PDF reader draws only the outlines of an embedded font, and the writer draws a colour glyph
+  as an image or as outlines. A PDF of 100 emoji of Apple Color Emoji was 188 MB; it is 250 KB.
+  The face of a collection is built one time from its tables, with no colour table.
 - The PDF writer writes one image object for equal images: a colour glyph (an emoji) is an
   image, and the same emoji on each line and each page refers to one object. A paragraph of
   5,000 emoji was a 7.8 MB PDF; it is 115 KB. The writer keeps up to 32 MiB of written images
@@ -134,6 +135,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every filter-database name of a sheet when it clears or replaces them, not only the first.
   The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
   `definedNames` container that `set_defined_names` replaces.
+- `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
+  `head.checkSumAdjustment` of the source font. It is computed for the new file.
+- The table directory of a collection face did not check the sums of its 32-bit offsets, which
+  can wrap on a 32-bit target.
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its

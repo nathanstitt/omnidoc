@@ -8,7 +8,6 @@
 //! with a `/Differences` encoding. Each font has a ToUnicode CMap so that
 //! the text can be found and copied.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -168,8 +167,9 @@ impl FontEmbedder {
 /// colour glyph as an image or as layers of outlines. In an emoji font
 /// these tables are almost the whole file (191 MB of the 192 MB of Apple
 /// Color Emoji), so they are not embedded.
-const COLOUR_TABLES: [&[u8; 4]; 10] = [
+const COLOUR_TABLES: [&[u8; 4]; 11] = [
     b"sbix", b"CBDT", b"CBLC", b"COLR", b"CPAL", b"SVG ", b"EBDT", b"EBLC", b"EBSC", b"bdat",
+    b"bloc",
 ];
 
 /// How `face` is embedded; `None` if it cannot be (a Type 1 program that
@@ -183,8 +183,7 @@ fn model(face: &Face) -> Option<Model> {
             Some(Model::Type1 { prog, lengths })
         }
         ProgramKind::TrueType | ProgramKind::Cff => {
-            let sfnt = single_sfnt(data)?;
-            let (mut tables, flavor) = parse_sfnt_tables(&sfnt)?;
+            let (mut tables, flavor, collection) = first_face(data)?;
             let model = if tables.contains_key(b"glyf") {
                 Model::TrueType
             } else if tables.contains_key(b"CFF ") || tables.contains_key(b"CFF2") {
@@ -194,23 +193,35 @@ fn model(face: &Face) -> Option<Model> {
             };
             // A font with no colour table is kept as it is, so that its
             // output does not change.
-            let before = tables.len();
-            tables.retain(|tag, _| !COLOUR_TABLES.contains(&tag));
-            if tables.len() == before {
-                return Some(model(sfnt.into_owned()));
+            // The face is built one time, from the tables of the data, with
+            // no colour table. A single font with no colour table is kept
+            // as it is, so that its output does not change.
+            if !drop_colour_tables(&mut tables) && !collection {
+                return Some(model(data.to_vec()));
             }
             Some(model(build_sfnt(flavor, &tables)))
         }
     }
 }
 
+/// Removes the colour and bitmap tables, and `bhed` beside a `head` (with
+/// no `head`, `bhed` is the header of the font); true if it removed one.
+fn drop_colour_tables(tables: &mut SfntTables<'_>) -> bool {
+    let before = tables.len();
+    let has_head = tables.contains_key(b"head");
+    tables.retain(|tag, _| !COLOUR_TABLES.contains(&tag) && !(has_head && tag == b"bhed"));
+    tables.len() != before
+}
+
 const SIG_TTCF: &[u8; 4] = b"ttcf";
 
-/// The SFNT of a face: the data itself, or the first face of a collection
-/// as a font of its own. `None` if it is not an SFNT.
-fn single_sfnt(data: &[u8]) -> Option<Cow<'_, [u8]>> {
+/// The tables of a face, borrowed from the data, its flavor, and whether
+/// the data is a collection: the data itself, or the first face of a
+/// collection. `None` if it is not an SFNT.
+fn first_face(data: &[u8]) -> Option<(SfntTables<'_>, u32, bool)> {
     if data.get(..4)? != SIG_TTCF {
-        return Some(Cow::Borrowed(data));
+        let (tables, flavor) = parse_sfnt_tables(data)?;
+        return Some((tables, flavor, false));
     }
     let be16 = |at: usize| {
         Some(usize::from(u16::from_be_bytes(
@@ -224,13 +235,13 @@ fn single_sfnt(data: &[u8]) -> Option<Cow<'_, [u8]>> {
     let dir = be32(12)?;
     let flavor = be32(dir)? as u32;
     let mut tables = SfntTables::new();
-    for i in 0..be16(dir + 4)? {
-        let rec = dir + 12 + 16 * i;
+    for i in 0..be16(dir.checked_add(4)?)? {
+        let rec = dir.checked_add(12 + 16 * i)?;
         let tag = *data.get(rec..)?.first_chunk::<4>()?;
         let (off, len) = (be32(rec + 8)?, be32(rec + 12)?);
         tables.insert(tag, data.get(off..off.checked_add(len)?)?);
     }
-    Some(Cow::Owned(build_sfnt(flavor, &tables)))
+    Some((tables, flavor, true))
 }
 
 /// The font descriptor: the name, the flags and the italic angle of the
@@ -779,6 +790,93 @@ mod tests {
         assert!(sfnt.len() < go.len() + 1024, "{} bytes", sfnt.len());
         let subset = subset_true_type(&sfnt, &[1]).unwrap();
         assert!(subset.len() < go.len(), "{} bytes", subset.len());
+    }
+
+    /// The tags of a model's SFNT.
+    fn embedded_tags(m: &Model) -> Vec<String> {
+        let (Model::TrueType(sfnt) | Model::OpenType(sfnt)) = m else {
+            panic!("not an SFNT model");
+        };
+        parse_sfnt_tables(sfnt)
+            .unwrap()
+            .0
+            .keys()
+            .map(|t| String::from_utf8_lossy(t).into_owned())
+            .collect()
+    }
+
+    // `bloc` is the bitmap location table of Apple bitmap fonts, and
+    // `bhed` their header. `bhed` is dropped only beside a `head`: with no
+    // `head`, it is the header of the font.
+    #[test]
+    fn apple_bitmap_tables() {
+        let go = include_bytes!("../../font/assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = parse_sfnt_tables(go).unwrap();
+        let bhed = tables[b"head"].to_vec();
+        tables.insert(*b"bloc", &[0; 64]);
+        tables.insert(*b"bhed", &bhed);
+        let face = Face::load_sfnt(&build_sfnt(flavor, &tables)).unwrap();
+        let tags = embedded_tags(&model(&face).unwrap());
+        assert!(!tags.iter().any(|t| t == "bloc" || t == "bhed"), "{tags:?}");
+        let mut only_bhed: SfntTables = tables.clone();
+        only_bhed.remove(b"head");
+        drop_colour_tables(&mut only_bhed);
+        assert!(only_bhed.contains_key(b"bhed") && !only_bhed.contains_key(b"bloc"));
+    }
+
+    // The face of a collection is embedded with no colour tables too.
+    #[test]
+    fn collection_face_with_colour_tables() {
+        let go = include_bytes!("../../font/assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = parse_sfnt_tables(go).unwrap();
+        let sbix = vec![0u8; 4096];
+        tables.insert(*b"sbix", &sbix);
+        let single = build_sfnt(flavor, &tables);
+        // A collection of the one face: the header, then the face with its
+        // table offsets moved by the header length.
+        let mut ttc = b"ttcf\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x10".to_vec();
+        let mut face = single.clone();
+        for i in 0..tables.len() {
+            let at = 12 + 16 * i + 8;
+            let off = u32::from_be_bytes(face[at..at + 4].try_into().unwrap()) + 16;
+            face[at..at + 4].copy_from_slice(&off.to_be_bytes());
+        }
+        ttc.extend_from_slice(&face);
+        let from_ttc = model(&Face::load_sfnt(&ttc).unwrap()).unwrap();
+        let from_single = model(&Face::load_sfnt(&single).unwrap()).unwrap();
+        assert!(!embedded_tags(&from_ttc).contains(&"sbix".to_string()));
+        let (Model::TrueType(a), Model::TrueType(b)) = (&from_ttc, &from_single) else {
+            panic!("not TrueType");
+        };
+        assert_eq!(a, b);
+    }
+
+    // An OpenType font with CFF outlines and colour tables is embedded as
+    // `/FontFile3 /OpenType` with its `CFF ` and no colour table, and the
+    // program still parses.
+    #[test]
+    fn cff_font_with_colour_tables() {
+        let otf = include_bytes!("../../../testdata/gen/fonts/SourceSans3-Regular.otf");
+        let (mut tables, flavor) = parse_sfnt_tables(otf).unwrap();
+        let big = vec![0u8; 1 << 16];
+        tables.insert(*b"COLR", &big);
+        tables.insert(*b"CPAL", &big);
+        tables.insert(*b"sbix", &big);
+        let face = Face::load_sfnt(&build_sfnt(flavor, &tables)).unwrap();
+        let m = model(&face).unwrap();
+        let tags = embedded_tags(&m);
+        assert!(tags.contains(&"CFF ".to_string()), "{tags:?}");
+        assert!(
+            !tags
+                .iter()
+                .any(|t| COLOUR_TABLES.iter().any(|c| c[..] == *t.as_bytes())),
+            "{tags:?}"
+        );
+        let Model::OpenType(sfnt) = &m else {
+            panic!("not OpenType");
+        };
+        assert!(Face::load_sfnt(sfnt).is_ok());
+        assert!(sfnt.len() < otf.len() + 1024);
     }
 
     #[test]

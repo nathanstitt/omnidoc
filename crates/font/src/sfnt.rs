@@ -60,8 +60,11 @@ pub(crate) fn first_face_tables(data: &[u8]) -> Option<SfntTables<'_>> {
 pub(crate) fn first_face_table_ranges(data: &[u8]) -> Option<BTreeMap<[u8; 4], Range<usize>>> {
     let mut dir = 0;
     if data.len() >= 16 && signature(data) == Some(SIG_TTCF) && be32(data, 8) != 0 {
-        let off = be32(data, 12) as usize;
-        if off + 12 <= data.len() && off + 12 + 16 * be16(data, off + 4) <= data.len() {
+        // The offsets are 32-bit values of the file: on a 32-bit target a
+        // sum with one can pass usize::MAX, so each sum is checked.
+        let off = usize::try_from(be32(data, 12)).ok()?;
+        let fits = |n: usize| off.checked_add(n).is_some_and(|end| end <= data.len());
+        if fits(12) && fits(12 + 16 * be16(data, off + 4)) {
             dir = off;
         }
     }
@@ -70,12 +73,13 @@ pub(crate) fn first_face_table_ranges(data: &[u8]) -> Option<BTreeMap<[u8; 4], R
     }
     let mut tables = BTreeMap::new();
     for i in 0..be16(data, dir + 4) {
-        let rec = dir + 12 + 16 * i;
-        if rec + 16 > data.len() {
+        let rec = dir.checked_add(12 + 16 * i)?;
+        if rec.checked_add(16)? > data.len() {
             return None;
         }
         let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
-        let (off, len) = (be32(data, rec + 8) as usize, be32(data, rec + 12) as usize);
+        let off = usize::try_from(be32(data, rec + 8)).ok()?;
+        let len = usize::try_from(be32(data, rec + 12)).ok()?;
         let range = off..off.checked_add(len)?;
         if range.end > data.len() {
             return None;
@@ -163,13 +167,27 @@ pub fn build_sfnt(flavor: u32, tables: &SfntTables<'_>) -> Vec<u8> {
     buf[8..10].copy_from_slice(&field(exp as usize));
     // `search_range` is at most `n * 16`.
     buf[10..12].copy_from_slice(&field(n * 16 - search_range));
+    // checkSumAdjustment of `head`, at 8: 0 for the checksums, then the
+    // value that makes the sum of the file 0xB1B0AFBA (OpenType, "head").
+    // A copied `head` has the value of the file that it came from, which
+    // is wrong for the new file.
+    let mut adjustment = None;
     for (i, ((tag, data), &off)) in tables.iter().zip(&offsets).enumerate() {
         let rec = 12 + 16 * i;
+        buf[off..off + data.len()].copy_from_slice(data);
+        if tag == b"head" && data.len() >= 12 {
+            buf[off + 8..off + 12].fill(0);
+            adjustment = Some(off + 8);
+        }
+        let sum = table_checksum(&buf[off..off + data.len()]);
         buf[rec..rec + 4].copy_from_slice(tag);
-        buf[rec + 4..rec + 8].copy_from_slice(&table_checksum(data).to_be_bytes());
+        buf[rec + 4..rec + 8].copy_from_slice(&sum.to_be_bytes());
         buf[rec + 8..rec + 12].copy_from_slice(&(off as u32).to_be_bytes());
         buf[rec + 12..rec + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
-        buf[off..off + data.len()].copy_from_slice(data);
+    }
+    if let Some(at) = adjustment {
+        let value = 0xB1B0_AFBAu32.wrapping_sub(table_checksum(&buf));
+        buf[at..at + 4].copy_from_slice(&value.to_be_bytes());
     }
     buf
 }
@@ -229,6 +247,52 @@ mod tests {
         assert!(sfnt_has_table(&with, b"cmap") && sfnt_has_table(&with, b"head"));
         assert!(matches!(with_cmap(&with), std::borrow::Cow::Borrowed(_)));
         assert!(parse_sfnt_tables(&sfnt[..20]).is_none());
+    }
+
+    // A built font has a valid checksum after a table was dropped: the sum
+    // of all its words is 0xB1B0AFBA, and the directory checksum of `head`
+    // is the sum of `head` with checkSumAdjustment 0 (OpenType, "head").
+    #[test]
+    fn checksum_adjustment_after_a_rebuild() {
+        let go = include_bytes!("../assets/gofont/Go-Regular.ttf");
+        let (mut tables, flavor) = parse_sfnt_tables(go).unwrap();
+        tables.remove(b"post");
+        let sfnt = build_sfnt(flavor, &tables);
+        assert_eq!(table_checksum(&sfnt), 0xB1B0_AFBA);
+        let (built, _) = parse_sfnt_tables(&sfnt).unwrap();
+        let mut head = built[b"head"].to_vec();
+        head[8..12].fill(0);
+        let rec = (0..be16(&sfnt, 4))
+            .map(|i| 12 + 16 * i)
+            .find(|&r| &sfnt[r..r + 4] == b"head")
+            .unwrap();
+        assert_eq!(be32(&sfnt, rec + 4), table_checksum(&head));
+        // The other tables are as they were.
+        for (tag, data) in &tables {
+            if tag != b"head" {
+                assert_eq!(built[tag], *data, "{}", String::from_utf8_lossy(tag));
+            }
+        }
+    }
+
+    // A collection header whose face offset is near the end of the 32-bit
+    // range gives no tables (and does not overflow on a 32-bit target).
+    #[test]
+    fn hostile_collection_offset() {
+        let mut ttc = b"ttcf\x00\x01\x00\x00\x00\x00\x00\x01".to_vec();
+        ttc.extend_from_slice(&0xFFFF_FFF8u32.to_be_bytes());
+        ttc.resize(64, 0);
+        // The face directory is out of the data: the header is read as a
+        // single-face directory, whose one record is empty.
+        let ranges = first_face_table_ranges(&ttc).unwrap();
+        assert!(ranges.values().all(|r| r.is_empty()), "{ranges:?}");
+        // The face directory at the end of the data, with a table record
+        // whose offset and length pass the 32-bit range.
+        let mut ttc = b"ttcf\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x10".to_vec();
+        ttc.extend_from_slice(&[0, 1, 0, 0, 0, 1, 0, 16, 0, 0, 0, 0]);
+        ttc.extend_from_slice(b"head");
+        ttc.extend_from_slice(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xF0, 0, 0, 0, 0x20]);
+        assert_eq!(first_face_table_ranges(&ttc), None);
     }
 
     // Rule `no-go-int-wrap-pdf`: the directory header fields do not wrap.
