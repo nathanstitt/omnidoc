@@ -30,12 +30,23 @@ pub fn open_and_write(format: Format, to: Format, data: &[u8]) {
     let Ok(doc) = Document::open_bytes_as(format, data.to_vec(), open_options()) else {
         return;
     };
+    // The text writer drops the images of a PDF and does not decode them;
+    // the decode here keeps the PDF image decoders in the targets.
+    doc.decode_images();
     let _ = doc.write(&mut std::io::sink(), to, &ConvertOptions::default());
 }
 
 /// The most cells that the sheets of one input may lay out in the fuzz
 /// targets.
 const SHEET_CELL_BUDGET: usize = 3_000;
+
+/// The most pixels of an image of the structure of a PDF in the fuzz
+/// targets. A declared image of 22550 x 3305 pixels (a 9 KB PDF) took 16 s
+/// for one run in the fuzz build, linear in its pixels (decode, upright,
+/// PNG encode, about 215 ns a pixel). 4 Mpx is under 1 s. Over the limit
+/// the image is dropped with a warning, which is code that the default does
+/// not run.
+const IMAGE_PIXEL_LIMIT: u64 = 4_194_304;
 
 /// The options of each open: the defaults, with a sheet cell budget of
 /// `SHEET_CELL_BUDGET`. Each place of the used range of a sheet is a
@@ -44,9 +55,12 @@ const SHEET_CELL_BUDGET: usize = 3_000;
 /// 128 rows of a 77-column sheet (45 KB, 9856 cells) took 11.7 s for one
 /// run. 3 000 cells is about 3.6 s, under the 5 s bound of one run. Over
 /// the budget the open fails with `GridTooLarge`, which is code that the
-/// default does not run.
+/// default does not run. The images of a PDF have the limit
+/// `IMAGE_PIXEL_LIMIT`.
 fn open_options() -> OpenOptions {
-    OpenOptions::new().sheet_cell_budget(SHEET_CELL_BUDGET)
+    OpenOptions::new()
+        .sheet_cell_budget(SHEET_CELL_BUDGET)
+        .image_pixel_limit(IMAGE_PIXEL_LIMIT)
 }
 
 /// The worker path: detect the format, then run the writer that byte 0

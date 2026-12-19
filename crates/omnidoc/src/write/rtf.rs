@@ -275,7 +275,7 @@ impl Writer<'_> {
             return String::new();
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
-        let (src, alt) = (attr("src"), attr("alt"));
+        let (src, alt) = (rc.src().unwrap_or(""), attr("alt"));
         let fail = |msg: String| {
             crate::warn(&format!("rtfwrite: {msg}; keeping alt text"));
             escape_rtf(alt)

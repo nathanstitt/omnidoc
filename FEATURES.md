@@ -1056,7 +1056,10 @@ bullet's design rationale is in its PR:
   4096 × 4096 pixels.
 - **Images are carried through** (`crates/omnidoc/src/extract/images.rs`). The extractor's device records every
   image the interpreter draws, and image XObjects and inline images decode through the same
-  raster image path a page render uses. Each image lowers to a block-level
+  raster image path a page render uses, when a writer first asks for the image (a lazy `src`):
+  the plain text writer drops images and decodes none. An image that declares more than
+  `OpenOptions::image_pixel_limit` pixels (default 2^27) is dropped before any decode, with a
+  warning. Each image lowers to a block-level
   `<p><img src="data:…">` placed among the prose by its top edge and column (an image in the left column
   of a two-column page lands in the left column's flow; a page of only pictures, like a scan, yields just
   them). The CTM's flips and rotations, `/Rotate` included, are baked into the pixels because an `<img>`

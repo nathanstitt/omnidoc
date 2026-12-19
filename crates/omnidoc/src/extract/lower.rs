@@ -21,12 +21,14 @@ use super::words::{body_font_size, build_lines, Line};
 const SNAP_TOL: f64 = 3.0;
 
 /// The box tree of the document. A root block holds a body
-/// block, which holds the blocks of each page in order.
-pub(crate) fn lower(doc: &Arc<Document>) -> BoxNode {
+/// block, which holds the blocks of each page in order. An image of more
+/// than `image_pixel_limit` pixels (as its dictionary declares) is dropped
+/// with a warning.
+pub(crate) fn lower(doc: &Arc<Document>, image_pixel_limit: u64) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
     let mut budget = ImageBudget::default();
     for i in 0..doc.page_count() {
-        let pc = collect(doc, i, &mut budget);
+        let pc = collect(doc, i, &mut budget, image_pixel_limit);
         body.children.extend(lower_page(pc));
     }
     let mut root = block_box(FormattingContext::Block);
@@ -269,7 +271,7 @@ fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
 }
 
 fn image_boxes(imgs: Vec<ImageRef>) -> Vec<BoxNode> {
-    imgs.iter().filter_map(lower_image).collect()
+    imgs.iter().map(lower_image).collect()
 }
 
 #[cfg(test)]

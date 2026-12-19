@@ -13,7 +13,17 @@ the fuzz build. The cost is linear in the cells, with no fault in the code,
 but the first 128 rows of a 77-column sheet (45 KB, 9856 cells) took 11.7 s
 for one run. 3 000 cells is about 3.6 s, under the 5 s bound of one run. The
 budget of the targets replaces the default, `omnidoc_xlsx::MAX_GRID_CELLS`
-(8 388 608 cells).
+(8 388 608 cells). A CSV or TSV input counts its padded table (rows x the
+widest row) against the same budget.
+
+They also open with `image_pixel_limit(4_194_304)`: an image of the structure
+of a PDF that declares more than 4 Mpx is dropped with a warning, before any
+decode. The cost of an image is linear in its pixels (decode, upright, PNG
+encode, about 215 ns a pixel in the fuzz build), and a 9 KB PDF that declared
+22550 x 3305 pixels took 16 s for one run. The default is 2^27 pixels. The
+`open_*` targets call `Document::decode_images` before the write: the text
+writer drops images and does not decode them, so without the call `open_pdf`
+would not run the PDF image decoders.
 
 | Target | Calls | Dictionary |
 | --- | --- | --- |

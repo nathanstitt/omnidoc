@@ -28,6 +28,9 @@ pub const LETTER_WIDTH_PT: f64 = 816.0;
 pub const LETTER_HEIGHT_PT: f64 = 1056.0;
 /// The largest raster, in pixels.
 const MAX_RASTER_PIXELS: f64 = (1u64 << 27) as f64;
+/// The default of [`OpenOptions::image_pixel_limit`]: the pixel cap of the
+/// image decoders.
+const MAX_IMAGE_PIXELS: u64 = 1 << 27;
 
 /// The options of an open.
 #[derive(Clone)]
@@ -48,6 +51,8 @@ pub struct OpenOptions {
     sheets: Vec<String>,
     /// See [`OpenOptions::sheet_cell_budget`].
     sheet_cell_budget: usize,
+    /// See [`OpenOptions::image_pixel_limit`].
+    image_pixel_limit: u64,
     /// The size options in the order of the calls: a frontend that puts a
     /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
@@ -75,6 +80,7 @@ impl Default for OpenOptions {
             media: Media::Screen,
             sheets: Vec::new(),
             sheet_cell_budget: omnidoc_xlsx::MAX_GRID_CELLS,
+            image_pixel_limit: MAX_IMAGE_PIXELS,
             size_calls: Vec::new(),
         }
     }
@@ -201,6 +207,18 @@ impl OpenOptions {
         self
     }
 
+    /// The most pixels of an image of the structure of a PDF input (the
+    /// images that the Markdown, HTML, DOCX and other flow writers write).
+    /// The limit is checked against the `/Width` x `/Height` that the image
+    /// declares, before any decode: an image over it is dropped from the
+    /// structure, with a warning, as an image that does not decode. The
+    /// pages of a PDF that are rastered (PNG, JPEG, WebP, SVG output) do not
+    /// use it. The default is 2^27, the pixel cap of the image decoders.
+    pub fn image_pixel_limit(mut self, pixels: u64) -> Self {
+        self.image_pixel_limit = pixels;
+        self
+    }
+
     /// Lays out for print media (`@media print`) in place of screen.
     pub fn print_media(mut self) -> Self {
         self.media = Media::Print;
@@ -262,6 +280,8 @@ enum Renderer {
     Pdf {
         doc: Arc<omnidoc_pdf::Document>,
         root: std::sync::OnceLock<BoxNode>,
+        /// See [`OpenOptions::image_pixel_limit`].
+        image_pixel_limit: u64,
     },
     /// `root` is the box tree that the writers read; an SVG document has
     /// none.
@@ -321,9 +341,37 @@ impl Document {
                 root: Some(root), ..
             } => Ok(root),
             Renderer::Reflow { root: None, .. } => Err(Repr::NoStructure(to).into()),
-            Renderer::Pdf { doc, root } => Ok(root.get_or_init(|| crate::extract::lower(doc))),
+            Renderer::Pdf {
+                doc,
+                root,
+                image_pixel_limit,
+            } => Ok(root.get_or_init(|| crate::extract::lower(doc, *image_pixel_limit))),
         }
     }
+
+    /// Decodes and encodes now the images of the structure of a PDF input,
+    /// which the writers that keep images do when they first ask for them,
+    /// and gives the count of images that decoded. A writer that drops
+    /// images (plain text, CSV) does not decode them. Other inputs: 0.
+    pub fn decode_images(&self) -> usize {
+        let Renderer::Pdf { .. } = &self.renderer else {
+            return 0;
+        };
+        match self.structure_root(Format::Html) {
+            Ok(root) => count_made_srcs(root),
+            Err(_) => 0,
+        }
+    }
+}
+
+/// Makes each lazy `src` under `b`, and gives how many were made.
+fn count_made_srcs(b: &BoxNode) -> usize {
+    let own = b
+        .replaced
+        .as_ref()
+        .and_then(|r| r.lazy_src.as_ref())
+        .is_some_and(|src| src.get().is_some());
+    usize::from(own) + b.children.iter().map(count_made_srcs).sum::<usize>()
 }
 
 /// A loader of `data:` URIs only.
@@ -920,6 +968,7 @@ pub(crate) fn open_detected(
                 renderer: Renderer::Pdf {
                     doc: Arc::new(doc),
                     root: std::sync::OnceLock::new(),
+                    image_pixel_limit: opts.image_pixel_limit,
                 },
                 format: Format::Pdf,
             })
@@ -1215,6 +1264,63 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ConvertOptions;
+
+    /// A PDF of one scanned page: one JBIG2 image of 2550 x 3305 pixels.
+    fn scan_pdf(opts: OpenOptions) -> Document {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/external/pdf/jbig2-scan.pdf"
+        );
+        let data = std::fs::read(path).unwrap();
+        Document::open_bytes_as(Format::Pdf, data, opts).unwrap()
+    }
+
+    /// The lazy `src` of each image box under `b`.
+    fn lazy_srcs(b: &BoxNode, out: &mut Vec<omnidoc_layout_css::LazySrc>) {
+        if let Some(src) = b.replaced.as_ref().and_then(|r| r.lazy_src.clone()) {
+            out.push(src);
+        }
+        for c in &b.children {
+            lazy_srcs(c, out);
+        }
+    }
+
+    // The text writer drops images, so the images of a PDF are not decoded
+    // for it; the Markdown writer decodes and encodes them when it asks.
+    #[test]
+    fn a_pdf_written_as_text_does_not_decode_its_images() {
+        let doc = scan_pdf(OpenOptions::new());
+        let mut out = Vec::new();
+        doc.write(&mut out, Format::Text, &ConvertOptions::default())
+            .unwrap();
+        let mut srcs = Vec::new();
+        lazy_srcs(doc.structure_root(Format::Text).unwrap(), &mut srcs);
+        assert_eq!(srcs.len(), 1);
+        assert!(!srcs[0].is_made(), "the text writer decoded the image");
+        let mut md = Vec::new();
+        doc.write(&mut md, Format::Markdown, &ConvertOptions::default())
+            .unwrap();
+        assert!(srcs[0].is_made());
+        assert!(String::from_utf8_lossy(&md).contains("](data:image/png;base64,"));
+    }
+
+    // The limit is checked against the declared size, before any decode.
+    #[test]
+    fn a_pdf_image_over_the_pixel_limit_is_dropped_with_a_warning() {
+        let (doc, logs) = omnidoc_testlog::messages(|| {
+            let doc = scan_pdf(OpenOptions::new().image_pixel_limit(8_000_000));
+            doc.structure_root(Format::Html).unwrap();
+            doc
+        });
+        let mut srcs = Vec::new();
+        lazy_srcs(doc.structure_root(Format::Html).unwrap(), &mut srcs);
+        assert!(srcs.is_empty(), "{srcs:?}");
+        assert_eq!(doc.decode_images(), 0);
+        let want = "of 2550 x 3305 pixels is over the image pixel limit of 8000000 pixels";
+        assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
+        assert_eq!(scan_pdf(OpenOptions::new()).decode_images(), 1);
+    }
 
     #[test]
     fn odf_input_that_is_not_a_zip_is_a_read_error() {

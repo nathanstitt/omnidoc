@@ -43,8 +43,22 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX, XLS, CSV or TSV
   input may lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
 - `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
+- `OpenOptions::image_pixel_limit`: the most pixels (declared `/Width` x `/Height`) of an image
+  of the structure of a PDF input; an image over it is dropped with a warning, before any
+  decode. The default is 2^27, the pixel cap of the image decoders.
+- `Document::decode_images`: decodes and encodes the images of the structure of a PDF now, and
+  gives how many decoded.
+- `omnidoc_layout_css::LazySrc` and `ReplacedContent::lazy_src`, `src` and `has_src`: a `src`
+  made when a reader first asks for it. `omnidoc_content::Resources::image_size` (default
+  `None`): the declared size of an image XObject.
 
 ### Changed
+
+- The images of the structure of a PDF are decoded and encoded when a writer first asks for
+  them, not when the structure is made. A writer that drops images (plain text, CSV, TSV, XLSX)
+  does not decode them. An image that does not decode is then left out by the writer (no
+  `src`), where before it was not in the structure. Plain text with `image_dir` no longer
+  writes image files: their references are not in the text.
 
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
@@ -96,6 +110,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Performance
 
+- A PDF written as plain text no longer decodes its images and encodes them as PNG data URIs
+  that the text writer drops (a 9 KB PDF that declared a 74.5 Mpx image: 0.27 s natively, 16 s
+  in the fuzz build, for no output).
 - The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
   the run. It is linear.
 - A long grapheme cluster (a letter with many combining marks) was walked again for each of its

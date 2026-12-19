@@ -211,7 +211,7 @@ impl<'a, 'b> Writer<'a, 'b> {
 
     /// `<img src alt>`, or nothing with no `src`.
     fn image_markup(&self, r: &ReplacedContent) -> String {
-        let src = r.attrs.get("src").map_or("", String::as_str);
+        let src = r.src().unwrap_or("");
         if src.is_empty() {
             return String::new();
         }

@@ -1,19 +1,19 @@
 //! The glyphs, ruling lines and images of a page.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Resources, TextGlyph, TintTransform,
     VectorKind, VectorOp,
 };
-use omnidoc_pdf::{Dict, Document};
+use omnidoc_pdf::{int_value, Dict, Document};
 use omnidoc_raster::PageResources;
 use omnidoc_render::{
-    BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, MaskPath, Matrix, Path, Pixmap,
-    Rgba8, Segment, Shader, StrokePaint,
+    AlphaKind, BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, MaskPath, Matrix, Path,
+    Pixmap, Rgba8, Segment, Shader, StrokePaint,
 };
 
-use super::images::{ClipBox, ImageRef};
+use super::images::{ClipBox, DecodePixels, ImageRef, SourceImage};
 use super::{log, Glyph, Rule};
 
 /// A stroke wider than this, or a filled bar thicker than this, is content,
@@ -197,6 +197,8 @@ struct NullDevice<'b> {
     clip: ClipBox,
     clip_stack: Vec<ClipBox>,
     budget: &'b mut ImageBudget,
+    /// The lazy image of the last placeholder that the resources gave.
+    pending: PendingImage,
 }
 
 impl Device for NullDevice<'_> {
@@ -209,13 +211,24 @@ impl Device for NullDevice<'_> {
     fn draw_image(&mut self, img: &Pixmap, ctm: Matrix, alpha: f64, _: BlendMode) {
         // An image with no alpha, or with a box that
         // is not finite, is not kept.
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         if alpha.is_nan() || alpha <= 0.0 {
             return;
         }
-        let Some(r) = ImageRef::new(img, ctm, self.clip) else {
+        // The placeholder of a lazy image stands for it; any other pixels
+        // are decoded already.
+        let src = match pending {
+            Some((placeholder, image)) if std::ptr::eq(Arc::as_ptr(&placeholder), img) => image,
+            _ => Arc::new(SourceImage::ready(img)),
+        };
+        let bytes = src.width as usize * src.height as usize * 4;
+        let Some(r) = ImageRef::new(src, ctm, self.clip) else {
             return;
         };
-        let bytes = img.data.len();
         if bytes > self.budget.left {
             if !self.budget.logged {
                 log(|| {
@@ -274,26 +287,95 @@ impl Device for NullDevice<'_> {
     }
 }
 
+/// The placeholder pixels that [`ExtractResources`] gave for an image, and
+/// the lazy image that they stand for, until the device draws them.
+type PendingImage = Arc<Mutex<Option<(Arc<Pixmap>, Arc<SourceImage>)>>>;
+
 /// The resources of a page for extraction: fonts, forms and images. Shadings, patterns,
 /// graphics states and color spaces do not change the structure, so they
 /// are not resolved.
-struct ExtractResources(Arc<dyn Resources>);
+///
+/// An image of a known size is not decoded here: the interpreter gets a
+/// placeholder of one pixel, and the device keeps the lazy image that it
+/// stands for. An image over `pixel_limit` pixels (its declared size) is
+/// dropped with a warning, before any decode.
+struct ExtractResources {
+    inner: Arc<dyn Resources>,
+    pending: PendingImage,
+    pixel_limit: u64,
+}
+
+impl ExtractResources {
+    /// Whether an image of `w` x `h` pixels is within the pixel limit; a
+    /// warning when it is not.
+    fn within_limit(&self, what: &str, w: u32, h: u32) -> bool {
+        let limit = self.pixel_limit;
+        let within = u64::from(w) * u64::from(h) <= limit;
+        if !within {
+            log(|| {
+                format!(
+                    "extract: {what} of {w} x {h} pixels is over the image pixel limit of \
+                     {limit} pixels; skipped"
+                )
+            });
+        }
+        within
+    }
+
+    /// The placeholder of a lazy image of `w` x `h` pixels, kept for the
+    /// device.
+    fn pend(&self, w: u32, h: u32, decode: DecodePixels) -> Arc<Pixmap> {
+        let placeholder = Arc::new(Pixmap::new(1, 1, AlphaKind::Straight));
+        let image = Arc::new(SourceImage::lazy(w, h, decode));
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((placeholder.clone(), image));
+        placeholder
+    }
+}
 
 impl Resources for ExtractResources {
     fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
-        self.0.font(name)
+        self.inner.font(name)
     }
     fn image(&self, name: &str, fill: Rgba8) -> Option<Arc<Pixmap>> {
-        self.0.image(name, fill)
+        let Some((w, h)) = self.inner.image_size(name) else {
+            return self.inner.image(name, fill);
+        };
+        if !self.within_limit(&format!("image {name:?}"), w, h) {
+            return None;
+        }
+        let (inner, name) = (self.inner.clone(), name.to_string());
+        let decode = move || inner.image(&name, fill).map(Arc::unwrap_or_clone);
+        Some(self.pend(w, h, Box::new(decode)))
     }
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
-        self.0.inline_image(dict, data, fill)
+        let side = |short: &str, long: &str| {
+            let v = int_value(dict.get(short).or_else(|| dict.get(long))?)?;
+            u32::try_from(v).ok().filter(|&v| v > 0)
+        };
+        let (Some(w), Some(h)) = (side("W", "Width"), side("H", "Height")) else {
+            return self.inner.inline_image(dict, data, fill);
+        };
+        if !self.within_limit("inline image", w, h) {
+            return None;
+        }
+        let (inner, dict, data) = (self.inner.clone(), dict.clone(), data.to_vec());
+        let decode = move || {
+            inner
+                .inline_image(&dict, &data, fill)
+                .map(Arc::unwrap_or_clone)
+        };
+        Some(self.pend(w, h, Box::new(decode)))
     }
     fn form(&self, name: &str) -> Option<Form> {
-        let mut f = self.0.form(name)?;
-        f.resources = f
-            .resources
-            .map(|r| Arc::new(ExtractResources(r)) as Arc<dyn Resources>);
+        let mut f = self.inner.form(name)?;
+        f.resources = f.resources.map(|r| {
+            Arc::new(ExtractResources {
+                inner: r,
+                pending: self.pending.clone(),
+                pixel_limit: self.pixel_limit,
+            }) as Arc<dyn Resources>
+        });
         Some(f)
     }
     fn shading(&self, _: &str) -> Option<Arc<dyn Shader>> {
@@ -324,7 +406,14 @@ fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
 
 /// The content of the page at `index`. A panic in the
 /// interpreter is caught, and the content collected before it is kept.
-pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudget) -> PageContent {
+/// The images are not decoded (see [`ExtractResources`]); one of more than
+/// `pixel_limit` pixels is dropped.
+pub(crate) fn collect(
+    doc: &Arc<Document>,
+    index: usize,
+    budget: &mut ImageBudget,
+    pixel_limit: u64,
+) -> PageContent {
     let Some(pg) = doc.page(index) else {
         return PageContent::default();
     };
@@ -346,7 +435,12 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
         }
     };
     let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract");
-    let res: Arc<dyn Resources> = Arc::new(ExtractResources(Arc::new(res)));
+    let pending = PendingImage::default();
+    let res: Arc<dyn Resources> = Arc::new(ExtractResources {
+        inner: Arc::new(res),
+        pending: pending.clone(),
+        pixel_limit,
+    });
     // The page size is rounded up to whole pixels; the device size is not
     // read.
     let dim = |v: f64| v.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
@@ -357,6 +451,7 @@ pub(crate) fn collect(doc: &Arc<Document>, index: usize, budget: &mut ImageBudge
         clip: ClipBox::default(),
         clip_stack: Vec::new(),
         budget,
+        pending,
     };
     let (mut glyphs, mut rules) = (Vec::new(), Vec::new());
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -545,6 +640,7 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
+            pending: PendingImage::default(),
         };
         dev.save();
         dev.push_clip(&rect(0.0, 0.0, 50.0, 50.0), FillRule::NonZero);
@@ -585,6 +681,7 @@ mod tests {
             clip: ClipBox::default(),
             clip_stack: Vec::new(),
             budget: &mut budget,
+            pending: PendingImage::default(),
         };
         let img = Pixmap::new(1, 1, omnidoc_render::AlphaKind::Straight);
         let ctm = Matrix {

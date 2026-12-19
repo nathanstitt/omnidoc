@@ -37,8 +37,8 @@ mod svg;
 mod table;
 
 pub use boxtree::{
-    BoxKind, BoxNode, ControlKind, DisplayKind, FloatKind, FormattingContext, MarkerContent,
-    ReplacedContent,
+    BoxKind, BoxNode, ControlKind, DisplayKind, FloatKind, FormattingContext, LazySrc, MakeSrc,
+    MarkerContent, ReplacedContent,
 };
 pub use build::build;
 pub use decode_errors::ImageError;

@@ -397,6 +397,22 @@ impl Resources for PageResources {
         }
     }
 
+    fn image_size(&self, name: &str) -> Option<(u32, u32)> {
+        let s = self.doc.get_stream(self.entry("XObject", name).as_ref())?;
+        if self
+            .doc
+            .get_name(s.dict.get("Subtype"))
+            .is_none_or(|n| n != "Image")
+        {
+            return None;
+        }
+        let side = |key| {
+            let v = self.doc.get_int(s.dict.get(key))?;
+            u32::try_from(v).ok().filter(|&v| v > 0)
+        };
+        Some((side("Width")?, side("Height")?))
+    }
+
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
         match decode_inline_image(&self.doc, dict, data, fill) {
             Ok(img) => Some(Arc::new(img)),

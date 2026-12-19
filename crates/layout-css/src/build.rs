@@ -231,6 +231,7 @@ impl Generator<'_> {
                     text: control_text(e, control),
                     host_parent: None,
                     host_ancestors: Vec::new(),
+                    lazy_src: None,
                 }));
                 return Some(b);
             }

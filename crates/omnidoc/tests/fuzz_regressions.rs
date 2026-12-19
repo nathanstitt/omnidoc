@@ -23,12 +23,19 @@ fn inputs(target: &str) -> Vec<PathBuf> {
     files
 }
 
+/// The bytes of the regression file `name` (`<target>-<n>`).
+fn input(name: &str) -> Vec<u8> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
+    std::fs::read(dir.join(format!("{name}.bin"))).unwrap()
+}
+
 /// The body of an `open_*` target: open `data` as `format`; when that
-/// works, write the text of the document.
+/// works, decode its images and write the text of the document.
 fn open_and_write(format: Format, data: Vec<u8>) {
     let Ok(doc) = Document::open_bytes_as(format, data, OpenOptions::new()) else {
         return;
     };
+    doc.decode_images();
     let _ = doc.write(
         &mut std::io::sink(),
         Format::Text,
@@ -47,11 +54,21 @@ fn open_and_write(format: Format, data: Vec<u8>) {
 // memory limit.
 #[test]
 fn open_pdf_inputs_write_text() {
-    let files = inputs("open_pdf");
-    assert_eq!(files.len(), 5);
-    for file in files {
-        open_and_write(Format::Pdf, std::fs::read(&file).unwrap());
+    assert_eq!(inputs("open_pdf").len(), 6);
+    for n in 1..=5 {
+        open_and_write(Format::Pdf, input(&format!("open_pdf-{n}")));
     }
+}
+
+// jbig2-scan.pdf with /Width 22550: an image of 74.5 Mpx (under the decoder
+// cap), whose decode and PNG encode took 16 s in the fuzz build, linear in
+// its pixels. The fuzz targets set an image pixel limit of 4 Mpx, so the
+// image is dropped before any decode.
+#[test]
+fn open_pdf_image_over_the_fuzz_pixel_limit_is_not_decoded() {
+    let opts = OpenOptions::new().image_pixel_limit(4_194_304);
+    let doc = Document::open_bytes_as(Format::Pdf, input("open_pdf-6"), opts).unwrap();
+    assert_eq!(doc.decode_images(), 0);
 }
 
 // An .xls of 11 KB with a cell at row 25857: its used range is 310 284

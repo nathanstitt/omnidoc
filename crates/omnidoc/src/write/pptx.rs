@@ -343,7 +343,7 @@ impl<'a> Writer<'a> {
             return String::new();
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
-        let (src, alt) = (attr("src"), attr("alt"));
+        let (src, alt) = (rc.src().unwrap_or(""), attr("alt"));
         let fail = |msg: String| {
             crate::warn(&format!("pptxwrite: {msg}; keeping alt text"));
             alt.to_string()
