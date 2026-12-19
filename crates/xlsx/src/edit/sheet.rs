@@ -620,16 +620,12 @@ impl<'a> SheetEdit<'a> {
         }
         let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
-        let ci = match root.index_of("cols") {
-            Some(i) => i,
-            None => {
-                root.ensure_child_in_order("cols", WORKSHEET_ORDER);
-                root.index_of("cols").expect("just added")
-            }
-        };
-        let cols = found_mut(root, ci);
         if !hidden {
             // A shown column was hidden, so a range covers it.
+            let Some(ci) = root.index_of("cols") else {
+                return Ok(());
+            };
+            let cols = found_mut(root, ci);
             if let Some(i) = isolate_col(cols, col) {
                 let c = found_mut(cols, i);
                 c.remove_attr("hidden");
@@ -642,6 +638,7 @@ impl<'a> SheetEdit<'a> {
             }
             return Ok(());
         }
+        let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
         let c = col_with_width(cols, col, &default_width);
         c.create_attr("hidden", "1");
         Ok(())
