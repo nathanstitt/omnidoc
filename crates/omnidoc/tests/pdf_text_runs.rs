@@ -476,3 +476,19 @@ fn mixed_sizes_keep_the_words() {
         "{got}"
     );
 }
+
+/// Latin text in vertical writing is turned on its side: its baseline goes
+/// down the page, and its words are along that baseline. The columns are
+/// read from the right.
+#[test]
+fn vertical_text_extracts_its_words() {
+    let got = round_trip_text(
+        "<body style=\"font-family: Helvetica\"><p style=\"writing-mode: vertical-rl; \
+         height: 150px\">Vertical text reads down the column</p></body>",
+    );
+    assert_eq!(
+        words(&got),
+        ["Vertical", "text", "reads", "down", "the", "column"],
+        "{got}"
+    );
+}

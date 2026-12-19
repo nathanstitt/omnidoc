@@ -8,7 +8,7 @@ use omnidoc_render::{
 
 use crate::marked::MarkedContent;
 use crate::resources::{Form, Resources, SoftMask, TintTransform};
-use crate::sink::{TextGlyph, VectorKind, VectorOp};
+use crate::sink::{quarter_turn, TextGlyph, VectorKind, VectorOp};
 use crate::state::{color_from_components, with_alpha, Blend, ColorSpace, GState};
 use crate::Glyph;
 
@@ -846,6 +846,7 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             font_id,
             bold: style.bold || synthetic_bold,
             italic: style.italic || slanted,
+            rotation: quarter_turn(base.0, base.1),
         };
         if let Some(glyph) = self.marked.take(glyph) {
             if let Some(sink) = self.text_sink.as_mut() {

@@ -59,16 +59,27 @@ pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
         return Vec::new();
     }
     let mut sorted = glyphs.to_vec();
-    sorted.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    // The glyphs of each rotation are in a frame of their own, so they
+    // make lines of their own.
+    sorted.sort_by(|a, b| {
+        a.rotation
+            .cmp(&b.rotation)
+            .then(a.y.total_cmp(&b.y))
+            .then(a.x.total_cmp(&b.x))
+    });
 
     let mut lines = Vec::new();
     let mut cur: Vec<Glyph> = Vec::new();
     let mut cur_y = sorted[0].y;
     let mut cur_size = 0.0_f64;
+    let mut cur_rotation = sorted[0].rotation;
     for g in sorted {
-        if !cur.is_empty() && !nearly(g.y, cur_y, line_tol(g.size, cur_size)) {
+        let same_line =
+            g.rotation == cur_rotation && nearly(g.y, cur_y, line_tol(g.size, cur_size));
+        if !cur.is_empty() && !same_line {
             lines.push(assemble_line(std::mem::take(&mut cur)));
         }
+        cur_rotation = g.rotation;
         if cur.is_empty() {
             cur_y = g.y;
             cur_size = 0.0;
@@ -273,6 +284,7 @@ pub(crate) mod tests {
             size: 10.0,
             is_space: false,
             style: FontStyle::default(),
+            rotation: 0,
         }
     }
 

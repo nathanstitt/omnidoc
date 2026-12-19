@@ -32,7 +32,9 @@ fn log(message: impl FnOnce() -> String) {
     tracing::warn!("{}", message());
 }
 
-/// A glyph in device space (points, y down).
+/// A glyph in device space (points, y down), turned so that its baseline
+/// goes to the right: the glyphs of one rotation group into lines as
+/// upright text does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Glyph {
     /// The character; 0 if the font gives none.
@@ -47,6 +49,9 @@ pub(crate) struct Glyph {
     pub is_space: bool,
     /// The weight and slant of the font.
     pub style: omnidoc_content::FontStyle,
+    /// The quarter turn of the baseline on the page
+    /// ([`omnidoc_content::TextGlyph::rotation`]) that `x` and `y` undo.
+    pub rotation: u8,
 }
 
 /// A ruling line: horizontal (at y = `a`, from x `b0` to `b1`) or vertical

@@ -74,18 +74,28 @@ fn is_whitespace_glyph(g: &TextGlyph) -> bool {
     g.is_space && (g.rune == 0 || char::from_u32(g.rune).is_some_and(char::is_whitespace))
 }
 
+/// The glyph, turned back by its rotation: a baseline that goes down the
+/// page goes to the right, and the next line (the column to the left of
+/// it) is below it.
 fn glyph(g: &TextGlyph) -> Glyph {
+    let (x, y) = match g.rotation {
+        1 => (g.y, -g.x),
+        2 => (-g.x, -g.y),
+        3 => (-g.y, g.x),
+        _ => (g.x, g.y),
+    };
     Glyph {
         rune: g.rune,
-        x: g.x,
-        y: g.y,
-        x1: g.x + g.advance,
+        x,
+        y,
+        x1: x + g.advance,
         size: g.size_pt,
         is_space: is_whitespace_glyph(g),
         style: omnidoc_content::FontStyle {
             bold: g.bold,
             italic: g.italic,
         },
+        rotation: g.rotation,
     }
 }
 
@@ -522,10 +532,64 @@ pub(crate) fn collect(
             .unwrap_or_default();
         log(|| format!("extract: recovered from panic collecting page {index}: {what}"));
     }
+    // The rules turn with the text of the main rotation, so a table of
+    // turned text keeps its text in its cells.
+    let turn = main_rotation(&glyphs);
+    pc.rules = rules.into_iter().map(|r| turn_rule(r, turn)).collect();
     pc.glyphs = glyphs;
-    pc.rules = rules;
     pc.images = dev.images;
     pc
+}
+
+/// The rotation of the most glyphs of a page; the lowest one of a tie.
+fn main_rotation(glyphs: &[Glyph]) -> u8 {
+    let mut counts = [0usize; 4];
+    for g in glyphs {
+        counts[usize::from(g.rotation & 3)] += 1;
+    }
+    let mut best = 0;
+    for (r, &n) in counts.iter().enumerate() {
+        if n > counts[best] {
+            best = r;
+        }
+    }
+    best as u8
+}
+
+/// A rule in the frame of [`glyph`] for the rotation `turn`.
+fn turn_rule(r: Rule, turn: u8) -> Rule {
+    let (neg0, neg1) = (-r.b1, -r.b0);
+    match (turn, r.horizontal) {
+        (1, true) => Rule {
+            horizontal: false,
+            a: r.a,
+            b0: neg0,
+            b1: neg1,
+        },
+        (1, false) => Rule {
+            horizontal: true,
+            a: -r.a,
+            ..r
+        },
+        (2, _) => Rule {
+            a: -r.a,
+            b0: neg0,
+            b1: neg1,
+            ..r
+        },
+        (3, true) => Rule {
+            horizontal: false,
+            a: -r.a,
+            ..r
+        },
+        (3, false) => Rule {
+            horizontal: true,
+            a: r.a,
+            b0: neg0,
+            b1: neg1,
+        },
+        _ => r,
+    }
 }
 
 #[cfg(test)]
@@ -657,6 +721,7 @@ mod tests {
             font_id: 0,
             bold: false,
             italic: false,
+            rotation: 0,
         };
         assert!(is_whitespace_glyph(&g(0, true)));
         assert!(is_whitespace_glyph(&g(' ' as u32, true)));
