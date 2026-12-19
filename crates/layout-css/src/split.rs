@@ -57,24 +57,62 @@ fn y_bands(
     mut overlaps: impl FnMut((f64, f64), (f64, f64)) -> bool,
 ) -> Vec<(f64, f64)> {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut bands: Vec<(f64, f64)> = Vec::new();
-    // The index of the band with the largest bottom (none while `bands` is
-    // empty). A span that joins it keeps it the lowest.
-    let mut lowest = 0;
+    let mut bands = Bands::default();
     for span in spans {
-        match bands.get_mut(lowest) {
+        bands.add(span, &mut overlaps);
+    }
+    bands.bands
+}
+
+/// Bands of spans added in the order of their tops (see `y_bands`).
+#[derive(Default)]
+struct Bands {
+    bands: Vec<(f64, f64)>,
+    /// The index of the band with the largest bottom (none while `bands` is
+    /// empty). A span that joins it keeps it the lowest.
+    lowest: usize,
+}
+
+impl Bands {
+    fn add(&mut self, span: (f64, f64), overlaps: impl FnOnce((f64, f64), (f64, f64)) -> bool) {
+        match self.bands.get_mut(self.lowest) {
             Some(band) if overlaps(*band, span) => {
                 *band = (band.0.min(span.0), band.1.max(span.1));
             }
             _ => {
-                if bands.get(lowest).is_none_or(|band| span.1 > band.1) {
-                    lowest = bands.len();
+                if self
+                    .bands
+                    .get(self.lowest)
+                    .is_none_or(|band| span.1 > band.1)
+                {
+                    self.lowest = self.bands.len();
                 }
-                bands.push(span);
+                self.bands.push(span);
             }
         }
     }
-    bands
+}
+
+/// The bands of the first spans, sorted by top, up to the first band that
+/// ends below `page_bottom`, and the count of the spans that make them. The
+/// spans after them start below all of these bands, so they do not change
+/// them: the bands are those of `y_bands` with `overlaps_on_y`.
+fn leading_y_bands(
+    spans: impl Iterator<Item = (f64, f64)>,
+    page_bottom: f64,
+) -> (Vec<(f64, f64)>, usize) {
+    let mut bands = Bands::default();
+    let mut bottom = f64::NEG_INFINITY;
+    let mut scanned = 0;
+    for span in spans {
+        if bottom > page_bottom + 0.5 && span.0 >= bottom - 0.5 {
+            return (bands.bands, scanned);
+        }
+        scanned += 1;
+        bands.add(span, overlaps_on_y);
+        bottom = bottom.max(span.1);
+    }
+    (bands.bands, scanned)
 }
 
 /// The result of a split: `head` stays on the page, `tail` goes to the
@@ -731,24 +769,13 @@ impl<'a> Engine<'a> {
     /// bands, so they do not change them (the same bands as
     /// `child_bands`).
     fn leading_bands(&self, table: FragId, page_bottom: f64) -> (Vec<(f64, f64)>, usize) {
-        let children = &self.fr(table).children;
-        let mut bands: Vec<(f64, f64)> = Vec::new();
-        let mut bottom = f64::NEG_INFINITY;
-        for (i, &c) in children.iter().enumerate() {
-            let span = (self.fr(c).y, self.fr(c).y + self.fr(c).h);
-            if bottom > page_bottom + 0.5 && span.0 >= bottom - 0.5 {
-                return (bands, i);
-            }
-            self.split_visits(1);
-            match bands.last_mut() {
-                Some(band) if overlaps_on_y(*band, span) => {
-                    *band = (band.0.min(span.0), band.1.max(span.1));
-                }
-                _ => bands.push(span),
-            }
-            bottom = bottom.max(span.1);
-        }
-        (bands, children.len())
+        let spans = self.fr(table).children.iter().map(|&c| {
+            let f = self.fr(c);
+            (f.y, f.y + f.h)
+        });
+        let (bands, scanned) = leading_y_bands(spans, page_bottom);
+        self.split_visits(scanned);
+        (bands, scanned)
     }
 
     /// `split_table_for_page` for a sorted table (see `sorted_table`): it
@@ -1208,6 +1235,28 @@ mod tests {
         // item after it is inside the line, not a new band at y=20.
         let spans = vec![(0.0, 40.0), (0.0, 0.0), (0.0, 20.0)];
         assert_eq!(y_bands(spans, overlaps_on_y), vec![(0.0, 40.0), (0.0, 0.0)]);
+    }
+
+    #[test]
+    fn the_leading_bands_are_the_bands_of_all_spans() {
+        // The bands of a sorted table up to the page bottom are those of
+        // `y_bands`, also with an empty span inside a taller band.
+        let spans = vec![(0.0, 40.0), (0.0, 0.0), (0.0, 20.0), (40.0, 60.0)];
+        let all = y_bands(spans.clone(), overlaps_on_y);
+        assert_eq!(leading_y_bands(spans.iter().copied(), 1000.0), (all, 4));
+
+        // The spans after the first band below the page bottom are not
+        // visited; the bands before them are the same.
+        let spans = [
+            (0.0, 40.0),
+            (0.0, 0.0),
+            (0.0, 20.0),
+            (40.0, 60.0),
+            (60.0, 80.0),
+        ];
+        let (bands, scanned) = leading_y_bands(spans.iter().copied(), 50.0);
+        assert_eq!(scanned, 4);
+        assert_eq!(bands, y_bands(spans[..4].to_vec(), overlaps_on_y));
     }
 
     /// The pages of a table of `rows` rows of 12 empty cells with collapsed
