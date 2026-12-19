@@ -34,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of it needs the field (or `..Default::default()`). `omnidoc_layout_css::ReplacedContent` has a
   new public field, `lazy_src`, and its equality (and that of `BoxNode`) compares a lazy `src`
   by identity.
+- `omnidoc_content::TextGlyph` has a new public field, `rotation: u8`: the direction of the
+  baseline to the nearest quarter turn (0 to the right, 1 down, 2 to the left, 3 up). A struct
+  literal of `TextGlyph` must set it; use 0 for upright text.
 
 ### Added
 
