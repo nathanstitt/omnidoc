@@ -152,6 +152,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every filter-database name of a sheet when it clears or replaces them, not only the first.
   The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
   `definedNames` container that `set_defined_names` replaces.
+- The text of a PDF kept only the first character of a `/ToUnicode` code that maps to more
+  than one: a ligature `ff` or `fi` gave `f` ("diference" in `pdflatex-4-pages.pdf`), and an
+  emoji sequence gave its first code point. Each character is now in the text, in the extent of
+  the glyph. `omnidoc_content::Glyph` has the new field `more_runes` (a breaking change for a
+  `GlyphSource` outside omnidoc).
 - `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
   `head.checkSumAdjustment` of the source font. It is computed for the new file.
 - The table directory of a collection face did not check the sums of its 32-bit offsets, which

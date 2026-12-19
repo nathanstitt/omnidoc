@@ -43,6 +43,7 @@ impl GlyphSource for Square {
                 code: u32::from(c),
                 width: 1.0,
                 rune: u32::from(c),
+                more_runes: Default::default(),
                 is_space: false,
                 outline: Some(outline.clone()),
             })

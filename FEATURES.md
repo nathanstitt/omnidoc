@@ -1087,7 +1087,8 @@ bullet's design rationale is in its PR:
   whitespace, auto-selected between them (one table for each page). It all lowers to a synthetic box tree the Markdown
   writer reuses. The HTML writer serializes the box tree to HTML with native
   `colspan`/`rowspan`. The first writer that asks for the tree of a PDF document makes it (lazy
-  extraction, held in a `OnceLock`). ToUnicode CMaps
+  extraction, held in a `OnceLock`). A `/ToUnicode` code that maps to more than one character
+  (a ligature `fi`, an emoji sequence) gives each of them, in the extent of its glyph. ToUnicode CMaps
   (Type0/CID text), font weight/slant, and scanned-PDF OCR are follow-ups.
 - **Line grouping**: the glyphs are sorted by baseline and then x, and a glyph joins a line when
   its baseline is within the tolerance of the largest font size of the line. So near lines do not

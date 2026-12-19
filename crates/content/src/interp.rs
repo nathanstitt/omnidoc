@@ -6,7 +6,7 @@ use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };
 
-use crate::marked::MarkedContent;
+use crate::marked::{share_extent, MarkedContent};
 use crate::resources::{Form, Resources, SoftMask, TintTransform};
 use crate::sink::{quarter_turn, TextGlyph, VectorKind, VectorOp};
 use crate::state::{color_from_components, with_alpha, Blend, ColorSpace, GState};
@@ -848,9 +848,22 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             italic: style.italic || slanted,
             rotation: quarter_turn(base.0, base.1),
         };
-        if let Some(glyph) = self.marked.take(glyph) {
-            if let Some(sink) = self.text_sink.as_mut() {
-                sink(glyph);
+        // A glyph of more than one character (a ligature, an emoji
+        // sequence) gives each of them, in its extent.
+        let glyphs = if g.more_runes.is_empty() {
+            vec![glyph]
+        } else {
+            let text: Vec<char> = std::iter::once(g.rune)
+                .chain(g.more_runes.iter().copied())
+                .map(|r| char::from_u32(r).unwrap_or(char::REPLACEMENT_CHARACTER))
+                .collect();
+            share_extent(&glyph, glyph.x, glyph.x + glyph.advance, &text)
+        };
+        for glyph in glyphs {
+            if let Some(glyph) = self.marked.take(glyph) {
+                if let Some(sink) = self.text_sink.as_mut() {
+                    sink(glyph);
+                }
             }
         }
     }

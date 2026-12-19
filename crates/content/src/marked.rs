@@ -207,24 +207,36 @@ impl ActualSpan {
             .iter()
             .map(|g| g.x + g.advance)
             .fold(f64::NEG_INFINITY, f64::max);
-        let n = self.text.len();
-        let w = (x1 - x0).max(0.0) / n as f64;
-        let rtl = first_strong_is_rtl(&self.text);
-        self.text
-            .iter()
-            .enumerate()
-            .map(|(i, &c)| {
-                let slot = if rtl { n - 1 - i } else { i };
-                TextGlyph {
-                    rune: u32::from(c),
-                    x: x0 + w * slot as f64,
-                    advance: w,
-                    is_space: c.is_whitespace(),
-                    ..base.clone()
-                }
-            })
-            .collect()
+        share_extent(&base, x0, x1, &self.text)
     }
+}
+
+/// The characters `text` as glyphs like `base` that share the extent from
+/// `x0` to `x1`, one for each character, from left to right in the order of
+/// the text, or from right to left for right-to-left text (the glyphs of
+/// such text are in visual order, and the extraction reverses a
+/// right-to-left word). A span of `/ActualText` and a glyph whose code
+/// maps to more than one character give their text so.
+pub(crate) fn share_extent(base: &TextGlyph, x0: f64, x1: f64, text: &[char]) -> Vec<TextGlyph> {
+    let n = text.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let w = (x1 - x0).max(0.0) / n as f64;
+    let rtl = first_strong_is_rtl(text);
+    text.iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let slot = if rtl { n - 1 - i } else { i };
+            TextGlyph {
+                rune: u32::from(c),
+                x: x0 + w * slot as f64,
+                advance: w,
+                is_space: c.is_whitespace(),
+                ..base.clone()
+            }
+        })
+        .collect()
 }
 
 /// The first character with a strong direction is right-to-left: Hebrew,
