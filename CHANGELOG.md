@@ -157,6 +157,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   emoji sequence gave its first code point. Each character is now in the text, in the extent of
   the glyph. `omnidoc_content::Glyph` has the new field `more_runes` (a breaking change for a
   `GlyphSource` outside omnidoc).
+- An emoji sequence (a ZWJ sequence, a flag, a skin tone, an emoji with U+FE0F) with no font
+  family set took a font for each character, so a family drew as three emoji and a flag as two
+  letters, and the joiners were lost from the text. The font fallback now chooses one font for
+  the whole grapheme cluster and shapes it there, so the sequence is the one glyph of its font.
 - `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
   `head.checkSumAdjustment` of the source font. It is computed for the new file.
 - The table directory of a collection face did not check the sums of its 32-bit offsets, which

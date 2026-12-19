@@ -26,6 +26,20 @@ pub(crate) struct ShapedGlyph {
 /// (the order of the text). `None` if the face has no OpenType program or
 /// the shaper gives no glyph.
 pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph>> {
+    shape_with(face, text, harfrust::Direction::RightToLeft)
+}
+
+/// Shapes left-to-right text with a face (an emoji sequence, whose font
+/// makes one glyph of it with a ligature), as [`shape_complex`] does.
+pub(crate) fn shape_left_to_right(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph>> {
+    shape_with(face, text, harfrust::Direction::LeftToRight)
+}
+
+fn shape_with(
+    face: &Face,
+    text: &[u32],
+    direction: harfrust::Direction,
+) -> Option<Vec<ShapedGlyph>> {
     if text.is_empty() || !face.is_open_type() {
         return None;
     }
@@ -39,7 +53,7 @@ pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph
         buffer.push(r, cluster as u32);
     }
     buffer.guess_segment_properties();
-    buffer.set_direction(harfrust::Direction::RightToLeft);
+    buffer.set_direction(direction);
     harfrust::shape(&font, &mut buffer, harfrust::ShapeOptions::new()).ok()?;
     let infos = buffer.glyph_infos();
     if infos.is_empty() {
@@ -80,8 +94,10 @@ pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph
             }
         })
         .collect();
-    // The shaper gives visual order (right to left); the line is kept in
-    // logical order until its bidirectional reorder.
-    out.reverse();
+    // The shaper gives visual order; the line is kept in logical order
+    // until its bidirectional reorder.
+    if direction == harfrust::Direction::RightToLeft {
+        out.reverse();
+    }
     Some(out)
 }

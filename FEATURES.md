@@ -524,7 +524,11 @@ bullet's design rationale is in its PR:
   preferring a larger one so the image is downscaled rather than enlarged; these do NOT scale like
   outlines. A `.ttc` collection resolves its first face's tables. Emoji in ordinary prose reach an
   **installed** colour font through the script-fallback chain (Apple Color Emoji, Segoe UI Emoji,
-  Noto Color Emoji…), because a colour emoji font is far too large to bundle. A face holds its font
+  Noto Color Emoji…), because a colour emoji font is far too large to bundle. An emoji sequence
+  (a ZWJ sequence, a flag, a skin tone, U+FE0F; one UAX #29 extended grapheme cluster) takes one
+  font for the whole cluster and is shaped there, so the font's ligature draws it as one glyph:
+  the face of the run if it has the first character, else its fallback (for U+FE0F the emoji
+  fonts first), the first one whose shaping gives no `.notdef`. A face holds its font
   file once: the colour tables are ranges of it, an installed collection face is read table by
   table, and each installed file is one face for all styles and lookups, so the memory of emoji
   text is about the size of the emoji font (192 MB for Apple Color Emoji), not a multiple of it. On

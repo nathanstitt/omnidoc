@@ -77,6 +77,40 @@ fn boundary(next: char, prev: u8, next_class: u8, s: State) -> bool {
     !no_break
 }
 
+/// The length, in characters, of the grapheme cluster at the start of
+/// `text` (UAX #29 extended clusters); 0 for no text.
+pub(crate) fn cluster_len(text: &[u32]) -> usize {
+    let Some(first) = text.first().and_then(|&r| char::from_u32(r)) else {
+        return text.len().min(1);
+    };
+    let mut state = State::default();
+    let mut last = class(first);
+    state.advance(first, last);
+    for (i, &r) in text.iter().enumerate().skip(1) {
+        let Some(c) = char::from_u32(r) else {
+            return i;
+        };
+        let next = class(c);
+        if boundary(c, last, next, state) {
+            return i;
+        }
+        state.advance(c, next);
+        last = next;
+    }
+    text.len()
+}
+
+/// Reports whether a cluster is an emoji sequence: more than one character,
+/// with a pictograph or a regional indicator (a ZWJ sequence, a flag, a
+/// skin tone, an emoji presentation selector).
+pub(crate) fn is_emoji_sequence(cluster: &[u32]) -> bool {
+    cluster.len() > 1
+        && cluster
+            .iter()
+            .filter_map(|&r| char::from_u32(r))
+            .any(|c| is_extended_pictographic(c) || class(c) == REGIONAL_INDICATOR)
+}
+
 /// A glyph that can be in the middle of a cluster: only marks, joiners,
 /// regional indicators and pictographs.
 fn contributes_state(g: &Glyph) -> bool {
@@ -226,6 +260,21 @@ mod tests {
         let mut g = glyphs("ab");
         g[1].runes = Default::default();
         assert!(cluster_start(&g, 1) && !cluster_start(&g, 0) && !cluster_start(&g, 2));
+    }
+
+    #[test]
+    fn cluster_lengths() {
+        let len = |s: &str| cluster_len(&s.chars().map(u32::from).collect::<Vec<_>>());
+        assert_eq!(len(""), 0);
+        assert_eq!(len("ab"), 1);
+        assert_eq!(len("e\u{301}a"), 2);
+        assert_eq!(len("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}a"), 5);
+        assert_eq!(len("\u{1F1FA}\u{1F1F8}\u{1F1EB}\u{1F1F7}"), 2);
+        assert_eq!(len("\u{1F44D}\u{1F3FD}!"), 2);
+        assert_eq!(len("\u{2764}\u{FE0F}x"), 2);
+        let seq = |s: &str| is_emoji_sequence(&s.chars().map(u32::from).collect::<Vec<_>>());
+        assert!(seq("\u{1F1FA}\u{1F1F8}") && seq("\u{2764}\u{FE0F}"));
+        assert!(!seq("e\u{301}") && !seq("\u{1F600}"));
     }
 
     /// The pieces of the generated glyph rows: a letter, a mark, a joiner,

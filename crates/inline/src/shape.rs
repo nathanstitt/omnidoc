@@ -1,13 +1,15 @@
 //! Text runs to glyphs.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use omnidoc_font::{Face, Runes, Style};
 use omnidoc_layout_font::FaceCache;
 use omnidoc_render::Rgba8;
 
 use crate::bidi::is_bidi_control;
-use crate::complex::{needs_complex_shaping, shape_complex};
+use crate::complex::{needs_complex_shaping, shape_complex, shape_left_to_right, ShapedGlyph};
+use crate::grapheme;
 use crate::{Glyph, InlineEdge, Run};
 
 /// The tab stops are each 8 space widths.
@@ -61,6 +63,48 @@ fn color_glyph_in(face: &Face, r: u32) -> Option<f64> {
 
 fn one(r: u32) -> Runes {
     char::from_u32(r).into_iter().collect()
+}
+
+/// The face that covers an emoji sequence, and its glyphs there: the first
+/// face, of the ones below, whose shaping gives no `.notdef`. The faces
+/// are the face of the run if it has the first character, and the fallback
+/// face of the first character. A sequence with U+FE0F asks for the emoji
+/// form, so the fallback with no family (the emoji fonts) is asked first.
+/// `None` if no face covers it; each character then finds its own face.
+///
+/// The faces come from the face cache, and the shaper reuses the layout
+/// tables of each face, so a sequence costs a shaping and no font parse.
+fn shape_emoji_sequence(
+    faces: &FaceCache,
+    face: &Arc<Face>,
+    family: &str,
+    style: Style,
+    cluster: &[u32],
+) -> Option<(Arc<Face>, Vec<ShapedGlyph>)> {
+    let &first = cluster.first()?;
+    let base = char::from_u32(first)?;
+    let has = |f: &Face| f.gid(first).is_some_and(|g| g != 0);
+    let mut candidates: Vec<Arc<Face>> = Vec::with_capacity(3);
+    if cluster.contains(&0xFE0F) {
+        candidates.extend(faces.resolve_fallback(base, "", style));
+    }
+    if has(face) {
+        candidates.push(face.clone());
+    }
+    candidates.extend(faces.resolve_fallback(base, family, style));
+    let mut tried: Vec<*const Face> = Vec::with_capacity(candidates.len());
+    for f in candidates {
+        if tried.contains(&Arc::as_ptr(&f)) || !has(&f) {
+            continue;
+        }
+        tried.push(Arc::as_ptr(&f));
+        if let Some(shaped) =
+            shape_left_to_right(&f, cluster).filter(|s| s.iter().all(|g| g.gid != 0))
+        {
+            return Some((f, shaped));
+        }
+    }
+    None
 }
 
 /// Shapes runs to glyphs, in logical order. A run whose family gives no
@@ -160,6 +204,30 @@ pub fn shape(faces: &FaceCache, runs: &[Run]) -> Vec<Glyph> {
         let mut ri = 0;
         while ri < runes.len() {
             let mut rn = runes[ri];
+            // An emoji sequence is one font run, so that its font can make
+            // one glyph of it.
+            let cluster = &runes[ri..ri + grapheme::cluster_len(&runes[ri..])];
+            if grapheme::is_emoji_sequence(cluster) {
+                if let Some((shape_face, shaped)) =
+                    shape_emoji_sequence(faces, &face, &r.family, style, cluster)
+                {
+                    for sg in shaped {
+                        let mut g = base.clone();
+                        g.outline = shape_face.outline_shared(u32::from(sg.gid));
+                        g.face = Some(shape_face.clone());
+                        g.gid = sg.gid;
+                        g.advance = spaced(sg.advance * r.size_pt, false);
+                        g.runes = sg.runes;
+                        g.bidi_rune = sg.cluster_rune;
+                        g.x_shift_pt = sg.x_offset * r.size_pt;
+                        g.baseline_shift_pt += sg.y_offset * r.size_pt;
+                        line_col += g.advance;
+                        out.push(g);
+                    }
+                    ri += cluster.len();
+                    continue;
+                }
+            }
             if needs_complex_shaping(rn) {
                 let end = ri
                     + runes[ri..]
