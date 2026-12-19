@@ -662,7 +662,7 @@ impl Document {
             "omnidoc.rasterize",
             format = %self.format,
             page = index,
-            dpi = opts.dpi()
+            dpi = tracing::field::Empty
         )
         .entered();
         let mut opts = self
@@ -671,6 +671,8 @@ impl Document {
         if opts.dpi.is_none() && self.is_raster_image() {
             opts.dpi = Some(IMAGE_PAGE_DPI);
         }
+        // The dpi that the render uses, after the fit and the image default.
+        _span.record("dpi", opts.dpi());
         self.render_page(index, &opts)
             .map_err(|e| e.context(Op::Rasterize(index)))
     }
