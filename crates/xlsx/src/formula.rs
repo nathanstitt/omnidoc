@@ -11,7 +11,7 @@ pub(crate) fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
     }
     let b = src.as_bytes();
     let n = b.len();
-    let mut out: Vec<u8> = Vec::with_capacity(n);
+    let mut out = String::with_capacity(n);
     let mut i = 0;
     while i < n {
         let ch = b[i];
@@ -29,19 +29,21 @@ pub(crate) fn shift_formula(src: &str, d_row: i64, d_col: i64) -> String {
                 }
                 j += 1;
             }
-            out.extend_from_slice(&b[i..j]);
+            out.push_str(&src[i..j]);
             i = j;
             continue;
         }
         if let Some(next) = scan_ref(b, i) {
-            out.extend_from_slice(shift_ref(&src[i..next], d_row, d_col).as_bytes());
+            out.push_str(&shift_ref(&src[i..next], d_row, d_col));
             i = next;
             continue;
         }
-        out.push(ch);
-        i += 1;
+        // Whole chars, so `out` stays a String and needs no UTF-8 re-check.
+        let len = src[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&src[i..i + len]);
+        i += len;
     }
-    String::from_utf8(out).expect("the input was UTF-8 and only ASCII changed")
+    out
 }
 
 /// The end of an A1 reference that starts at `i`, if one does.
@@ -123,6 +125,16 @@ fn shift_ref(r: &str, d_row: i64, d_col: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The text is copied by whole characters: a multi-byte character next
+    // to a reference stays as it was.
+    #[test]
+    fn multi_byte_text_stays() {
+        assert_eq!(
+            shift_formula("é+A1&\"日本\"&名前", 1, 1),
+            "é+B2&\"日本\"&名前"
+        );
+    }
 
     #[test]
     fn relative_references_move() {

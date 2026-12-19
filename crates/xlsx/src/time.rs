@@ -85,6 +85,20 @@ fn civil_from_days(days: i128) -> (i128, u32, u32) {
 }
 
 impl DateTime {
+    /// Serial 0 of the 1900 date system, 1899-12-30 (25 569 days before the
+    /// Unix epoch). A constant, so that no lookup can fail.
+    pub(crate) const EXCEL_1900: DateTime = DateTime {
+        ext: UNIX_TO_INTERNAL as i64 - 25_569 * SECONDS_PER_DAY as i64,
+        nsec: 0,
+    };
+
+    /// Serial 0 of the 1904 date system, 1904-01-01 (24 107 days before the
+    /// Unix epoch).
+    pub(crate) const EXCEL_1904: DateTime = DateTime {
+        ext: UNIX_TO_INTERNAL as i64 - 24_107 * SECONDS_PER_DAY as i64,
+        nsec: 0,
+    };
+
     /// A time from seconds since January 1 of year 1, or `None` when it
     /// is out of the range of the type.
     fn from_ext(ext: i128, nsec: i32) -> Option<DateTime> {
@@ -492,6 +506,11 @@ mod tests {
     #[test]
     fn excel_epoch() {
         let t = DateTime::new(1899, 12, 30, 0, 0, 0, 0).unwrap();
+        assert_eq!(t, DateTime::EXCEL_1900);
+        assert_eq!(
+            DateTime::new(1904, 1, 1, 0, 0, 0, 0).unwrap(),
+            DateTime::EXCEL_1904
+        );
         assert_eq!(t.unix(), -2_209_161_600);
         assert_eq!(t.add_days(45_000).unwrap().format_date(), "2023-03-15");
         let t1 = t.add_days(1).and_then(|t| t.add_seconds(3661)).unwrap();

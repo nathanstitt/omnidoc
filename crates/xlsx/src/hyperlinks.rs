@@ -34,7 +34,9 @@ pub struct Hyperlink {
 /// The relationship id of an element: the `id` attribute with a prefix bound to a
 /// relationships namespace. `ancestors` ends with the element.
 pub(crate) fn rel_id_value(ancestors: &[&Element]) -> String {
-    let el = ancestors.last().expect("the element");
+    let Some(el) = ancestors.last() else {
+        return String::new();
+    };
     el.attrs
         .iter()
         .find(|a| {
