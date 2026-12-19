@@ -165,9 +165,32 @@ type GsNames = HashMap<GsKey, String>;
 /// each glyph has its `Tm`.
 const HALF_UNIT: f64 = 0.000_05 + 1e-9;
 
+/// The largest text rise, in ems (the unit of text space, as the text
+/// matrix holds the em scale). A glyph nearer to the baseline than this
+/// (a dot, a mark) gets a `Ts`; a glyph further away (another line) gets a
+/// `Tm`.
+const MAX_RISE: f64 = 1.0;
+
 /// A number as a reader reads it back from what [`format_real`] writes.
 fn written(v: f64) -> f64 {
     format_real(v).parse().unwrap_or(0.0)
+}
+
+/// A text rise as the writer writes it: 9 decimals. A rise is in ems, and
+/// the text matrix scales it by the font size, so 4 decimals could put a
+/// glyph further than [`HALF_UNIT`] from its place.
+fn format_rise(v: f64) -> String {
+    let mut s = format!("{v:.9}");
+    s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+    if s.is_empty() || s == "-0" {
+        s = "0".into();
+    }
+    s
+}
+
+/// A text rise as a reader reads it back from what [`format_rise`] writes.
+fn written_rise(v: f64) -> f64 {
+    format_rise(v).parse().unwrap_or(0.0)
 }
 
 /// The text object that is open at the end of the content (rule
@@ -189,6 +212,10 @@ struct OpenText {
     /// The pen in text space after the last glyph, as a reader computes it
     /// from the written widths and adjustments.
     pen: f64,
+    /// The text rise of the last `Ts`, as written. The rise is a part of
+    /// the graphics state, not of the text object, so the end of the
+    /// object sets it back to 0.
+    rise: f64,
     /// A `TJ` array is open, and a string in it.
     array: bool,
     string: bool,
@@ -220,11 +247,12 @@ impl TextPlace {
     }
 
     /// The adjustment (in 1000 units of the em, as written) that moves the
-    /// pen from `pen` to the origin of a glyph drawn with `m`, or `None` if
-    /// the glyph cannot be placed in this matrix: another size, slant or
-    /// rotation, another baseline, or a place further than [`HALF_UNIT`]
-    /// from its origin.
-    fn adjustment(&self, pen: f64, m: Matrix) -> Option<f64> {
+    /// pen from `pen` to the origin of a glyph drawn with `m`, and the text
+    /// rise (as written) that moves it off the baseline; or `None` if the
+    /// glyph cannot be placed in this matrix: another size, slant or
+    /// rotation, a rise of [`MAX_RISE`] or more, or a place further than
+    /// [`HALF_UNIT`] from its origin.
+    fn placement(&self, pen: f64, m: Matrix) -> Option<(f64, f64)> {
         let (tm, inv) = (self.tm, self.inv?);
         let same_linear = written(m.a) == tm.a
             && written(m.b) == tm.b
@@ -237,10 +265,17 @@ impl TextPlace {
         // inverse of the linear part applied to the offset.
         let (dx, dy) = (m.e - tm.e, m.f - tm.f);
         let x = inv[0] * dx + inv[2] * dy;
+        let rise = written_rise(inv[1] * dx + inv[3] * dy);
+        if rise.abs() >= MAX_RISE {
+            return None;
+        }
         let adj = written((pen - x) * 1000.0);
         let at = pen - adj / 1000.0;
-        let (px, py) = (tm.e + tm.a * at, tm.f + tm.b * at);
-        ((px - m.e).abs() <= HALF_UNIT && (py - m.f).abs() <= HALF_UNIT).then_some(adj)
+        // The text rise moves the glyph along the y axis of text space,
+        // which does not move the pen.
+        let px = tm.e + tm.a * at + tm.c * rise;
+        let py = tm.f + tm.b * at + tm.d * rise;
+        ((px - m.e).abs() <= HALF_UNIT && (py - m.f).abs() <= HALF_UNIT).then_some((adj, rise))
     }
 }
 
@@ -257,7 +292,16 @@ impl OpenText {
         }
     }
 
-    /// Shows one glyph: a `rg`, `Tf` or `Tm` when it needs one, an
+    /// Sets the text rise, if it is not `rise` (as written).
+    fn set_rise(&mut self, buf: &mut String, rise: f64) {
+        if rise != self.rise {
+            self.close_array(buf);
+            let _ = writeln!(buf, "{} Ts", format_rise(rise));
+            self.rise = rise;
+        }
+    }
+
+    /// Shows one glyph: a `rg`, `Tf`, `Tm` or `Ts` when it needs one, an
     /// adjustment when it is not at the pen, then its code.
     fn show(&mut self, buf: &mut String, m: Matrix, color: Rgba8, code: &GlyphCode<'_>) {
         if color != self.color {
@@ -270,9 +314,14 @@ impl OpenText {
             let _ = writeln!(buf, "/{} 1 Tf", code.font);
             self.font = code.font.to_string();
         }
-        match self.place.and_then(|p| p.adjustment(self.pen, m)) {
+        let placement = self.place.and_then(|p| p.placement(self.pen, m));
+        if let Some((_, rise)) = placement {
+            self.set_rise(buf, rise);
+        }
+        match placement.map(|(adj, _)| adj) {
             None => {
                 self.close_array(buf);
+                self.set_rise(buf, 0.0);
                 // The text matrix is the glyph transform; the font size is
                 // 1 because the matrix holds the em scale.
                 PageDevice::write_matrix(buf, m, "Tm");
@@ -570,14 +619,17 @@ impl<'e> PageDevice<'e> {
             font: String::new(),
             place: None,
             pen: 0.0,
+            rise: 0.0,
             array: false,
             string: false,
         });
     }
 
-    /// Ends the open text object, and the `q` of its state.
+    /// Ends the open text object, and the `q` of its state. A text rise is
+    /// set back to 0, so that it does not move the text that follows.
     fn close_text(&mut self) {
         if let Some(mut t) = self.text.take() {
+            t.set_rise(&mut self.buf, 0.0);
             t.close_array(&mut self.buf);
             self.buf.push_str("ET\n");
             if t.scoped {

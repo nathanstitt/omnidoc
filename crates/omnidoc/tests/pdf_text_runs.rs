@@ -259,9 +259,24 @@ fn paint_between_glyphs_ends_the_text_object() {
     assert_positions(&items, &shown);
 }
 
-/// The text of an HTML document after a round trip through the PDF writer
-/// and the PDF structure extraction.
-fn round_trip_text(html: &str) -> String {
+/// A glyph above or below the baseline of the text object (a dot, a mark,
+/// a superscript) gets a text rise, not two `Tm` operators (one to go to
+/// it and one to come back).
+#[test]
+fn glyph_off_the_baseline_gets_a_rise() {
+    let helv = face("Helvetica", false);
+    let (mut items, x) = line(&helv, "ab", 10.0, 50.0, 12.0, BLACK, |_, _| 0.0);
+    items.push(glyph(&helv, '.', x - 4.0, 46.123_456, 12.0, BLACK));
+    items.push(glyph(&helv, '.', x - 3.0, 53.5, 12.0, BLACK));
+    let (more, _) = line(&helv, "cd", x, 50.0, 12.0, BLACK, |_, _| 0.0);
+    items.extend(more);
+    let (content, shown) = read(write(items.clone()));
+    assert_eq!(count_ops(&content, "Tm"), 1, "{content}");
+    assert_positions(&items, &shown);
+}
+
+/// The PDF that the writer writes for an HTML document.
+fn html_pdf(html: &str) -> Vec<u8> {
     let doc = Document::open_bytes_as(
         omnidoc::Format::Html,
         html.as_bytes().to_vec(),
@@ -271,6 +286,22 @@ fn round_trip_text(html: &str) -> String {
     let mut pdf = Vec::new();
     doc.write_pdf(&mut pdf, &PdfOptions::default())
         .expect("the PDF is written");
+    pdf
+}
+
+/// The Naskh face puts the dots of a letter above or below the baseline:
+/// a line of Arabic is one `Tm`.
+#[test]
+fn arabic_line_is_one_text_matrix() {
+    let pdf = html_pdf("<body><p dir=\"rtl\">مرحبا بالعالم، هذا نص عربي.</p></body>");
+    let (content, _) = read(pdf);
+    assert_eq!(count_ops(&content, "Tm"), 1, "{content}");
+}
+
+/// The text of an HTML document after a round trip through the PDF writer
+/// and the PDF structure extraction.
+fn round_trip_text(html: &str) -> String {
+    let pdf = html_pdf(html);
     let doc = Document::open_bytes(pdf, OpenOptions::new().bundled_fonts()).expect("the PDF opens");
     let mut out = Vec::new();
     doc.write_text(&mut out, &MarkdownOptions::default())
