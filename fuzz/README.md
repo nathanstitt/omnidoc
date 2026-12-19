@@ -12,7 +12,8 @@ sheet is a bordered table cell, and one laid-out cell costs about 1.2 ms in
 the fuzz build. The cost is linear in the cells, with no fault in the code,
 but the first 128 rows of a 77-column sheet (45 KB, 9856 cells) took 11.7 s
 for one run. 3 000 cells is about 3.6 s, under the 5 s bound of one run. The
-default budget is the reader cap, `MAX_GRID_CELLS` (8 388 608 cells).
+budget of the targets replaces the default, `omnidoc_xlsx::MAX_GRID_CELLS`
+(8 388 608 cells).
 
 | Target | Calls | Dictionary |
 | --- | --- | --- |
@@ -109,4 +110,4 @@ subroutines, hints, seac accents or Type 2 arithmetic operators.
 
 `corpus/`, `artifacts/`, `target/` and `coverage/` are gitignored. A crash
 input that a run finds becomes a regression file in the crate whose API the
-target calls (see the fuzz plan), not a file here.
+target calls (see "Fuzz targets" in `docs/TESTING.md`), not a file here.
