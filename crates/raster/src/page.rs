@@ -512,6 +512,14 @@ impl Resources for PageResources {
         Some(p)
     }
 
+    fn actual_text(&self, name: &str) -> Option<Vec<u8>> {
+        let props = self.doc.get_dict(self.entry("Properties", name).as_ref())?;
+        match self.doc.resolve_opt(props.get("ActualText"))? {
+            Object::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
     /// The tint transform of a Separation or DeviceN space.
     fn color_space(&self, name: &str) -> Option<Arc<TintTransform>> {
         let doc = &self.doc;

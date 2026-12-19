@@ -1070,6 +1070,13 @@ bullet's design rationale is in its PR:
   text (CSS `letter-spacing`, or `Tc`) keeps its words and is not read one letter at a time.
   The em of a gap is the smaller size of the two glyphs at it, so the space after a large word
   (a drop cap, a `30px` span) in smaller text is a word gap.
+- **`/ActualText`** (ISO 32000-1 14.9.4): a `BDC` with an `/ActualText`, inline or in the
+  `/Properties` of the resources, gives its text in place of the text of its glyphs (UTF-16BE,
+  UTF-8 or PDFDocEncoding). The characters share the extent of the glyphs of the sequence, on
+  the baseline and in the font of the widest glyph; right-to-left text is placed from right to
+  left, so that the reorder of a right-to-left word gives it in logical order. An empty
+  `/ActualText` gives no text. An `/ActualText` inside another one is part of it. `BMC`, `BDC`,
+  `EMC`, `MP` and `DP` are no longer logged as unsupported operators.
 - **Bounded**: a ruling grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) makes no table, with a
   log line. The images that the extraction of a document keeps have a budget of 512 MiB of RGBA
   pixels; an image past it is dropped, with one log line. An image made upright has at most

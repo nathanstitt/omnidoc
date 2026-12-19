@@ -4,6 +4,7 @@
 
 mod font;
 mod interp;
+mod marked;
 mod resources;
 mod sink;
 mod state;

@@ -164,6 +164,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The PDF structure extraction measured a word gap in the size of the first glyph of the word,
   so after a large word the spaces of the smaller text that followed were lost ("Bigandmore").
   The gap is measured in the smaller size of the two glyphs at it.
+- The PDF structure extraction ignored `/ActualText` and logged `BDC` and `EMC` as unsupported
+  operators. The text of a marked-content sequence with an `/ActualText` is that text.
 
 
 ### Performance

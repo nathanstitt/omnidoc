@@ -430,6 +430,9 @@ impl Resources for ExtractResources {
     fn color_space(&self, _: &str) -> Option<Arc<TintTransform>> {
         None
     }
+    fn actual_text(&self, name: &str) -> Option<Vec<u8>> {
+        self.inner.actual_text(name)
+    }
 }
 
 /// PDF space to a y-down space at scale 1, with

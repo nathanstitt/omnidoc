@@ -44,6 +44,13 @@ pub trait Resources: Send + Sync {
     /// The tint transform of a named colour space (Separation, DeviceN,
     /// ICCBased, Indexed); `None` for a space with no transform.
     fn color_space(&self, name: &str) -> Option<Arc<TintTransform>>;
+
+    /// The `/ActualText` (the bytes of the text string) of a named property
+    /// list (`/Properties`), for a `BDC` that names it. The default has
+    /// none.
+    fn actual_text(&self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// A form XObject.
