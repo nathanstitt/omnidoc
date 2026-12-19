@@ -1186,6 +1186,80 @@ fn a_hidden_column_with_no_width_round_trips() {
     assert_eq!(back.sheets[0].hidden_cols, wide.sheets[0].hidden_cols);
 }
 
+/// The `col` elements of the first sheet of a package.
+fn col_elements(bytes: &[u8]) -> Vec<String> {
+    let text = part_text(bytes, &first_sheet_part(bytes));
+    text.match_indices("<col ")
+        .map(|(at, _)| text[at..at + text[at..].find('>').unwrap()].to_string())
+        .collect()
+}
+
+/// A new `col` for a column style has the default width, as a new `col`
+/// of a hidden column has: some readers take a `col` with no width for a
+/// column of width 0. The style reads back.
+#[test]
+fn a_new_column_style_has_the_default_width() {
+    let mut file = File::new();
+    {
+        let mut sheet = file.sheet("Sheet1").unwrap();
+        sheet.set_string(1, 1, "a").unwrap();
+        sheet.set_string(1, 3, "c").unwrap();
+        sheet.set_col_style(2, &yellow()).unwrap();
+    }
+    let saved = file.save().unwrap();
+    let cols = col_elements(&saved);
+    assert_eq!(cols.len(), 1, "{cols:?}");
+    assert!(cols[0].contains(" width=\""), "{cols:?}");
+    assert!(!cols[0].contains("customWidth"), "{cols:?}");
+
+    let back = Workbook::open_bytes(&saved).unwrap();
+    let blanks: Vec<_> = back.sheets[0].cells.col_blanks().collect();
+    assert_eq!(blanks.len(), 1, "{blanks:?}");
+    assert_eq!(blanks[0].0, 1);
+    assert_eq!(*blanks[0].1.style, yellow());
+    assert_eq!(*back.sheets[0].cells.at(0, 1).style, yellow());
+    let widths: Vec<_> = back.sheets[0].col_widths.keys().collect();
+    assert_eq!(widths, [&1]);
+    assert_eq!(
+        back.sheets[0].col_widths[&1],
+        back.sheets[0].default_col_width
+    );
+
+    // The twin: with the style cleared, the `col` goes, width and all.
+    let mut file = File::edit(saved).unwrap();
+    file.sheet("Sheet1").unwrap().clear_col_style(2).unwrap();
+    assert!(col_elements(&file.save().unwrap()).is_empty());
+}
+
+/// `apply_workbook` writes a column style of the model with no width when
+/// the model has none, as it writes a hidden column: the file reads back
+/// as the model, and a second apply changes nothing.
+#[test]
+fn a_column_style_of_the_model_round_trips() {
+    let mut sheet = sheet_of("Sheet1", &["a", "b", "c"]);
+    sheet.cells.set_col_blank(
+        1,
+        Cell {
+            style: Arc::new(yellow()),
+            ..Cell::default()
+        },
+    );
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..book_base()
+    };
+    let saved = saved_from(&book);
+    let back = Workbook::open_bytes(&saved).unwrap();
+    let blanks: Vec<_> = back.sheets[0].cells.col_blanks().collect();
+    assert_eq!(blanks.len(), 1, "{blanks:?}");
+    assert_eq!(*blanks[0].1.style, yellow());
+    assert_eq!(back.sheets[0].col_widths, book.sheets[0].col_widths);
+
+    let mut file = File::edit(saved.clone()).unwrap();
+    file.apply_workbook(&book).unwrap();
+    assert!(differing(&saved, &file.save().unwrap()).is_empty());
+}
+
 /// I5: a default size of 0 cannot be written, so each is logged and
 /// skipped.
 #[test]

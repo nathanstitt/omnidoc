@@ -564,9 +564,11 @@ impl<'a> SheetEdit<'a> {
     }
 
     /// Gives a column the xf `idx`. A `col` range that covers the column
-    /// is split.
+    /// is split. A new `col` has the default width, as for a hidden
+    /// column: some readers take a `col` with no width for width 0.
     pub(super) fn set_col_style_index(&mut self, col: i64, idx: i64) -> Result<(), Error> {
         check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
         let el = match isolate_col(cols, col) {
@@ -575,6 +577,7 @@ impl<'a> SheetEdit<'a> {
                 let mut el = Element::new("col");
                 el.create_attr("min", &col.to_string());
                 el.create_attr("max", &col.to_string());
+                el.create_attr("width", &default_width);
                 insert_col_sorted(cols, el)
             }
         };
@@ -586,6 +589,7 @@ impl<'a> SheetEdit<'a> {
     /// error.
     pub fn clear_col_style(&mut self, col: i64) -> Result<(), Error> {
         check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let Some(ci) = root.index_of("cols") else {
             return Ok(());
@@ -594,7 +598,7 @@ impl<'a> SheetEdit<'a> {
         if let Some(i) = isolate_col(cols, col) {
             let el = found_mut(cols, i);
             el.remove_attr("style");
-            if is_default_col(el, "") {
+            if is_default_col(el, &default_width) {
                 cols.remove_at(i);
             }
         }

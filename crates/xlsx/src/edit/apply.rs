@@ -437,6 +437,10 @@ fn apply_col_styles(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> R
             se.clear_col_style(col)?;
         } else {
             se.set_col_style(col, want)?;
+            // A new `col` gets the default width; the model has none.
+            if !sheet.col_widths.contains_key(&((col - 1) as usize)) {
+                se.clear_col_width(col)?;
+            }
         }
     }
     Ok(())
