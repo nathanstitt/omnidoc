@@ -877,6 +877,7 @@ dependencies = [
  "omnidoc-xml",
  "omnidoc-zip",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
@@ -1136,6 +1137,7 @@ dependencies = [
  "omnidoc-xml",
  "omnidoc-zip",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]
