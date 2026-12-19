@@ -51,9 +51,40 @@ impl GlyphSource for Square {
     }
 }
 
+/// A font whose each byte is a glyph of one em that is the characters
+/// `f` and then `more` (a ligature).
+struct Ligature {
+    more: Arc<[u32]>,
+}
+
+impl GlyphSource for Ligature {
+    fn decode_string(&self, s: &[u8]) -> Vec<Glyph> {
+        s.iter()
+            .map(|&c| Glyph {
+                code: u32::from(c),
+                width: 1.0,
+                rune: u32::from('f'),
+                more_runes: self.more.clone(),
+                is_space: false,
+                outline: None,
+            })
+            .collect()
+    }
+}
+
 impl Resources for Fake {
     fn font(&self, name: &str) -> Option<Arc<dyn GlyphSource>> {
-        (name == "Sq").then(|| Arc::new(Square) as Arc<dyn GlyphSource>)
+        match name {
+            "Sq" => Some(Arc::new(Square)),
+            // `fi`, and a glyph of 256 characters.
+            "Fi" => Some(Arc::new(Ligature {
+                more: Arc::from([u32::from('i')]),
+            })),
+            "Long" => Some(Arc::new(Ligature {
+                more: Arc::from([u32::from('x'); 255]),
+            })),
+            _ => None,
+        }
     }
     fn image(&self, name: &str, _: Rgba8) -> Option<Arc<Pixmap>> {
         (name == "Im").then(|| Arc::new(Pixmap::new(2, 2, AlphaKind::Straight)))
@@ -273,6 +304,51 @@ fn graphics_sink() {
         (VectorKind::Stroke, 2.0)
     );
     assert_eq!(seen[0].path.segments.len(), 5);
+}
+
+/// The text glyphs of `content`.
+fn text_glyphs(content: &str) -> Vec<omnidoc_content::TextGlyph> {
+    let mut seen = Vec::new();
+    let mut sink = |g| seen.push(g);
+    let opts = Options {
+        text_sink: Some(&mut sink),
+        ..Default::default()
+    };
+    run_with(content, opts);
+    seen
+}
+
+// A glyph of more than one character gives each of them, in its extent
+// along its baseline: one em of 10 units, in a line that goes down the
+// page (a quarter turn).
+#[test]
+fn a_ligature_gives_each_character_along_its_baseline() {
+    let at = |g: &omnidoc_content::TextGlyph| (g.rune, g.x, g.y, g.advance);
+    let turned = text_glyphs("BT /Fi 10 Tf 0 1 -1 0 50 20 Tm (a) Tj ET");
+    assert_eq!(turned.len(), 2);
+    let (a, b) = (at(&turned[0]), at(&turned[1]));
+    assert_eq!((a.0, b.0), (u32::from('f'), u32::from('i')));
+    assert!((a.1 - b.1).abs() < 1e-9, "{a:?} {b:?}");
+    assert!(((b.2 - a.2).abs() - 5.0).abs() < 1e-9, "{a:?} {b:?}");
+    assert!((a.3 - 5.0).abs() < 1e-9 && (b.3 - 5.0).abs() < 1e-9);
+    // An /ActualText span splits its extent the same way.
+    let span = "BT /Sq 10 Tf 0 1 -1 0 50 20 Tm /Span <</ActualText (fi)>> BDC (a) Tj EMC ET";
+    let turned = text_glyphs(span);
+    assert_eq!(turned.len(), 2);
+    let (a, b) = (at(&turned[0]), at(&turned[1]));
+    assert!((a.1 - b.1).abs() < 1e-9, "{a:?} {b:?}");
+    assert!(((b.2 - a.2).abs() - 5.0).abs() < 1e-9, "{a:?} {b:?}");
+}
+
+// The characters past the first of the glyphs of a page have a budget;
+// past it a glyph gives its first character.
+#[test]
+fn ligature_text_has_a_page_budget() {
+    let n = 2000;
+    let content = format!("BT /Long 1 Tf ({}) Tj ET", "a".repeat(n));
+    let count = text_glyphs(&content).len();
+    assert!(count <= n + 64 * 1024, "{count} text glyphs for {n} glyphs");
+    assert!(count > n, "{count}");
 }
 
 // With no font the pen moves half an em for each byte, and the text sink

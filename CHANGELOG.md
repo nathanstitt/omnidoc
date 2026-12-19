@@ -155,8 +155,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The text of a PDF kept only the first character of a `/ToUnicode` code that maps to more
   than one: a ligature `ff` or `fi` gave `f` ("diference" in `pdflatex-4-pages.pdf`), and an
   emoji sequence gave its first code point. Each character is now in the text, in the extent of
-  the glyph. `omnidoc_content::Glyph` has the new field `more_runes` (a breaking change for a
-  `GlyphSource` outside omnidoc).
+  the glyph along its baseline. `omnidoc_content::Glyph` has the new field `more_runes` (a
+  breaking change for a `GlyphSource` outside omnidoc). A map holds at most 1M characters past
+  the first of its codes, and the glyphs of a content stream give at most 64K; past either a code
+  gives its first character, with one log line. The text of an `/ActualText` span of turned text
+  is now split along its baseline, not along the page x axis.
 - An emoji sequence (a ZWJ sequence, a flag, a skin tone, a keycap, an emoji with U+FE0F) with
   no font family set took a font for each character, so a family drew as three emoji and a flag
   as two letters, and the joiners were lost from the text. The font fallback now chooses one font

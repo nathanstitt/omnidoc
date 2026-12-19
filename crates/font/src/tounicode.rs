@@ -12,6 +12,12 @@ pub(crate) type UnicodeMap = HashMap<u32, Box<[u32]>>;
 /// 32000-1 9.10.3, "dstString"). The units after them are not read.
 const MAX_UNITS: usize = 256;
 
+/// The most characters past the first of each code that one map holds. A
+/// range of 65,536 codes with a destination of 256 units is 16M
+/// characters, from one line of the CMap; past the budget a code keeps
+/// its first character, with one log line.
+const MORE_RUNES_BUDGET: usize = 1 << 20;
+
 /// The code to character map of a font dictionary; `None` if there is no
 /// usable `/ToUnicode` stream.
 pub(crate) fn parse_to_unicode(doc: &Document, font_dict: &Dict) -> Option<UnicodeMap> {
@@ -27,8 +33,52 @@ enum Mode {
     BfRange,
 }
 
+/// A map that is being read, and its budget.
+struct Builder {
+    map: UnicodeMap,
+    /// The characters past the first of a code that the map can still
+    /// hold.
+    more_left: usize,
+    logged: bool,
+}
+
+impl Builder {
+    /// Maps `code` to the characters of `units`; a map to no character is
+    /// not kept.
+    fn insert(&mut self, code: u32, units: &[u16]) {
+        let runes = if self.more_left == 0 {
+            runes(units.get(..2).unwrap_or(units))
+                .first()
+                .map(|&r| Box::from([r]))
+                .unwrap_or_default()
+        } else {
+            runes(units)
+        };
+        let Some(more) = runes.len().checked_sub(1) else {
+            return;
+        };
+        if more <= self.more_left {
+            self.more_left -= more;
+            self.map.insert(code, runes);
+            return;
+        }
+        if !std::mem::replace(&mut self.logged, true) {
+            tracing::warn!(
+                "font: /ToUnicode maps pass the budget of {MORE_RUNES_BUDGET} characters; \
+                 the codes after it keep their first character"
+            );
+        }
+        self.more_left = 0;
+        self.map.insert(code, Box::from([runes[0]]));
+    }
+}
+
 pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<UnicodeMap> {
-    let mut out = HashMap::new();
+    let mut out = Builder {
+        map: HashMap::new(),
+        more_left: MORE_RUNES_BUDGET,
+        logged: false,
+    };
     let mut scanner = ContentScanner::new(data);
     let mut mode = Mode::None;
     let mut operands: Vec<Object> = Vec::new();
@@ -55,27 +105,18 @@ pub(crate) fn parse_to_unicode_cmap(data: &[u8]) -> Option<UnicodeMap> {
             }
         }
     }
-    (!out.is_empty()).then_some(out)
+    (!out.map.is_empty()).then_some(out.map)
 }
 
-fn add_bf_char(out: &mut UnicodeMap, ops: &[Object]) {
+fn add_bf_char(out: &mut Builder, ops: &[Object]) {
     let (Object::String(src), Object::String(dst)) = (&ops[0], &ops[1]) else {
         return;
     };
     let Some(code) = code_int(src) else { return };
-    insert(out, code, &utf16_units(dst));
+    out.insert(code, &utf16_units(dst));
 }
 
-/// Maps `code` to the characters of `units`; a map to no character is not
-/// kept.
-fn insert(out: &mut UnicodeMap, code: u32, units: &[u16]) {
-    let runes = runes(units);
-    if !runes.is_empty() {
-        out.insert(code, runes);
-    }
-}
-
-fn add_bf_range(out: &mut UnicodeMap, ops: &[Object]) {
+fn add_bf_range(out: &mut Builder, ops: &[Object]) {
     let (Object::String(lo), Object::String(hi)) = (&ops[0], &ops[1]) else {
         return;
     };
@@ -98,15 +139,19 @@ fn add_bf_range(out: &mut UnicodeMap, ops: &[Object]) {
                 else {
                     break;
                 };
-                let mut u = head.to_vec();
-                u.push(unit);
-                insert(out, c, &u);
+                // Past the budget only the first character is kept, which
+                // is in the first two units of the head when it has them.
+                let u = match head.get(..2) {
+                    Some(first) if out.more_left == 0 => first.to_vec(),
+                    _ => [head, &[unit]].concat(),
+                };
+                out.insert(c, &u);
             }
         }
         Object::Array(dst) => {
             for (c, o) in (lo..=hi).zip(dst.iter()) {
                 let Object::String(s) = o else { continue };
-                insert(out, c, &utf16_units(s));
+                out.insert(c, &utf16_units(s));
             }
         }
         _ => {}
@@ -179,6 +224,25 @@ mod tests {
             parse_to_unicode_cmap(long.as_bytes()).unwrap()[&0x05].len(),
             256
         );
+    }
+
+    // A range of 65,536 codes with a destination of 256 units would hold
+    // 16M characters. The characters past the first of each code have a
+    // budget for the map; past it a code keeps its first character.
+    #[test]
+    fn more_characters_have_a_budget() {
+        // 255 units of `A`, and a last unit that counts from 0.
+        let dst = format!("{}0000", "0041".repeat(255));
+        let cmap = format!("1 beginbfrange <0000> <FFFF> <{dst}> endbfrange");
+        let m = parse_to_unicode_cmap(cmap.as_bytes()).unwrap();
+        assert_eq!(m.len(), 0x10000);
+        let more: usize = m.values().map(|r| r.len() - 1).sum();
+        assert!(
+            more <= MORE_RUNES_BUDGET,
+            "{more} characters past the first"
+        );
+        assert_eq!(m[&0].len(), 255);
+        assert_eq!(&*m[&0xFFFF], [0x41]);
     }
 
     // Rule `no-go-int-wrap-pdf`: a range does not count past U+FFFF in

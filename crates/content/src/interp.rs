@@ -6,7 +6,7 @@ use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };
 
-use crate::marked::{share_extent, MarkedContent};
+use crate::marked::{share_extent, MarkedContent, MORE_TEXT_BUDGET};
 use crate::resources::{Form, Resources, SoftMask, TintTransform};
 use crate::sink::{quarter_turn, TextGlyph, VectorKind, VectorOp};
 use crate::state::{color_from_components, with_alpha, Blend, ColorSpace, GState};
@@ -53,6 +53,11 @@ pub struct Interpreter<'d, 'o> {
     cur_user: (f64, f64),
     /// The open marked-content sequences, for `/ActualText`.
     marked: MarkedContent,
+    /// The characters past the first of a glyph (a ligature, an emoji
+    /// sequence) that the content stream can still give; past it a glyph
+    /// gives its first character.
+    more_text_left: usize,
+    more_text_logged: bool,
 }
 
 fn num(operands: &[Object], i: usize) -> f64 {
@@ -186,6 +191,8 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             pending_clip: None,
             cur_user: (0.0, 0.0),
             marked: MarkedContent::default(),
+            more_text_left: MORE_TEXT_BUDGET,
+            more_text_logged: false,
         }
     }
 
@@ -849,21 +856,39 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             rotation: quarter_turn(base.0, base.1),
         };
         // A glyph of more than one character (a ligature, an emoji
-        // sequence) gives each of them, in its extent.
-        let glyphs = if g.more_runes.is_empty() {
-            vec![glyph]
-        } else {
-            let text: Vec<char> = std::iter::once(g.rune)
-                .chain(g.more_runes.iter().copied())
-                .map(|r| char::from_u32(r).unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect();
-            share_extent(&glyph, glyph.x, glyph.x + glyph.advance, &text)
-        };
-        for glyph in glyphs {
-            if let Some(glyph) = self.marked.take(glyph) {
-                if let Some(sink) = self.text_sink.as_mut() {
-                    sink(glyph);
-                }
+        // sequence) gives each of them, in its extent along its baseline,
+        // within the budget of the content stream.
+        let more = g.more_runes.len();
+        if more == 0 {
+            self.give_text(glyph);
+            return;
+        }
+        if more > self.more_text_left {
+            if !std::mem::replace(&mut self.more_text_logged, true) {
+                tracing::warn!(
+                    "content: the glyphs of more than one character pass {MORE_TEXT_BUDGET} characters, the glyphs after it give their first character"
+                );
+            }
+            self.more_text_left = 0;
+            self.give_text(glyph);
+            return;
+        }
+        self.more_text_left -= more;
+        let text: Vec<char> = std::iter::once(g.rune)
+            .chain(g.more_runes.iter().copied())
+            .map(|r| char::from_u32(r).unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+        let from = (glyph.x, glyph.y);
+        for glyph in share_extent(&glyph, from, (ax - ox, ay - oy), &text) {
+            self.give_text(glyph);
+        }
+    }
+
+    /// Gives a text glyph to the open `/ActualText` span, or to the sink.
+    fn give_text(&mut self, glyph: TextGlyph) {
+        if let Some(glyph) = self.marked.take(glyph) {
+            if let Some(sink) = self.text_sink.as_mut() {
+                sink(glyph);
             }
         }
     }
