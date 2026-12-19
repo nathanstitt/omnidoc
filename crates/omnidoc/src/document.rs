@@ -365,6 +365,21 @@ impl Document {
         )
     }
 
+    /// The decoded pixels of an image document: the one image of its page.
+    /// `None` for any other document, or when the pixels do not decode.
+    pub(crate) fn source_pixels(&self, index: usize) -> Option<Arc<Pixmap>> {
+        if !self.is_raster_image() {
+            return None;
+        }
+        let Renderer::Reflow { pages, .. } = &self.renderer else {
+            return None;
+        };
+        match pages.pages.get(index)?.items.as_slice() {
+            [omnidoc_layout::Item::Image(item)] => item.img.pixels().cloned(),
+            _ => None,
+        }
+    }
+
     /// The loader of the source, if it has one.
     pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
         match &self.renderer {

@@ -68,6 +68,15 @@ impl Document {
         index: usize,
         opts: &ImageOptions,
     ) -> Result<Rect, Error> {
+        // A lossless target of an image at its own size takes the source
+        // pixels: the raster is premultiplied, and rounds a translucent colour.
+        let r = &opts.raster;
+        let own_size = r.dpi.is_none() && r.max_width_px.is_none() && r.max_height_px.is_none();
+        if own_size && r.background.is_none() && opts.format() != Format::Jpeg {
+            if let Some(src) = self.source_pixels(index) {
+                return encode_image_rect(out, &src, opts);
+            }
+        }
         let mut raster = opts.raster.clone();
         // An image keeps its alpha when the target has one. A JPEG has none,
         // so it gets the white page of every other input.

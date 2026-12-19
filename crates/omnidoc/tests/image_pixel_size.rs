@@ -208,18 +208,23 @@ fn non_image_input_keeps_150_dpi() {
     assert_eq!(pix.width, (w_pt * 150.0 / 72.0).ceil() as u32);
 }
 
-/// The raster is premultiplied, so a translucent colour channel can round
-/// by 255 / (2 * alpha) steps (2 for alpha 100 and up); alpha and opaque pixels are exact.
+/// The source pixels go to the encoder with no raster (a premultiplied
+/// raster would round a translucent colour), so each pixel is exact.
 #[test]
 fn translucent_pixels_survive_a_lossless_target() {
     let input = translucent_png();
     let (_, _, want) = decode(&input, Format::Png);
     let (w, h, got) = decode(&to_image(&input, Format::WebP), Format::WebP);
     assert_eq!((w, h), (W, H));
-    for (i, (g, w)) in got.chunks_exact(4).zip(want.chunks_exact(4)).enumerate() {
-        let near = g[..3].iter().zip(&w[..3]).all(|(a, b)| a.abs_diff(*b) <= 2);
-        assert!(near && g[3] == w[3], "pixel {i} is {g:?}, want {w:?}");
-    }
+    assert_same_pixels(&got, &want, "translucent png -> webp");
+}
+
+#[test]
+fn translucent_webp_to_png_is_exact() {
+    let webp = to_image(&translucent_png(), Format::WebP);
+    let (_, _, want) = decode(&webp, Format::WebP);
+    let (_, _, got) = decode(&to_image(&webp, Format::Png), Format::Png);
+    assert_same_pixels(&got, &want, "translucent webp -> png");
 }
 
 /// The CLI gives US Letter as the page size for HTML; an image is one page of
