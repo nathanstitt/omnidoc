@@ -907,6 +907,36 @@ mod tests {
         );
     }
 
+    // Repeated `mergeCells` elements of a damaged sheet all go.
+    #[test]
+    fn clearing_the_merges_removes_repeated_elements() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetData/><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells><mergeCells count="1"><mergeCell ref="A2:B2"/></mergeCells><mergeCells/>"#,
+        );
+        f.sheet("Sheet1").unwrap().set_merges(&[]);
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "mergeCells"), 0);
+    }
+
+    // Repeated `pane` elements of a sheet view all go when the freeze goes.
+    #[test]
+    fn unfreezing_removes_repeated_panes() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" state="frozen"/><pane ySplit="1" state="frozen"/><pane xSplit="2"/></sheetView></sheetViews><sheetData/>"#,
+        );
+        f.sheet("Sheet1").unwrap().set_frozen(0, 0).unwrap();
+        let root = f.root("xl/worksheets/sheet1.xml").unwrap();
+        let view = root
+            .child("sheetViews")
+            .unwrap()
+            .child("sheetView")
+            .unwrap();
+        assert_eq!(view.children_named("pane").count(), 0);
+    }
+
     fn sheet_with(f: &mut File, body: &str) {
         let xml = format!(
             r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</worksheet>"#

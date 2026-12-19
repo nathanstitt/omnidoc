@@ -116,6 +116,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The XLSX editor removes every repeated `tabColor`, `autoFilter`, `hyperlinks` element and
   every filter-database name of a sheet when it clears or replaces them, not only the first.
 
+  The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
+  `definedNames` container that `set_defined_names` replaces.
+
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its

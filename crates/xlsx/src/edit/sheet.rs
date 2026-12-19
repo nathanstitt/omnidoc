@@ -229,7 +229,7 @@ impl<'a> SheetEdit<'a> {
         if created {
             view.create_attr("workbookViewId", "0");
         }
-        view.remove_child_named("pane");
+        remove_children(view, |e| e.tag == "pane");
         if rows == 0 && cols == 0 {
             return Ok(());
         }
@@ -405,7 +405,7 @@ impl<'a> SheetEdit<'a> {
         let Ok(root) = self.doc_mut() else {
             return;
         };
-        root.remove_child_named("mergeCells");
+        remove_children(root, |e| e.tag == "mergeCells");
         if ranges.is_empty() {
             return;
         }
