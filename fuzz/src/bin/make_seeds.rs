@@ -146,7 +146,12 @@ fn reduced_xlsx_seeds(root: &Path, corpus: &Path) -> Result<(), String> {
         let Some(name) = file.file_name() else {
             continue;
         };
-        for target in ["open_xlsx", "xlsx_reader", "xlsx_edit_save"] {
+        for target in [
+            "open_xlsx",
+            "xlsx_reader",
+            "xlsx_edit_save",
+            "xlsx_apply_workbook",
+        ] {
             let out = corpus
                 .join(target)
                 .join(format!("reduced-{}", name.to_string_lossy()));

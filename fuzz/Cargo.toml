@@ -165,6 +165,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "docx_editor"
+path = "fuzz_targets/docx_editor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "xlsx_reader"
 path = "fuzz_targets/xlsx_reader.rs"
 test = false
@@ -174,6 +181,13 @@ bench = false
 [[bin]]
 name = "xlsx_edit_save"
 path = "fuzz_targets/xlsx_edit_save.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xlsx_apply_workbook"
+path = "fuzz_targets/xlsx_apply_workbook.rs"
 test = false
 doc = false
 bench = false

@@ -23,8 +23,10 @@ reader cap, `MAX_GRID_CELLS` (8 388 608 cells).
 | `open_csv`, `open_tsv`, `open_png`, `open_jpeg`, `open_webp`, `open_heic` | same | none |
 | `convert_write` | `Document::open_bytes` (format detection), then the writer that byte 0 selects (`b % 15`); the image writers fit the page in 512 x 512 pixels (a page at the default 150 dpi took 3 to 7 s to encode in the fuzz build); the sheet cell budget is 50 000, as for the `open_*` targets | none |
 | `docx_reader` | `omnidoc_docx::Document::open_bytes`, then `to_bytes` | `ooxml.dict` |
+| `docx_editor` | `omnidoc_docx::Editor::open` of the bytes after byte 0, then `set_document`, then `save`. Byte 0 picks the model: even, the editor's own read model (`document()`), so the parts keep their bytes; odd, `Document::open_bytes` of the same bytes, which keeps no unknown XML, so changed parts are written. `seed.sh` puts each DOCX file in with both bytes | `ooxml.dict` |
 | `xlsx_reader` | `omnidoc_xlsx::Workbook::open_bytes` | `ooxml.dict` |
 | `xlsx_edit_save` | `omnidoc_xlsx::File::edit`, then `save` | `ooxml.dict` |
+| `xlsx_apply_workbook` | `omnidoc_xlsx::Workbook::open_bytes` and `File::edit` of the same bytes, then `apply_workbook` of the model and `save` | `ooxml.dict` |
 | `xls_reader` | `omnidoc_xls::open_bytes` | none |
 | `html_parse` | `omnidoc_html::Document::parse` | `html.dict` |
 

@@ -32,9 +32,10 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   output. These matter beyond fidelity: a stack overflow and an out-of-memory abort the process,
   and `catch_unwind` cannot catch them, so the per-page panic guard depends on
   them. Every one was found by fuzzing, not by reading the code.
-- **Fuzz targets** (`fuzz/`, its own Cargo workspace): 23 cargo-fuzz targets, one for each parser that a
+- **Fuzz targets** (`fuzz/`, its own Cargo workspace): 25 cargo-fuzz targets, one for each parser that a
   host runs on untrusted files (`Document::open_bytes_as` for each input format, format detection with each
-  writer, and the DOCX, XLSX, XLS and HTML reader crates), with seeds from `testdata/` (`fuzz/seed.sh`) and
+  writer, the DOCX, XLSX, XLS and HTML reader crates, and the DOCX `Editor` and XLSX `apply_workbook` edit
+  paths), with seeds from `testdata/` (`fuzz/seed.sh`) and
   dictionaries. The CI job `fuzz` builds them and replays the seeds. See [docs/TESTING.md](docs/TESTING.md).
 - **Every raster allocation is bounded** (`MAX_PIXELS` in `crates/raster`, 2^27 px): the page canvas and every image
   decoded onto it both take their dimensions from the file, so both are capped. The page path

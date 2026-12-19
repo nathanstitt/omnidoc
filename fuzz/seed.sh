@@ -50,9 +50,21 @@ mkdir -p "$corpus"
 
 fill open_docx docx
 fill docx_reader docx
+fill docx_editor docx
+# docx_editor reads a selector byte first (even: the editor's own model, odd:
+# the model of Document::open_bytes), so each package goes in twice.
+for f in "$corpus/docx_editor"/*; do
+    if [ "$(size "$f")" -lt "$max_bytes" ]; then
+        for b in 00 01; do
+            { printf "\\x$b"; cat "$f"; } >"$f-$b"
+        done
+    fi
+    rm "$f"
+done
 fill open_xlsx xlsx
 fill xlsx_reader xlsx
 fill xlsx_edit_save xlsx
+fill xlsx_apply_workbook xlsx
 fill open_xls xls
 fill xls_reader xls
 fill open_pdf pdf
