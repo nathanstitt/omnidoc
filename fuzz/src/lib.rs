@@ -35,15 +35,16 @@ pub fn open_and_write(format: Format, to: Format, data: &[u8]) {
 
 /// The most cells that the sheets of one input may lay out in the fuzz
 /// targets.
-const SHEET_CELL_BUDGET: usize = 50_000;
+const SHEET_CELL_BUDGET: usize = 3_000;
 
 /// The options of each open: the defaults, with a sheet cell budget of
 /// `SHEET_CELL_BUDGET`. Each place of the used range of a sheet is a
-/// bordered table cell, so a file of 11 KB with one cell at row 25857 laid
-/// out 310 284 cells and took 231 s for one run in the fuzz build; the cost
-/// is linear in the cells, with no fault in the code. Over the budget the
-/// open fails with `GridTooLarge`, which is code that the default does not
-/// run.
+/// bordered table cell, and one laid-out cell costs about 1.2 ms in the
+/// fuzz build (linear in the cells, with no fault in the code): the first
+/// 128 rows of a 77-column sheet (45 KB, 9856 cells) took 11.7 s for one
+/// run. 3 000 cells is about 3.6 s, under the 5 s bound of one run. Over
+/// the budget the open fails with `GridTooLarge`, which is code that the
+/// default does not run.
 fn open_options() -> OpenOptions {
     OpenOptions::new().sheet_cell_budget(SHEET_CELL_BUDGET)
 }

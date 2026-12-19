@@ -1191,7 +1191,7 @@ bullet's design rationale is in its PR:
   clipped to its used range) are a second sum against the same budget, checked before a place of
   a merge is written: a valid sheet's merges cover its range once at most, so only a sheet with
   overlapping merges passes it. The default is `omnidoc_xlsx::MAX_GRID_CELLS`
-  (2^23 cells); the fuzz targets set 50 000.
+  (2^23 cells); the fuzz targets set 3 000.
 
 **XLSX output** (`crates/omnidoc/src/write/xlsx.rs`, `Document::write_xlsx`, `XlsxOptions`, `convert.. out.xlsx`):
 
