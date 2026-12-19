@@ -180,24 +180,41 @@ impl Cells {
 }
 
 /// Two ranges are equal if they have the same cells, whether the file has
-/// a cell or it is blank.
+/// a cell or it is blank. A range over [`MAX_GRID_CELLS`](crate::MAX_GRID_CELLS)
+/// places is not walked place by place (a cell at XFD1048576 is 2^34
+/// places): its cells are compared as the file has them, so there equal
+/// means the same stored cells and the same blank cells.
 impl PartialEq for Cells {
     fn eq(&self, other: &Cells) -> bool {
-        self.rows == other.rows
-            && self.cols == other.cols
-            && self
-                .iter_rows()
-                .zip(other.iter_rows())
-                .all(|(a, b)| a.eq(b))
+        if self.rows != other.rows || self.cols != other.cols {
+            return false;
+        }
+        if self.rows.saturating_mul(self.cols) > crate::MAX_GRID_CELLS {
+            return self.stored == other.stored
+                && self.row_blanks == other.row_blanks
+                && self.col_blanks == other.col_blanks
+                && self.blank == other.blank;
+        }
+        self.iter_rows()
+            .zip(other.iter_rows())
+            .all(|(a, b)| a.eq(b))
     }
 }
 
 /// The JSON form is the dense grid: an array of rows of cells, one cell for
 /// each place of the range. A large sparse range writes a large form (a
-/// cell at XFD1048576 gives 2^34 cells); the caller checks the range first.
+/// cell at XFD1048576 gives 2^34 cells), so a range over
+/// [`MAX_GRID_CELLS`](crate::MAX_GRID_CELLS) places is an error and not a
+/// form of that size.
 #[cfg(feature = "serde")]
 impl serde::Serialize for Cells {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.rows.saturating_mul(self.cols) > crate::MAX_GRID_CELLS {
+            return Err(serde::ser::Error::custom(format_args!(
+                "a used range of {}x{} cells is too large for the dense JSON form",
+                self.rows, self.cols
+            )));
+        }
         struct Row<'a>(&'a Cells, usize);
         impl serde::Serialize for Row<'_> {
             fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
@@ -268,5 +285,29 @@ mod tests {
         let dense = Cells::from_rows(vec![vec![Cell::default(); 2]; 2]);
         assert_eq!(sparse, dense);
         assert_ne!(sparse, Cells::from_rows(vec![vec![Cell::default(); 2]; 3]));
+    }
+
+    // A range over the cap is compared as the file has it: a cell at the
+    // last place is not 2^34 places to walk.
+    #[test]
+    fn a_far_cell_is_compared_without_a_walk_of_the_range() {
+        let far = |t: &str| {
+            let mut cells = Cells::new(0, 0, Cell::default());
+            cells.insert(1_048_575, 16_383, text(t));
+            cells
+        };
+        assert_eq!(far("a"), far("a"));
+        assert_ne!(far("a"), far("b"));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_range_over_the_cap_has_no_dense_form() {
+        let mut cells = Cells::new(0, 0, Cell::default());
+        cells.insert(1_048_575, 16_383, text("a"));
+        let err = serde_json::to_string(&cells).unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+        let small = Cells::from_rows(vec![vec![text("a")]]);
+        assert!(serde_json::to_string(&small).is_ok());
     }
 }
