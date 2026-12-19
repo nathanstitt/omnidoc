@@ -533,17 +533,31 @@ const JBIG2_WORK_PER_PIXEL: u64 = 64;
 const JBIG2_MIN_WORK: u64 = 1 << 26;
 
 /// The decoder checks its work budget each time it has done about this
-/// much work (`CHECK_INTERVAL` of `hayro-jbig2`).
+/// much work (`CHECK_INTERVAL` of `hayro-jbig2`). It also checks at points
+/// that are not counted in work: each row of an MMR region (the Group 4
+/// decoder of `hayro-ccitt`), each segment, each bitplane of a gray-scale
+/// image, and each group of rows of some regions.
 const JBIG2_WORK_PER_CHECK: u64 = 1 << 16;
 
+/// The checks that the budget allows for each row of the image: the rows
+/// of an MMR region, and of the collective bitmaps of a Huffman symbol
+/// dictionary.
+const JBIG2_CHECKS_PER_ROW: u64 = 16;
+
+/// The checks that the budget allows for the segments and the bitplanes.
+const JBIG2_FIXED_CHECKS: u64 = 4096;
+
 /// The work budget of a JBIG2 image of `w` by `h` pixels, in checks of the
-/// decoder.
+/// decoder: the checks of the work, and those for the rows and the
+/// segments.
 fn jbig2_work_checks(w: usize, h: usize) -> u64 {
     let pixels = (w as u64).saturating_mul(h as u64);
-    pixels
+    let work = pixels
         .saturating_mul(JBIG2_WORK_PER_PIXEL)
         .max(JBIG2_MIN_WORK)
-        / JBIG2_WORK_PER_CHECK
+        / JBIG2_WORK_PER_CHECK;
+    work.saturating_add((h as u64).saturating_mul(JBIG2_CHECKS_PER_ROW))
+        .saturating_add(JBIG2_FIXED_CHECKS)
 }
 
 /// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black).
@@ -572,8 +586,16 @@ fn decode_jbig2_within(
 
     const FILE_MAGIC: [u8; 8] = [0x97, b'J', b'B', b'2', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    let checks = Arc::new(AtomicU64::new(0));
-    let counter = Arc::clone(&checks);
+    // An image with no pixels has no rows to write (the caller refuses
+    // such an image before).
+    if w == 0 || h == 0 {
+        return Err(ImageError::Dimensions {
+            width: i64::try_from(w).unwrap_or(i64::MAX),
+            height: i64::try_from(h).unwrap_or(i64::MAX),
+        });
+    }
+
+    let counter = Arc::new(AtomicU64::new(0));
     let settings = DecodeSettings {
         cancel: Some(CancelHandle::new(move || {
             counter.fetch_add(1, Ordering::Relaxed) >= max_checks
@@ -1026,6 +1048,50 @@ mod tests {
         data.extend_from_slice(&page_info);
         data.extend_from_slice(&[0, 0, 0, 1, 49, 0, 1, 0, 0, 0, 0]); // end of page
         data
+    }
+
+    /// An embedded JBIG2 stream of one white page of `w` x `h` pixels with
+    /// one immediate generic region over all of it, MMR coded: each row is
+    /// one V0 code (bit 1), a white row like the white reference row.
+    fn jbig2_mmr_white_page(w: u32, h: u32) -> Vec<u8> {
+        let mut data = jbig2_blank_page(w, h, false);
+        // Take off the end-of-page segment; it goes after the region.
+        data.truncate(data.len() - 11);
+        let mut region = Vec::new();
+        region.extend_from_slice(&w.to_be_bytes());
+        region.extend_from_slice(&h.to_be_bytes());
+        region.extend_from_slice(&[0; 8]); // x, y
+        region.push(0); // combination operator OR
+        region.push(1); // MMR
+        region.extend(std::iter::repeat_n(0xFF, h.div_ceil(8) as usize));
+        data.extend_from_slice(&[0, 0, 0, 1, 38, 0, 1]); // immediate lossless generic region
+        data.extend_from_slice(&(region.len() as u32).to_be_bytes());
+        data.extend_from_slice(&region);
+        data.extend_from_slice(&[0, 0, 0, 2, 49, 0, 1, 0, 0, 0, 0]); // end of page
+        data
+    }
+
+    // The decoder also checks its budget at each row of an MMR region, at
+    // each segment and at each bitplane, not only every 2^16 units of
+    // work. A tall, narrow MMR image makes about one check for each row.
+    #[test]
+    fn a_jbig2_image_with_no_pixels_is_an_error() {
+        let data = jbig2_blank_page(1, 1, false);
+        for (w, h) in [(0, 5), (5, 0)] {
+            assert!(matches!(
+                decode_jbig2(&data, None, w, h),
+                Err(ImageError::Dimensions { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_valid_mmr_image_decodes_within_its_work_budget() {
+        for (w, h) in [(850, 1100), (600, 3000)] {
+            let res = decode_jbig2(&jbig2_mmr_white_page(w, h), None, w as usize, h as usize);
+            let page = res.unwrap_or_else(|e| panic!("{w} x {h}: {e:?}"));
+            assert_eq!(page.len(), (w as usize).div_ceil(8) * h as usize);
+        }
     }
 
     #[test]
