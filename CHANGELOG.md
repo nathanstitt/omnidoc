@@ -109,6 +109,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `arbitrary_precision` of `serde_json` on: that feature gives a number to a float field as a
   one-key map, and each float field refused it (the first was `defaultFont.size`). A float field
   now takes that map, and only the text of a JSON number in it.
+- The XLSX editor takes only `sheet` elements of `<sheets>` as sheets: another element with a
+  `name` no longer hides the sheet of that name. `File::delete_sheet` refuses to leave a
+  workbook with no visible sheet, which includes the only sheet when it is hidden
+  (`Error::LastVisibleSheet`).
+- The XLSX editor removes every repeated `tabColor`, `autoFilter`, `hyperlinks` element and
+  every filter-database name of a sheet when it clears or replaces them, not only the first.
+
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its

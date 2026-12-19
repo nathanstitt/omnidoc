@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::sheet::{quote_sheet_name, SheetEdit, WORKSHEET_ORDER};
-use super::{next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
+use super::{indexed, next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
 use crate::autofilter::{parse_auto_filter, parse_filter_column, strip_anchors};
 use crate::cf::parse_cf;
 use crate::comments::{parse_comments_part, REL_COMMENTS};
@@ -452,7 +452,7 @@ impl SheetEdit<'_> {
         }
 
         let root = self.doc_mut()?;
-        root.remove_child_named("hyperlinks");
+        super::remove_children(root, |e| e.tag == "hyperlinks");
         if links.is_empty() {
             return Ok(());
         }
@@ -552,7 +552,7 @@ impl SheetEdit<'_> {
                 return Ok(());
             }
             let root = self.doc_mut()?;
-            root.remove_child_named("autoFilter");
+            super::remove_children(root, |e| e.tag == "autoFilter");
             if let Some(pr) = root.child_mut("sheetPr") {
                 pr.remove_attr("filterMode");
             }
@@ -571,7 +571,6 @@ impl SheetEdit<'_> {
             return self.set_filter_database(Some(&rng));
         }
         let root = self.doc_mut()?;
-        root.remove_child_named("autoFilter");
         insert_in_order(root, "autoFilter", vec![el]);
         self.set_filter_database(Some(&rng))
     }
@@ -582,21 +581,28 @@ impl SheetEdit<'_> {
         let name = self.name().to_string();
         let idx = self.file.sheet_index(&name)?.to_string();
         let wb = self.file.root(WORKBOOK)?;
-        let existing = wb.child("definedNames").and_then(|dn| {
-            dn.children_named("definedName")
-                .enumerate()
-                .find(|(_, el)| {
-                    el.attr_or("name", "") == FILTER_DATABASE_NAME
-                        && el.attr_or("localSheetId", "") == idx
-                })
-                .map(|(i, el)| (i, el.text()))
-        });
+        // The token index and text of each filter-database name of the
+        // sheet; a damaged file may have more than one.
+        let found: Vec<(usize, String)> = wb
+            .child("definedNames")
+            .map(|dn| {
+                indexed(dn, "definedName")
+                    .filter(|(_, el)| {
+                        el.attr_or("name", "") == FILTER_DATABASE_NAME
+                            && el.attr_or("localSheetId", "") == idx
+                    })
+                    .map(|(i, el)| (i, el.text()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let existing = found.first();
         let refers_to = match rng {
             None if existing.is_none() => return Ok(()),
             None => String::new(),
             Some(r) => {
                 let t = format!("{}!{}", quote_sheet_name(&name), absolute_range(r));
-                if existing.as_ref().is_some_and(|(_, text)| text.trim() == t) {
+                // One name that already has the text is the state to keep.
+                if found.len() == 1 && existing.is_some_and(|(_, text)| text.trim() == t) {
                     return Ok(());
                 }
                 t
@@ -604,18 +610,20 @@ impl SheetEdit<'_> {
         };
         let root = self.file.root_mut(WORKBOOK)?;
         let dn = root.ensure_child_in_order("definedNames", WORKBOOK_ORDER);
-        let at = existing.map(|(i, _)| dn.indices_named("definedName")[i]);
+        // None, or all but the first for a set, go; from the last, so that
+        // the token indices stay valid.
+        let keep = usize::from(rng.is_some());
+        for (at, _) in found.iter().skip(keep).rev() {
+            dn.remove_at(*at);
+        }
         if rng.is_none() {
-            if let Some(at) = at {
-                dn.remove_at(at);
-            }
             if dn.elements().next().is_none() {
                 root.remove_child_named("definedNames");
             }
             return Ok(());
         }
-        let el = match at {
-            Some(at) => super::found_mut(dn, at)?,
+        let el = match existing {
+            Some((at, _)) => super::found_mut(dn, *at)?,
             None => {
                 let el = dn.create_element("definedName");
                 el.create_attr("name", FILTER_DATABASE_NAME);
@@ -899,14 +907,57 @@ mod tests {
         );
     }
 
-    // A sheet part with two `autoFilter` elements (a damaged file) ends
+    fn sheet_with(f: &mut File, body: &str) {
+        let xml = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</worksheet>"#
+        );
+        f.set_part("xl/worksheets/sheet1.xml", xml.as_bytes())
+            .unwrap();
+    }
+
+    fn count(f: &mut File, part: &str, tag: &str) -> usize {
+        f.root(part).unwrap().children_named(tag).count()
+    }
+
+    // The tab colour of a damaged sheet with repeated `tabColor` elements
+    // goes whole.
+    #[test]
+    fn clearing_the_tab_color_removes_repeated_elements() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetPr><tabColor rgb="FF112233"/><tabColor rgb="FF445566"/></sheetPr><sheetData/>"#,
+        );
+        let mut sh = f.sheet("Sheet1").unwrap();
+        sh.set_tab_color("");
+        assert_eq!(sh.tab_color_rgb(), "");
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "sheetPr"), 0);
+    }
+
+    // `None` removes every `autoFilter` element and every filter-database
+    // name of the sheet.
+    #[test]
+    fn removing_the_auto_filter_removes_repeated_elements_and_names() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetData/><autoFilter ref="A1:B2"/><autoFilter ref="A1:C3"/>"#,
+        );
+        let wb = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A$1:$B$2</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A$1:$C$3</definedName></definedNames></workbook>"#;
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f.sheet("Sheet1").unwrap().set_auto_filter(None).unwrap();
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "autoFilter"), 0);
+        assert_eq!(count(&mut f, WORKBOOK, "definedNames"), 0);
+    }
+
+    // A sheet part with three `autoFilter` elements (a damaged file) ends
     // with the one that was set.
     #[test]
     fn set_auto_filter_replaces_repeated_elements() {
         let mut f = File::new();
         f.set_part(
             "xl/worksheets/sheet1.xml",
-            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><autoFilter ref="A1:B2"/><autoFilter ref="A1:C3"/><pageMargins/></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><autoFilter ref="A1:B2"/><autoFilter ref="A1:C3"/><autoFilter ref="A1:E5"/><pageMargins/></worksheet>"#,
         )
         .unwrap();
         let mut sh = f.sheet("Sheet1").unwrap();

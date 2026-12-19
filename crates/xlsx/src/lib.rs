@@ -10,6 +10,17 @@
 //! A text field is a `String`, and an empty text means that the field is
 //! absent. A field that can be absent and has no empty value is an `Option`.
 
+// Input that is not valid is an error, never a panic.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
 pub mod coords;
 pub use omnidoc_xml::dom;
 pub mod numfmt;

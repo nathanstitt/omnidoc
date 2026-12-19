@@ -184,7 +184,7 @@ impl<'a> SheetEdit<'a> {
         };
         if rgb.is_empty() {
             if let Some(pr) = root.child_mut("sheetPr") {
-                pr.remove_child_named("tabColor");
+                remove_children(pr, |e| e.tag == "tabColor");
                 if pr.elements().next().is_none() && pr.attrs.is_empty() {
                     root.remove_child_named("sheetPr");
                 }
@@ -804,17 +804,16 @@ impl<'a> SheetEdit<'a> {
         let Some(sd) = self.sheet_data_mut() else {
             return;
         };
-        let Some(ri) = row_index(sd, row) else {
-            return;
-        };
-        let Ok(r) = found_mut(sd, ri) else {
+        let Some(r) = row_element_mut(sd, row) else {
             return;
         };
         if let Some(ci) = find_cell(r, row, col) {
             r.remove_at(ci);
         }
         if is_bare_row(r) {
-            sd.remove_at(ri);
+            if let Some(ri) = row_index(sd, row) {
+                sd.remove_at(ri);
+            }
         }
     }
 
@@ -826,12 +825,8 @@ impl<'a> SheetEdit<'a> {
         if !exists {
             return;
         }
-        if let Some(r) = self.row_mut(row) {
-            if let Some(i) = find_cell(r, row, col) {
-                if let Ok(c) = found_mut(r, i) {
-                    reset_cell(c);
-                }
-            }
+        if let Some(c) = self.row_mut(row).and_then(|r| find_cell_mut(r, row, col)) {
+            reset_cell(c);
         }
         self.file.invalidate_calc();
     }
@@ -1138,6 +1133,20 @@ fn row_index(sd: &Element, row: i64) -> Option<usize> {
     indexed(sd, "row")
         .find(|(_, el)| int_or_limit(el.attr_or("r", "0")) == row)
         .map(|(i, _)| i)
+}
+
+/// The row element of a one-based row, for a change.
+fn row_element_mut(sd: &mut Element, row: i64) -> Option<&mut Element> {
+    sd.elements_mut()
+        .find(|e| e.tag == "row" && int_or_limit(e.attr_or("r", "0")) == row)
+}
+
+/// The cell element with the reference, for a change.
+fn find_cell_mut(row_el: &mut Element, row: i64, col: i64) -> Option<&mut Element> {
+    let want = cell_ref(row, col);
+    row_el
+        .elements_mut()
+        .find(|e| e.tag == "c" && e.attr_or("r", "") == want)
 }
 
 /// True for a row element with no cells and no attribute but `r`
