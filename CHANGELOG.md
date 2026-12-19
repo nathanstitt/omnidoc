@@ -169,7 +169,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The shaper output was read in work of the square of the glyph count, for each Arabic run.
 
 - A colour bitmap glyph (sbix, CBDT) was drawn upside down. It is upright
-  (`htmldoc/index.html` page 1 changes in its bitmap emoji row).
+  (`htmldoc/index.html` page 1 changes in its bitmap emoji row). It also turns with its glyph in
+  vertical writing; it stayed upright and off the line.
 - `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
   `head.checkSumAdjustment` of the source font. It is computed for the new file.
 - The table directory of a collection face did not check the sums of its 32-bit offsets, which

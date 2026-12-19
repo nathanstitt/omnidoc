@@ -532,7 +532,7 @@ bullet's design rationale is in its PR:
   author font with a colour glyph for the first character, then the emoji fonts, then the other
   author fonts. The first one whose shaping gives no `.notdef` wins; with none, each character
   takes its own font. Each cluster is scanned once. A bitmap glyph is drawn upright
-  (the top row of its PNG at the top). A face holds its font
+  (the top row of its PNG at the top) and turns with its glyph. A face holds its font
   file once: the colour tables are ranges of it, an installed collection face is read table by
   table, and each installed file is one face for all styles and lookups, so the memory of emoji
   text is about the size of the emoji font (192 MB for Apple Color Emoji), not a multiple of it. On

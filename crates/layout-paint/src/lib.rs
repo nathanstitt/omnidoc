@@ -251,7 +251,11 @@ fn paint_color_bitmap_glyph(dev: &mut dyn Device, g: &GlyphItem, mat: Matrix) ->
         gid: g.gid,
         size_bits: g.size_pt.to_bits(),
     };
-    let place = Matrix::translate(g.x_pt, g.y_pt).then(mat);
+    // The image turns with its glyph about the pen (vertical writing).
+    let mut place = Matrix::translate(g.x_pt, g.y_pt).then(mat);
+    if g.rotate != 0.0 {
+        place = Matrix::rotate(g.rotate).then(place);
+    }
     dev.draw_glyph_image(key, place, &mut || glyph_image(face, g.gid, g.size_pt))
 }
 
@@ -567,15 +571,34 @@ fn paint_vector(dev: &mut dyn Device, v: &VectorItem, mat: Matrix) {
 mod tests {
     use super::*;
 
-    // A colour bitmap glyph is drawn upright: the top row of its PNG is at
-    // the top. The glyph is drawn at one pixel for each pixel of the strike
-    // on whole pixels, and the page is compared with the bitmap over white
-    // and with the bitmap upside down.
-    #[test]
-    fn bitmap_glyph_is_upright() {
-        let font = include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf");
-        let face = Arc::new(Face::load_sfnt(font).unwrap());
-        let gid = u16::try_from(face.gid(0x1F389).unwrap()).unwrap();
+    /// A glyph of `face` at its pen (`x`, `y`), as a page item.
+    fn glyph_item(face: &Arc<Face>, gid: u16, size_pt: f64, at: (f64, f64)) -> GlyphItem {
+        GlyphItem {
+            outline: None,
+            x_pt: at.0,
+            y_pt: at.1,
+            size_pt,
+            color: Rgba8::new(0, 0, 0, 255),
+            face: Some(face.clone()),
+            gid,
+            runes: Default::default(),
+            rotate: 0.0,
+        }
+    }
+
+    /// `g` painted on a white page of `w` by `h` pixels at 1 pixel for
+    /// each point.
+    fn paint_on_white(g: &GlyphItem, w: u32, h: u32) -> omnidoc_render::Pixmap {
+        let white = Rgba8::new(255, 255, 255, 255);
+        let mut dev = omnidoc_raster::RasterDevice::new(w, h, white).unwrap();
+        paint_glyph(&mut dev, g, Matrix::IDENTITY);
+        dev.finish()
+    }
+
+    /// The distance of the page from the bitmap of `gid` over white, the
+    /// bitmap upright and upside down. The glyph is drawn at one pixel for
+    /// each pixel of its strike, its image at (20, 20).
+    fn upright_and_flipped(face: &Arc<Face>, gid: u16) -> (i64, i64) {
         let probe = face.color_bitmap_for(gid, 100.0).unwrap();
         let size_pt = probe.ppem;
         let bm = face.color_bitmap_for(gid, size_pt).unwrap();
@@ -586,24 +609,9 @@ mod tests {
         } else {
             h as f64 - descent * bm.ppem
         };
-        // The top left of the image at (20, 20).
-        let (x_pt, y_pt) = (20.0 - bm.origin_x, 20.0 + bearing);
-        let glyph = GlyphItem {
-            outline: None,
-            x_pt,
-            y_pt,
-            size_pt,
-            color: Rgba8::new(0, 0, 0, 255),
-            face: Some(face.clone()),
-            gid,
-            runes: std::iter::once('\u{1F389}').collect(),
-            rotate: 0.0,
-        };
-        let white = Rgba8::new(255, 255, 255, 255);
-        let (pw, ph) = (w as u32 + 40, h as u32 + 40);
-        let mut dev = omnidoc_raster::RasterDevice::new(pw, ph, white).unwrap();
-        paint_glyph(&mut dev, &glyph, Matrix::IDENTITY);
-        let page = dev.finish();
+        let pen = (20.0 - bm.origin_x, 20.0 + bearing);
+        let glyph = glyph_item(face, gid, size_pt, pen);
+        let page = paint_on_white(&glyph, w as u32 + 40, h as u32 + 40);
         let stride = (w + 40) * 4;
         // The colour channels of a straight RGBA pixel over white.
         let over_white = |p: &[u8]| -> [i64; 3] {
@@ -626,10 +634,139 @@ mod tests {
             }
             sum
         };
-        let (upright, flipped) = (distance(false), distance(true));
+        (distance(false), distance(true))
+    }
+
+    /// A PNG of `w` by `h` opaque pixels, `top` in the upper half and
+    /// `bottom` in the lower half: stored (not compressed) deflate blocks.
+    fn two_colour_png(w: u32, h: u32, top: [u8; 3], bottom: [u8; 3]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = if crc & 1 == 1 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        let mut raw = Vec::new();
+        for y in 0..h {
+            raw.push(0);
+            let c = if y < h / 2 { top } else { bottom };
+            for _ in 0..w {
+                raw.extend(c);
+            }
+        }
+        let (mut a, mut b) = (1u32, 0u32);
+        for &x in &raw {
+            a = (a + u32::from(x)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let len = u16::try_from(raw.len()).unwrap();
+        let mut zlib = vec![0x78, 0x01, 1];
+        zlib.extend(len.to_le_bytes());
+        zlib.extend((!len).to_le_bytes());
+        zlib.extend(&raw);
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut ihdr = Vec::new();
+        ihdr.extend(w.to_be_bytes());
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 2, 0, 0, 0]);
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(&b"IHDR"[..], ihdr), (b"IDAT", zlib), (b"IEND", Vec::new())] {
+            png.extend(u32::try_from(data.len()).unwrap().to_be_bytes());
+            let mut chunk = kind.to_vec();
+            chunk.extend(&data);
+            png.extend(&chunk);
+            png.extend(crc32(&chunk).to_be_bytes());
+        }
+        png
+    }
+
+    /// Go Regular with an `sbix` strike of 20 ppem, whose glyph `A` is a
+    /// PNG of 4 by 6 pixels, red above blue; and that glyph.
+    fn sbix_font() -> (Arc<Face>, u16) {
+        let go = include_bytes!("../../font/assets/gofont/Go-Regular.ttf");
+        let face = Face::load_sfnt(go).unwrap();
+        let gid = u16::try_from(face.gid(u32::from('A')).unwrap()).unwrap();
+        let num_glyphs = usize::from(u16::from_be_bytes(
+            omnidoc_font::parse_sfnt_tables(go).unwrap().0[b"maxp"][4..6]
+                .try_into()
+                .unwrap(),
+        ));
+        let png = two_colour_png(4, 6, [255, 0, 0], [0, 0, 255]);
+        // The record: origin x and y (the bottom edge 1 pixel below the
+        // baseline), the graphic type, the PNG.
+        let mut record = vec![0, 0, 0xFF, 0xFF];
+        record.extend(b"png ");
+        record.extend(&png);
+        // The strike: ppem 20, ppi 72, numGlyphs + 1 offsets from its
+        // start; only the glyph has data.
+        let data_at = 4 + 4 * (num_glyphs + 1);
+        let mut strike = vec![0, 20, 0, 72];
+        for g in 0..=num_glyphs {
+            let after = usize::from(g > usize::from(gid));
+            let at = data_at + after * record.len();
+            strike.extend(u32::try_from(at).unwrap().to_be_bytes());
+        }
+        strike.extend(&record);
+        // The table: version 1, flags 1, one strike at 12.
+        let mut sbix = vec![0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12];
+        sbix.extend(&strike);
+        let (mut tables, flavor) = omnidoc_font::parse_sfnt_tables(go).unwrap();
+        tables.insert(*b"sbix", &sbix);
+        let font = omnidoc_font::build_sfnt(flavor, &tables);
+        (Arc::new(Face::load_sfnt(&font).unwrap()), gid)
+    }
+
+    // A colour bitmap glyph is drawn upright: the top row of its PNG is at
+    // the top, for a CBDT and an sbix font. The page is compared with the
+    // bitmap over white and with the bitmap upside down.
+    #[test]
+    fn bitmap_glyph_is_upright() {
+        let font = include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf");
+        let cbdt = Arc::new(Face::load_sfnt(font).unwrap());
+        let popper = u16::try_from(cbdt.gid(0x1F389).unwrap()).unwrap();
+        let (sbix, a) = sbix_font();
+        for (name, face, gid) in [("CBDT", cbdt, popper), ("sbix", sbix, a)] {
+            let (upright, flipped) = upright_and_flipped(&face, gid);
+            assert!(
+                upright * 4 < flipped,
+                "{name}: upright {upright}, upside down {flipped}"
+            );
+        }
+    }
+
+    // A bitmap glyph turns with its glyph (vertical writing): a quarter
+    // turn about the pen makes its box (4 by 6 pixels of the strike, at
+    // 10 times) wide where it was tall.
+    #[test]
+    fn bitmap_glyph_turns() {
+        let (face, gid) = sbix_font();
+        let size_pt = 200.0;
+        let ink = |rotate: f64| {
+            let mut g = glyph_item(&face, gid, size_pt, (200.0, 200.0));
+            g.rotate = rotate;
+            let page = paint_on_white(&g, 400, 400);
+            let (mut x0, mut y0, mut x1, mut y1) = (400usize, 400usize, 0usize, 0usize);
+            for (i, p) in page.data.chunks_exact(4).enumerate() {
+                if p[..3].iter().any(|&c| c < 200) {
+                    let (x, y) = (i % 400, i / 400);
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+            (x1 - x0, y1 - y0)
+        };
+        let ((w, h), (tw, th)) = (ink(0.0), ink(std::f64::consts::FRAC_PI_2));
+        assert_ne!(w, h);
         assert!(
-            upright * 4 < flipped,
-            "upright {upright}, upside down {flipped}"
+            tw.abs_diff(h) <= 2 && th.abs_diff(w) <= 2,
+            "{w}x{h} turned {tw}x{th}"
         );
     }
 
