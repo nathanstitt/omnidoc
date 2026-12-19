@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use omnidoc_xlsx::{Cell, Sheet, Visibility, Workbook};
+use omnidoc_xlsx::{Cell, Merge, Sheet, Visibility, Workbook};
 
 use crate::error::{Error, Repr};
 use crate::frontends::escape_into;
@@ -119,18 +119,11 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
         return;
     }
     let mut origin: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
-    let mut covered: HashSet<(usize, usize)> = HashSet::new();
     for m in &s.merges {
         // Of two merges with the same origin, the later one wins.
         origin.insert((m.row, m.col), (m.row_span, m.col_span));
-        for r in m.row..m.row + m.row_span {
-            for c in m.col..m.col + m.col_span {
-                if (r, c) != (m.row, m.col) {
-                    covered.insert((r, c));
-                }
-            }
-        }
     }
+    let covered = covered_places(&s.merges, s.cells.rows(), s.cells.cols());
     b.extend_from_slice(b"<table>\n");
     for (r, row) in s.cells.iter_rows().enumerate() {
         b.extend_from_slice(b"<tr>");
@@ -162,6 +155,27 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
         b.extend_from_slice(b"</tr>\n");
     }
     b.extend_from_slice(b"</table>\n");
+}
+
+/// The places of the used range (`rows` × `cols`) that a merge covers, but
+/// its first place. A span in the file can reach past the range (a merge of
+/// 2^34 places on a sheet of one cell), so each span is clipped to the
+/// range: the set has at most as many places as the range, which the cell
+/// budget has already capped.
+fn covered_places(merges: &[Merge], rows: usize, cols: usize) -> HashSet<(usize, usize)> {
+    let mut covered = HashSet::new();
+    for m in merges {
+        let row_end = m.row.saturating_add(m.row_span).min(rows);
+        let col_end = m.col.saturating_add(m.col_span).min(cols);
+        for r in m.row..row_end {
+            for c in m.col..col_end {
+                if (r, c) != (m.row, m.col) {
+                    covered.insert((r, c));
+                }
+            }
+        }
+    }
+    covered
 }
 
 /// The `style` attribute of a cell: bold, italic, a solid fill with an RGB
@@ -213,6 +227,28 @@ mod tests {
             first_over_budget([(usize::MAX, 2)], usize::MAX - 1),
             Some((usize::MAX, 2))
         );
+    }
+
+    // A merge span that reaches past the range covers only the places of
+    // the range: the set never has more places than the range.
+    #[test]
+    fn a_merge_is_clipped_to_the_used_range() {
+        let huge = Merge {
+            row: 0,
+            col: 1,
+            row_span: 1 << 20,
+            col_span: usize::MAX,
+        };
+        let covered = covered_places(&[huge], 3, 4);
+        assert_eq!(covered.len(), 3 * 3 - 1);
+        assert!(!covered.contains(&(0, 1)));
+        let outside = Merge {
+            row: 5,
+            col: 0,
+            row_span: 1 << 20,
+            col_span: 1 << 20,
+        };
+        assert!(covered_places(&[outside], 3, 4).is_empty());
     }
 
     #[test]
