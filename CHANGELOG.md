@@ -161,6 +161,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   family set took a font for each character, so a family drew as three emoji and a flag as two
   letters, and the joiners were lost from the text. The font fallback now chooses one font for
   the whole grapheme cluster and shapes it there, so the sequence is the one glyph of its font.
+- A colour bitmap glyph (sbix, CBDT) was drawn upside down. It is upright
+  (`htmldoc/index.html` page 1 changes in its bitmap emoji row).
 - `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
   `head.checkSumAdjustment` of the source font. It is computed for the new file.
 - The table directory of a collection face did not check the sums of its 32-bit offsets, which

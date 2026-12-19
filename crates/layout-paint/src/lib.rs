@@ -276,8 +276,12 @@ fn glyph_image(face: &Face, gid: u16, size_pt: f64) -> Option<GlyphImage> {
             0.0
         }
     };
-    let local = Matrix::scale(iw * scale, ih * scale)
-        .then(Matrix::translate(bm.origin_x * scale, -bearing * scale));
+    // Image space is y up (the top row at v = 1) and the page is y down,
+    // so v = 1 goes to the top edge, as for an image item.
+    let local = Matrix::scale(iw * scale, -ih * scale).then(Matrix::translate(
+        bm.origin_x * scale,
+        (ih - bearing) * scale,
+    ));
     Some(GlyphImage { img: bm.img, local })
 }
 
@@ -562,6 +566,72 @@ fn paint_vector(dev: &mut dyn Device, v: &VectorItem, mat: Matrix) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A colour bitmap glyph is drawn upright: the top row of its PNG is at
+    // the top. The glyph is drawn at one pixel for each pixel of the strike
+    // on whole pixels, and the page is compared with the bitmap over white
+    // and with the bitmap upside down.
+    #[test]
+    fn bitmap_glyph_is_upright() {
+        let font = include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf");
+        let face = Arc::new(Face::load_sfnt(font).unwrap());
+        let gid = u16::try_from(face.gid(0x1F389).unwrap()).unwrap();
+        let probe = face.color_bitmap_for(gid, 100.0).unwrap();
+        let size_pt = probe.ppem;
+        let bm = face.color_bitmap_for(gid, size_pt).unwrap();
+        let (w, h) = (bm.img.width as usize, bm.img.height as usize);
+        let descent = face.metrics().1.max(0.0);
+        let bearing = if bm.has_bearing {
+            bm.bearing_y
+        } else {
+            h as f64 - descent * bm.ppem
+        };
+        // The top left of the image at (20, 20).
+        let (x_pt, y_pt) = (20.0 - bm.origin_x, 20.0 + bearing);
+        let glyph = GlyphItem {
+            outline: None,
+            x_pt,
+            y_pt,
+            size_pt,
+            color: Rgba8::new(0, 0, 0, 255),
+            face: Some(face.clone()),
+            gid,
+            runes: std::iter::once('\u{1F389}').collect(),
+            rotate: 0.0,
+        };
+        let white = Rgba8::new(255, 255, 255, 255);
+        let (pw, ph) = (w as u32 + 40, h as u32 + 40);
+        let mut dev = omnidoc_raster::RasterDevice::new(pw, ph, white).unwrap();
+        paint_glyph(&mut dev, &glyph, Matrix::IDENTITY);
+        let page = dev.finish();
+        let stride = (w + 40) * 4;
+        // The colour channels of a straight RGBA pixel over white.
+        let over_white = |p: &[u8]| -> [i64; 3] {
+            let a = u32::from(p[3]);
+            [0, 1, 2].map(|c| ((u32::from(p[c]) * a + 255 * (255 - a)) / 255) as i64)
+        };
+        let distance = |flip: bool| -> i64 {
+            let mut sum = 0;
+            for y in 0..h {
+                let src_y = if flip { h - 1 - y } else { y };
+                for x in 0..w {
+                    let s = over_white(&bm.img.data[(src_y * w + x) * 4..][..4]);
+                    let d = &page.data[(20 + y) * stride + (20 + x) * 4..][..3];
+                    sum += s
+                        .iter()
+                        .zip(d)
+                        .map(|(a, &b)| (a - i64::from(b)).abs())
+                        .sum::<i64>();
+                }
+            }
+            sum
+        };
+        let (upright, flipped) = (distance(false), distance(true));
+        assert!(
+            upright * 4 < flipped,
+            "upright {upright}, upside down {flipped}"
+        );
+    }
 
     #[test]
     fn object_fit() {
