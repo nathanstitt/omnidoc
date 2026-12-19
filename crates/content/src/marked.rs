@@ -5,13 +5,47 @@
 
 use crate::sink::TextGlyph;
 
+/// The most characters that one `/ActualText` gives. A longer one is not
+/// used: its span keeps the text of its glyphs. A span gives one text
+/// glyph for each character, so without a limit a property list that many
+/// spans share could make a small file give a very large text.
+pub(crate) const MAX_ACTUAL_TEXT: usize = 1024;
+/// The most characters that the `/ActualText` of the spans of one content
+/// stream (a page and its forms) give, together. A span past it keeps the
+/// text of its glyphs.
+pub(crate) const ACTUAL_TEXT_BUDGET: usize = 64 * 1024;
+/// The most marked-content sequences that are open in each other. Deeper
+/// ones are only counted, so that their `EMC` operators stay balanced.
+pub(crate) const MAX_DEPTH: usize = 256;
+
 /// The open marked-content sequences: for each, whether it started the
 /// `/ActualText` span that is open. An inner `/ActualText` in an open span
 /// is part of it (the outer text stands for all of its glyphs).
-#[derive(Default)]
 pub(crate) struct MarkedContent {
     opened_span: Vec<bool>,
+    /// The open sequences past [`MAX_DEPTH`].
+    deeper: usize,
+    /// The depth when the form that runs started: an `EMC` of the form
+    /// does not end a sequence of its caller.
+    floor: usize,
     span: Option<ActualSpan>,
+    /// The characters that `/ActualText` can still give.
+    budget: usize,
+    /// The budget was too small for a span, and a log line tells it.
+    over_budget: bool,
+}
+
+impl Default for MarkedContent {
+    fn default() -> Self {
+        MarkedContent {
+            opened_span: Vec::new(),
+            deeper: 0,
+            floor: 0,
+            span: None,
+            budget: ACTUAL_TEXT_BUDGET,
+            over_budget: false,
+        }
+    }
 }
 
 struct ActualSpan {
@@ -20,11 +54,24 @@ struct ActualSpan {
 }
 
 impl MarkedContent {
+    /// A `BDC` here can start a span: none is open, and the sequence is
+    /// not too deep. The caller gets the `/ActualText` only then.
+    pub(crate) fn can_open_span(&self) -> bool {
+        self.span.is_none() && self.opened_span.len() < MAX_DEPTH
+    }
+
     /// A `BMC`, or a `BDC` with `actual` as its `/ActualText` (if it has
-    /// one).
-    pub(crate) fn begin(&mut self, actual: Option<Vec<char>>) {
-        let opens = self.span.is_none() && actual.is_some();
-        if let (true, Some(text)) = (opens, actual) {
+    /// one): a text string, not decoded.
+    pub(crate) fn begin(&mut self, actual: Option<&[u8]>) {
+        if self.opened_span.len() >= MAX_DEPTH {
+            self.deeper += 1;
+            return;
+        }
+        let text = actual
+            .filter(|_| self.span.is_none())
+            .and_then(|b| self.accept(b));
+        let opens = text.is_some();
+        if let Some(text) = text {
             self.span = Some(ActualSpan {
                 text,
                 glyphs: Vec::new(),
@@ -33,18 +80,87 @@ impl MarkedContent {
         self.opened_span.push(opens);
     }
 
+    /// The characters of an `/ActualText`, if it is not too long and the
+    /// budget has room for them.
+    fn accept(&mut self, b: &[u8]) -> Option<Vec<char>> {
+        // A character takes at least one byte after the byte order mark,
+        // so a longer string is too long before it is decoded.
+        if b.len() > 4 * MAX_ACTUAL_TEXT + 3 {
+            tracing::warn!(
+                "content: /ActualText of {} bytes is too long, the glyphs keep their text",
+                b.len()
+            );
+            return None;
+        }
+        let text = decode_text_string(b);
+        if text.len() > MAX_ACTUAL_TEXT {
+            tracing::warn!(
+                "content: /ActualText of {} characters is too long, the glyphs keep their text",
+                text.len()
+            );
+            return None;
+        }
+        if text.len() > self.budget {
+            if !self.over_budget {
+                tracing::warn!(
+                    "content: the /ActualText of the page passes {ACTUAL_TEXT_BUDGET} characters, the glyphs keep their text"
+                );
+                self.over_budget = true;
+            }
+            return None;
+        }
+        self.budget -= text.len();
+        Some(text)
+    }
+
+    fn depth(&self) -> usize {
+        self.opened_span.len() + self.deeper
+    }
+
     /// An `EMC`: the glyphs of a span that ends, as its text. An `EMC` with
-    /// no open sequence does nothing.
+    /// no open sequence, or none that the running form opened, does
+    /// nothing.
     pub(crate) fn end(&mut self) -> Vec<TextGlyph> {
+        if self.depth() <= self.floor {
+            return Vec::new();
+        }
+        self.end_one()
+    }
+
+    fn end_one(&mut self) -> Vec<TextGlyph> {
+        if self.deeper > 0 {
+            self.deeper -= 1;
+            return Vec::new();
+        }
         match self.opened_span.pop() {
             Some(true) => self.span.take().map(ActualSpan::finish).unwrap_or_default(),
             _ => Vec::new(),
         }
     }
 
+    /// A form starts: its `EMC` operators end only the sequences that it
+    /// opens. Gives the floor of the caller, for [`Self::leave_form`].
+    pub(crate) fn enter_form(&mut self) -> usize {
+        let depth = self.depth();
+        std::mem::replace(&mut self.floor, depth)
+    }
+
+    /// A form ends: the sequences that it opened and did not end, end, and
+    /// give their text.
+    pub(crate) fn leave_form(&mut self, caller_floor: usize) -> Vec<TextGlyph> {
+        let mut out = Vec::new();
+        while self.depth() > self.floor {
+            out.extend(self.end_one());
+        }
+        self.floor = caller_floor;
+        out
+    }
+
     /// The span that is still open at the end of the content, as its text.
     pub(crate) fn finish(&mut self) -> Vec<TextGlyph> {
         self.opened_span.clear();
+        self.deeper = 0;
+        self.floor = 0;
         self.span.take().map(ActualSpan::finish).unwrap_or_default()
     }
 
@@ -139,7 +255,7 @@ fn is_rtl(c: char) -> bool {
 
 /// A text string (ISO 32000-1 7.9.2.2): UTF-16BE or UTF-8 after its byte
 /// order mark, else PDFDocEncoding.
-pub(crate) fn decode_text_string(b: &[u8]) -> Vec<char> {
+fn decode_text_string(b: &[u8]) -> Vec<char> {
     if let Some(rest) = b.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
             .chunks_exact(2)
@@ -194,9 +310,22 @@ mod tests {
     fn unbalanced_end_does_nothing() {
         let mut m = MarkedContent::default();
         assert!(m.end().is_empty());
-        m.begin(Some(vec!['a']));
-        m.begin(Some(vec!['b']));
+        m.begin(Some(b"a"));
+        m.begin(Some(b"b"));
         assert!(m.end().is_empty());
         assert!(m.finish().is_empty());
+    }
+
+    #[test]
+    fn deep_nesting_keeps_a_bounded_stack() {
+        let mut m = MarkedContent::default();
+        for _ in 0..10_000 {
+            m.begin(None);
+        }
+        assert_eq!(m.opened_span.len(), MAX_DEPTH);
+        for _ in 0..10_000 {
+            m.end();
+        }
+        assert_eq!(m.depth(), 0);
     }
 }

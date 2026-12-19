@@ -6,7 +6,7 @@ use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };
 
-use crate::marked::{decode_text_string, MarkedContent};
+use crate::marked::MarkedContent;
 use crate::resources::{Form, Resources, SoftMask, TintTransform};
 use crate::sink::{TextGlyph, VectorKind, VectorOp};
 use crate::state::{color_from_components, with_alpha, Blend, ColorSpace, GState};
@@ -207,25 +207,27 @@ impl<'d, 'o> Interpreter<'d, 'o> {
     }
 
     /// `BMC` and `BDC`: the `/ActualText` of the property list (inline, or
-    /// named in `/Properties`).
+    /// named in `/Properties`). The property list is read only when the
+    /// sequence can start a span.
     fn begin_marked(&mut self, operands: &[Object], with_props: bool) {
-        let actual = if with_props {
-            match operands.get(1) {
-                Some(Object::Dict(d)) => match d.get("ActualText") {
-                    Some(Object::String(s)) => Some(decode_text_string(s)),
-                    _ => None,
-                },
-                Some(Object::Name(n)) => self
+        if !with_props || !self.marked.can_open_span() {
+            self.marked.begin(None);
+            return;
+        }
+        match operands.get(1) {
+            Some(Object::Dict(d)) => match d.get("ActualText") {
+                Some(Object::String(s)) => self.marked.begin(Some(s)),
+                _ => self.marked.begin(None),
+            },
+            Some(Object::Name(n)) => {
+                let actual = self
                     .res
                     .as_ref()
-                    .and_then(|r| r.actual_text(&n.to_string()))
-                    .map(|s| decode_text_string(&s)),
-                _ => None,
+                    .and_then(|r| r.actual_text(&n.to_string()));
+                self.marked.begin(actual.as_deref());
             }
-        } else {
-            None
-        };
-        self.marked.begin(actual);
+            _ => self.marked.begin(None),
+        }
     }
 
     fn run_depth(&mut self, content: &[u8], depth: usize) {
@@ -909,7 +911,10 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.clip_form_bbox(bbox);
         }
         self.res = form.resources.clone();
+        let caller_floor = self.marked.enter_form();
         self.run_depth(&form.content, depth + 1);
+        let rest = self.marked.leave_form(caller_floor);
+        self.send_text(rest);
         self.res = saved_res;
         self.gs = saved;
         self.dev.restore();
