@@ -1053,33 +1053,36 @@ pub(crate) fn rename_sheet_refs(formula: &str, old: &str, new: &str) -> String {
     }
     let repl = format!("{}!", quote_sheet_name(new));
     let b = formula.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut out = String::with_capacity(formula.len());
+    // `formula[..copied]` is in `out`; each copy ends at a reference, which
+    // starts at a character boundary.
+    let mut copied = 0;
     let mut in_string = false;
     let mut i = 0;
     while i < b.len() {
         let ch = b[i];
         if ch == b'"' {
             in_string = !in_string;
-            out.push(ch);
-            i += 1;
-            continue;
-        }
-        if !in_string && (i == 0 || b",;( =+-*/&^<>:".contains(&b[i - 1])) {
+        } else if !in_string && (i == 0 || b",;( =+-*/&^<>:".contains(&b[i - 1])) {
             let hit = forms.iter().find(|form| {
                 formula
                     .get(i..i + form.len())
                     .is_some_and(|w| omnidoc_xml::case::equal_fold(w, form))
             });
-            if let Some(form) = hit {
-                out.extend_from_slice(repl.as_bytes());
+            if let Some((form, before)) =
+                hit.and_then(|form| formula.get(copied..i).map(|before| (form, before)))
+            {
+                out.push_str(before);
+                out.push_str(&repl);
                 i += form.len();
+                copied = i;
                 continue;
             }
         }
-        out.push(ch);
         i += 1;
     }
-    String::from_utf8(out).expect("bytes of a string with whole replacements")
+    out.push_str(formula.get(copied..).unwrap_or_default());
+    out
 }
 
 /// A sheet name for a reference: bare for a plain name that cannot be read as a
@@ -1375,6 +1378,20 @@ mod tests {
 
     fn date(y: i64, m: i64, d: i64, h: i64) -> DateTime {
         DateTime::new(y, m, d, h, 0, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn sheet_refs_are_renamed_around_other_text() {
+        assert_eq!(
+            rename_sheet_refs("'Ä'!A1+é&\"'Ä'!C3\"&SUM('ä'!D4)", "Ä", "Größe 1"),
+            "'Größe 1'!A1+é&\"'Ä'!C3\"&SUM('Größe 1'!D4)"
+        );
+        assert_eq!(
+            rename_sheet_refs("Data!A1*Daten!B2", "Data", "Neu"),
+            "Neu!A1*Daten!B2"
+        );
+        assert_eq!(rename_sheet_refs("1+€!A1", "Data", "New"), "1+€!A1");
+        assert_eq!(rename_sheet_refs("", "Data", "New"), "");
     }
 
     #[test]
