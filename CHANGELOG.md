@@ -16,13 +16,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   keeps the cells of the file and one blank cell for each row style, each column style and the
   rest of the used range. Read a cell with `get(row, col)`, a row with `row(r)`, all rows with
   `iter_rows()`, and the cells of the file with `stored()`. `Cells::from_rows` builds one from
-  rows. The JSON form (feature `serde`) is the same dense array of rows as before.
+  rows. Change a cell with `get_mut(row, col)` (a blank place becomes a cell of its own), add
+  one with `insert`, shrink the range with `truncate`, and change each kept cell with
+  `cells_mut()`; read the blank cells with `row_blanks()`, `col_blanks()` and
+  `default_blank()`. The JSON form (feature `serde`) is the same dense array of rows as before.
+  `File::apply_workbook` writes a blank place of the model only where the file has a cell. It
+  writes the blank cell of a column as the column style, and logs a WARN for a row blank cell
+  that `row_styles` does not give and for a default blank cell with a style other than xf 0.
 - `omnidoc_xls::Error::GridTooLarge` has a third field, `limit`. The xls reader no longer gives
   it: the omnidoc open gives it when the sheets pass `OpenOptions::sheet_cell_budget`.
 - `omnidoc_layout_css::Fragment::children` is a `VecDeque<FragId>`, not a `Vec<FragId>`.
 
 ### Added
 
+- `omnidoc_xlsx::SheetEdit::set_col_style` and `clear_col_style`.
 - `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX or XLS input may
   lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
 - `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.

@@ -900,7 +900,13 @@ bullet's design rationale is in its PR:
   or a reorder moves no sheet part: the data that the model does not hold (tables, pivot tables,
   drawings, charts, images, data validation, protection, page setup) stays with its sheet name.
   A cell keeps its `xf` when the xf has the model's style. A cell outside the model grid is
-  removed, so it takes the style of its row or column. A changed cached value of a formula
+  removed, so it takes the style of its row or column. A blank place of the model (a place that
+  `Cells` does not store) is written only where the file has a cell; elsewhere it gets no
+  element, so an apply visits the cells of the model and of the file, not each place of the used
+  range. The blank cell of a column is written as the column style (`SheetEdit::set_col_style`,
+  in the range of the model); the blank cell of a row comes from `row_styles`. A row blank cell
+  that `row_styles` does not give, and a default blank cell with a style other than xf 0, are
+  logged with a WARN and skipped. A changed cached value of a formula
   rewrites only the value, so an array or shared formula stays one; a cached date is written
   from its time in the date system of the file. A hidden column with no width in the model gets
   no width. An error value must be an Excel error code (`SheetEdit::set_error` and
@@ -1325,7 +1331,7 @@ bullet's design rationale is in its PR:
   `scheme`. Records dedupe semantically (equal XML trees). numFmt patterns
   reuse builtin ids deterministically, then reuse custom codes, and otherwise allocate ≥164. Adds
   whole-style `set_cell_style`, row-style variants (`patch_row_style`, `set_row_style`,
-  `clear_row_style`), and memoized `cell_style` reads.
+  `clear_row_style`), column styles (`set_col_style`, `clear_col_style`), and memoized `cell_style` reads.
 
 **RTF input** (`crates/omnidoc/src/rtf.rs`, `Format::Rtf`, `convert in.rtf..`):
 
