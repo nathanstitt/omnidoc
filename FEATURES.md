@@ -1180,7 +1180,10 @@ bullet's design rationale is in its PR:
   a used range as a bordered `td`, so the count is the count of laid-out cells, not of cells with
   content. Over the budget, the open fails before the layout with the `GridTooLarge { rows, cols,
   limit }` error of the reader (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`): the used range of
-  the sheet that passed the budget, and the budget. The default is `omnidoc_xlsx::MAX_GRID_CELLS`
+  the sheet that passed the budget, and the budget. The areas of the merges of the sheets (each
+  clipped to its used range) are a second sum against the same budget, checked before a place of
+  a merge is written: a valid sheet's merges cover its range once at most, so only a sheet with
+  overlapping merges passes it. The default is `omnidoc_xlsx::MAX_GRID_CELLS`
   (2^23 cells); the fuzz targets set 50 000.
 
 **XLSX output** (`crates/omnidoc/src/write/xlsx.rs`, `Document::write_xlsx`, `XlsxOptions`, `convert.. out.xlsx`):

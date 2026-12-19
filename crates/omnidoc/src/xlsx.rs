@@ -44,11 +44,46 @@ pub(crate) fn xls_workbook_html(
 /// The used range (rows, columns) of the sheet at which the laid-out cells
 /// of `sheets`, summed in order, pass `budget`; `None` within the budget.
 /// Each place of a used range is a table cell of the layout, blank or not.
-/// The count stops at that sheet and makes no HTML.
+/// The areas of the merges (clipped to the range) are a second sum against
+/// the same budget: the frontend writes each place of each merge, and the
+/// merges of a valid sheet cover its range once at most, so only a sheet
+/// with overlapping merges costs more than its range. The count stops at
+/// that sheet and makes no HTML.
 fn over_budget(sheets: &[&Sheet], budget: usize) -> Option<(usize, usize)> {
-    first_over_budget(
+    let cells = first_over_budget(
         sheets.iter().map(|s| (s.cells.rows(), s.cells.cols())),
         budget,
+    );
+    cells.or_else(|| {
+        let mut total: usize = 0;
+        for s in sheets {
+            let (rows, cols) = (s.cells.rows(), s.cells.cols());
+            total = total.saturating_add(clipped_merge_area(&s.merges, rows, cols));
+            if total > budget {
+                return Some((rows, cols));
+            }
+        }
+        None
+    })
+}
+
+/// The sum of the areas of `merges`, each clipped to the range of `rows` ×
+/// `cols` places; a merge with its first place outside the range has none.
+fn clipped_merge_area(merges: &[Merge], rows: usize, cols: usize) -> usize {
+    merges.iter().fold(0, |sum, m| {
+        let (row_end, col_end) = clipped_end(m, rows, cols);
+        let area = row_end
+            .saturating_sub(m.row)
+            .saturating_mul(col_end.saturating_sub(m.col));
+        sum.saturating_add(area)
+    })
+}
+
+/// The row and column after the last place of a merge in the range.
+fn clipped_end(m: &Merge, rows: usize, cols: usize) -> (usize, usize) {
+    (
+        m.row.saturating_add(m.row_span).min(rows),
+        m.col.saturating_add(m.col_span).min(cols),
     )
 }
 
@@ -161,12 +196,13 @@ fn sheet_to_html(b: &mut Vec<u8>, s: &Sheet) {
 /// its first place. A span in the file can reach past the range (a merge of
 /// 2^34 places on a sheet of one cell), so each span is clipped to the
 /// range: the set has at most as many places as the range, which the cell
-/// budget has already capped.
+/// budget has already capped. The caller has also checked the sum of the
+/// clipped areas against the budget (`over_budget`), so the work is at
+/// most the budget.
 fn covered_places(merges: &[Merge], rows: usize, cols: usize) -> HashSet<(usize, usize)> {
     let mut covered = HashSet::new();
     for m in merges {
-        let row_end = m.row.saturating_add(m.row_span).min(rows);
-        let col_end = m.col.saturating_add(m.col_span).min(cols);
+        let (row_end, col_end) = clipped_end(m, rows, cols);
         for r in m.row..row_end {
             for c in m.col..col_end {
                 if (r, c) != (m.row, m.col) {
@@ -249,6 +285,32 @@ mod tests {
             col_span: 1 << 20,
         };
         assert!(covered_places(&[outside], 3, 4).is_empty());
+    }
+
+    // The areas of the merges, clipped, are summed with no walk of a place.
+    #[test]
+    fn the_merge_area_is_the_clipped_sum() {
+        let m = |row, col, row_span, col_span| Merge {
+            row,
+            col,
+            row_span,
+            col_span,
+        };
+        let merges = [
+            m(0, 0, 2, 2),
+            m(0, 0, 2, 2),
+            m(1, 1, usize::MAX, usize::MAX),
+        ];
+        assert_eq!(clipped_merge_area(&merges, 3, 3), 4 + 4 + 4);
+        assert_eq!(clipped_merge_area(&[m(5, 0, 9, 9)], 3, 3), 0);
+        assert_eq!(
+            clipped_merge_area(
+                &[m(0, 0, usize::MAX, usize::MAX); 3],
+                usize::MAX,
+                usize::MAX
+            ),
+            usize::MAX
+        );
     }
 
     #[test]

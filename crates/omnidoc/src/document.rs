@@ -189,7 +189,10 @@ impl OpenOptions {
     /// budget, the open fails with the `GridTooLarge` error of the reader
     /// (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`), with the range of
     /// the sheet that passed the budget and the budget as `limit`. The
-    /// default is `omnidoc_xlsx::MAX_GRID_CELLS`.
+    /// areas of the merges of the sheets (each clipped to its used range)
+    /// are a second sum against the same budget: a valid sheet has merges
+    /// that cover its range once at most, so only overlapping merges pass
+    /// it. The default is `omnidoc_xlsx::MAX_GRID_CELLS`.
     pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
         self.sheet_cell_budget = cells;
         self

@@ -104,3 +104,32 @@ fn a_cell_at_the_last_place_opens_in_the_reader_but_not_in_omnidoc() {
         "{err:?}"
     );
 }
+
+/// A sheet of 10 x 10 cells and 200 merges of the whole range: the merges
+/// overlap (no valid file has that), and the work to write them is the sum
+/// of their areas, 20 000 places.
+fn overlapping_merges_xlsx() -> Vec<u8> {
+    let mut file = omnidoc_xlsx::File::new();
+    let mut sheet = file.sheet("Sheet1").unwrap();
+    sheet.set_string(1, 1, "a").unwrap();
+    sheet.set_string(10, 10, "b").unwrap();
+    let all = omnidoc_xlsx::parse_range("A1:J10").unwrap();
+    sheet.set_merges(&vec![all; 200]);
+    file.save().unwrap()
+}
+
+/// The sum of the merge areas counts against the sheet cell budget, and
+/// the count is made before a place of a merge is written.
+#[test]
+fn overlapping_merges_over_the_cell_budget_do_not_open() {
+    let open = |budget| {
+        Document::open_bytes_as(
+            Format::Xlsx,
+            overlapping_merges_xlsx(),
+            OpenOptions::new().sheet_cell_budget(budget),
+        )
+    };
+    let err = open(5000).err().expect("the merges are over the budget");
+    assert_eq!(grid_too_large(&err), Some((10, 10, 5000)), "{err:?}");
+    assert!(open(20_000).is_ok());
+}
