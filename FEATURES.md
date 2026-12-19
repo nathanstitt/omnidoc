@@ -525,10 +525,13 @@ bullet's design rationale is in its PR:
   outlines. A `.ttc` collection resolves its first face's tables. Emoji in ordinary prose reach an
   **installed** colour font through the script-fallback chain (Apple Color Emoji, Segoe UI Emoji,
   Noto Color Emoji…), because a colour emoji font is far too large to bundle. An emoji sequence
-  (a ZWJ sequence, a flag, a skin tone, U+FE0F; one UAX #29 extended grapheme cluster) takes one
-  font for the whole cluster and is shaped there, so the font's ligature draws it as one glyph:
-  the face of the run if it has the first character, else its fallback (for U+FE0F the emoji
-  fonts first), the first one whose shaping gives no `.notdef`. A bitmap glyph is drawn upright
+  (a ZWJ sequence, a flag, a skin tone, a keycap, U+FE0F; one UAX #29 extended grapheme cluster
+  of at most 32 characters) takes one font for the whole cluster and is shaped there, so the
+  font's ligature draws it as one glyph. The fonts are the face of the run if it has the first
+  character, its fallback in the family list, then the emoji fonts; with U+FE0F or a keycap, an
+  author font with a colour glyph for the first character, then the emoji fonts, then the other
+  author fonts. The first one whose shaping gives no `.notdef` wins; with none, each character
+  takes its own font. Each cluster is scanned once. A bitmap glyph is drawn upright
   (the top row of its PNG at the top). A face holds its font
   file once: the colour tables are ranges of it, an installed collection face is read table by
   table, and each installed file is one face for all styles and lookups, so the memory of emoji

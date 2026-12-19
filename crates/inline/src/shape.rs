@@ -65,15 +65,33 @@ fn one(r: u32) -> Runes {
     char::from_u32(r).into_iter().collect()
 }
 
+/// The longest cluster that is shaped as an emoji sequence. The longest
+/// sequences of Unicode (a family of four with skin tones) have 15
+/// characters; a longer cluster takes a font for each character, so that
+/// a chain of joiners is not shaped at length.
+const MAX_EMOJI_SEQUENCE: usize = 32;
+
+/// U+FE0F VARIATION SELECTOR-16, the emoji presentation selector.
+const VS16: u32 = 0xFE0F;
+
 /// The face that covers an emoji sequence, and its glyphs there: the first
-/// face, of the ones below, whose shaping gives no `.notdef`. The faces
-/// are the face of the run if it has the first character, and the fallback
-/// face of the first character. A sequence with U+FE0F asks for the emoji
-/// form, so the fallback with no family (the emoji fonts) is asked first.
-/// `None` if no face covers it; each character then finds its own face.
+/// face, of the ones below, whose shaping gives no `.notdef` and that has
+/// the first character. The faces are the author faces (the face of the
+/// run if it has the first character, and the fallback of the first
+/// character in the family list) and the emoji fonts (the fallback with no
+/// family, last, so that a text font with the first character and no
+/// ligature does not keep the sequence from them).
+///
+/// A sequence with U+FE0F or a keycap asks for the emoji form: an author
+/// face with a colour glyph for the first character comes first, then the
+/// emoji fonts, then the other author faces. The emoji fonts are found by
+/// the character that asks for the form, as a keycap digit is in many
+/// text fonts. `None` if no face covers it; each character then finds its
+/// own face.
 ///
 /// The faces come from the face cache, and the shaper reuses the layout
-/// tables of each face, so a sequence costs a shaping and no font parse.
+/// tables of each face, so a sequence costs a shaping for each face that
+/// is tried and no font parse.
 fn shape_emoji_sequence(
     faces: &FaceCache,
     face: &Arc<Face>,
@@ -84,24 +102,35 @@ fn shape_emoji_sequence(
     let &first = cluster.first()?;
     let base = char::from_u32(first)?;
     let has = |f: &Face| f.gid(first).is_some_and(|g| g != 0);
-    let mut candidates: Vec<Arc<Face>> = Vec::with_capacity(3);
-    if cluster.contains(&0xFE0F) {
-        candidates.extend(faces.resolve_fallback(base, "", style));
-    }
-    if has(face) {
-        candidates.push(face.clone());
-    }
-    candidates.extend(faces.resolve_fallback(base, family, style));
-    let mut tried: Vec<*const Face> = Vec::with_capacity(candidates.len());
-    for f in candidates {
-        if tried.contains(&Arc::as_ptr(&f)) || !has(&f) {
+    let run = has(face).then(|| face.clone());
+    let listed = faces.resolve_fallback(base, family, style);
+    let form = [grapheme::KEYCAP, VS16]
+        .into_iter()
+        .find(|r| cluster.contains(r));
+    let key = form.and_then(char::from_u32).unwrap_or(base);
+    let emoji = faces.resolve_fallback(key, "", style);
+    let order: [Option<&Arc<Face>>; 5] = if form.is_some() {
+        let colour = |f: &&Arc<Face>| color_glyph_in(f, first).is_some();
+        [
+            run.as_ref().filter(colour),
+            listed.as_ref().filter(colour),
+            emoji.as_ref(),
+            run.as_ref(),
+            listed.as_ref(),
+        ]
+    } else {
+        [run.as_ref(), listed.as_ref(), emoji.as_ref(), None, None]
+    };
+    let mut tried: [*const Face; 5] = [std::ptr::null(); 5];
+    for (n, f) in order.into_iter().flatten().enumerate() {
+        tried[n] = Arc::as_ptr(f);
+        if tried[..n].contains(&Arc::as_ptr(f)) || !has(f) {
             continue;
         }
-        tried.push(Arc::as_ptr(&f));
         if let Some(shaped) =
-            shape_left_to_right(&f, cluster).filter(|s| s.iter().all(|g| g.gid != 0))
+            shape_left_to_right(f, cluster).filter(|s| s.iter().all(|g| g.gid != 0))
         {
-            return Some((f, shaped));
+            return Some((f.clone(), shaped));
         }
     }
     None
@@ -202,15 +231,22 @@ pub fn shape(faces: &FaceCache, runs: &[Run]) -> Vec<Glyph> {
         };
         let runes: Vec<u32> = r.text.chars().map(u32::from).collect();
         let mut ri = 0;
+        // The end of the grapheme cluster at or before `ri`: each cluster
+        // is scanned once.
+        let mut cluster_end = 0;
         while ri < runes.len() {
             let mut rn = runes[ri];
             // An emoji sequence is one font run, so that its font can make
-            // one glyph of it.
-            let cluster = &runes[ri..ri + grapheme::cluster_len(&runes[ri..])];
-            if grapheme::is_emoji_sequence(cluster) {
-                if let Some((shape_face, shaped)) =
-                    shape_emoji_sequence(faces, &face, &r.family, style, cluster)
-                {
+            // one glyph of it. A sequence that no font shapes whole takes a
+            // font for each character, to the end of the cluster.
+            if ri >= cluster_end {
+                cluster_end = ri + grapheme::cluster_len(&runes[ri..]).max(1);
+                let cluster = &runes[ri..cluster_end];
+                let shaped = (cluster.len() <= MAX_EMOJI_SEQUENCE
+                    && grapheme::is_emoji_sequence(cluster))
+                .then(|| shape_emoji_sequence(faces, &face, &r.family, style, cluster))
+                .flatten();
+                if let Some((shape_face, shaped)) = shaped {
                     for sg in shaped {
                         let mut g = base.clone();
                         g.outline = shape_face.outline_shared(u32::from(sg.gid));
@@ -224,7 +260,7 @@ pub fn shape(faces: &FaceCache, runs: &[Run]) -> Vec<Glyph> {
                         line_col += g.advance;
                         out.push(g);
                     }
-                    ri += cluster.len();
+                    ri = cluster_end;
                     continue;
                 }
             }

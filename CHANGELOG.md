@@ -157,10 +157,14 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   emoji sequence gave its first code point. Each character is now in the text, in the extent of
   the glyph. `omnidoc_content::Glyph` has the new field `more_runes` (a breaking change for a
   `GlyphSource` outside omnidoc).
-- An emoji sequence (a ZWJ sequence, a flag, a skin tone, an emoji with U+FE0F) with no font
-  family set took a font for each character, so a family drew as three emoji and a flag as two
-  letters, and the joiners were lost from the text. The font fallback now chooses one font for
-  the whole grapheme cluster and shapes it there, so the sequence is the one glyph of its font.
+- An emoji sequence (a ZWJ sequence, a flag, a skin tone, a keycap, an emoji with U+FE0F) with
+  no font family set took a font for each character, so a family drew as three emoji and a flag
+  as two letters, and the joiners were lost from the text. The font fallback now chooses one font
+  for the whole grapheme cluster and shapes it there, so the sequence is the one glyph of its
+  font. A text font with the first character (DejaVu Sans has U+1F44D) does not keep a sequence
+  from the emoji fonts, and with U+FE0F an author colour emoji font comes before them.
+- The shaper output was read in work of the square of the glyph count, for each Arabic run.
+
 - A colour bitmap glyph (sbix, CBDT) was drawn upside down. It is upright
   (`htmldoc/index.html` page 1 changes in its bitmap emoji row).
 - `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the

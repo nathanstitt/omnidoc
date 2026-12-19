@@ -47,6 +47,8 @@ fn shape_with(
     if upem <= 0.0 {
         return None;
     }
+    #[cfg(test)]
+    crate::work::shaping();
     let font = harfrust::ShaperFont::new(face.program().font());
     let mut buffer = harfrust::Buffer::new();
     for (cluster, &r) in text.iter().enumerate() {
@@ -59,22 +61,25 @@ fn shape_with(
     if infos.is_empty() {
         return None;
     }
-    let cluster_of = |i: usize| infos[i].cluster as usize;
+    // The clusters in order, once each: the characters of a cluster run
+    // from it to the next higher cluster, and go to its first glyph.
+    let mut clusters: Vec<usize> = infos.iter().map(|x| x.cluster as usize).collect();
+    clusters.sort_unstable();
+    clusters.dedup();
+    let mut given = vec![false; clusters.len()];
     let mut out: Vec<ShapedGlyph> = infos
         .iter()
         .zip(buffer.glyph_positions())
-        .enumerate()
-        .map(|(i, (info, pos))| {
-            let start = cluster_of(i);
-            // The characters of the cluster go to its first glyph: from
-            // the cluster to the next higher cluster.
-            let first_of_cluster = !(0..i).any(|j| cluster_of(j) == start);
-            let end = infos
-                .iter()
-                .map(|x| x.cluster as usize)
-                .filter(|&c| c > start)
-                .min()
-                .unwrap_or(text.len());
+        .map(|(info, pos)| {
+            #[cfg(test)]
+            crate::work::step(1);
+            let start = info.cluster as usize;
+            let k = clusters.partition_point(|&c| c < start);
+            let first_of_cluster = given.get(k).is_some_and(|g| !g);
+            if let Some(g) = given.get_mut(k) {
+                *g = true;
+            }
+            let end = clusters.get(k + 1).copied().unwrap_or(text.len());
             let runes =
                 if first_of_cluster && start < text.len() && end <= text.len() && end > start {
                     text[start..end]

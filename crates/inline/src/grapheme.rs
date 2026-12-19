@@ -87,6 +87,8 @@ pub(crate) fn cluster_len(text: &[u32]) -> usize {
     let mut last = class(first);
     state.advance(first, last);
     for (i, &r) in text.iter().enumerate().skip(1) {
+        #[cfg(test)]
+        crate::work::step(1);
         let Some(c) = char::from_u32(r) else {
             return i;
         };
@@ -100,15 +102,18 @@ pub(crate) fn cluster_len(text: &[u32]) -> usize {
     text.len()
 }
 
+/// U+20E3 COMBINING ENCLOSING KEYCAP, the end of a keycap sequence.
+pub(crate) const KEYCAP: u32 = 0x20E3;
+
 /// Reports whether a cluster is an emoji sequence: more than one character,
-/// with a pictograph or a regional indicator (a ZWJ sequence, a flag, a
-/// skin tone, an emoji presentation selector).
+/// with a pictograph, a regional indicator or a keycap (a ZWJ sequence, a
+/// flag, a skin tone, an emoji presentation selector, `1️⃣`).
 pub(crate) fn is_emoji_sequence(cluster: &[u32]) -> bool {
+    let emoji = |c: char| is_extended_pictographic(c) || class(c) == REGIONAL_INDICATOR;
     cluster.len() > 1
         && cluster
             .iter()
-            .filter_map(|&r| char::from_u32(r))
-            .any(|c| is_extended_pictographic(c) || class(c) == REGIONAL_INDICATOR)
+            .any(|&r| r == KEYCAP || char::from_u32(r).is_some_and(emoji))
 }
 
 /// A glyph that can be in the middle of a cluster: only marks, joiners,
@@ -274,6 +279,8 @@ mod tests {
         assert_eq!(len("\u{2764}\u{FE0F}x"), 2);
         let seq = |s: &str| is_emoji_sequence(&s.chars().map(u32::from).collect::<Vec<_>>());
         assert!(seq("\u{1F1FA}\u{1F1F8}") && seq("\u{2764}\u{FE0F}"));
+        assert_eq!(len("1\u{FE0F}\u{20E3}2"), 3);
+        assert!(seq("1\u{FE0F}\u{20E3}") && seq("#\u{20E3}"));
         assert!(!seq("e\u{301}") && !seq("\u{1F600}"));
     }
 

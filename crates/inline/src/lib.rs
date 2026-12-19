@@ -2,19 +2,50 @@
 //! the visual order of a line.
 //!
 //! Text is shaped one character at a time through the character map of its
-//! face. Only the scripts that need it (Arabic and its relatives) go
-//! through the OpenType shaper. A line breaks at spaces, and at cluster
-//! boundaries where `word-break` or `overflow-wrap` permits.
+//! face. Only the scripts that need it (Arabic and its relatives) and emoji
+//! sequences go through the OpenType shaper. A line breaks at spaces, and
+//! at cluster boundaries where `word-break` or `overflow-wrap` permits.
 
 mod bidi;
 mod breaking;
 mod complex;
 mod ellipsis;
+#[cfg(test)]
+mod emoji_tests;
 mod grapheme;
 mod orientation;
 mod shape;
 #[rustfmt::skip]
 mod tables;
+
+/// Work counters for the tests of the cost of an algorithm: a test reads
+/// how many steps a call took, which does not depend on the machine. They
+/// are per thread, and only in tests.
+#[cfg(test)]
+pub(crate) mod work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static STEPS: Cell<usize> = const { Cell::new(0) };
+        static SHAPINGS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn step(n: usize) {
+        STEPS.with(|c| c.set(c.get() + n));
+    }
+
+    pub(crate) fn shaping() {
+        SHAPINGS.with(|c| c.set(c.get() + 1));
+    }
+
+    /// The steps and the shapings since the last call, and starts again.
+    pub(crate) fn take() -> (usize, usize) {
+        (
+            STEPS.with(|c| c.replace(0)),
+            SHAPINGS.with(|c| c.replace(0)),
+        )
+    }
+}
 
 use std::sync::Arc;
 
