@@ -26,9 +26,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_xls::Error::GridTooLarge` has a third field, `limit`. The xls reader no longer gives
   it: the omnidoc open gives it when the sheets pass `OpenOptions::sheet_cell_budget`.
 - `omnidoc_layout_css::Fragment::children` is a `VecDeque<FragId>`, not a `Vec<FragId>`.
+- `omnidoc_layout::ImageItem::img` is an `Arc<Image>`, not an `Arc<Pixmap>`, and
+  `omnidoc_layout::BackgroundImageItem::img`, `omnidoc_layout_css::ImageContent::img` and
+  `omnidoc_layout_css::BackgroundImageContent::img` are an `Option<Arc<Image>>`, not an
+  `Option<Arc<Pixmap>>`. Read the pixels with `Image::pixels()`.
 
 ### Added
 
+- `omnidoc_layout::Image` (the size of an image and its pixels, decoded on the first call of
+  `pixels()`) and `omnidoc_layout::DecodeImage`.
+- `omnidoc_xlsx::Cells` (see Breaking) and `omnidoc_xlsx::Cell::styled`, an empty cell of a
+  style that shares the `Arc<Style>`.
 - `omnidoc_xlsx::SheetEdit::set_col_style` and `clear_col_style`.
 - `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX or XLS input may
   lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
@@ -38,9 +46,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
-- The size of an `<img>` comes from the header of its file, and the pixels decode on the first
-  paint. An image whose header gives more than 2^27 pixels lays out as an image that failed to
-  load.
+- The size of an `<img>` or a background image comes from the header of its file, and the
+  pixels decode on the first paint. An image whose header gives more than 2^27 pixels lays out
+  as an image that failed to load, and `omnidoc_layout_css::decode_image_bytes` gives an error
+  for it.
+- An image is a PNG in its smallest exact form: 1-bit gray for black and white, 8-bit gray, RGB
+  or RGBA. This applies to the data URI of an extracted image in the Markdown and HTML output,
+  to the images of the SVG writer, and to the PNG that the DOCX, PPTX, EPUB and RTF writers make
+  of a WebP, GIF or HEIC image. Before, each was 8-bit RGB or RGBA. An extracted black-and-white
+  image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
+  The pixels of a PNG do not change.
 
 ### Fixed
 
@@ -52,7 +67,27 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
   CFF program, for its glyphs. The map is for a CIDFontType2 font only.
-- Speed: the page split of a long table is linear in its rows, with or without a repeated header.
+- A CIDFontType0 font with a CID-keyed CFF program and no `/CIDToGIDMap` used the CID as the
+  glyph id. The charset of the CFF program now gives the glyph of each CID (ISO 32000-1,
+  9.7.4.2), for a bare CFF and for the CFF table of an OpenType file.
+- A float or a positioned box of the last page of text also painted on the pages of notes only
+  that hold the rest of a long footnote.
+
+### Performance
+
+- The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
+  the run. It is linear.
+- A long grapheme cluster (a letter with many combining marks) was walked again for each of its
+  glyphs under `overflow-wrap` or `word-break`. The cluster starts of a line are found once.
+- The glyph name of a character walked the whole name table for each glyph of a text with a
+  bundled face. It is a binary search.
+- The colour of each pixel of a 1-bit image was converted one at a time with floating point. It
+  comes from a table of the sample values. The JBIG2 decoder skips white runs as a whole.
+- The page split of a long table is linear in its rows, with or without a repeated header, and
+  does not search every band for each cell.
+- The XLSX and XLS readers made a padding cell, with a new style that was dropped at once, for
+  each blank place of the used range of a sheet. A sheet keeps the cells of the file (see
+  `Cells` under Breaking), and a blank cell shares the style of its row or column.
 
 ## [2.0.0] — 2026-12-05
 
