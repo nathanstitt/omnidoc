@@ -160,12 +160,20 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   default (150 dpi, or 72 dpi for an image input) applies.
 - The PDF structure extraction read letter-spaced text (a gap of more than 0.15 em after each
   glyph) one letter at a time: "S p a c e d". The letter-spacing of a line is now subtracted
-  from each gap before the word-gap test.
+  from each gap before the word-gap test. A line has letter-spacing only when more than half of
+  its gaps, and at least 3, are equal to its smallest gap, so the tokens of a formula with gaps
+  of two widths (`a + b = c`) stay words.
+- The PDF structure extraction read turned text (Latin text in vertical writing, a rotated page
+  or table) one or two letters for each line: "V er ti ca l". Each glyph is now turned back by
+  the direction of its baseline before the line grouping, and the ruling lines turn with the
+  text of the page, so a rotated table keeps its text in its cells.
 - The PDF structure extraction measured a word gap in the size of the first glyph of the word,
   so after a large word the spaces of the smaller text that followed were lost ("Bigandmore").
   The gap is measured in the smaller size of the two glyphs at it.
 - The PDF structure extraction ignored `/ActualText` and logged `BDC` and `EMC` as unsupported
-  operators. The text of a marked-content sequence with an `/ActualText` is that text.
+  operators. The text of a marked-content sequence with an `/ActualText` is that text. An
+  `/ActualText` gives at most 1024 characters and the spans of a page at most 65536, so a small
+  file cannot make a very large text; a form ends only the sequences that it opens.
 - The PDF writer gave Arabic garbled text: the bundled Naskh face draws the dots of a letter as
   glyphs of their own, on a tooth that several letters share, and the ToUnicode CMap mapped
   each glyph, not each letter ("مرح ب�ا" for "مرحبا"). A cluster whose codes do not give its
@@ -181,7 +189,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The PDF writer wrote each glyph in a text object of its own (`BT`, `Tf`, `Tm`, `Tj`, `ET`). The
   glyphs that follow one another with the same alpha and blend mode now share one text object,
   and the glyphs of a baseline are one `TJ` array whose adjustments put each glyph at its
-  laid-out position. For a 61 KB Markdown file the page content is 0.30 MB, not 3.1 MB
+  laid-out position; a glyph less than one em off the baseline (an Arabic dot) gets a text
+  rise. For a 61 KB Markdown file the page content is 0.30 MB, not 3.1 MB
   (68 KB, not 337 KB, compressed), and the PDF is 443 KB, not 712 KB. The glyph positions and
   the extracted text do not change.
 

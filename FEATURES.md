@@ -945,8 +945,10 @@ bullet's design rationale is in its PR:
   glyph; glyphs with no adjustment share one string. The writer follows the pen as a reader
   computes it from the written numbers, so a rounding does not add up along a line: each glyph
   is within 0.00005 point of its laid-out origin, as with one `Tm` for each glyph. A glyph that
-  an adjustment cannot place that near gets its own `Tm`. Any other paint, clip, save or group
-  closes the text object first, so the paint order is the same. For a 61 KB Markdown file the
+  an adjustment cannot place that near gets its own `Tm`. A glyph less than one em above or
+  below the baseline (a dot or a mark of Arabic) gets a `Ts` (text rise, with 9 decimals), not
+  a `Tm` to it and one back; the end of the text object sets the rise back to 0. Any other
+  paint, clip, save or group closes the text object first, so the paint order is the same. For a 61 KB Markdown file the
   page content is about a tenth of the size it was with one text object for each glyph.
 - **Clusters keep their text** (`/ActualText`, ISO 32000-1 14.9.4): a glyph with characters
   starts a cluster, and the glyphs with none that follow it (marks, the dots that a Naskh face
@@ -1072,11 +1074,20 @@ bullet's design rationale is in its PR:
   its baseline is within the tolerance of the largest font size of the line. So near lines do not
   mix, and a small glyph after a large one does not cut the line (the Go extractor had both
   defects; the port does not copy them).
+- **Turned text**: each glyph has the direction of its baseline to the nearest quarter turn
+  (to the right, down, to the left, up), and is turned back by it before the line grouping. The
+  glyphs of each direction make lines of their own. So Latin text in vertical writing, a
+  rotated page and a rotated table give words, not one letter for each line. The ruling lines
+  turn with the direction of the most glyphs of the page, so a turned table keeps its text in
+  its cells. The images do not turn: on a page with mostly turned text, an image is not placed
+  in the reading order of the text.
 - **Word gaps**: a space glyph, or a gap wider than 0.15 em more than the letter-spacing of the
   line, ends a word. The letter-spacing of a line is its smallest gap between two glyphs that
-  are not spaces, when that gap is above 0 and at most half an em and the gaps are not all equal
-  (equal gaps are the word gaps of one-letter words, as poppler reads them). So letter-spaced
-  text (CSS `letter-spacing`, or `Tc`) keeps its words and is not read one letter at a time.
+  are not spaces, when that gap is above 0 and at most half an em, the gaps are not all equal
+  (equal gaps are the word gaps of one-letter words, as poppler reads them), and more than half
+  of the gaps, and at least 3, are equal to it (gaps of two widths are the word gaps of a
+  formula such as `a + b = c`). So letter-spaced text (CSS `letter-spacing`, or `Tc`) keeps its
+  words and is not read one letter at a time.
   The em of a gap is the smaller size of the two glyphs at it, so the space after a large word
   (a drop cap, a `30px` span) in smaller text is a word gap.
 - **`/ActualText`** (ISO 32000-1 14.9.4): a `BDC` with an `/ActualText`, inline or in the
@@ -1084,8 +1095,12 @@ bullet's design rationale is in its PR:
   UTF-8 or PDFDocEncoding). The characters share the extent of the glyphs of the sequence, on
   the baseline and in the font of the widest glyph; right-to-left text is placed from right to
   left, so that the reorder of a right-to-left word gives it in logical order. An empty
-  `/ActualText` gives no text. An `/ActualText` inside another one is part of it. `BMC`, `BDC`,
-  `EMC`, `MP` and `DP` are no longer logged as unsupported operators.
+  `/ActualText` gives no text. An `/ActualText` inside another one is part of it. A form ends
+  only the sequences that it opens, and those end with the form. `BMC`, `BDC`, `EMC`, `MP` and
+  `DP` are no longer logged as unsupported operators. Bounded: an `/ActualText`
+  of more than 1024 characters is not used, the `/ActualText` of one page gives at most 65536
+  characters, and at most 256 sequences are open in each other; past a limit the glyphs keep
+  their own text, with a log line.
 - **Bounded**: a ruling grid of more than 100 000 cells (`MAX_LATTICE_CELLS`) makes no table, with a
   log line. The images that the extraction of a document keeps have a budget of 512 MiB of RGBA
   pixels; an image past it is dropped, with one log line. An image made upright has at most
