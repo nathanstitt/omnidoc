@@ -84,14 +84,23 @@ fill open_heic heic
 (cd "$here" && cargo run --release --quiet --bin make_seeds -- "$root" "$corpus")
 
 # convert_write: a sample of every format, sorted, one selector byte in front.
+# The byte selects the writer (b % 15) and, for input with no magic bytes, the
+# text reader (b / 15 % 4: Markdown, Text, CSV, TSV, as TEXT_READERS in
+# src/lib.rs).
 mkdir -p "$corpus/convert_write"
 i=0
 while IFS= read -r f; do
     [ "$i" -ge "$convert_cap" ] && break
     # The selector byte must not take the seed over the cap.
     [ "$(size "$f")" -ge "$max_bytes" ] && continue
+    case "$(basename "$(dirname "$f")")" in
+        open_txt) reader=1 ;;
+        open_csv) reader=2 ;;
+        open_tsv) reader=3 ;;
+        *) reader=0 ;;
+    esac
     out="$corpus/convert_write/$(printf '%04d' "$i")"
-    { printf "\\x$(printf '%02x' $((i % 15)))"; cat "$f"; } >"$out"
+    { printf "\\x$(printf '%02x' $((i % 15 + 15 * reader)))"; cat "$f"; } >"$out"
     i=$((i + 1))
 done < <(
     for t in open_docx open_xlsx open_xls open_pdf open_html open_md open_txt open_svg \

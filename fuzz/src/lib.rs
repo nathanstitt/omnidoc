@@ -56,10 +56,28 @@ pub fn convert_write(data: &[u8]) {
         return;
     };
     let to = WRITERS[usize::from(*selector) % WRITERS.len()];
-    let Ok(doc) = Document::open_bytes(rest.to_vec(), open_options()) else {
+    let Some(doc) = convert_open(*selector, rest) else {
         return;
     };
     let _ = doc.write(&mut std::io::sink(), to, &convert_options());
+}
+
+/// The input formats of `convert_write` that detection cannot know: they
+/// have no magic bytes, and a host names them by the file name.
+pub const TEXT_READERS: [Format; 4] = [Format::Markdown, Format::Text, Format::Csv, Format::Tsv];
+
+/// The open of `convert_write`: the detected format; when detection gives
+/// `Unknown`, the text reader that `selector / 15` selects (`% 4`), in place
+/// of the file name of a host.
+fn convert_open(selector: u8, data: &[u8]) -> Option<Document> {
+    let format = match omnidoc::detect_format(data, "") {
+        Format::Unknown => {
+            let i = usize::from(selector) / WRITERS.len() % TEXT_READERS.len();
+            TEXT_READERS[i]
+        }
+        format => format,
+    };
+    Document::open_bytes_as(format, data.to_vec(), open_options()).ok()
 }
 
 /// The largest raster of the image writers in `convert_write`.
@@ -82,5 +100,38 @@ fn convert_options() -> ConvertOptions {
             ..ImageOptions::default()
         },
         ..ConvertOptions::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Text formats have no magic bytes, so detection gives `Unknown`; the
+    /// selector byte names the format, as a host names it by the file
+    /// name. The seeds of these formats did not reach a reader.
+    #[test]
+    fn convert_write_opens_text_by_the_selector() {
+        let md = b"# Title\n\nSome *text*.\n";
+        let csv = b"a,b\n1,2\n";
+        for (selector, data, want) in [
+            (0u8, &md[..], Format::Markdown),
+            (14, &md[..], Format::Markdown),
+            (15, &md[..], Format::Text),
+            (30, &csv[..], Format::Csv),
+            (45, &csv[..], Format::Tsv),
+            (60, &md[..], Format::Markdown),
+        ] {
+            let doc = convert_open(selector, data);
+            assert_eq!(doc.map(|d| d.format()), Some(want), "selector {selector}");
+        }
+    }
+
+    /// A detected format keeps its reader whatever the selector.
+    #[test]
+    fn convert_write_keeps_a_detected_format() {
+        let html = b"<!DOCTYPE html><p>x</p>";
+        let doc = convert_open(15, html);
+        assert_eq!(doc.map(|d| d.format()), Some(Format::Html));
     }
 }
