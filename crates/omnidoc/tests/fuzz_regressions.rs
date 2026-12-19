@@ -63,6 +63,19 @@ fn open_xls_inputs_over_the_fuzz_cell_budget_do_not_open() {
     }
 }
 
+// The first 64 KiB of an HTML page of 85 KB where an unclosed tag in a
+// `white-space: nowrap` block made the rest of the page one unbreakable
+// run. The line breaker searched the whole run again for each glyph past
+// the width: 2.5 s natively, over 250 s in the fuzz build for the full page.
+#[test]
+fn open_html_inputs_write_text() {
+    let files = inputs("open_html");
+    assert_eq!(files.len(), 1);
+    for file in files {
+        open_and_write(Format::Html, std::fs::read(&file).unwrap());
+    }
+}
+
 // A lossless WebP of 44 bytes and 13319 x 9633 pixels. Its open took 45 s
 // in the fuzz build when the layout decoded the pixels to get the size.
 #[test]

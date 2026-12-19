@@ -136,6 +136,22 @@ impl Widths {
 /// no permitted break stays on its line and overflows. There is one line
 /// at least.
 pub fn break_lines(glyphs: Vec<Glyph>, max_width_pt: f64, first_width_pt: f64) -> Vec<Line> {
+    lines_with(
+        glyphs,
+        max_width_pt,
+        first_width_pt,
+        &mut BreakSearch::default(),
+    )
+}
+
+/// [`break_lines`] with a break search of the caller, whose `probes` count
+/// the work.
+fn lines_with(
+    glyphs: Vec<Glyph>,
+    max_width_pt: f64,
+    first_width_pt: f64,
+    search: &mut BreakSearch,
+) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut avail = first_width_pt;
     let mut cur: Vec<Glyph> = Vec::new();
@@ -148,6 +164,7 @@ pub fn break_lines(glyphs: Vec<Glyph>, max_width_pt: f64, first_width_pt: f64) -
             }
             lines.push(make_line(std::mem::take(&mut cur)));
             widths = Widths::default();
+            search.from = 0;
             avail = max_width_pt;
             continue;
         }
@@ -156,7 +173,7 @@ pub fn break_lines(glyphs: Vec<Glyph>, max_width_pt: f64, first_width_pt: f64) -
         if widths.visible() <= avail {
             continue;
         }
-        let Some((keep, drop_breaker)) = choose_break(&cur, cur.len() - 1) else {
+        let Some((keep, drop_breaker)) = search.choose_break(&cur, cur.len() - 1) else {
             continue;
         };
         let rest = cur.split_off(keep + usize::from(drop_breaker));
@@ -164,6 +181,7 @@ pub fn break_lines(glyphs: Vec<Glyph>, max_width_pt: f64, first_width_pt: f64) -
         lines.push(make_line(std::mem::replace(&mut cur, rest)));
         widths = Widths::default();
         cur.iter().for_each(|g| widths.add(g));
+        search.from = 0;
         avail = max_width_pt;
     }
     if !cur.is_empty() {
@@ -184,6 +202,17 @@ pub fn break_next(glyphs: &[Glyph], width_pt: f64) -> (&[Glyph], &[Glyph]) {
 /// A forced break is not in the line and not in the rest, but a line that
 /// starts with one is that break.
 pub fn break_next_wrap(glyphs: &[Glyph], width_pt: f64, wrap: bool) -> (&[Glyph], &[Glyph]) {
+    next_line(glyphs, width_pt, wrap, &mut BreakSearch::default())
+}
+
+/// [`break_next_wrap`] with a break search of the caller, whose `probes`
+/// count the work.
+fn next_line<'a>(
+    glyphs: &'a [Glyph],
+    width_pt: f64,
+    wrap: bool,
+    search: &mut BreakSearch,
+) -> (&'a [Glyph], &'a [Glyph]) {
     let mut widths = Widths::default();
     for (i, g) in glyphs.iter().enumerate() {
         if g.hard_break {
@@ -196,45 +225,66 @@ pub fn break_next_wrap(glyphs: &[Glyph], width_pt: f64, wrap: bool) -> (&[Glyph]
         if widths.visible() <= width_pt {
             continue;
         }
-        if let Some((keep, drop_breaker)) = choose_break(&glyphs[..=i], i) {
+        if let Some((keep, drop_breaker)) = search.choose_break(&glyphs[..=i], i) {
             return (&glyphs[..keep], &glyphs[keep + usize::from(drop_breaker)..]);
         }
     }
     (glyphs, &[])
 }
 
-/// Where to break a line that overflows at glyph `idx`: the count of
-/// glyphs to keep, and whether the glyph at the break is dropped (a
-/// space). `None` if no break is permitted.
-fn choose_break(glyphs: &[Glyph], idx: usize) -> Option<(usize, bool)> {
-    let space = (0..=idx)
-        .rev()
-        .find(|&i| glyphs[i].space && !glyphs[i].no_wrap);
-    // `word-break: break-all` breaks between clusters after the last space.
-    let eager = last_cluster_break(glyphs, idx, WordBreakMode::eager);
-    match (eager, space) {
-        (Some(e), s) if s.is_none_or(|s| e > s) => Some((e, false)),
-        (_, Some(s)) => Some((s, true)),
-        (_, None) => {
-            last_cluster_break(glyphs, idx, WordBreakMode::last_resort).map(|b| (b, false))
-        }
-    }
+/// The break search of one line. Whether a line can break before a glyph
+/// depends only on that glyph and the glyphs before it, so a search that
+/// found no break up to `idx` need not look there again: an unbreakable
+/// run (`nowrap`) of n glyphs over the width costs O(n), not O(n^2).
+#[derive(Default)]
+struct BreakSearch {
+    /// The first glyph that a search looks at.
+    from: usize,
+    /// The glyphs looked at, a work counter for the tests.
+    probes: usize,
 }
 
-/// The last glyph at or before `idx` that a line can break before, for
-/// glyphs whose mode passes `permits`.
-fn last_cluster_break(
-    glyphs: &[Glyph],
-    idx: usize,
-    permits: fn(WordBreakMode) -> bool,
-) -> Option<usize> {
-    let idx = idx.min(glyphs.len().saturating_sub(1));
-    (1..=idx).rev().find(|&i| {
-        !glyphs[i].no_wrap
-            && !glyphs[i - 1].no_wrap
-            && permits(glyphs[i].word_break)
-            && cluster_start(glyphs, i)
-    })
+impl BreakSearch {
+    /// Where to break a line that overflows at glyph `idx`: the count of
+    /// glyphs to keep, and whether the glyph at the break is dropped (a
+    /// space). `None` if no break is permitted.
+    fn choose_break(&mut self, glyphs: &[Glyph], idx: usize) -> Option<(usize, bool)> {
+        let space = (self.from..=idx).rev().find(|&i| {
+            self.probes += 1;
+            glyphs[i].space && !glyphs[i].no_wrap
+        });
+        // `word-break: break-all` breaks between clusters after the last space.
+        let eager = self.last_cluster_break(glyphs, idx, WordBreakMode::eager);
+        let found = match (eager, space) {
+            (Some(e), s) if s.is_none_or(|s| e > s) => Some((e, false)),
+            (_, Some(s)) => Some((s, true)),
+            (_, None) => self
+                .last_cluster_break(glyphs, idx, WordBreakMode::last_resort)
+                .map(|b| (b, false)),
+        };
+        if found.is_none() {
+            self.from = idx + 1;
+        }
+        found
+    }
+
+    /// The last glyph from `self.from` to `idx` that a line can break
+    /// before, for glyphs whose mode passes `permits`.
+    fn last_cluster_break(
+        &mut self,
+        glyphs: &[Glyph],
+        idx: usize,
+        permits: fn(WordBreakMode) -> bool,
+    ) -> Option<usize> {
+        let idx = idx.min(glyphs.len().saturating_sub(1));
+        (self.from.max(1)..=idx).rev().find(|&i| {
+            self.probes += 1;
+            !glyphs[i].no_wrap
+                && !glyphs[i - 1].no_wrap
+                && permits(glyphs[i].word_break)
+                && cluster_start(glyphs, i)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -292,6 +342,55 @@ mod tests {
             lines("aaaaa   b", 50.0, WordBreakMode::Normal),
             ["aaaaa  ", "b"]
         );
+    }
+
+    /// An unbreakable run over the width looks at each glyph a bounded
+    /// number of times. It looked at the whole run again for each glyph
+    /// past the width: in a fuzz input of the target open_html, an unclosed
+    /// tag in a `nowrap` block made the rest of an 85 KB page one run (4 s
+    /// natively, over 250 s in the fuzz build).
+    #[test]
+    fn an_unbreakable_run_is_searched_once() {
+        let mut g = glyphs(&"ab ".repeat(2000));
+        g.iter_mut().for_each(|g| g.no_wrap = true);
+        let n = g.len();
+
+        let mut search = BreakSearch::default();
+        let (line, rest) = next_line(&g, 50.0, true, &mut search);
+        assert_eq!((line.len(), rest.len()), (n, 0));
+        assert!(
+            search.probes <= 3 * n,
+            "{} probes, {n} glyphs",
+            search.probes
+        );
+
+        let mut search = BreakSearch::default();
+        let lines = lines_with(g, 50.0, 50.0, &mut search);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            search.probes <= 3 * n,
+            "{} probes, {n} glyphs",
+            search.probes
+        );
+    }
+
+    /// The search goes on from where it found no break, so the break after
+    /// an unbreakable run is still found, and a new line searches from its
+    /// start.
+    #[test]
+    fn a_break_after_an_unbreakable_run() {
+        let mut g = glyphs("aaaaaaaa bb cc\nd ee");
+        g[..8].iter_mut().for_each(|g| g.no_wrap = true);
+        let (line, rest) = break_next(&g, 50.0);
+        assert_eq!(
+            (text(line), text(rest)),
+            ("aaaaaaaa".into(), "bb cc\nd ee".into())
+        );
+        let lines: Vec<String> = break_lines(g, 50.0, 50.0)
+            .iter()
+            .map(|l| text(&l.glyphs))
+            .collect();
+        assert_eq!(lines, ["aaaaaaaa", "bb cc", "d ee"]);
     }
 
     #[test]
