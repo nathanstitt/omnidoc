@@ -12,6 +12,9 @@
 //!   (pdf-image-straight).
 //! - A sampled shading or mask image is upright (pdf-shading-flip).
 //! - Text has the alpha and blend mode of its colour (pdf-text-alpha).
+//! - The glyphs that follow one another with the same alpha and blend mode
+//!   are one text object, and the glyphs of a baseline one `TJ` array whose
+//!   adjustments put each glyph at its laid-out origin (pdf-text-runs).
 //! - The alpha of a gradient in a group applies (pdf-group-alpha-shading).
 //! - An alpha mask reads the alpha of its content, not the luminosity
 //!   (pdf-mask-alpha).

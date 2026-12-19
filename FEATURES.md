@@ -937,6 +937,17 @@ bullet's design rationale is in its PR:
   opens, so print media is an open option (`OpenOptions::print_media`). `PdfOptions::print` is
   read only by a conversion (`convert`, CLI `--print`); `write_pdf` does not read it. The
   `Device::draw_glyph` seam rasterizes via the outline.
+- **Text runs**: the glyphs that follow one another in paint order with the same alpha and blend
+  mode are one text object (one `BT`/`ET`). A `rg` or a `Tf` is written only when the colour or
+  the font changes, a `Tm` only for a new baseline, size, slant or rotation, and the glyphs of a
+  baseline are one `TJ` array. Each adjustment of the array (in 1000 units of the em) moves the
+  pen from the end of the glyph before, by its `/W` width, to the laid-out origin of the next
+  glyph; glyphs with no adjustment share one string. The writer follows the pen as a reader
+  computes it from the written numbers, so a rounding does not add up along a line: each glyph
+  is within 0.00005 point of its laid-out origin, as with one `Tm` for each glyph. A glyph that
+  an adjustment cannot place that near gets its own `Tm`. Any other paint, clip, save or group
+  closes the text object first, so the paint order is the same. For a 61 KB Markdown file the
+  page content is about a tenth of the size it was with one text object for each glyph.
 - When `PdfOptions::page_height_pt` is set, a taller layout page is cut into bands between items.
   Each band is clipped to its content area, and only the items that can touch a band are painted
   on it. A blank page is written as a blank page, so a blank document is a valid PDF.

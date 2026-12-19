@@ -168,6 +168,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - A PDF written as plain text no longer decodes its images and encodes them as PNG data URIs
   that the text writer drops (a 9 KB PDF that declared a 74.5 Mpx image: 0.27 s natively, 16 s
   in the fuzz build, for no output).
+- The PDF writer wrote each glyph in a text object of its own (`BT`, `Tf`, `Tm`, `Tj`, `ET`). The
+  glyphs that follow one another with the same alpha and blend mode now share one text object,
+  and the glyphs of a baseline are one `TJ` array whose adjustments put each glyph at its
+  laid-out position. For a 61 KB Markdown file the page content is 0.30 MB, not 3.1 MB
+  (68 KB, not 337 KB, compressed), and the PDF is 443 KB, not 712 KB. The glyph positions and
+  the extracted text do not change.
+
 - The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
   the run. It is linear.
 - A long grapheme cluster (a letter with many combining marks) was walked again for each of its
