@@ -46,6 +46,15 @@ impl Error {
         }
     }
 
+    /// An object or the page tree nests deeper than the reader accepts.
+    pub fn is_too_deep(&self) -> bool {
+        match self.root() {
+            Error::Malformed(Malformed::Nesting { .. } | Malformed::PageTreeDepth) => true,
+            Error::Malformed(Malformed::Trailer(e)) => e.is_too_deep(),
+            _ => false,
+        }
+    }
+
     /// A stream decodes to more than the size limit of the filters.
     pub fn is_too_large(&self) -> bool {
         matches!(

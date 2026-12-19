@@ -255,3 +255,63 @@ fn an_html_tree_over_the_open_element_limit_is_too_deeply_nested() {
         .expect("over the limit");
     assert_eq!(err.kind(), ErrorKind::TooDeeplyNested, "{err:?}");
 }
+
+/// A PDF whose page tree is a chain of 70 nodes, deeper than the reader
+/// walks.
+#[test]
+fn a_pdf_with_a_too_deep_page_tree_is_too_deeply_nested() {
+    let mut pdf = String::from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n");
+    for n in 2..72 {
+        pdf.push_str(&format!(
+            "{n} 0 obj<</Type/Pages/Kids[{} 0 R]/Count 1>>endobj\n",
+            n + 1
+        ));
+    }
+    pdf.push_str("72 0 obj<</Type/Page/Parent 71 0 R/MediaBox[0 0 10 10]>>endobj\n");
+    pdf.push_str("trailer<</Root 1 0 R>>\n%%EOF\n");
+    let err = Document::open_bytes_as(Format::Pdf, pdf.into_bytes(), OpenOptions::new())
+        .err()
+        .expect("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooDeeplyNested, "{err:?}");
+}
+
+/// A gzip stream of one zero byte and 270 000 matches of 258 bytes at
+/// distance 1 (a fixed-Huffman block): 420 KB that inflate to 69 MB, past
+/// the 64 MiB cap of an SVGZ.
+fn svgz_bomb() -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    // The stream bits in order. A Huffman code goes out from its high bit.
+    let mut bits: Vec<bool> = vec![
+        true,  // final block
+        true,  // BTYPE 01 (fixed Huffman) goes out low bit first:
+        false, // a 1, then a 0
+    ];
+    let mut put = |value: u32, count: u32| {
+        for i in (0..count).rev() {
+            bits.push(value >> i & 1 == 1);
+        }
+    };
+    put(0b0011_0000, 8); // literal 0
+    for _ in 0..270_000 {
+        put(0b1100_0101, 8); // length 258
+        put(0, 5); // distance 1
+    }
+    put(0, 7); // end of block
+    for chunk in bits.chunks(8) {
+        let mut byte = 0u8;
+        for (i, bit) in chunk.iter().enumerate() {
+            byte |= u8::from(*bit) << i;
+        }
+        out.push(byte);
+    }
+    out.extend_from_slice(&[0; 8]); // CRC-32 and size: not read at the cap
+    out
+}
+
+#[test]
+fn an_svgz_that_inflates_past_its_cap_is_too_large() {
+    let err = Document::open_bytes_as(Format::Svg, svgz_bomb(), OpenOptions::new())
+        .err()
+        .expect("over the cap");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}

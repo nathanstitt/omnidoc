@@ -285,6 +285,7 @@ impl Repr {
                 ErrorKind::TooLarge
             }
             Repr::Pdf(e) if e.is_too_large() => ErrorKind::TooLarge,
+            Repr::Pdf(e) if e.is_too_deep() => ErrorKind::TooDeeplyNested,
             Repr::Fetch(e) if e.is_too_large() => ErrorKind::TooLarge,
             Repr::SheetNotFound(_) => ErrorKind::SheetNotFound,
             Repr::CropSize { .. } | Repr::CropEmpty | Repr::CropRect { .. } => {
@@ -364,7 +365,7 @@ mod tests {
     #[test]
     fn each_limit_refusal_is_too_large() {
         let (rows, cols, limit) = (7, 7, 10);
-        let flate_limit = omnidoc_filter::decode_with_limit(
+        let filter_limit = omnidoc_filter::decode_with_limit(
             b"41424344>",
             &[omnidoc_filter::Stage::new("ASCIIHexDecode")],
             2,
@@ -439,7 +440,7 @@ mod tests {
                 "pdf filter",
                 Repr::Pdf(omnidoc_pdf::Error::Filter {
                     site: omnidoc_pdf::FilterSite::Stream,
-                    source: flate_limit,
+                    source: filter_limit,
                 }),
             ),
             (
