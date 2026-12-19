@@ -40,6 +40,8 @@ const UNIFORM_GAP_FRAC: f64 = 0.07;
 /// The largest letter-spacing that the gaps of a line give, as a part of
 /// the font size. A wider smallest gap is between the cells of a table.
 const MAX_LETTER_SPACING_FRAC: f64 = 0.5;
+/// The fewest gaps of a line that are equal to its letter-spacing.
+const MIN_SPACED_GAPS: usize = 3;
 /// A baseline shift larger than this part of the font size starts a line.
 const LINE_GAP_FRAC: f64 = 0.5;
 
@@ -160,12 +162,16 @@ fn gap_size(before: f64, after: f64) -> f64 {
 
 /// The letter-spacing of a line (in x order): the smallest gap between two
 /// glyphs that are not spaces, when it is above 0, not above
-/// [`MAX_LETTER_SPACING_FRAC`] of the font size, and the gaps are not all
-/// equal. 0 for a line with no letter-spacing.
+/// [`MAX_LETTER_SPACING_FRAC`] of the font size, the gaps are not all
+/// equal, and more than half of the gaps, and at least
+/// [`MIN_SPACED_GAPS`], are equal to it. 0 for a line with no
+/// letter-spacing.
 ///
 /// Letter-spacing puts a gap after each glyph, so the smallest gap is the
-/// spacing and the word gaps are wider by a space. Equal gaps are the word
-/// gaps of one-letter words, as poppler reads them.
+/// spacing, most gaps are equal to it, and the word gaps are wider by a
+/// space. Equal gaps are the word gaps of one-letter words, as poppler
+/// reads them; gaps of two widths (a formula of one-glyph tokens) are word
+/// gaps too.
 fn letter_spacing(glyphs: &[Glyph]) -> f64 {
     let gaps: Vec<f64> = glyphs
         .windows(2)
@@ -181,6 +187,13 @@ fn letter_spacing(glyphs: &[Glyph]) -> f64 {
         return 0.0;
     };
     if min <= 0.0 || min > MAX_LETTER_SPACING_FRAC * size || max - min < UNIFORM_GAP_FRAC * size {
+        return 0.0;
+    }
+    let spaced = gaps
+        .iter()
+        .filter(|&&g| g - min < UNIFORM_GAP_FRAC * size)
+        .count();
+    if spaced < MIN_SPACED_GAPS || 2 * spaced <= gaps.len() {
         return 0.0;
     }
     min
@@ -337,6 +350,27 @@ pub(crate) mod tests {
         let mut gs = glyph_string("12", 0.0, 100.0, 5.0, 6.0);
         gs.extend(glyph_string("3", 30.0, 100.0, 5.0, 0.0));
         assert_eq!(build_lines(&gs)[0].text(), "1 2 3");
+    }
+
+    /// One-glyph tokens with gaps of two widths (TeX puts a medium space
+    /// around `+` and a thick one around `=`, and the side bearings
+    /// differ): the smaller gaps are not letter-spacing, so each token is
+    /// a word.
+    #[test]
+    fn unequal_gaps_of_one_glyph_tokens_are_word_gaps() {
+        for (narrow, wide) in [(2.2, 2.8), (2.2, 3.0)] {
+            let mut gs = Vec::new();
+            let mut x = 0.0;
+            for (i, c) in "a+b=c+d".chars().enumerate() {
+                gs.push(glyph(c, x, 100.0, 5.0));
+                x += 5.0 + if i % 2 == 0 { narrow } else { wide };
+            }
+            assert_eq!(
+                build_lines(&gs)[0].text(),
+                "a + b = c + d",
+                "gaps {narrow} and {wide}"
+            );
+        }
     }
 
     #[test]
