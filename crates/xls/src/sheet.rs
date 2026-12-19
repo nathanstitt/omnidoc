@@ -557,10 +557,13 @@ mod tests {
             "{} cells stored",
             cells.stored_len()
         );
-        let blank = cells
-            .get(1, 1)
-            .map(|c| std::sync::Arc::strong_count(&c.style));
-        assert!(blank < Some(10), "the blank style is held {blank:?} times");
+        // Not a count of the `Arc<Style>` of the blank cell: the zero style
+        // is a process-wide static that the tests in parallel clone too.
+        let (a, b) = (cells.get(1, 1), cells.get(2, 5));
+        assert!(
+            matches!((a, b), (Some(a), Some(b)) if std::ptr::eq(a, b)),
+            "the blank places are not one cell"
+        );
     }
 
     // The reader has no cap on the used range: a cell at the last place
