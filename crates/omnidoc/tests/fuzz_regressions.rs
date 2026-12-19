@@ -86,3 +86,29 @@ fn open_webp_inputs_write_text() {
         open_and_write(Format::WebP, std::fs::read(&file).unwrap());
     }
 }
+
+// A DOCX with 113 bytes put in, so that detection gives `Unknown`: byte 0
+// (11) of the target selects the SVG writer and the Markdown reader. The
+// 28 KB of binary as Markdown draw 16 724 glyphs; the SVG writer wrote each
+// glyph as path data again to find its definition, 10.5 s in the fuzz
+// build.
+#[test]
+fn convert_write_inputs_write_svg() {
+    let files = inputs("convert_write");
+    assert_eq!(files.len(), 1);
+    for file in files {
+        let data = std::fs::read(&file).unwrap();
+        let (&selector, rest) = data.split_first().unwrap();
+        assert_eq!(selector, 11);
+        assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
+        let opts = OpenOptions::new().sheet_cell_budget(3_000);
+        let Ok(doc) = Document::open_bytes_as(Format::Markdown, rest.to_vec(), opts) else {
+            continue;
+        };
+        let _ = doc.write(
+            &mut std::io::sink(),
+            Format::Svg,
+            &ConvertOptions::default(),
+        );
+    }
+}

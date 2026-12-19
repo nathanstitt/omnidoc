@@ -249,6 +249,14 @@ pub trait GlyphFace {
     /// missing.
     fn outline(&self, gid: u16) -> Option<Path>;
 
+    /// [`GlyphFace::outline`] as a shared value. A face that keeps the
+    /// outline of each glyph gives the same `Arc` for each call, so that a
+    /// device can know a glyph again by the address of its outline. The
+    /// default makes a new `Arc` for each call.
+    fn outline_shared(&self, gid: u16) -> Option<Arc<Path>> {
+        self.outline(gid).map(Arc::new)
+    }
+
     fn as_any(&self) -> &dyn Any;
 }
 

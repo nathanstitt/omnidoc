@@ -38,6 +38,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_xlsx::Cells` (see Breaking) and `omnidoc_xlsx::Cell::styled`, an empty cell of a
   style that shares the `Arc<Style>`.
 - `omnidoc_xlsx::SheetEdit::set_col_style` and `clear_col_style`.
+- `omnidoc_render::GlyphFace::outline_shared`: the outline of a glyph as an `Arc<Path>`. The
+  default makes a new `Arc`; `omnidoc_font::Face` gives the outline that it keeps.
 - `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX or XLS input may
   lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
 - `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
@@ -85,6 +87,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   glyphs under `overflow-wrap` or `word-break`. The cluster starts of a line are found once.
 - The glyph name of a character walked the whole name table for each glyph of a text with a
   bundled face. It is a binary search.
+- The SVG writer decoded the outline of each glyph and wrote it as path data again to find its
+  definition. A glyph that is drawn again is found by its shared outline; the output is the same.
 - The colour of each pixel of a 1-bit image was converted one at a time with floating point. It
   comes from a table of the sample values. The JBIG2 decoder skips white runs as a whole.
 - The page split of a long table is linear in its rows, with or without a repeated header, and

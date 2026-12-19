@@ -533,6 +533,10 @@ impl omnidoc_render::GlyphFace for Face {
         Face::outline(self, u32::from(gid))
     }
 
+    fn outline_shared(&self, gid: u16) -> Option<Arc<Path>> {
+        Face::outline_shared(self, u32::from(gid))
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
