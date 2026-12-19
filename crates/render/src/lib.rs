@@ -15,8 +15,8 @@ mod vertex;
 pub use blend::BlendMode;
 pub use color::{clamp8, cmyk_to_rgba, gray_to_rgba, rgb_to_rgba, Rgba8};
 pub use device::{
-    AlphaKind, AlphaMask, Device, GlyphFace, GlyphRef, GroupMask, IRect, MaskPath, Pixmap, Shader,
-    ShadingDesc, ShadingKind, ShadingStop, SpreadMode,
+    AlphaKind, AlphaMask, Device, GlyphFace, GlyphImage, GlyphImageKey, GlyphRef, GroupMask, IRect,
+    MaskPath, Pixmap, Shader, ShadingDesc, ShadingKind, ShadingStop, SpreadMode,
 };
 pub use matrix::Matrix;
 pub use nan::{nan_max, nan_min};

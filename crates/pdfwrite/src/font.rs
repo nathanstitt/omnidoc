@@ -189,10 +189,8 @@ fn model(face: &Face) -> Option<Model> {
             } else if tables.contains_key(b"CFF ") || tables.contains_key(b"CFF2") {
                 Model::OpenType
             } else {
-                return None;
+                return bitmap_only(tables, flavor);
             };
-            // A font with no colour table is kept as it is, so that its
-            // output does not change.
             // The face is built one time, from the tables of the data, with
             // no colour table. A single font with no colour table is kept
             // as it is, so that its output does not change.
@@ -202,6 +200,39 @@ fn model(face: &Face) -> Option<Model> {
             Some(model(build_sfnt(flavor, &tables)))
         }
     }
+}
+
+/// A TrueType font for a face that has colour bitmaps (CBDT, sbix) and no
+/// outlines, such as Noto Color Emoji: each glyph is empty. The writer
+/// draws the bitmap as an image and writes the glyph as text that is not
+/// seen, so that the emoji extracts; the font gives the text its codes and
+/// its ToUnicode map. `None` for a face with no colour bitmaps, or with no
+/// metrics.
+fn bitmap_only(source: SfntTables<'_>, flavor: u32) -> Option<Model> {
+    if !(source.contains_key(b"CBDT") || source.contains_key(b"sbix")) {
+        return None;
+    }
+    for tag in [b"hhea", b"hmtx", b"cmap"] {
+        source.get(tag)?;
+    }
+    let num_glyphs = u16::from_be_bytes(*source.get(b"maxp")?.get(4..)?.first_chunk()?);
+    // The short loca format: each glyph starts and ends at 0.
+    let mut head = source.get(b"head")?.get(..54)?.to_vec();
+    head[50..52].fill(0);
+    let loca = vec![0u8; 2 * (usize::from(num_glyphs) + 1)];
+    // TrueType needs maxp version 1.0; a bitmap font often has 0.5, which
+    // is the glyph count alone. The other fields are 0 for empty glyphs.
+    let mut maxp = vec![0u8; 32];
+    maxp[..4].copy_from_slice(&0x0001_0000u32.to_be_bytes());
+    maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
+    // The map borrows the new tables, so it is made after them.
+    let mut tables: SfntTables<'_> = source;
+    drop_colour_tables(&mut tables);
+    tables.insert(*b"head", &head);
+    tables.insert(*b"maxp", &maxp);
+    tables.insert(*b"loca", &loca);
+    tables.insert(*b"glyf", &[]);
+    Some(Model::TrueType(build_sfnt(flavor, &tables)))
 }
 
 /// Removes the colour and bitmap tables, and `bhed` beside a `head` (with

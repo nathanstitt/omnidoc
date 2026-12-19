@@ -2,8 +2,8 @@
 //! a filter is drawn in the pixel space of the filter with it.
 
 use omnidoc_render::{
-    BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, MaskPath, Matrix, Path, Pixmap,
-    Rgba8, Shader, StrokePaint,
+    BlendMode, Device, FillPaint, FillRule, GlyphImage, GlyphImageKey, GlyphRef, GroupMask,
+    MaskPath, Matrix, Path, Pixmap, Rgba8, Shader, StrokePaint,
 };
 
 pub(crate) struct TransformDevice<'d> {
@@ -50,6 +50,22 @@ impl Device for TransformDevice<'_> {
             transform: g.transform.then(self.m),
             ..*g
         });
+    }
+
+    fn draw_hidden_glyph(&mut self, g: &GlyphRef<'_>) {
+        self.inner.draw_hidden_glyph(&GlyphRef {
+            transform: g.transform.then(self.m),
+            ..*g
+        });
+    }
+
+    fn draw_glyph_image(
+        &mut self,
+        key: GlyphImageKey,
+        place: Matrix,
+        decode: &mut dyn FnMut() -> Option<GlyphImage>,
+    ) -> bool {
+        self.inner.draw_glyph_image(key, place.then(self.m), decode)
     }
 
     fn fill_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {

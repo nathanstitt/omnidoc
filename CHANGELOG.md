@@ -126,6 +126,17 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   image, and the same emoji on each line and each page refers to one object. A paragraph of
   5,000 emoji was a 7.8 MB PDF; it is 115 KB. The writer keeps up to 32 MiB of written images
   to find an equal one; an image after that budget is written again for each page.
+- The PDF writer decodes and encodes the image of a colour glyph one time for a document (by
+  face, glyph and size), not at each draw; up to 32 MiB of encoded glyph images are kept. The
+  new `Device::draw_glyph_image` gives a backend the key of the image; its default decodes at
+  each draw, as before.
+- An emoji in a PDF that omnidoc writes is text again: a colour glyph (COLR layers, or an sbix
+  or CBDT image) is also written as text in render mode 3 (not seen) over the image, through
+  the embedded font, so that copy, search and text extraction give the emoji. The ToUnicode map
+  gives the whole cluster (a ZWJ sequence, a flag, a skin tone, U+FE0F). A font with bitmaps and
+  no outlines (Noto Color Emoji, CBDT) is embedded with empty glyphs for that. The new
+  `Device::draw_hidden_glyph` carries the glyph; its default does nothing. The pixels do not
+  change.
 
 ### Fixed
 

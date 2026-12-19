@@ -8,7 +8,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use omnidoc_layout::{Item, Page, Pages};
 use omnidoc_render::Matrix;
 
-use crate::device::{content_hash, EncodedImage, PageDevice, PendingForm, Resources};
+use crate::device::{content_hash, EncodedImage, GlyphImages, PageDevice, PendingForm, Resources};
 use crate::font::FontEmbedder;
 use crate::object::{dict, format_real, Dict, Obj, Ref, Writer};
 use crate::{Error, Options};
@@ -173,6 +173,7 @@ fn render_and_write(
     let trace = omnidoc_render::TraceContext::capture();
     let mut kids = Vec::new();
     let mut images = ImageObjects::default();
+    let glyph_images = GlyphImages::default();
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
@@ -191,7 +192,7 @@ fn render_and_write(
                         }
                     }
                     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        render_band(b, embed)
+                        render_band(b, embed, &glyph_images)
                     }));
                     let r = match r {
                         Ok(r) => Some(r),
@@ -242,8 +243,8 @@ fn render_and_write(
 /// with the bands times the items, and the items next to a cut do not show
 /// again in the margins of the pages before and after it (rule
 /// pdf-band-clip).
-fn render_band(b: &Band<'_>, embed: &FontEmbedder) -> Rendered {
-    let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed);
+fn render_band(b: &Band<'_>, embed: &FontEmbedder, glyph_images: &GlyphImages) -> Rendered {
+    let mut dev = PageDevice::new(b.pdf_w, b.pdf_h, embed).with_glyph_images(glyph_images);
     let mat = Matrix::translate(b.margin, b.margin - b.top);
     if b.split {
         dev.clip_band(b.margin, b.bottom - b.top);
@@ -599,6 +600,84 @@ mod tests {
     use crate::device::{ExtGState, SoftMask};
     use omnidoc_layout::RuleItem;
 
+    /// The streams of a PDF, inflated.
+    fn inflated_streams(pdf: &[u8]) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut rest = pdf;
+        while let Some(at) = rest.windows(7).position(|w| w == b"stream\n") {
+            let body = &rest[at + 7..];
+            let end = body
+                .windows(10)
+                .position(|w| w == b"\nendstream")
+                .unwrap_or(body.len());
+            if let Ok(data) = miniz_oxide::inflate::decompress_to_vec_zlib(&body[..end]) {
+                out.push(String::from_utf8_lossy(&data).into_owned());
+            }
+            rest = body.get(end + 10..).unwrap_or_default();
+        }
+        out
+    }
+
+    // A colour glyph (layers or an image) is also text that is not seen
+    // (render mode 3), and the ToUnicode map gives its whole cluster: a
+    // ZWJ sequence, a flag and a skin tone are each one glyph of several
+    // code points. A face with only bitmaps (CBDT) is embedded with empty
+    // glyphs for that.
+    #[test]
+    fn colour_glyph_cluster_is_text() {
+        let clusters = [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1EF}\u{1F1F5}",
+            "\u{1F44D}\u{1F3FD}",
+        ];
+        for font in [
+            &include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-COLRv1.ttf")[..],
+            &include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf")[..],
+        ] {
+            let face = std::sync::Arc::new(omnidoc_font::Face::load_sfnt(font).unwrap());
+            let gids: Vec<u16> = ['\u{1F600}', '\u{1F389}', '\u{1F44D}']
+                .iter()
+                .map(|&r| u16::try_from(face.gid(u32::from(r)).unwrap()).unwrap())
+                .collect();
+            let items = clusters
+                .iter()
+                .zip(&gids)
+                .enumerate()
+                .map(|(i, (text, &gid))| {
+                    Item::Glyph(omnidoc_layout::GlyphItem {
+                        outline: None,
+                        x_pt: 10.0 + 30.0 * i as f64,
+                        y_pt: 40.0,
+                        size_pt: 24.0,
+                        color: omnidoc_render::Rgba8::new(0, 0, 0, 255),
+                        face: Some(face.clone()),
+                        gid,
+                        runes: text.chars().collect(),
+                        rotate: 0.0,
+                    })
+                })
+                .collect();
+            let pages = Pages {
+                pages: vec![Page {
+                    width_pt: 200.0,
+                    height_pt: 100.0,
+                    items,
+                }],
+                ..Pages::default()
+            };
+            let mut out = Vec::new();
+            write_document(&mut out, &pages, &Options::default()).unwrap();
+            let streams = inflated_streams(&out);
+            let content = streams.iter().find(|s| s.contains(" cm\n")).unwrap();
+            assert_eq!(content.matches("3 Tr").count(), 3, "{content}");
+            let cmap = streams.iter().find(|s| s.contains("beginbfchar")).unwrap();
+            for (text, gid) in clusters.iter().zip(&gids) {
+                let utf16: String = text.encode_utf16().map(|u| format!("{u:04X}")).collect();
+                assert!(cmap.contains(&format!("<{gid:04X}> <{utf16}>")), "{cmap}");
+            }
+        }
+    }
+
     // A colour glyph is an image. The same emoji 50 times on each of two
     // pages is one image object in the file, not one for each glyph.
     #[test]
@@ -711,7 +790,7 @@ mod tests {
                 pdf_h: 100.0,
                 margin: 0.0,
             };
-            let r = render_band(&b, &embed);
+            let r = render_band(&b, &embed, &GlyphImages::default());
             let data = miniz_oxide::inflate::decompress_to_vec_zlib(&r.content).unwrap();
             let content = String::from_utf8(data).unwrap();
             assert!(content.starts_with("1 0 0 -1 0 100 cm\nq\n0 0 100 100 re\nW n\n"));

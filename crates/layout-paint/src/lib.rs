@@ -12,7 +12,13 @@ use omnidoc_layout::{
     BorderItem, BorderStyle, CornerRadii, EdgeSide, GlyphItem, ImageItem, Item, ObjectFit, Page,
     RuleItem, VectorItem,
 };
-use omnidoc_render::{BlendMode, Device, FillPaint, FillRule, GlyphRef, Matrix, Path, Rgba8};
+use std::sync::Arc;
+
+use omnidoc_font::Face;
+use omnidoc_render::{
+    BlendMode, Device, FillPaint, FillRule, GlyphImage, GlyphImageKey, GlyphRef, Matrix, Path,
+    Rgba8,
+};
 
 /// The limit of CSS filters in filters. A filter below it is not applied.
 const MAX_FILTER_NESTING_DEPTH: usize = 4;
@@ -147,11 +153,9 @@ fn paint_glyph(dev: &mut dyn Device, g: &GlyphItem, mat: Matrix) {
         m = m.then(Matrix::rotate(g.rotate));
     }
     let m = m.then(Matrix::translate(g.x_pt, g.y_pt)).then(mat);
-    if paint_color_glyph(dev, g, m) || paint_color_bitmap_glyph(dev, g, mat) {
-        return;
-    }
+    let colour = paint_color_glyph(dev, g, m) || paint_color_bitmap_glyph(dev, g, mat);
     if let Some(face) = &g.face {
-        dev.draw_glyph(&GlyphRef {
+        let glyph = GlyphRef {
             face: &**face,
             gid: g.gid,
             chars: g.runes.as_slice(),
@@ -159,7 +163,17 @@ fn paint_glyph(dev: &mut dyn Device, g: &GlyphItem, mat: Matrix) {
             advance: 0.0,
             color: g.color,
             blend: BlendMode::Normal,
-        });
+        };
+        // A colour glyph is layers or an image, which are not text: it is
+        // also given as text that is not seen, so that it extracts.
+        if colour {
+            dev.draw_hidden_glyph(&glyph);
+        } else {
+            dev.draw_glyph(&glyph);
+        }
+        return;
+    }
+    if colour {
         return;
     }
     if let Some(outline) = g.outline.as_ref().filter(|o| !o.is_empty()) {
@@ -230,17 +244,27 @@ fn paint_color_bitmap_glyph(dev: &mut dyn Device, g: &GlyphItem, mat: Matrix) ->
     let Some(face) = g.face.as_ref().filter(|f| f.has_color_bitmaps()) else {
         return false;
     };
-    let Some(bm) = face
-        .color_bitmap_for(g.gid, g.size_pt)
-        .filter(|bm| bm.ppem > 0.0)
-    else {
-        return false;
+    // The image depends only on the face, the glyph and the size, so a
+    // device can keep it: a line of one emoji decodes its PNG one time.
+    let key = GlyphImageKey {
+        face: Arc::as_ptr(face) as usize,
+        gid: g.gid,
+        size_bits: g.size_pt.to_bits(),
     };
+    let place = Matrix::translate(g.x_pt, g.y_pt).then(mat);
+    dev.draw_glyph_image(key, place, &mut || glyph_image(face, g.gid, g.size_pt))
+}
+
+/// The colour bitmap of a glyph, and its place relative to the pen.
+fn glyph_image(face: &Face, gid: u16, size_pt: f64) -> Option<GlyphImage> {
+    let bm = face
+        .color_bitmap_for(gid, size_pt)
+        .filter(|bm| bm.ppem > 0.0)?;
     let (iw, ih) = (f64::from(bm.img.width), f64::from(bm.img.height));
     if iw <= 0.0 || ih <= 0.0 {
-        return false;
+        return None;
     }
-    let scale = g.size_pt / bm.ppem;
+    let scale = size_pt / bm.ppem;
     // With no bearing in the font the image stands on the descender.
     let bearing = if bm.has_bearing {
         bm.bearing_y
@@ -252,12 +276,9 @@ fn paint_color_bitmap_glyph(dev: &mut dyn Device, g: &GlyphItem, mat: Matrix) ->
             0.0
         }
     };
-    let (x, y) = (g.x_pt + bm.origin_x * scale, g.y_pt - bearing * scale);
-    let ctm = Matrix::scale(iw * scale, ih * scale)
-        .then(Matrix::translate(x, y))
-        .then(mat);
-    dev.draw_image(&bm.img, ctm, 1.0, BlendMode::Normal);
-    true
+    let local = Matrix::scale(iw * scale, ih * scale)
+        .then(Matrix::translate(bm.origin_x * scale, -bearing * scale));
+    Some(GlyphImage { img: bm.img, local })
 }
 
 fn fill(color: Rgba8, rule: FillRule) -> FillPaint {

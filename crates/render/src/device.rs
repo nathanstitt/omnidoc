@@ -53,6 +53,33 @@ pub trait Device {
     /// `g.advance`; a text-emitting backend uses them.
     fn draw_glyph(&mut self, g: &GlyphRef<'_>);
 
+    /// Records a glyph that the caller painted in other ways (as colour
+    /// layers or as an image), so that a text-emitting backend can write
+    /// it as text that is not seen: the text of an emoji then extracts.
+    /// It paints nothing. The default does nothing.
+    fn draw_hidden_glyph(&mut self, g: &GlyphRef<'_>) {
+        let _ = g;
+    }
+
+    /// Draws the image of a glyph (a colour bitmap), placed by `place`:
+    /// the image of `decode` maps through its own `local` matrix and then
+    /// `place`. `key` names the image: a backend may keep the image that
+    /// `decode` gives for a key, and not call `decode` again for it. The
+    /// default decodes it each time. False if there is no image.
+    fn draw_glyph_image(
+        &mut self,
+        key: GlyphImageKey,
+        place: Matrix,
+        decode: &mut dyn FnMut() -> Option<GlyphImage>,
+    ) -> bool {
+        let _ = key;
+        let Some(gi) = decode() else {
+            return false;
+        };
+        self.draw_image(&gi.img, gi.local.then(place), 1.0, BlendMode::Normal);
+        true
+    }
+
     /// Fills the active clip region (the full device if there is no clip)
     /// with `shader`. The device maps each pixel center through the inverse of
     /// `ctm` into shading space and calls [`Shader::color_at`]; a pixel where
@@ -222,6 +249,25 @@ impl Pixmap {
             data: vec![0; width as usize * height as usize * 4],
         }
     }
+}
+
+/// The image of a glyph at a size: the same key gives the same image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GlyphImageKey {
+    /// The address of the face. It names the face only while the face
+    /// lives, so a backend keeps such keys for one document at most.
+    pub face: usize,
+    pub gid: u16,
+    /// The bits of the font size, which selects the strike.
+    pub size_bits: u64,
+}
+
+/// A decoded glyph image and the matrix that maps the unit square to its
+/// place relative to the pen.
+#[derive(Debug, Clone)]
+pub struct GlyphImage {
+    pub img: Pixmap,
+    pub local: Matrix,
 }
 
 /// One shaped glyph. It has sufficient identity for a rasterizer (face + gid

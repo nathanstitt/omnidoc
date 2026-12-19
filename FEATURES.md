@@ -945,7 +945,10 @@ bullet's design rationale is in its PR:
   `bdat`/`bloc`, and `bhed` beside a `head`): a reader draws only outlines, and the writer draws
   colour glyphs itself. A rebuilt SFNT has a correct `head.checkSumAdjustment`. Equal images
   are one image object in the file (a repeated emoji, a logo on each page), up to 32 MiB of
-  distinct images kept to compare; after that, an image is written again for each page. The bundled substitutes
+  distinct images kept to compare; after that, an image is written again for each page. The image
+  of a colour glyph is decoded and encoded one time for each document (up to 32 MiB). A colour
+  glyph is also text in render mode 3 (not seen), so an emoji extracts and is found by a search;
+  a bitmap-only emoji font (CBDT) is embedded with empty glyphs for its codes and ToUnicode. The bundled substitutes
   go out as simple `/Type1` with `/FontFile` (codes in the order of first use, at most 256); an
   OpenType CFF face goes out as `/FontFile3 /OpenType`. Every face carries `/ToUnicode`. Pages are painted
   on `PdfOptions::workers` threads, and the output does not change with the number of threads.
