@@ -26,6 +26,7 @@ const MAX_PIXELS: u64 = 1 << 27;
 
 /// An image as its XObject holds it: the RGB samples and, if a pixel is not
 /// opaque, the alpha, each compressed.
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct EncodedImage {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -91,10 +92,45 @@ impl ExtGState {
 /// The resources that one content stream refers to, by name.
 #[derive(Default)]
 pub(crate) struct Resources {
-    pub(crate) images: Vec<(String, EncodedImage)>,
+    pub(crate) images: Vec<(String, Arc<EncodedImage>)>,
+    /// The index in `images` of each image, by a hash of its content.
+    /// Add an image with [`Resources::add_image`], which keeps it.
+    pub(crate) image_index: HashMap<u64, Vec<usize>>,
     pub(crate) shadings: Vec<(String, Dict)>,
     pub(crate) ext_gstates: Vec<(String, ExtGState)>,
     pub(crate) forms: Vec<PendingForm>,
+}
+
+impl Resources {
+    /// The name of an image. An image equal to one that the content drew
+    /// before has the name of that one: a colour glyph (an emoji) is an
+    /// image, and a line of one emoji draws the same image again and again.
+    pub(crate) fn add_image(&mut self, img: EncodedImage) -> String {
+        let key = content_hash(&img);
+        let same = self.image_index.get(&key).and_then(|at| {
+            at.iter()
+                .find_map(|&i| self.images.get(i).filter(|(_, e)| **e == img))
+        });
+        if let Some((name, _)) = same {
+            return name.clone();
+        }
+        let name = format!("Im{}", self.images.len());
+        self.image_index
+            .entry(key)
+            .or_default()
+            .push(self.images.len());
+        self.images.push((name.clone(), Arc::new(img)));
+        name
+    }
+}
+
+/// A hash of the content of an image, to find an equal image fast. Equal
+/// images are then compared in full.
+pub(crate) fn content_hash(img: &EncodedImage) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    img.hash(&mut h);
+    h.finish()
 }
 
 /// A Form XObject that is not written yet: a transparency group or the
@@ -798,7 +834,7 @@ impl<'e> PageDevice<'e> {
                 data,
             };
             if let Some(img) = encode_image(&gray) {
-                res.images.push(("Im0".into(), img));
+                let image = res.add_image(img);
                 let (x, y) = (f64::from(r.min_x), f64::from(r.min_y));
                 let (wf, hf) = (f64::from(w), f64::from(h));
                 // Top row first, as in rasterize_shading (rule
@@ -807,7 +843,7 @@ impl<'e> PageDevice<'e> {
                     .then(Matrix::scale(wf, hf))
                     .then(Matrix::translate(x, y));
                 Self::write_matrix(&mut content, place, "cm");
-                content.push_str("/Im0 Do\n");
+                let _ = writeln!(content, "/{image} Do");
                 bbox = [x, y, x + wf, y + hf];
             }
         }
@@ -976,8 +1012,7 @@ impl Device for PageDevice<'_> {
             return;
         };
         self.end_text();
-        let name = format!("Im{}", self.res.images.len());
-        self.res.images.push((name.clone(), encoded));
+        let name = self.res.add_image(encoded);
         self.buf.push_str("q\n");
         self.emit_gstate(ExtGState {
             fill_alpha: Some(alpha),

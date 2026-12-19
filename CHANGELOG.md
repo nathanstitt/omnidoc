@@ -111,6 +111,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `COLR`, `CPAL`, `SVG `, `EBDT`, `EBLC`, `EBSC`, `bdat`). A PDF reader draws only the outlines
   of an embedded font, and the writer draws a colour glyph as an image or as outlines. A PDF
   of 100 emoji of Apple Color Emoji was 188 MB; it is 250 KB.
+- The PDF writer writes one image object for equal images: a colour glyph (an emoji) is an
+  image, and the same emoji on each line and each page refers to one object. A paragraph of
+  5,000 emoji was a 7.8 MB PDF; it is 115 KB. The writer keeps up to 32 MiB of written images
+  to find an equal one; an image after that budget is written again for each page.
 
 ### Fixed
 
