@@ -1,6 +1,6 @@
 //! The workbook, styles, shared strings and sheets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::dom::{Element, Part, Token, Tokenizer};
@@ -734,6 +734,7 @@ pub(crate) fn parse_sheet(
     let mut shared_masters: HashMap<i64, (usize, usize, String)> = HashMap::new();
     let mut seen_view = false;
     let mut col_styles: HashMap<usize, i64> = HashMap::new();
+    let mut soft_widths: HashSet<usize> = HashSet::new();
     let mut row_xfs: HashMap<usize, i64> = HashMap::new();
     let mut base_col_width = crate::colwidth::DEFAULT_BASE_COL_WIDTH;
 
@@ -777,7 +778,7 @@ pub(crate) fn parse_sheet(
                     }
                 }
                 "row" => parse_row_element(&attrs, &mut sheet, styles, &mut row_xfs),
-                "col" => parse_col_element(&attrs, &mut sheet, &mut col_styles),
+                "col" => parse_col_element(&attrs, &mut sheet, &mut col_styles, &mut soft_widths),
                 "sheetView" => {
                     if !seen_view {
                         seen_view = true;
@@ -862,6 +863,7 @@ pub(crate) fn parse_sheet(
         sheet.default_col_width =
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
+    drop_default_widths(&mut sheet, &soft_widths);
     let Some((max_row, max_col)) = extent else {
         return sheet;
     };
@@ -949,13 +951,18 @@ fn parse_row_element(
     }
 }
 
+/// Reads a `col` element. A column whose width has no `customWidth` goes
+/// in `soft_widths`: a default width there is no width (see
+/// `drop_default_widths`).
 fn parse_col_element(
     attrs: &[crate::dom::Attr],
     sheet: &mut Sheet,
     col_styles: &mut HashMap<usize, i64>,
+    soft_widths: &mut HashSet<usize>,
 ) {
     let (mut min_col, mut max_col) = (None, None);
     let mut width = None;
+    let mut custom_width = false;
     let mut hidden = false;
     let mut style = None;
     for a in attrs {
@@ -983,6 +990,7 @@ fn parse_col_element(
                 }
             }
             "hidden" => hidden = on_off(&a.value),
+            "customWidth" => custom_width = on_off(&a.value),
             _ => {}
         }
     }
@@ -995,6 +1003,11 @@ fn parse_col_element(
     for c in min_col..=max_col {
         if let Some(w) = width {
             sheet.col_widths.insert(c, w);
+            if custom_width {
+                soft_widths.remove(&c);
+            } else {
+                soft_widths.insert(c);
+            }
         }
         if hidden {
             sheet.hidden_cols.insert(c);
@@ -1003,6 +1016,17 @@ fn parse_col_element(
             col_styles.insert(c, s);
         }
     }
+}
+
+/// Removes the widths of `soft_widths` that are the default width of the
+/// sheet. A `col` with a style or a hidden flag has a width so that no
+/// reader takes it for width 0; with no `customWidth`, a default width
+/// there says nothing, and the editor writes one for a model with none.
+fn drop_default_widths(sheet: &mut Sheet, soft_widths: &HashSet<usize>) {
+    let default = sheet.default_col_width;
+    sheet.col_widths.retain(|c, w| {
+        !(soft_widths.contains(c) && crate::colwidth::is_default_width(*w, default))
+    });
 }
 
 fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
@@ -1201,11 +1225,13 @@ mod tests {
         assert_eq!(sheet.hidden_rows.iter().collect::<Vec<_>>(), [&1_048_575]);
 
         let mut col_styles = HashMap::new();
+        let mut soft_widths = HashSet::new();
         for (min, max) in [("-9223372036854775808", "1"), ("1", "16385"), ("0", "2")] {
             parse_col_element(
                 &attrs(&[("min", min), ("max", max), ("width", "5")]),
                 &mut sheet,
                 &mut col_styles,
+                &mut soft_widths,
             );
         }
         assert!(sheet.col_widths.is_empty());
@@ -1213,8 +1239,39 @@ mod tests {
             &attrs(&[("min", "16384"), ("max", "16384"), ("width", "5")]),
             &mut sheet,
             &mut col_styles,
+            &mut soft_widths,
         );
         assert_eq!(sheet.col_widths.keys().collect::<Vec<_>>(), [&16_383]);
+    }
+
+    // A `col` gets the default width so that no reader takes it for width
+    // 0 (the editor writes one for a column style or a hidden column). With
+    // no `customWidth` it is no width of the model; with one, it is.
+    #[test]
+    fn a_default_width_with_no_custom_width_is_no_width() {
+        let styles = StyleTable::default();
+        let xml = "<worksheet><sheetFormatPr defaultColWidth=\"9.5\"/><cols>\
+                   <col min=\"1\" max=\"1\" width=\"9.5\" style=\"1\"/>\
+                   <col min=\"2\" max=\"2\" width=\"9.5\" customWidth=\"1\"/>\
+                   <col min=\"3\" max=\"3\" width=\"12\"/>\
+                   </cols><sheetData/></worksheet>";
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
+        let widths: Vec<_> = sheet.col_widths.iter().map(|(c, w)| (*c, *w)).collect();
+        assert_eq!(widths, [(1, 9.5), (2, 12.0)]);
+
+        // The default from the font, as the editor writes it.
+        let derived = crate::colwidth::derived_default_col_width(
+            crate::colwidth::DEFAULT_BASE_COL_WIDTH,
+            &styles.default_font,
+        );
+        let xml = format!(
+            "<worksheet><cols><col min=\"1\" max=\"1\" width=\"{}\" hidden=\"1\"/>\
+             </cols><sheetData/></worksheet>",
+            crate::numfmt::general(derived)
+        );
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
+        assert!(sheet.col_widths.is_empty(), "{:?}", sheet.col_widths);
+        assert_eq!(sheet.hidden_cols.iter().collect::<Vec<_>>(), [&0]);
     }
 
     /// A sheet whose two cells are at A1 and at row `rows`, column 200.

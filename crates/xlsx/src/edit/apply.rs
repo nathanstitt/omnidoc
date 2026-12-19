@@ -268,6 +268,7 @@ struct Layout {
 
 fn read_layout(se: &mut SheetEdit<'_>) -> Layout {
     let mut layout = Layout::default();
+    let default_width = se.default_col_width();
     let Ok(root) = se.doc() else {
         return layout;
     };
@@ -293,9 +294,14 @@ fn read_layout(se: &mut SheetEdit<'_>) -> Layout {
         for col in cols.children_named("col") {
             let low = int_or_limit(col.attr_or("min", "0")).max(1);
             let high = int_or_limit(col.attr_or("max", "0")).min(MAX_SHEET_COLS);
+            // As the reader: a default width with no `customWidth` is no
+            // width.
+            let custom = on_off(col.attr_or("customWidth", ""));
+            let width = parse_float(col.attr_or("width", ""))
+                .filter(|w| custom || !crate::colwidth::is_default_width(*w, default_width));
             for number in low..=high {
                 layout.cols.entry(number).or_insert_with(|| ColFacts {
-                    width: parse_float(col.attr_or("width", "")),
+                    width,
                     hidden: on_off(col.attr_or("hidden", "")),
                     style: Some(int_or_limit(col.attr_or("style", "0"))).filter(|s| *s > 0),
                 });
@@ -395,10 +401,6 @@ fn apply_cols(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> Result<
         let hidden = sheet.hidden_cols.contains(&index);
         if facts.is_some_and(|f| f.hidden) != hidden {
             se.set_col_hidden(col, hidden)?;
-            // A newly hidden column gets the default width; the model has none.
-            if hidden && !sheet.col_widths.contains_key(&index) {
-                se.clear_col_width(col)?;
-            }
         }
     }
     apply_col_styles(se, sheet, layout)
@@ -437,10 +439,6 @@ fn apply_col_styles(se: &mut SheetEdit<'_>, sheet: &Sheet, layout: &Layout) -> R
             se.clear_col_style(col)?;
         } else {
             se.set_col_style(col, want)?;
-            // A new `col` gets the default width; the model has none.
-            if !sheet.col_widths.contains_key(&((col - 1) as usize)) {
-                se.clear_col_width(col)?;
-            }
         }
     }
     Ok(())

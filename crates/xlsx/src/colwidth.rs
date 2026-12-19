@@ -59,6 +59,13 @@ pub(crate) fn derived_default_col_width(base_col_width: i64, default_font: &Font
     (px / mdw * 256.0).floor() / 256.0
 }
 
+/// Whether `width` is the default column width `default`, also as the
+/// editor writes it (`numfmt::general`, which may round).
+pub(crate) fn is_default_width(width: f64, default: f64) -> bool {
+    width == default
+        || omnidoc_xml::number::parse_float(&crate::numfmt::general(default)) == Some(width)
+}
+
 /// The default row height of Excel for the default font: 12.75 pt for
 /// Arial 10, else 15 pt (the height of Calibri 11, the default of Excel).
 pub(crate) fn excel_default_row_height(f: &Font) -> f64 {

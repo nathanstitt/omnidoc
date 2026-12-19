@@ -1157,8 +1157,9 @@ fn a_cached_date_of_a_formula_follows_its_time() {
     );
 }
 
-/// I3: a hidden column with no width reads back with no width, and a
-/// second apply changes nothing.
+/// I3: a hidden column with no width is a `col` of the default width with
+/// no `customWidth`, reads back with no width, and a second apply changes
+/// nothing.
 #[test]
 fn a_hidden_column_with_no_width_round_trips() {
     let mut sheet = sheet_of("Sheet1", &["a"]);
@@ -1168,6 +1169,10 @@ fn a_hidden_column_with_no_width_round_trips() {
         ..book_base()
     };
     let saved = saved_from(&book);
+    let cols = col_elements(&saved);
+    assert_eq!(cols.len(), 1, "{cols:?}");
+    assert!(cols[0].contains(" width=\""), "{cols:?}");
+    assert!(!cols[0].contains("customWidth"), "{cols:?}");
     let back = Workbook::open_bytes(&saved).unwrap();
     assert_eq!(back.sheets[0].hidden_cols, book.sheets[0].hidden_cols);
     assert_eq!(back.sheets[0].col_widths, book.sheets[0].col_widths);
@@ -1218,12 +1223,7 @@ fn a_new_column_style_has_the_default_width() {
     assert_eq!(blanks[0].0, 1);
     assert_eq!(*blanks[0].1.style, yellow());
     assert_eq!(*back.sheets[0].cells.at(0, 1).style, yellow());
-    let widths: Vec<_> = back.sheets[0].col_widths.keys().collect();
-    assert_eq!(widths, [&1]);
-    assert_eq!(
-        back.sheets[0].col_widths[&1],
-        back.sheets[0].default_col_width
-    );
+    assert!(back.sheets[0].col_widths.is_empty());
 
     // The twin: with the style cleared, the `col` goes, width and all.
     let mut file = File::edit(saved).unwrap();
@@ -1231,9 +1231,9 @@ fn a_new_column_style_has_the_default_width() {
     assert!(col_elements(&file.save().unwrap()).is_empty());
 }
 
-/// `apply_workbook` writes a column style of the model with no width when
-/// the model has none, as it writes a hidden column: the file reads back
-/// as the model, and a second apply changes nothing.
+/// `apply_workbook` writes a column style of the model in a `col` with the
+/// default width and no `customWidth`, which reads back as no width: the
+/// file reads back as the model, and a second apply changes nothing.
 #[test]
 fn a_column_style_of_the_model_round_trips() {
     let mut sheet = sheet_of("Sheet1", &["a", "b", "c"]);
@@ -1249,15 +1249,21 @@ fn a_column_style_of_the_model_round_trips() {
         ..book_base()
     };
     let saved = saved_from(&book);
+    let cols = col_elements(&saved);
+    assert_eq!(cols.len(), 1, "{cols:?}");
+    assert!(cols[0].contains(" width=\""), "{cols:?}");
+    assert!(!cols[0].contains("customWidth"), "{cols:?}");
     let back = Workbook::open_bytes(&saved).unwrap();
     let blanks: Vec<_> = back.sheets[0].cells.col_blanks().collect();
     assert_eq!(blanks.len(), 1, "{blanks:?}");
     assert_eq!(*blanks[0].1.style, yellow());
     assert_eq!(back.sheets[0].col_widths, book.sheets[0].col_widths);
 
-    let mut file = File::edit(saved.clone()).unwrap();
-    file.apply_workbook(&book).unwrap();
-    assert!(differing(&saved, &file.save().unwrap()).is_empty());
+    for model in [&book, &back] {
+        let mut file = File::edit(saved.clone()).unwrap();
+        file.apply_workbook(model).unwrap();
+        assert!(differing(&saved, &file.save().unwrap()).is_empty());
+    }
 }
 
 /// I5: a default size of 0 cannot be written, so each is logged and

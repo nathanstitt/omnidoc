@@ -909,8 +909,11 @@ bullet's design rationale is in its PR:
   that `row_styles` does not give, and a default blank cell with a style other than xf 0, are
   logged with a WARN and skipped. A changed cached value of a formula
   rewrites only the value, so an array or shared formula stays one; a cached date is written
-  from its time in the date system of the file. A hidden column with no width in the model gets
-  no width. An error value must be an Excel error code (`SheetEdit::set_error` and
+  from its time in the date system of the file. A `col` that the editor writes for a hidden
+  column or a column style, with no width in the model, gets the default column width with no
+  `customWidth` (some readers take a `col` with no width for width 0); the reader reads such a
+  default width as no width, so the model round-trips. An error value must be an Excel error
+  code (`SheetEdit::set_error` and
   `set_formula` refuse another text). A sheet list that a file cannot hold (a name that is
   empty, longer than 31 characters, with `[ ] : * ? / \`, with an apostrophe at an end, or
   `History`; two names that differ only in case; no visible sheet) is an error before the first

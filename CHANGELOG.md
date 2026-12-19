@@ -46,6 +46,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
+- The XLSX reader reads a `<col>` width that is the default column width of the sheet and has
+  no `customWidth` as no width: it is not in `Sheet::col_widths`. A `<col>` that the editor
+  writes for a column style, a hidden column or a cleared width has the default width with no
+  `customWidth`; before, a column style and a cleared width had no width.
 - The size of an `<img>` or a background image comes from the header of its file, and the
   pixels decode on the first paint. An image whose header gives more than 2^27 pixels lays out
   as an image that failed to load, and `omnidoc_layout_css::decode_image_bytes` gives an error

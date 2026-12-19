@@ -540,10 +540,13 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Removes the explicit width of a column. A column out of the sheet is
+    /// Removes the explicit width of a column. A `col` that stays (for a
+    /// style or a hidden flag) gets the default width with no
+    /// `customWidth`, which reads as no width. A column out of the sheet is
     /// an error.
     pub fn clear_col_width(&mut self, col: i64) -> Result<(), Error> {
         check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let Some(ci) = root.index_of("cols") else {
             return Ok(());
@@ -555,6 +558,8 @@ impl<'a> SheetEdit<'a> {
             el.remove_attr("customWidth");
             if is_default_col(el, "") {
                 cols.remove_at(i);
+            } else {
+                el.create_attr("width", &default_width);
             }
         }
         if cols.elements().next().is_none() {
@@ -564,23 +569,13 @@ impl<'a> SheetEdit<'a> {
     }
 
     /// Gives a column the xf `idx`. A `col` range that covers the column
-    /// is split. A new `col` has the default width, as for a hidden
-    /// column: some readers take a `col` with no width for width 0.
+    /// is split (see `col_with_width` for its width).
     pub(super) fn set_col_style_index(&mut self, col: i64, idx: i64) -> Result<(), Error> {
         check_col(col)?;
         let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
-        let el = match isolate_col(cols, col) {
-            Some(i) => found_mut(cols, i),
-            None => {
-                let mut el = Element::new("col");
-                el.create_attr("min", &col.to_string());
-                el.create_attr("max", &col.to_string());
-                el.create_attr("width", &default_width);
-                insert_col_sorted(cols, el)
-            }
-        };
+        let el = col_with_width(cols, col, &default_width);
         el.create_attr("style", &idx.to_string());
         Ok(())
     }
@@ -633,10 +628,9 @@ impl<'a> SheetEdit<'a> {
             }
         };
         let cols = found_mut(root, ci);
-        let el = isolate_col(cols, col);
         if !hidden {
             // A shown column was hidden, so a range covers it.
-            if let Some(i) = el {
+            if let Some(i) = isolate_col(cols, col) {
                 let c = found_mut(cols, i);
                 c.remove_attr("hidden");
                 if is_default_col(c, &default_width) {
@@ -648,16 +642,7 @@ impl<'a> SheetEdit<'a> {
             }
             return Ok(());
         }
-        let c = match el {
-            Some(i) => found_mut(cols, i),
-            None => {
-                let mut c = Element::new("col");
-                c.create_attr("min", &col.to_string());
-                c.create_attr("max", &col.to_string());
-                c.create_attr("width", &default_width);
-                insert_col_sorted(cols, c)
-            }
-        };
+        let c = col_with_width(cols, col, &default_width);
         c.create_attr("hidden", "1");
         Ok(())
     }
@@ -1216,6 +1201,26 @@ fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
         Some(i) => cols.insert_child_at(i, el),
         None => cols.add_child(el),
     }
+}
+
+/// The `col` of one column, split out of a range or new. A `col` with no
+/// width gets the default width with no `customWidth`: some readers take a
+/// `col` with no width for width 0, and the reader of omnidoc reads it as
+/// no width.
+fn col_with_width<'e>(cols: &'e mut Element, col: i64, default_width: &str) -> &'e mut Element {
+    let el = match isolate_col(cols, col) {
+        Some(i) => found_mut(cols, i),
+        None => {
+            let mut el = Element::new("col");
+            el.create_attr("min", &col.to_string());
+            el.create_attr("max", &col.to_string());
+            insert_col_sorted(cols, el)
+        }
+    };
+    if el.attr("width").is_none() {
+        el.create_attr("width", default_width);
+    }
+    el
 }
 
 /// True for a `col` with nothing but its range and, if it has
