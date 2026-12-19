@@ -166,6 +166,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   The gap is measured in the smaller size of the two glyphs at it.
 - The PDF structure extraction ignored `/ActualText` and logged `BDC` and `EMC` as unsupported
   operators. The text of a marked-content sequence with an `/ActualText` is that text.
+- The PDF writer gave Arabic garbled text: the bundled Naskh face draws the dots of a letter as
+  glyphs of their own, on a tooth that several letters share, and the ToUnicode CMap mapped
+  each glyph, not each letter ("مرح ب�ا" for "مرحبا"). A cluster whose codes do not give its
+  characters is now written with `/ActualText`, and omnidoc and `pdftotext` extract the
+  logical text.
 
 
 ### Performance

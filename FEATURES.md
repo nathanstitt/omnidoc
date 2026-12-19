@@ -948,6 +948,15 @@ bullet's design rationale is in its PR:
   an adjustment cannot place that near gets its own `Tm`. Any other paint, clip, save or group
   closes the text object first, so the paint order is the same. For a 61 KB Markdown file the
   page content is about a tenth of the size it was with one text object for each glyph.
+- **Clusters keep their text** (`/ActualText`, ISO 32000-1 14.9.4): a glyph with characters
+  starts a cluster, and the glyphs with none that follow it (marks, the dots that a Naskh face
+  draws as glyphs of their own, the other glyphs of a letter) are part of it. When the
+  ToUnicode CMap of the codes does not give the characters of the cluster (more than one glyph,
+  a glyph that maps to other characters, such as a dotless tooth that several Arabic letters
+  share, or a glyph with no characters), each glyph is a `/Span`: the widest glyph (the base)
+  has the characters of the cluster as its `/ActualText`, each other glyph an empty one. So a
+  reader gets each character once, at the base, and Arabic and Hebrew come back in logical
+  order from omnidoc and from `pdftotext`. A glyph that maps to its characters has no span.
 - When `PdfOptions::page_height_pt` is set, a taller layout page is cut into bands between items.
   Each band is clipped to its content area, and only the items that can touch a band are painted
   on it. A blank page is written as a blank page, so a blank document is a valid PDF.

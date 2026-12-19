@@ -331,6 +331,35 @@ pub(crate) struct PageDevice<'e> {
     soft_masks: Vec<(GroupMask, SoftMask)>,
     warned: Vec<&'static str>,
     text: Option<OpenText>,
+    /// The glyphs of the cluster that is not written yet, and its
+    /// characters (rule pdf-actual-text).
+    cluster: Vec<PendingGlyph<'e>>,
+    cluster_text: Vec<char>,
+}
+
+/// A glyph that waits for the end of its cluster.
+struct PendingGlyph<'e> {
+    code: GlyphCode<'e>,
+    transform: Matrix,
+    color: Rgba8,
+    gs: ExtGState,
+}
+
+/// The characters as a text string: UTF-16BE with its byte order mark, in
+/// hex; `()` for none.
+fn actual_text_string(text: &[char]) -> String {
+    if text.is_empty() {
+        return "()".into();
+    }
+    let mut s = String::from("<FEFF");
+    let mut units = [0u16; 2];
+    for c in text {
+        for u in c.encode_utf16(&mut units) {
+            let _ = write!(s, "{u:04X}");
+        }
+    }
+    s.push('>');
+    s
 }
 
 impl<'e> PageDevice<'e> {
@@ -348,6 +377,8 @@ impl<'e> PageDevice<'e> {
             soft_masks: Vec::new(),
             warned: Vec::new(),
             text: None,
+            cluster: Vec::new(),
+            cluster_text: Vec::new(),
         }
     }
 
@@ -462,9 +493,90 @@ impl<'e> PageDevice<'e> {
         write_color(&mut self.buf, c, op);
     }
 
-    /// Ends the open text object, and the `q` of its state. Each operator
-    /// that is not text calls this first.
+    /// Writes the glyphs that wait, and ends the open text object and the
+    /// `q` of its state. Each operator that is not text calls this first.
     fn end_text(&mut self) {
+        self.flush_cluster();
+        self.close_text();
+    }
+
+    /// Writes the glyphs of the cluster. When their codes do not give the
+    /// characters of the cluster through the ToUnicode CMap (more than one
+    /// glyph, a code that maps to other characters, or a cluster with no
+    /// characters), they are a `/Span` with the characters as its
+    /// `/ActualText` (ISO 32000-1 14.9.4), so that a reader extracts the
+    /// characters once, in logical order (rule pdf-actual-text). The glyphs
+    /// of a cluster share their state, so they are in one text object.
+    fn flush_cluster(&mut self) {
+        let cluster = std::mem::take(&mut self.cluster);
+        let text = std::mem::take(&mut self.cluster_text);
+        let Some(first) = cluster.first() else {
+            return;
+        };
+        let span = cluster.len() > 1 || text.is_empty() || first.code.runes != text.as_slice();
+        // A reader places the text of a span from the pen at its first
+        // glyph to the pen after its last one. So the base of the cluster
+        // (its widest glyph, on the baseline) is a span with the
+        // characters, and each other glyph (a mark, a dot above or below
+        // the baseline) a span with no text.
+        let base = (0..cluster.len())
+            .rev()
+            .max_by_key(|&i| cluster[i].code.width)
+            .unwrap_or(0);
+        for (i, p) in cluster.iter().enumerate() {
+            self.open_text(&p.gs, p.color);
+            let Some(t) = self.text.as_mut() else {
+                continue;
+            };
+            if span {
+                t.close_array(&mut self.buf);
+                let actual = if i == base { text.as_slice() } else { &[] };
+                let _ = writeln!(
+                    self.buf,
+                    "/Span <</ActualText {}>> BDC",
+                    actual_text_string(actual)
+                );
+            }
+            t.show(&mut self.buf, p.transform, p.color, &p.code);
+            if span {
+                t.close_array(&mut self.buf);
+                self.buf.push_str("EMC\n");
+            }
+        }
+    }
+
+    /// Opens a text object in the state `gs`, unless one is open in it. A
+    /// `gs` cannot change in a text object without a `q` around it, so
+    /// another state starts a new object.
+    fn open_text(&mut self, gs: &ExtGState, color: Rgba8) {
+        let key = gs.key();
+        if self.text.as_ref().is_some_and(|t| t.gs != key) {
+            self.close_text();
+        }
+        if self.text.is_some() {
+            return;
+        }
+        let scoped = gs.needed();
+        if scoped {
+            self.buf.push_str("q\n");
+            self.emit_gstate(gs.clone());
+        }
+        self.set_color(color, "rg");
+        self.buf.push_str("BT\n");
+        self.text = Some(OpenText {
+            gs: key,
+            scoped,
+            color,
+            font: String::new(),
+            place: None,
+            pen: 0.0,
+            array: false,
+            string: false,
+        });
+    }
+
+    /// Ends the open text object, and the `q` of its state.
+    fn close_text(&mut self) {
         if let Some(mut t) = self.text.take() {
             t.close_array(&mut self.buf);
             self.buf.push_str("ET\n");
@@ -851,39 +963,27 @@ impl Device for PageDevice<'_> {
             return;
         };
         // The alpha and the blend mode of the text apply (rule
-        // pdf-text-alpha). A `gs` cannot change in a text object without
-        // a `q` around it, so another state starts a new object.
+        // pdf-text-alpha).
         let gs = ExtGState {
             fill_alpha: Some(f64::from(g.color.a) / 255.0),
             blend: g.blend,
             ..ExtGState::default()
         };
-        let key = gs.key();
-        if self.text.as_ref().is_some_and(|t| t.gs != key) {
-            self.end_text();
+        // A glyph with characters starts a cluster; the glyphs with none
+        // that follow it (the marks, the other glyphs of the letter) are
+        // part of it (rule pdf-actual-text).
+        let joins =
+            g.chars.is_empty() && self.cluster.first().is_some_and(|p| p.gs.key() == gs.key());
+        if !joins {
+            self.flush_cluster();
+            self.cluster_text = g.chars.to_vec();
         }
-        if self.text.is_none() {
-            let scoped = gs.needed();
-            if scoped {
-                self.buf.push_str("q\n");
-                self.emit_gstate(gs);
-            }
-            self.set_color(g.color, "rg");
-            self.buf.push_str("BT\n");
-            self.text = Some(OpenText {
-                gs: key,
-                scoped,
-                color: g.color,
-                font: String::new(),
-                place: None,
-                pen: 0.0,
-                array: false,
-                string: false,
-            });
-        }
-        if let Some(t) = self.text.as_mut() {
-            t.show(&mut self.buf, g.transform, g.color, &code);
-        }
+        self.cluster.push(PendingGlyph {
+            code,
+            transform: g.transform,
+            color: g.color,
+            gs,
+        });
     }
 
     fn fill_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
@@ -1427,6 +1527,50 @@ mod tests {
             c,
             "1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 0 0 Tm\n[<00>-1333<00>] TJ\nET\n\
              q\n/GS0 gs\n1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 4 0 Tm\n[<00>] TJ\nET\nQ\n"
+        );
+    }
+
+    /// A glyph whose code maps to its characters is plain text. A cluster
+    /// of two glyphs is two spans: the wider glyph (the base) has the
+    /// characters, the other one none. A glyph that maps to other
+    /// characters has its own.
+    #[test]
+    fn clusters_have_their_actual_text() {
+        let face =
+            Arc::new(Face::load_standard("Helvetica", omnidoc_font::Style::default()).unwrap());
+        let gid = |c: char| face.gid(c as u32).unwrap() as u16;
+        let mut e = FontEmbedder::default();
+        e.use_glyph(&face, gid('m'), &['m']);
+        e.use_glyph(&face, gid('i'), &['i']);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        let glyph = |c: char, chars: &'static [char]| GlyphRef {
+            face: face.as_ref(),
+            gid: gid(c),
+            chars,
+            transform: Matrix::IDENTITY,
+            advance: 1.0,
+            color: red(255),
+            blend: BlendMode::Normal,
+        };
+        d.draw_glyph(&glyph('m', &['m']));
+        d.draw_glyph(&glyph('i', &['\u{0628}']));
+        d.draw_glyph(&glyph('m', &[]));
+        d.draw_glyph(&glyph('i', &['x']));
+        let (c, _) = d.finish();
+        let spans: Vec<&str> = c.lines().filter(|l| l.ends_with("BDC")).collect();
+        assert_eq!(
+            spans,
+            [
+                "/Span <</ActualText ()>> BDC",
+                "/Span <</ActualText <FEFF0628>>> BDC",
+                "/Span <</ActualText <FEFF0078>>> BDC",
+            ],
+            "{c}"
+        );
+        assert_eq!(c.matches("EMC").count(), 3, "{c}");
+        assert!(
+            c.starts_with("1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 0 0 Tm\n[<00>"),
+            "{c}"
         );
     }
 

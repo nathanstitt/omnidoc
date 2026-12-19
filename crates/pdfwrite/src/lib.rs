@@ -15,6 +15,9 @@
 //! - The glyphs that follow one another with the same alpha and blend mode
 //!   are one text object, and the glyphs of a baseline one `TJ` array whose
 //!   adjustments put each glyph at its laid-out origin (pdf-text-runs).
+//! - A cluster whose glyph codes do not give its characters through the
+//!   ToUnicode CMap is marked content with an `/ActualText`
+//!   (pdf-actual-text).
 //! - The alpha of a gradient in a group applies (pdf-group-alpha-shading).
 //! - An alpha mask reads the alpha of its content, not the luminosity
 //!   (pdf-mask-alpha).

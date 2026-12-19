@@ -312,6 +312,24 @@ fn letter_spacing_keeps_the_words() {
     assert_eq!(got.trim(), text, "{got}");
 }
 
+/// Arabic shapes into joined forms, and the bundled Naskh face draws the
+/// dots of a letter as glyphs of their own on a tooth that several letters
+/// share: the glyph codes do not give the text, so it comes back from the
+/// `/ActualText` of each cluster, in logical order.
+#[test]
+fn arabic_line_extracts_in_logical_order() {
+    let text = "مرحبا بالعالم، هذا نص عربي.";
+    let got = round_trip_text(&format!("<body><p dir=\"rtl\">{text}</p></body>"));
+    assert_eq!(got.trim(), text, "{got}");
+}
+
+#[test]
+fn hebrew_line_extracts_in_logical_order() {
+    let text = "שלום עולם, זה טקסט בעברית.";
+    let got = round_trip_text(&format!("<body><p dir=\"rtl\">{text}</p></body>"));
+    assert_eq!(got.trim(), text, "{got}");
+}
+
 #[test]
 fn mixed_sizes_keep_the_words() {
     let got = round_trip_text(

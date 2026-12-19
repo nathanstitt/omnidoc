@@ -54,6 +54,8 @@ pub(crate) struct GlyphCode<'a> {
     /// `/Widths`), in 1000 units of the em. A reader moves the pen by this
     /// value, not by the advance in the font program.
     pub(crate) width: i64,
+    /// The characters that the ToUnicode CMap gives the code (none: U+FFFD).
+    pub(crate) runes: &'a [char],
 }
 
 /// The faces that the pages draw, and the code of each glyph. The codes
@@ -106,6 +108,12 @@ impl FontEmbedder {
             return;
         };
         if fu.code.contains_key(&gid) {
+            // A glyph that a cluster drew with no characters (a mark, or
+            // the second glyph of a letter) maps to the characters of a
+            // later use that has some.
+            if let Some(r) = fu.runes.get_mut(&gid).filter(|r| r.is_empty()) {
+                r.extend_from_slice(runes);
+            }
             return;
         }
         let code = match fu.model {
@@ -132,6 +140,7 @@ impl FontEmbedder {
             code: *fu.code.get(&gid)?,
             one_byte: matches!(fu.model, Model::Type1 { .. }),
             width: width(&fu.face, gid),
+            runes: fu.runes.get(&gid).map_or(&[], Vec::as_slice),
         })
     }
 
