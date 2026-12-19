@@ -1752,8 +1752,15 @@ Differences from Go (named rules in `tests/pdfwrite.rs`; each is a Go defect):
 - `pdf-empty-image`: Go draws a reference to an image that it cannot write.
 - `pdf-text-runs` (after the port; unit and integration tests): Go writes each glyph in a text
   object of its own (`BT`, `Tf`, `Tm`, `Tj`, `ET`). Rust writes the glyphs that follow one
-  another with the same state in one text object, with a `TJ` array for each baseline; each
-  glyph is at its laid-out origin to the same precision.
+  another with the same state in one text object, with a `TJ` array for each baseline and a
+  `Ts` for a glyph less than one em off the baseline; each glyph is at its laid-out origin to
+  the same precision.
+- `pdf-actual-text` (after the port; unit and integration tests): Go maps each glyph code to
+  the characters of its first use only, so a glyph that several letters share (the Naskh face
+  draws `ب`, `ن` and `ي` on one tooth, with their dots as glyphs of their own) gives the wrong
+  letter or U+FFFD, and Arabic extracts garbled. Rust writes each glyph of a cluster whose
+  codes do not give its characters as a `/Span` with an `/ActualText`: the widest glyph has the
+  characters, the others an empty text.
 - Memory: a clip mask holds only its rectangle (Go fills a coverage mask that is not read); a
   sampled shading or raster mask above 2^27 pixels is skipped with a log line.
 
