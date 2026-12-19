@@ -313,8 +313,10 @@ impl<'e> PageDevice<'e> {
 
     /// Paints a glyph outline: the face cannot be text, or the glyph has no
     /// code.
+    /// The outline is the shared one: a face that keeps its outlines does
+    /// not decode a glyph again for each draw.
     fn fill_glyph_outline(&mut self, g: &GlyphRef<'_>) {
-        if let Some(o) = g.face.outline(g.gid).filter(|o| !o.is_empty()) {
+        if let Some(o) = g.face.outline_shared(g.gid).filter(|o| !o.is_empty()) {
             self.fill(
                 &o.transform(g.transform),
                 &FillPaint {
@@ -1169,6 +1171,41 @@ mod tests {
             .1
             .fill_alpha
             .is_some_and(|a| (a - 128.0 / 255.0).abs() < 1e-9));
+    }
+
+    /// A face that is not a font program, so its glyphs paint as outlines.
+    /// It keeps its outline: `outline` gives nothing, so a glyph paints
+    /// only through `outline_shared`.
+    struct SharedOutline(Arc<Path>);
+
+    impl omnidoc_render::GlyphFace for SharedOutline {
+        fn outline(&self, _gid: u16) -> Option<Path> {
+            None
+        }
+        fn outline_shared(&self, _gid: u16) -> Option<Arc<Path>> {
+            Some(self.0.clone())
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[test]
+    fn a_glyph_outline_is_the_shared_outline() {
+        let face = SharedOutline(Arc::new(rect_path()));
+        let e = FontEmbedder::default();
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        d.draw_glyph(&GlyphRef {
+            face: &face,
+            gid: 3,
+            chars: &['A'],
+            transform: Matrix::IDENTITY,
+            advance: 1.0,
+            color: red(255),
+            blend: BlendMode::Normal,
+        });
+        let (c, _) = d.finish();
+        assert!(c.contains("1 2 m\n3 2 l\n3 4 l\nh\n"), "{c}");
     }
 
     #[test]

@@ -487,7 +487,9 @@ impl Device for RasterDevice {
     }
 
     fn draw_glyph(&mut self, g: &GlyphRef<'_>) {
-        if let Some(outline) = g.face.outline(g.gid) {
+        // The shared outline: a face that keeps its outlines does not decode
+        // a glyph again for each draw.
+        if let Some(outline) = g.face.outline_shared(g.gid) {
             self.fill_solid(
                 &outline.transform(g.transform),
                 g.color,

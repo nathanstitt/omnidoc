@@ -94,6 +94,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   bundled face. It is a binary search.
 - The SVG writer decoded the outline of each glyph and wrote it as path data again to find its
   definition. A glyph that is drawn again is found by its shared outline; the output is the same.
+- The raster device (PNG, JPEG and WebP output) and the outline glyphs of the PDF writer decoded
+  the outline of a glyph again for each draw. They use the outline that the face keeps.
 - The colour of each pixel of a 1-bit image was converted one at a time with floating point. It
   comes from a table of the sample values. The JBIG2 decoder skips white runs as a whole.
 - The page split of a long table is linear in its rows, with or without a repeated header, and
