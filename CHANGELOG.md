@@ -77,6 +77,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `crop::MAX_SALIENCY_PIXELS`) is `ErrorKind::TooLarge`, no longer `ErrorKind::InvalidSize`.
   A response body over the limit of `Document::open_url` is `ErrorKind::TooLarge`, no longer
   `ErrorKind::NotFound`.
+- Breaking, kind only: an HTML tree with more than 512 open elements is
+  `ErrorKind::TooDeeplyNested`, no longer `ErrorKind::Other`.
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
 - The XLSX reader reads a `<col>` width that is the default column width of the sheet and has

@@ -244,3 +244,14 @@ fn a_crop_over_the_output_limit_is_too_large() {
     let err = omnidoc::crop::scale(&img, &opts).expect_err("over the limit");
     assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
 }
+
+/// `<span/>` opens an element that the tag nesting count does not see, so
+/// 600 of them pass the open-element limit of the tree.
+#[test]
+fn an_html_tree_over_the_open_element_limit_is_too_deeply_nested() {
+    let html = "<span/>".repeat(600).into_bytes();
+    let err = Document::open_bytes_as(Format::Html, html, OpenOptions::new())
+        .err()
+        .expect("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooDeeplyNested, "{err:?}");
+}

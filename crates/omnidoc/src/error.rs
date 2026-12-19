@@ -260,7 +260,10 @@ impl Repr {
             Repr::NoStructure(_) => ErrorKind::NoStructure,
             Repr::PageOutOfRange { .. } => ErrorKind::PageOutOfRange,
             Repr::Markdown(_)
-            | Repr::Html(omnidoc_html::ParseError::TooDeeplyNested { .. })
+            | Repr::Html(
+                omnidoc_html::ParseError::TooDeeplyNested { .. }
+                | omnidoc_html::ParseError::TooManyOpenElements,
+            )
             | Repr::Docx(omnidoc_docx::Error::TooDeeplyNested) => ErrorKind::TooDeeplyNested,
             Repr::Xls(e) if xls_too_large(e) => ErrorKind::TooLarge,
             Repr::Xlsx(omnidoc_xlsx::Error::GridTooLarge { .. })
