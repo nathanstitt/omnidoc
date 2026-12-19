@@ -101,20 +101,36 @@ fn open_webp_inputs_write_text() {
 #[test]
 fn convert_write_inputs_write_svg() {
     let files = inputs("convert_write");
-    assert_eq!(files.len(), 1);
-    for file in files {
-        let data = std::fs::read(&file).unwrap();
-        let (&selector, rest) = data.split_first().unwrap();
-        assert_eq!(selector, 11);
-        assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
-        let opts = OpenOptions::new().sheet_cell_budget(3_000);
-        let Ok(doc) = Document::open_bytes_as(Format::Markdown, rest.to_vec(), opts) else {
-            continue;
-        };
-        let _ = doc.write(
-            &mut std::io::sink(),
-            Format::Svg,
-            &ConvertOptions::default(),
-        );
-    }
+    assert_eq!(files.len(), 2);
+    let data = std::fs::read(&files[0]).unwrap();
+    let (&selector, rest) = data.split_first().unwrap();
+    assert_eq!(selector, 11);
+    assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
+    let opts = OpenOptions::new().sheet_cell_budget(3_000);
+    let Ok(doc) = Document::open_bytes_as(Format::Markdown, rest.to_vec(), opts) else {
+        return;
+    };
+    let _ = doc.write(
+        &mut std::io::sink(),
+        Format::Svg,
+        &ConvertOptions::default(),
+    );
+}
+
+// Licence text with tabs put in, so that detection gives `Unknown`: byte 0
+// (59) selects the WebP writer and the TSV reader. Its first row has 47
+// fields and the other rows one or two; the reader pads each row to the
+// widest, and the 527 x 47 bordered cells took 11 s in the fuzz build. The
+// fuzz cell budget of 3 000 now counts them, so the open fails at once.
+#[test]
+fn convert_write_tsv_over_the_fuzz_cell_budget_does_not_open() {
+    let files = inputs("convert_write");
+    let data = std::fs::read(&files[1]).unwrap();
+    let (&selector, rest) = data.split_first().unwrap();
+    assert_eq!(selector, 59);
+    assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
+    let opts = OpenOptions::new().sheet_cell_budget(3_000);
+    let res = Document::open_bytes_as(Format::Tsv, rest.to_vec(), opts);
+    let err = res.err().expect("over the budget");
+    assert!(format!("{err:?}").contains("GridTooLarge"), "{err:?}");
 }

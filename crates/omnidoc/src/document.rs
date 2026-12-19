@@ -179,7 +179,7 @@ impl OpenOptions {
         self
     }
 
-    /// The most cells that the sheets of an XLSX or XLS input may lay out,
+    /// The most cells that the sheets of an XLSX, XLS, CSV or TSV input may lay out,
     /// summed over the rendered sheets. The frontend writes each place of
     /// the used range of a sheet as a `td`, and its CSS gives each `td` a
     /// border (`th, td { border: 1px solid … }`), so the count is the count
@@ -192,7 +192,10 @@ impl OpenOptions {
     /// areas of the merges of the sheets (each clipped to its used range)
     /// are a second sum against the same budget: a valid sheet has merges
     /// that cover its range once at most, so only overlapping merges pass
-    /// it. The default is `omnidoc_xlsx::MAX_GRID_CELLS`.
+    /// it. A CSV or TSV input is one sheet: its rows are padded to the
+    /// widest, so it lays out rows x widest-row cells; over the budget its
+    /// open fails with `omnidoc_xlsx::Error::GridTooLarge`. The default is
+    /// `omnidoc_xlsx::MAX_GRID_CELLS`.
     pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
         self.sheet_cell_budget = cells;
         self
@@ -954,6 +957,15 @@ pub(crate) fn open_detected(
             };
             let comma = if format == Format::Csv { b',' } else { b'\t' };
             let rows = frontends::parse_separated_values(&data, comma);
+            // Each row is padded to the widest, and each place is a
+            // bordered cell of the layout, as for a sheet.
+            let cols = frontends::rows_width(&rows);
+            let limit = opts.sheet_cell_budget;
+            if rows.len().saturating_mul(cols) > limit {
+                let rows = rows.len();
+                let error = omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit };
+                return Err(Repr::Xlsx(error).into());
+            }
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }
         Format::Xlsx | Format::Xls => {

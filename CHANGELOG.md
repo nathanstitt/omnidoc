@@ -40,8 +40,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_xlsx::SheetEdit::set_col_style` and `clear_col_style`.
 - `omnidoc_render::GlyphFace::outline_shared`: the outline of a glyph as an `Arc<Path>`. The
   default makes a new `Arc`; `omnidoc_font::Face` gives the outline that it keeps.
-- `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX or XLS input may
-  lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
+- `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX, XLS, CSV or TSV
+  input may lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
 - `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
 
 ### Changed
@@ -88,6 +88,11 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The
   decoder may now hold at most four page bitmaps and 16 MiB more at once (`memory_limit` of
   `hayro-jbig2`, which was 1 GiB); over it the image fails to decode with a warning.
+- The CSV and TSV readers pad each row to the widest row, and each place is a bordered cell of
+  the layout, but no budget counted them: a 30 KB TSV with one row of 47 fields laid out 24 800
+  cells (11 s in the fuzz build), and a ragged CSV of 400 KB padded 10^10 places before any
+  check. The padded table now counts against `OpenOptions::sheet_cell_budget`, checked before
+  the padding; over it the open fails with `omnidoc_xlsx::Error::GridTooLarge`.
 
 ### Performance
 

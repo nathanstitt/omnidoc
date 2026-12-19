@@ -133,3 +133,51 @@ fn overlapping_merges_over_the_cell_budget_do_not_open() {
     assert_eq!(grid_too_large(&err), Some((10, 10, 5000)), "{err:?}");
     assert!(open(20_000).is_ok());
 }
+
+/// Rows of `sep`-separated text: a first row of `cols` fields, then
+/// `rows - 1` rows of one field.
+fn ragged_rows(sep: u8, rows: usize, cols: usize) -> Vec<u8> {
+    let mut data = vec![b'a'];
+    data.extend(std::iter::repeat_n([sep, b'a'], cols - 1).flatten());
+    data.push(b'\n');
+    data.extend(std::iter::repeat_n(*b"a\n", rows - 1).flatten());
+    data
+}
+
+/// The CSV and TSV readers pad each row to the widest, and each place is a
+/// bordered table cell: a ragged CSV of 100 rows, one of them 20 fields
+/// wide, lays out 2000 cells. The sheet cell budget counts them, as for a
+/// sheet (a fuzz input of 30 KB made 24 800 such cells: 11 s in the fuzz
+/// build).
+#[test]
+fn a_csv_over_the_cell_budget_does_not_open() {
+    for (format, sep) in [(Format::Csv, b','), (Format::Tsv, b'\t')] {
+        let open = |budget| {
+            Document::open_bytes_as(
+                format,
+                ragged_rows(sep, 100, 20),
+                OpenOptions::new().sheet_cell_budget(budget),
+            )
+        };
+        let res = open(1999);
+        let over = res.as_ref().err().and_then(grid_too_large);
+        assert_eq!(over, Some((100, 20, 1999)), "{format}: {:?}", res.err());
+        assert!(open(2000).is_ok(), "{format}");
+    }
+}
+
+/// One row of 100 000 fields and 100 000 short rows: 10^10 places to pad.
+/// The budget is checked before the padding.
+#[test]
+fn a_ragged_csv_of_ten_billion_cells_fails_before_its_padding() {
+    let data = ragged_rows(b',', 100_000, 100_000);
+    let err = Document::open_bytes_as(Format::Csv, data, OpenOptions::new())
+        .err()
+        .expect("over the default budget");
+    let limit = omnidoc_xlsx::MAX_GRID_CELLS;
+    assert_eq!(
+        grid_too_large(&err),
+        Some((100_000, 100_000, limit)),
+        "{err:?}"
+    );
+}
