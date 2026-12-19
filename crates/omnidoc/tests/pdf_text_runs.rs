@@ -138,6 +138,13 @@ fn count_ops(content: &str, op: &str) -> usize {
 /// Each glyph that the interpreter shows is at the laid-out origin of the
 /// glyph item at the same index, with its character.
 fn assert_positions(items: &[Item], shown: &[TextGlyph]) {
+    assert_positions_in(items, shown, Matrix::IDENTITY);
+}
+
+/// [`assert_positions`] for glyph items in a transform `m` (a
+/// [`Item::TransformPush`] around them): each shown glyph is at the
+/// laid-out origin through `m`, with the size of its em through `m`.
+fn assert_positions_in(items: &[Item], shown: &[TextGlyph], m: Matrix) {
     let laid: Vec<&GlyphItem> = items
         .iter()
         .filter_map(|it| match it {
@@ -148,16 +155,20 @@ fn assert_positions(items: &[Item], shown: &[TextGlyph]) {
     assert_eq!(laid.len(), shown.len(), "the glyph count");
     for (i, (l, s)) in laid.iter().zip(shown).enumerate() {
         let c = l.runes.as_slice()[0];
+        let (x, y) = m.apply(l.x_pt, l.y_pt);
+        let (ux, uy) = m.apply_vector(0.0, l.size_pt);
         assert_eq!(s.rune, c as u32, "glyph {i}");
         assert!(
-            (s.x - l.x_pt).abs() <= PRECISION && (s.y - l.y_pt).abs() <= PRECISION,
-            "glyph {i} ({c}) at ({}, {}), laid out at ({}, {})",
+            (s.x - x).abs() <= PRECISION && (s.y - y).abs() <= PRECISION,
+            "glyph {i} ({c}) at ({}, {}), laid out at ({x}, {y})",
             s.x,
             s.y,
-            l.x_pt,
-            l.y_pt
         );
-        assert!((s.size_pt - l.size_pt).abs() <= PRECISION, "glyph {i} size");
+        assert!(
+            (s.size_pt - ux.hypot(uy)).abs() <= PRECISION,
+            "glyph {i} size {}",
+            s.size_pt
+        );
     }
 }
 
@@ -256,6 +267,98 @@ fn paint_between_glyphs_ends_the_text_object() {
     let fill = content.find("\nf\n").expect("a fill");
     let bt2 = content.rfind("BT").expect("a second BT");
     assert!(et < fill && fill < bt2, "{content}");
+    assert_positions(&items, &shown);
+}
+
+/// A line with a kern, letter-spacing and a justified gap, in the
+/// transform `m`; the content and the glyphs that the interpreter shows.
+fn transformed_line(m: Matrix) -> (Vec<Item>, String, Vec<TextGlyph>) {
+    let helv = face("Helvetica", false);
+    let (glyphs, _) = line(
+        &helv,
+        "AVo To yes",
+        40.0,
+        150.0,
+        12.0,
+        BLACK,
+        |i, c| match (i, c) {
+            (1, _) => -0.734,
+            (_, ' ') => 3.25,
+            _ => 0.4,
+        },
+    );
+    let mut items = vec![Item::TransformPush(m)];
+    items.extend(glyphs);
+    items.push(Item::TransformPop);
+    let (content, shown) = read(write(items.clone()));
+    (items, content, shown)
+}
+
+/// A line rotated by 30 degrees is one `Tm`, and each glyph is at its
+/// place along the rotated baseline.
+#[test]
+fn rotated_line_is_exact() {
+    let m = Matrix::translate(-150.0, -150.0)
+        .then(Matrix::rotate(30f64.to_radians()))
+        .then(Matrix::translate(150.0, 150.0));
+    let (items, content, shown) = transformed_line(m);
+    assert_eq!(count_ops(&content, "Tm"), 1, "{content}");
+    assert_positions_in(&items, &shown, m);
+}
+
+/// A skewed line (a shear of the text matrix) is one `Tm`, and each glyph
+/// is at its place.
+#[test]
+fn skewed_line_is_exact() {
+    let m = Matrix::skew(0.3, 0.0).then(Matrix::translate(-40.0, 0.0));
+    let (items, content, shown) = transformed_line(m);
+    assert_eq!(count_ops(&content, "Tm"), 1, "{content}");
+    assert_positions_in(&items, &shown, m);
+}
+
+/// A standard 14 face is embedded as Type 1, with one-byte codes: the
+/// widths and the adjustments of a `TJ` array place each glyph as with the
+/// two-byte codes of a TrueType face.
+#[test]
+fn type1_line_with_adjustments_is_exact() {
+    let times = face("Times", false);
+    assert!(!times.is_open_type(), "the bundled Times is Type 1");
+    let (items, _) = line(
+        &times,
+        "Wave, AV ok",
+        10.0,
+        50.0,
+        13.0,
+        BLACK,
+        |i, c| match (i, c) {
+            (0, _) => -1.1,
+            (_, ' ') => 5.5,
+            _ => 0.25,
+        },
+    );
+    let pdf = write(items.clone());
+    assert!(
+        String::from_utf8_lossy(&pdf).contains("/Subtype /Type1"),
+        "a Type 1 font"
+    );
+    let (content, shown) = read(pdf);
+    assert_eq!(count_ops(&content, "Tm"), 1, "{content}");
+    // Each glyph is followed by letter-spacing, so each string of the
+    // array is one glyph: one byte, two hex digits.
+    let array = content
+        .split('[')
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .expect("a TJ array");
+    let parts: Vec<&str> = array.split(['<', '>']).collect();
+    let strings: Vec<&str> = parts.iter().skip(1).step_by(2).copied().collect();
+    let adjustments: Vec<&str> = parts.iter().step_by(2).copied().collect();
+    assert_eq!(strings.len(), 11, "{content}");
+    assert!(strings.iter().all(|s| s.len() == 2), "{content}");
+    assert!(
+        adjustments.iter().filter(|a| !a.trim().is_empty()).count() >= 10,
+        "{content}"
+    );
     assert_positions(&items, &shown);
 }
 
