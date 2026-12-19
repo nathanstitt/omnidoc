@@ -588,8 +588,15 @@ struct Jbig2Budget {
 impl Jbig2Budget {
     /// The budget of a JBIG2 image of `w` by `h` pixels.
     fn of(w: usize, h: usize) -> Jbig2Budget {
-        // A bitmap of the decoder has rows of 32-bit words.
-        let page_bytes = w.div_ceil(32).saturating_mul(4).saturating_mul(h);
+        // A bitmap of the decoder has rows of 32-bit words. A narrow image
+        // pads each row to a word; its page bytes are capped at those of the
+        // largest image (MAX_PIXELS at one bit), so a declared size cannot
+        // take the limit past that.
+        let page_bytes = w
+            .div_ceil(32)
+            .saturating_mul(4)
+            .saturating_mul(h)
+            .min(MAX_PIXELS as usize / 8);
         Jbig2Budget {
             max_checks: jbig2_work_checks(w, h),
             max_bytes: page_bytes
@@ -1229,6 +1236,18 @@ mod tests {
     // to 11 035 x 323 pixels each: 2.8 billion pixels for a page of 8.4
     // million. Within the work budget that took 37 s in the fuzz build; the
     // memory limit stops it after a small part of those symbols.
+    // The page bitmap of the decoder has rows of 32-bit words, so a one
+    // pixel wide image of 2^27 rows (within MAX_PIXELS) took 512 MiB a page
+    // bitmap: a limit of 2 GiB, over the 1 GiB default of hayro-jbig2.
+    #[test]
+    fn the_jbig2_memory_limit_has_a_cap() {
+        let cap = JBIG2_PAGE_BITMAPS * (MAX_PIXELS as usize / 8) + JBIG2_EXTRA_BYTES;
+        for (w, h) in [(1, 1 << 27), (1 << 27, 1), (1 << 13, 1 << 14)] {
+            let max_bytes = Jbig2Budget::of(w, h).max_bytes;
+            assert!(max_bytes <= cap, "{w} x {h}: {max_bytes} > {cap}");
+        }
+    }
+
     #[test]
     fn jbig2_symbols_past_the_memory_limit_stop_the_decode() {
         let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-5.bin");
