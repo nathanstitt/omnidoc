@@ -595,8 +595,10 @@ const JBIG2_EXTRA_BYTES: usize = 32 << 20;
 struct Jbig2Budget {
     /// The checks of the decoder that the decode may make.
     max_checks: u64,
-    /// The bytes that the decoder may hold at once (`memory_limit` of
-    /// `hayro-jbig2`).
+    /// The bytes that the decoder may hold at once in one decode
+    /// (`memory_limit` of `hayro-jbig2`). The `/JBIG2Globals` stream is a
+    /// decode of its own with the same limit, so the globals and the page
+    /// together may hold up to twice this.
     max_bytes: usize,
 }
 
