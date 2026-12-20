@@ -206,6 +206,135 @@ mod tests {
         a.iter().map(|s| s.to_string()).collect()
     }
 
+    /// A private scratch directory for this test.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("omnidoc-cli-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&dir).expect("scratch dir");
+        dir
+    }
+
+    /// Runs the command and returns its result.
+    fn run_args(args: &[&str]) -> Result<(), String> {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        run(
+            &strings(args),
+            &mut Io {
+                out: &mut out,
+                err: &mut err,
+            },
+        )
+    }
+
+    /// The pixel size of a JPEG: the SOF0 marker (the encoder writes baseline).
+    fn jpeg_size(data: &[u8]) -> (u32, u32) {
+        let i = data
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .expect("SOF0 marker");
+        let s = &data[i + 5..i + 9];
+        (
+            u32::from(u16::from_be_bytes([s[2], s[3]])),
+            u32::from(u16::from_be_bytes([s[0], s[1]])),
+        )
+    }
+
+    fn png_size(path: &std::path::Path) -> (u32, u32) {
+        let r = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(path).expect("PNG file"),
+        ))
+        .read_info()
+        .expect("PNG header");
+        (r.info().width, r.info().height)
+    }
+
+    /// A translucent PNG goes to WebP and back through the CLI with each
+    /// pixel exact: the CLI takes the pixels from the library, which does not
+    /// flatten the alpha on white.
+    #[test]
+    fn a_translucent_image_round_trips_through_webp() {
+        let dir = scratch("alpha");
+        let mut buf = Vec::new();
+        let mut enc = png::Encoder::new(&mut buf, 37, 23);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().expect("PNG header");
+        w.write_image_data(&[200, 30, 60, 128].repeat(37 * 23))
+            .expect("PNG data");
+        w.finish().expect("PNG end");
+        std::fs::write(dir.join("in.png"), buf).expect("input");
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        run_args(&["convert", &path("in.png"), &path("mid.webp")]).expect("to webp");
+        run_args(&["convert", &path("mid.webp"), &path("out.png")]).expect("to png");
+        let mut r = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(dir.join("out.png")).expect("PNG file"),
+        ))
+        .read_info()
+        .expect("PNG header");
+        let mut px = vec![0; r.output_buffer_size().expect("PNG size")];
+        let info = r.next_frame(&mut px).expect("PNG frame");
+        assert_eq!((info.width, info.height), (37, 23));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(px[..4], [200, 30, 60, 128]);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// An image converted or rasterized to an image keeps its pixel size,
+    /// unless `--dpi` asks for another size.
+    #[test]
+    fn image_to_image_keeps_the_pixel_size() {
+        let dir = scratch("pixel-size");
+        let input = dir.join("in.png");
+        let mut buf = Vec::new();
+        let mut enc = png::Encoder::new(&mut buf, 37, 23);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().expect("PNG header");
+        w.write_image_data(&[200, 30, 60].repeat(37 * 23))
+            .expect("PNG data");
+        w.finish().expect("PNG end");
+        std::fs::write(&input, buf).expect("input");
+        let path = |n: &str| dir.join(n).to_string_lossy().into_owned();
+        let inp = path("in.png");
+
+        let jpg = path("out.jpg");
+        run_args(&["convert", &inp, &jpg, "--bundled-fonts"]).expect("convert to jpg");
+        let data = std::fs::read(&jpg).expect("jpg");
+        assert_eq!(jpeg_size(&data), (37, 23), "convert");
+
+        let out = path("out.png");
+        run_args(&["rasterize", &inp, "--out", &out, "--bundled-fonts"]).expect("rasterize");
+        assert_eq!(png_size(&dir.join("out.png")), (37, 23), "rasterize");
+
+        let out2 = path("out2.png");
+        run_args(&[
+            "rasterize",
+            &inp,
+            "--out",
+            &out2,
+            "--dpi",
+            "144",
+            "--bundled-fonts",
+        ])
+        .expect("rasterize at 144 dpi");
+        assert_eq!(png_size(&dir.join("out2.png")), (74, 46), "explicit dpi");
+
+        // A non-image input keeps the 150 dpi default: 96 x 48 pt is 200 x 100.
+        let svg = path("in.svg");
+        std::fs::write(
+            &svg,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="48"><rect width="96" height="48" fill="#c81e3c"/></svg>"##,
+        )
+        .expect("svg");
+        let out3 = path("out3.png");
+        run_args(&["rasterize", &svg, "--out", &out3, "--bundled-fonts"]).expect("rasterize svg");
+        assert_eq!(png_size(&dir.join("out3.png")), (200, 100), "svg");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
     #[test]
     fn input() {
         assert_eq!(resolve_input("a", &[]), Ok("a".into()));

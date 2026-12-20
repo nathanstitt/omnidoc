@@ -95,7 +95,7 @@ impl OpenOptions {
     }
 
     /// The layout width of a document with no page
-    /// size. A value of 0 or less is ignored.
+    /// size. A value of 0 or less is ignored. An image input ignores it.
     pub fn viewport_width(mut self, px: f64) -> Self {
         self.size_calls.push(SizeCall::Viewport(px));
         if px > 0.0 {
@@ -105,7 +105,8 @@ impl OpenOptions {
     }
 
     /// Pages of this size, which wins over `@page`. A size that is not
-    /// above 0 is ignored.
+    /// above 0 is ignored. An image input ignores it: an image is one page
+    /// of its own pixel size.
     pub fn page_size(mut self, width_pt: f64, height_pt: f64) -> Self {
         self.size_calls.push(SizeCall::Page(width_pt, height_pt));
         if width_pt > 0.0 && height_pt > 0.0 {
@@ -117,7 +118,8 @@ impl OpenOptions {
         self
     }
 
-    /// US Letter pages unless `@page` gives a size.
+    /// US Letter pages unless `@page` gives a size. An image input ignores
+    /// it.
     pub fn default_paged(mut self) -> Self {
         self.size_calls.push(SizeCall::DefaultPaged);
         self.paged = true;
@@ -127,6 +129,18 @@ impl OpenOptions {
         }
         self.viewport_pt = LETTER_WIDTH_PT;
         self
+    }
+
+    /// The options with this page size, and none of the caller's size
+    /// options: an image is one page of its own pixel size, and a page size
+    /// of the caller (the CLI default is US Letter, for HTML) would set the
+    /// image on a larger page.
+    fn with_page_size_only(&self, width_pt: f64, height_pt: f64) -> Self {
+        OpenOptions {
+            size_calls: Vec::new(),
+            ..self.clone()
+        }
+        .with_page_size_first(width_pt, height_pt)
     }
 
     /// The options with a page size set before the caller's size options.
@@ -247,7 +261,10 @@ impl OpenOptions {
 pub struct RasterOptions {
     /// The resolution; 150 if `None` (or a value that is not above 0).
     /// With a largest raster, the resolution is a ceiling, and `None` lets
-    /// the page fill the largest raster.
+    /// the page fill the largest raster. The exception is a document that
+    /// is one raster image (a PNG, JPEG, WebP or HEIC input): its page is
+    /// one point for each image pixel, so `None` is 72 dpi and the raster
+    /// has the pixel size of the image. A `dpi` that is set (above 0) wins.
     pub dpi: Option<f64>,
     /// The page background; opaque white if `None`.
     pub background: Option<Rgba8>,
@@ -271,6 +288,12 @@ impl RasterOptions {
             Some(d) if d > 0.0 || d.is_nan() => d,
             _ => 150.0,
         }
+    }
+
+    /// Whether the caller set no resolution: `None`, or a value that is not
+    /// above 0 (NaN too). An image document then takes its own size.
+    pub(crate) fn dpi_unset(&self) -> bool {
+        !matches!(self.dpi, Some(d) if d > 0.0)
     }
 
     fn font_provider(&self) -> Option<Arc<dyn omnidoc_font::Provider>> {
@@ -342,6 +365,29 @@ impl Document {
 }
 
 impl Document {
+    /// Whether the document is one raster image (see `image_html`).
+    pub(crate) fn is_raster_image(&self) -> bool {
+        matches!(
+            self.format,
+            Format::Png | Format::Jpeg | Format::Heic | Format::WebP
+        )
+    }
+
+    /// The decoded pixels of an image document: the one image of its page.
+    /// `None` for any other document, or when the pixels do not decode.
+    pub(crate) fn source_pixels(&self, index: usize) -> Option<Arc<Pixmap>> {
+        if !self.is_raster_image() {
+            return None;
+        }
+        let Renderer::Reflow { pages, .. } = &self.renderer else {
+            return None;
+        };
+        match pages.pages.get(index)?.items.as_slice() {
+            [omnidoc_layout::Item::Image(item)] => item.img.pixels().cloned(),
+            _ => None,
+        }
+    }
+
     /// The loader of the source, if it has one.
     pub(crate) fn source_loader(&self) -> Option<&dyn ResourceLoader> {
         match &self.renderer {
@@ -624,12 +670,17 @@ impl Document {
             "omnidoc.rasterize",
             format = %self.format,
             page = index,
-            dpi = opts.dpi()
+            dpi = tracing::field::Empty
         )
         .entered();
-        let opts = self
+        let mut opts = self
             .fit_raster(index, opts)
             .map_err(|e| e.context(Op::Rasterize(index)))?;
+        if opts.dpi_unset() && self.is_raster_image() {
+            opts.dpi = Some(IMAGE_PAGE_DPI);
+        }
+        // The dpi that the render uses, after the fit and the image default.
+        _span.record("dpi", opts.dpi());
         self.render_page(index, &opts)
             .map_err(|e| e.context(Op::Rasterize(index)))
     }
@@ -903,6 +954,10 @@ impl Document {
     }
 }
 
+/// The resolution at which the page of an image document has the pixel size
+/// of the image (the page is one point for each pixel).
+const IMAGE_PAGE_DPI: f64 = 72.0;
+
 /// The raster size in pixels of a reflow page, and the scale from points.
 fn reflow_page_pixels(
     w_pt: f64,
@@ -1093,7 +1148,7 @@ pub(crate) fn open_detected(
         }
         Format::Png | Format::Jpeg | Format::Heic | Format::WebP => {
             let (format, w, h, html) = frontends::image_html(&data)?;
-            let opts = opts.with_page_size_first(f64::from(w), f64::from(h));
+            let opts = opts.with_page_size_only(f64::from(w), f64::from(h));
             html_document(&html, opts).map(|d| d.with_format(format))
         }
         Format::Svg => {

@@ -3,11 +3,11 @@
 
 use std::io::Write;
 
-use omnidoc_render::{AlphaKind, Pixmap};
+use omnidoc_render::{AlphaKind, Pixmap, Rgba8};
 
 use crate::crop::{self, Rect};
 use crate::error::{Op, Repr};
-use crate::{Document, Error, Format, RasterOptions};
+use crate::{Document, Error, Format, PageResult, RasterOptions};
 
 /// The options of image output ([`Document::write_image`], [`encode_image`],
 /// and a conversion to [`Format::Png`], [`Format::Jpeg`] or
@@ -23,7 +23,14 @@ pub struct ImageOptions {
     /// The page that a conversion writes (an output holds one image).
     /// [`Document::write_image`] takes its page as a parameter.
     pub page: usize,
-    /// The rasterization of the page.
+    /// The rasterization of the page. For a document that is one raster
+    /// image (a PNG, JPEG, WebP or HEIC input), an unset `dpi` (none, or not
+    /// above 0) and an unset largest raster give an output of the pixel size
+    /// of the source, and a PNG or WebP output of an unset `background`
+    /// keeps the alpha of the source (a JPEG output gets the white page). A
+    /// `dpi`, a largest raster or a `background` of the caller wins. Any other
+    /// input is rasterized at 150 dpi on opaque white. See
+    /// [`Document::image_pixels`].
     pub raster: RasterOptions,
     /// When set, the image is cropped and resized to exactly
     /// `width` × `height` before it is encoded.
@@ -63,8 +70,51 @@ impl Document {
         index: usize,
         opts: &ImageOptions,
     ) -> Result<Rect, Error> {
-        let img = self.rasterize_page(index, &opts.raster)?;
+        let img = self.image_pixels(index, opts)?;
         encode_image_rect(out, &img, opts)
+    }
+
+    /// The pixels that [`Document::write_image`] encodes for page `index`,
+    /// before the crop. For an image document written to PNG or WebP at its
+    /// own size (no `dpi`, no largest raster, no background), these are the
+    /// decoded pixels of the source, so each one is exact. Otherwise the page
+    /// is rasterized; a source with alpha is then rasterized on a transparent
+    /// background (a JPEG output, an opaque source or any other input gets the
+    /// white page).
+    pub fn image_pixels(&self, index: usize, opts: &ImageOptions) -> Result<Pixmap, Error> {
+        match self.image_pixels_pages(&[index], opts).pop() {
+            Some(r) => r.image,
+            None => Err(Repr::NotRun(index).into()),
+        }
+    }
+
+    /// Does [`Document::image_pixels`] for many pages, on
+    /// `opts.raster.workers` threads like [`Document::rasterize_pages`].
+    pub fn image_pixels_pages(&self, indices: &[usize], opts: &ImageOptions) -> Vec<PageResult> {
+        let r = &opts.raster;
+        let lossless = opts.format() != Format::Jpeg;
+        let own_size = r.dpi_unset() && r.max_width_px.is_none() && r.max_height_px.is_none();
+        if lossless && own_size && r.background.is_none() {
+            let direct: Option<Vec<PageResult>> = indices
+                .iter()
+                .map(|&index| {
+                    let src = self.source_pixels(index)?;
+                    Some(PageResult {
+                        index,
+                        image: Ok(Pixmap::clone(&src)),
+                    })
+                })
+                .collect();
+            if let Some(direct) = direct {
+                return direct;
+            }
+        }
+        let mut raster = r.clone();
+        let translucent = |i: &usize| self.source_pixels(*i).is_some_and(|p| !is_opaque(&p));
+        if lossless && raster.background.is_none() && indices.iter().any(translucent) {
+            raster.background = Some(Rgba8::new(0, 0, 0, 0));
+        }
+        self.rasterize_pages(indices, &raster)
     }
 }
 

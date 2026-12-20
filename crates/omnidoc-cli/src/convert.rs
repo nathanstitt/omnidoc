@@ -12,8 +12,8 @@ use omnidoc_zip::path;
 
 use crate::crop::crop_options;
 use crate::rasterize::{
-    check_page_size, default_workers, fit_dpi, html_opts, is_http_url, output_path, pixels,
-    quality, resolve_pages,
+    check_page_size, default_workers, html_opts, is_http_url, output_path, pixels, quality,
+    resolve_pages,
 };
 use crate::{chain, finite, parse_flags, write_help, Io};
 
@@ -72,7 +72,7 @@ pub(crate) struct ConvertFlags {
     /// Emit only body markup, no <html>/<head> wrapper (html output)
     #[arg(long)]
     fragment: bool,
-    /// Render resolution in DPI (image output; default 150; with --max-width/--max-height: a resolution ceiling)
+    /// Render resolution in DPI (image output; default 150, or 72 for an image input, which keeps its pixel size; with --max-width/--max-height: a resolution ceiling)
     #[arg(long, value_parser = finite)]
     dpi: Option<f64>,
     /// Fit the render within this many pixels wide, aspect preserved (image output; 0 = off)
@@ -214,7 +214,7 @@ pub(crate) fn convert_cmd(args: &[String], io: &mut Io) -> Result<(), String> {
             quality: quality(flags.quality),
             crop,
             raster: RasterOptions {
-                dpi: fit_dpi(flags.dpi, max_width, max_height),
+                dpi: flags.dpi,
                 max_width_px: pixels(max_width),
                 max_height_px: pixels(max_height),
                 workers,
@@ -458,7 +458,7 @@ pub(crate) fn render_pages(
     let mut first_err = None;
     let mut written = 0;
     for chunk in indices.chunks(opts.raster.workers.map_or(1, NonZeroUsize::get)) {
-        for r in doc.rasterize_pages(chunk, &opts.raster) {
+        for r in doc.image_pixels_pages(chunk, opts) {
             let image = match r.image {
                 Ok(image) => image,
                 Err(e) => {

@@ -148,6 +148,23 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   check. The padded table now counts against `OpenOptions::sheet_cell_budget`, checked before
   the padding; over it the open fails with "read CSV" (or "read TSV"), whose source is
   `omnidoc_xlsx::Error::GridTooLarge`.
+- An image converted to an image (WebP to JPEG, PNG to WebP, and so on) was 1.5625x too large
+  (150 dpi on a page of one point for each pixel). It now has the pixel size of the source when
+  the caller sets no `dpi` and no largest raster. A lossless target (PNG, WebP) keeps the pixels
+  and the alpha of the source; before, the raster was on opaque white. A JPEG output still has
+  the white page. A `page_size` of the caller (the CLI default is US Letter) no longer applies
+- An image converted to an image (WebP to JPEG, PNG to WebP, and so on) was 2.083x too large
+  (150 dpi on a page of one point for each pixel; 150/72). It now has the pixel size of the
+  source when the caller sets no `dpi` (or one that is not above 0) and no largest raster. A
+  lossless target (PNG, WebP) keeps the pixels and the alpha of the source, each pixel exact;
+  before, the raster was on opaque white. A JPEG output still has the white page. New:
+  `Document::image_pixels` and `image_pixels_pages` give the pixels that `write_image` encodes;
+  the CLI uses them. A `page_size` of the caller (the CLI default is US Letter) no longer applies
+
+  to an image input: the image is one page of its own size. This also changes an image to PDF
+  through the CLI, which had a Letter page. The CLI no longer sets 150 dpi itself; the library
+  default (150 dpi, or 72 dpi for an image input) applies.
+
 
 ### Performance
 
