@@ -1006,15 +1006,19 @@ pub(crate) fn open_detected(
                 with_dir(opts, dir)
             };
             let comma = if format == Format::Csv { b',' } else { b'\t' };
-            let rows = frontends::parse_separated_values(&data, comma);
             // Each row is padded to the widest, and each place is a
-            // bordered cell of the layout, as for a sheet.
-            let cols = frontends::rows_width(&rows);
+            // bordered cell of the layout, as for a sheet. The read stops
+            // past the budget in fields.
             let limit = opts.sheet_cell_budget;
-            if rows.len().saturating_mul(cols) > limit {
-                let rows = rows.len();
+            let over = |rows, cols| {
                 let source = omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit };
-                return Err(Repr::Separated { format, source }.into());
+                Error::from(Repr::Separated { format, source })
+            };
+            let rows = frontends::parse_separated_values(&data, comma, limit)
+                .map_err(|(rows, cols)| over(rows, cols))?;
+            let cols = frontends::rows_width(&rows);
+            if rows.len().saturating_mul(cols) > limit {
+                return Err(over(rows.len(), cols));
             }
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }

@@ -97,10 +97,19 @@ fn length_nl(b: &[u8]) -> usize {
 /// is lax and has no error: a quote in an unquoted field, or a lone quote in
 /// a quoted field, is kept as text. Empty lines are skipped. Rows can have
 /// different counts of fields; [`rows_to_html`] pads them to the widest.
-pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
+///
+/// The read stops when the rows read have more than `max_fields` fields:
+/// the padded table then has more cells than that too. The error is the
+/// rows read and the widest of them.
+pub(crate) fn parse_separated_values(
+    data: &[u8],
+    comma: u8,
+    max_fields: usize,
+) -> Result<Vec<Vec<Vec<u8>>>, (usize, usize)> {
     let data = data.strip_prefix(BOM).unwrap_or(data);
     let mut pos = 0;
     let mut rows = Vec::new();
+    let mut fields_read = 0usize;
     'records: loop {
         let mut line = loop {
             match read_line(data, &mut pos) {
@@ -158,9 +167,13 @@ pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>
                 }
             }
         }
+        fields_read = fields_read.saturating_add(fields.len());
         rows.push(fields);
+        if fields_read > max_fields {
+            return Err((rows.len(), rows_width(&rows)));
+        }
     }
-    rows
+    Ok(rows)
 }
 
 /// The count of fields of the widest of `rows`.
@@ -329,5 +342,16 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foob"), "Zm9vYg==");
+    }
+
+    // The read stops at the row that takes the fields past the limit, so a
+    // long input does not make field buffers past the budget.
+    #[test]
+    fn separated_values_stop_past_the_field_limit() {
+        let data = b"a,b\n".repeat(1000);
+        let rows = parse_separated_values(&data, b',', 10).map(|r| r.len());
+        assert_eq!(rows, Err((6, 2)));
+        let rows = parse_separated_values(&data, b',', 2000).map(|r| r.len());
+        assert_eq!(rows, Ok(1000));
     }
 }
