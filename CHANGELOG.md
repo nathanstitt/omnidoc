@@ -118,10 +118,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`Error::LastVisibleSheet`).
 - The XLSX editor removes every repeated `tabColor`, `autoFilter`, `hyperlinks` element and
   every filter-database name of a sheet when it clears or replaces them, not only the first.
-
   The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
   `definedNames` container that `set_defined_names` replaces.
-
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
@@ -183,7 +181,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   characters is now written with `/ActualText`, and omnidoc and `pdftotext` extract the
   logical text.
 
-
 ### Performance
 
 - A PDF written as plain text no longer decodes its images and encodes them as PNG data URIs
@@ -196,7 +193,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rise. For a 61 KB Markdown file the page content is 0.30 MB, not 3.1 MB
   (68 KB, not 337 KB, compressed), and the PDF is 443 KB, not 712 KB. The glyph positions and
   the extracted text do not change.
-
 - The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
   the run. It is linear.
 - A long grapheme cluster (a letter with many combining marks) was walked again for each of its
