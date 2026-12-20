@@ -281,6 +281,10 @@ impl Writer<'_> {
             escape_rtf(alt)
         };
         if src.is_empty() {
+            // A lazy src that could not be made was logged where it failed.
+            if rc.lazy_src.is_some() {
+                return escape_rtf(alt);
+            }
             return fail("image with no src".into());
         }
         let loaded = if src.starts_with("data:") {

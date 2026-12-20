@@ -349,6 +349,10 @@ impl<'a> Writer<'a> {
             alt.to_string()
         };
         if src.is_empty() {
+            // A lazy src that could not be made was logged where it failed.
+            if rc.lazy_src.is_some() {
+                return alt.to_string();
+            }
             return fail("image with no src".into());
         }
         let known = self.media.borrow().by_src.get(src).copied();

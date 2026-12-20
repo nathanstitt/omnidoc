@@ -1377,6 +1377,41 @@ mod tests {
         }
     }
 
+    // An image whose lazy src cannot be made (here its JBIG2 decode passes
+    // the memory limit) is logged where it fails; the DOCX, RTF and PPTX
+    // writers keep its alt text with no second warning, and the DOCX body
+    // has no empty paragraph for it.
+    #[test]
+    fn a_failed_lazy_image_is_not_logged_again_by_the_writers() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fuzz_regressions/open_pdf-5.bin"
+        );
+        let doc = Document::open_bytes_as(
+            Format::Pdf,
+            std::fs::read(path).unwrap(),
+            OpenOptions::new(),
+        )
+        .unwrap();
+        for to in [Format::Docx, Format::Rtf, Format::Pptx] {
+            let mut out = Vec::new();
+            let (res, logs) =
+                omnidoc_testlog::messages(|| doc.write(&mut out, to, &ConvertOptions::default()));
+            res.unwrap();
+            let again = logs.iter().find(|m| m.contains("image with no src"));
+            assert_eq!(again, None, "{to}: {logs:?}");
+            if to == Format::Docx {
+                let zip = omnidoc_zip::Archive::new(&out).unwrap();
+                let part = zip.files.iter().find(|f| f.name == b"word/document.xml");
+                let xml = zip.read(part.unwrap(), 1 << 24).unwrap();
+                // The paragraph of the failed image is empty, and the
+                // writer leaves it out.
+                let xml = String::from_utf8_lossy(&xml);
+                assert!(!xml.contains("<w:p>") && !xml.contains("<w:p "), "{xml}");
+            }
+        }
+    }
+
     #[test]
     fn odf_input_that_is_not_a_zip_is_a_read_error() {
         for format in [Format::Odt, Format::Ods, Format::Odp] {
