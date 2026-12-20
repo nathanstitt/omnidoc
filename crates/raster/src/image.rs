@@ -584,8 +584,11 @@ const JBIG2_PAGE_BITMAPS: usize = 4;
 /// symbols of its dictionaries and the patterns of a halftone region. The
 /// symbols of a valid dictionary are the shapes of glyphs, small next to
 /// the page (those of jbig2-scan.pdf hold 45 000 pixels for a page of 8.4
-/// million).
-const JBIG2_EXTRA_BYTES: usize = 16 << 20;
+/// million). A global dictionary of a whole book (jbig2enc `-s -p`) holds
+/// about 140 to 200 bytes for each symbol for Latin text at 300 dpi, and
+/// about 900 bytes for CJK at 600 dpi, so 32 MiB keeps about 35 000 CJK
+/// symbols.
+const JBIG2_EXTRA_BYTES: usize = 32 << 20;
 
 /// The bounds of one JBIG2 decode.
 #[derive(Debug, Clone, Copy)]
@@ -1304,7 +1307,7 @@ mod tests {
         let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-5.bin");
         let (w, h) = (2550, 3305);
         let max_bytes = Jbig2Budget::of(w, h).max_bytes;
-        assert_eq!(max_bytes, 4 * 80 * 4 * 3305 + (16 << 20));
+        assert_eq!(max_bytes, 4 * 80 * 4 * 3305 + (32 << 20));
         let (res, logs) =
             omnidoc_testlog::messages(|| decode_jbig2(jbig2_stream(&pdf), None, w, h));
         assert!(

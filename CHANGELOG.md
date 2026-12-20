@@ -101,10 +101,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the image fails to decode with a warning.
 - A JBIG2 image whose symbol dictionary went on past the end of its data decoded symbols of 2.8
   billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The
-  decoder may now hold at most four page bitmaps and 16 MiB more at once (`memory_limit` of
+  decoder may now hold at most four page bitmaps and 32 MiB more at once (`memory_limit` of
   `hayro-jbig2`, which was 1 GiB); over it the image fails to decode with a warning. A page
   bitmap counts at most as that of the largest image (2^27 pixels), so a declared size cannot
-  take the limit past 80 MiB.
+  take the limit past 96 MiB.
 - The CSV and TSV readers pad each row to the widest row, and each place is a bordered cell of
   the layout, but no budget counted them: a 30 KB TSV with one row of 47 fields laid out 24 800
   cells (11 s in the fuzz build), and a ragged CSV of 400 KB padded 10^10 places before any
