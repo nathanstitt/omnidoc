@@ -1164,8 +1164,9 @@ bullet's design rationale is in its PR:
 `Format::Csv`/`Format::Tsv`, `Document::write_csv`/`write_tsv`, `CsvOptions`):
 
 - Input: a port of the Go `encoding/csv` rules (lazy quotes, ragged rows padded, BOM/CRLF) becomes an HTML table
-  with the first row as header, through the reflow pipeline. The padded table (rows x the widest row) counts
-  against the sheet cell budget (`OpenOptions::sheet_cell_budget`), checked before the padding. CSV and TSV are distinct formats, so
+  with the first row as header, through the reflow pipeline. The padded table (rows x the
+  widest row) counts against the sheet cell budget (`OpenOptions::sheet_cell_budget`), checked
+  before the padding. CSV and TSV are distinct formats, so
   csv ⇄ tsv are real conversions; detection is extension-only. Output: a tables-only structure
   writer over the boxwalk occupancy grid. Spans are duplicated (the GFM strategy), multiple tables
   are blank-line separated, prose is dropped and logged, and table-less documents produce empty
@@ -1193,16 +1194,17 @@ bullet's design rationale is in its PR:
   of the file, plus one blank cell for each row or column style and one for the rest of the used
   range. A sheet of one cell at XFD1048576 is one cell, so the XLSX and XLS readers have no cap on
   a used range.
-- **Sheet cell budget** (`OpenOptions::sheet_cell_budget`, XLSX, XLS, CSV and TSV input): the most cells
-  that the rendered sheets may lay out, summed over the sheets. The frontend writes each place of
-  a used range as a bordered `td`, so the count is the count of laid-out cells, not of cells with
-  content. Over the budget, the open fails before the layout with the `GridTooLarge { rows, cols,
-  limit }` error of the reader (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`): the used range of
-  the sheet that passed the budget, and the budget. The areas of the merges of the sheets (each
-  clipped to its used range) are a second sum against the same budget, checked before a place of
-  a merge is written: a valid sheet's merges cover its range once at most, so only a sheet with
-  overlapping merges passes it. The default is `omnidoc_xlsx::MAX_GRID_CELLS`
-  (2^23 cells); the fuzz targets set 3 000.
+- **Sheet cell budget** (`OpenOptions::sheet_cell_budget`, XLSX, XLS, CSV and TSV input): the
+  most cells that the rendered sheets may lay out, summed over the sheets. The frontend writes
+  each place of a used range as a bordered `td`, so the count is the count of laid-out cells, not
+  of cells with content. Over the budget, the open fails before the layout with the
+  `GridTooLarge { rows, cols, limit }` error of the reader (`omnidoc_xlsx::Error` or
+  `omnidoc_xls::Error`; for CSV and TSV, `omnidoc_xlsx::Error` as the source of "read CSV" or
+  "read TSV"): the used range of the sheet that passed the budget, and the budget. The areas of
+  the merges of the sheets (each clipped to its used range) are a second sum against the same
+  budget, checked before a place of a merge is written: a valid sheet's merges cover its range
+  once at most, so only a sheet with overlapping merges passes it. The default is
+  `omnidoc_xlsx::MAX_GRID_CELLS` (2^23 cells); the fuzz targets set 3 000.
 
 **XLSX output** (`crates/omnidoc/src/write/xlsx.rs`, `Document::write_xlsx`, `XlsxOptions`, `convert.. out.xlsx`):
 
