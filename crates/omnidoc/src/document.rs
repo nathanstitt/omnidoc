@@ -200,7 +200,8 @@ impl OpenOptions {
     /// that cover its range once at most, so only overlapping merges pass
     /// it. A CSV or TSV input is one sheet: its rows are padded to the
     /// widest, so it lays out rows x widest-row cells; over the budget its
-    /// open fails with `omnidoc_xlsx::Error::GridTooLarge`. The default is
+    /// open fails with the error "read CSV" (or "read TSV"), whose source is
+    /// `omnidoc_xlsx::Error::GridTooLarge`. The default is
     /// `omnidoc_xlsx::MAX_GRID_CELLS`.
     pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
         self.sheet_cell_budget = cells;
@@ -1012,8 +1013,8 @@ pub(crate) fn open_detected(
             let limit = opts.sheet_cell_budget;
             if rows.len().saturating_mul(cols) > limit {
                 let rows = rows.len();
-                let error = omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit };
-                return Err(Repr::Xlsx(error).into());
+                let source = omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit };
+                return Err(Repr::Separated { format, source }.into());
             }
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }

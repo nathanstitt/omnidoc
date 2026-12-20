@@ -158,6 +158,14 @@ pub(crate) enum Repr {
     Xlsx(#[source] omnidoc_xlsx::Error),
     #[error("read XLS")]
     Xls(#[source] omnidoc_xls::Error),
+    /// A CSV or TSV input past the sheet cell budget: the source is the
+    /// `GridTooLarge` error of the sheet budget.
+    #[error("read {}", .format.as_str().to_ascii_uppercase())]
+    Separated {
+        format: Format,
+        #[source]
+        source: omnidoc_xlsx::Error,
+    },
     #[error("read RTF")]
     Rtf(#[source] crate::rtf::NotRtf),
     #[error("read DOCX")]

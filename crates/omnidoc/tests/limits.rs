@@ -162,6 +162,9 @@ fn a_csv_over_the_cell_budget_does_not_open() {
         let res = open(1999);
         let over = res.as_ref().err().and_then(grid_too_large);
         assert_eq!(over, Some((100, 20, 1999)), "{format}: {:?}", res.err());
+        let text = res.err().map(|e| e.to_string());
+        let want = format!("read {}", format.as_str().to_ascii_uppercase());
+        assert_eq!(text, Some(want));
         assert!(open(2000).is_ok(), "{format}");
     }
 }

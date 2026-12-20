@@ -109,7 +109,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the layout, but no budget counted them: a 30 KB TSV with one row of 47 fields laid out 24 800
   cells (11 s in the fuzz build), and a ragged CSV of 400 KB padded 10^10 places before any
   check. The padded table now counts against `OpenOptions::sheet_cell_budget`, checked before
-  the padding; over it the open fails with `omnidoc_xlsx::Error::GridTooLarge`.
+  the padding; over it the open fails with "read CSV" (or "read TSV"), whose source is
+  `omnidoc_xlsx::Error::GridTooLarge`.
 
 ### Performance
 
