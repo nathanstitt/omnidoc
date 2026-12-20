@@ -48,6 +48,18 @@ jobs:
         # fails, and hides the failures of the others.
         run: cargo test --workspace --locked --no-fail-fast
 
+      # The JSON forms of the models, read by a serde_json with
+      # `arbitrary_precision` (a host can turn it on for the whole build).
+      # Its own crate, so that the feature does not reach the workspace.
+      - name: Lint the arbitrary_precision tests
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo fmt --manifest-path tests/serde-arbitrary-precision/Cargo.toml --check
+          cargo clippy --manifest-path tests/serde-arbitrary-precision/Cargo.toml --all-targets --locked -- -D warnings
+
+      - name: Test the model forms with arbitrary_precision
+        run: cargo test --manifest-path tests/serde-arbitrary-precision/Cargo.toml --locked --no-fail-fast
+
   # The embedded target (armv7, 32-bit `usize`) must build. `ring` compiles C,
   # so the check needs a cross C compiler.
   armv7:

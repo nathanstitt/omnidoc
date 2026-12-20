@@ -1,0 +1,20 @@
+# The JSON forms of the xlsx and docx models, read by a serde_json with
+# `arbitrary_precision`. That feature changes how serde_json gives a number
+# to a deserializer, and Cargo turns it on for each crate of a build when one
+# crate asks for it. This crate is not a member of the workspace, so the
+# feature does not reach the other tests. CI runs it with
+# `cargo test --manifest-path tests/serde-arbitrary-precision/Cargo.toml`.
+[package]
+name = "serde-arbitrary-precision"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+omnidoc-xlsx = { path = "../../crates/xlsx", features = ["serde"] }
+omnidoc-docx = { path = "../../crates/docx", features = ["serde"] }
+serde = "1"
+serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtrip"] }

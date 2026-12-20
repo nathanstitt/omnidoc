@@ -8,6 +8,15 @@ latest release receives fixes.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The JSON form of the xlsx model did not read when the build had the feature
+  `arbitrary_precision` of `serde_json` on: that feature gives a number to a float field as a
+  one-key map, and each float field refused it (the first was `defaultFont.size`). A float field
+  now takes that map, and only the text of a JSON number in it.
+
 ## [2.0.0] — 2026-12-05
 
 A Rust workspace replaces the Go module. The record of the port is in
