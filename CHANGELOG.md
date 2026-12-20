@@ -96,7 +96,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (28 s for a 9 KB PDF). `hayro-jbig2` is 0.5, which stops at as many empty height classes as
   new symbols, and the decode of a JBIG2 image has a work budget: 64 units (about one decoded
   pixel each) for each pixel of the image, at least 2^26, and an allowance for the checks of
-  the decoder at each row (16 for each row of the image) and segment (4096). Over the budget
+  the decoder at each row (one for each row of the image, or one for each 1024 pixels if more,
+  at most 16 for each row) and segment (4096). Over the budget
   the image fails to decode with a warning.
 - A JBIG2 image whose symbol dictionary went on past the end of its data decoded symbols of 2.8
   billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The

@@ -543,25 +543,37 @@ const JBIG2_MIN_WORK: u64 = 1 << 26;
 /// image, and each group of rows of some regions.
 const JBIG2_WORK_PER_CHECK: u64 = 1 << 16;
 
-/// The checks that the budget allows for each row of the image: the rows
-/// of an MMR region, and of the collective bitmaps of a Huffman symbol
-/// dictionary.
+/// The checks that the budget allows at most for each row of the image:
+/// the rows of an MMR region, and of the collective bitmaps of a Huffman
+/// symbol dictionary.
 const JBIG2_CHECKS_PER_ROW: u64 = 16;
+
+/// The pixels of the image for each check of the row allowance, above one
+/// check for each row. The decoder frees the memory of a segment at its
+/// end, so a row allowance of 16 checks for each row let 16 MMR regions
+/// over all of the page decode (each makes a check at each row), and its
+/// checks also count for arithmetic work: about 7 times the 64 units a
+/// pixel of a wide page.
+const JBIG2_PIXELS_PER_ROW_CHECK: u64 = 1024;
 
 /// The checks that the budget allows for the segments and the bitplanes.
 const JBIG2_FIXED_CHECKS: u64 = 4096;
 
 /// The work budget of a JBIG2 image of `w` by `h` pixels, in checks of the
-/// decoder: the checks of the work, and those for the rows and the
-/// segments.
+/// decoder: the checks of the work, and those for the rows (one for each
+/// row, or one for each `JBIG2_PIXELS_PER_ROW_CHECK` pixels if more, at
+/// most `JBIG2_CHECKS_PER_ROW` for each row) and the segments.
 fn jbig2_work_checks(w: usize, h: usize) -> u64 {
-    let pixels = (w as u64).saturating_mul(h as u64);
+    let (w, h) = (w as u64, h as u64);
+    let pixels = w.saturating_mul(h);
     let work = pixels
         .saturating_mul(JBIG2_WORK_PER_PIXEL)
         .max(JBIG2_MIN_WORK)
         / JBIG2_WORK_PER_CHECK;
-    work.saturating_add((h as u64).saturating_mul(JBIG2_CHECKS_PER_ROW))
-        .saturating_add(JBIG2_FIXED_CHECKS)
+    let rows = (pixels / JBIG2_PIXELS_PER_ROW_CHECK)
+        .max(h)
+        .min(h.saturating_mul(JBIG2_CHECKS_PER_ROW));
+    work.saturating_add(rows).saturating_add(JBIG2_FIXED_CHECKS)
 }
 
 /// The bitmaps of the image that a JBIG2 decode may hold at once: the page,
@@ -1114,8 +1126,14 @@ mod tests {
     /// one immediate generic region over all of it, MMR coded: each row is
     /// one V0 code (bit 1), a white row like the white reference row.
     fn jbig2_mmr_white_page(w: u32, h: u32) -> Vec<u8> {
+        jbig2_mmr_white_regions(w, h, 1)
+    }
+
+    /// [`jbig2_mmr_white_page`] with `n` such regions, each over all of the
+    /// page.
+    fn jbig2_mmr_white_regions(w: u32, h: u32, n: u32) -> Vec<u8> {
         let mut data = jbig2_blank_page(w, h, false);
-        // Take off the end-of-page segment; it goes after the region.
+        // Take off the end-of-page segment; it goes after the regions.
         data.truncate(data.len() - 11);
         let mut region = Vec::new();
         region.extend_from_slice(&w.to_be_bytes());
@@ -1124,11 +1142,44 @@ mod tests {
         region.push(0); // combination operator OR
         region.push(1); // MMR
         region.extend(std::iter::repeat_n(0xFF, h.div_ceil(8) as usize));
-        data.extend_from_slice(&[0, 0, 0, 1, 38, 0, 1]); // immediate lossless generic region
-        data.extend_from_slice(&(region.len() as u32).to_be_bytes());
-        data.extend_from_slice(&region);
-        data.extend_from_slice(&[0, 0, 0, 2, 49, 0, 1, 0, 0, 0, 0]); // end of page
+        for i in 1..=n {
+            data.extend_from_slice(&i.to_be_bytes());
+            data.extend_from_slice(&[38, 0, 1]); // immediate lossless generic region
+            data.extend_from_slice(&(region.len() as u32).to_be_bytes());
+            data.extend_from_slice(&region);
+        }
+        data.extend_from_slice(&(n + 1).to_be_bytes());
+        data.extend_from_slice(&[49, 0, 1, 0, 0, 0, 0]); // end of page
         data
+    }
+
+    // An MMR region makes a check at each row, and the decoder frees the
+    // memory of a segment at its end, so regions over all of the page can
+    // follow one another within the memory limit. The row allowance of 16
+    // checks for each row let 16 such regions decode (about 3330 checks
+    // each for 2550 x 3305); the allowance now follows the pixels too, so
+    // a page holds about one.
+    #[test]
+    fn many_mmr_regions_over_a_page_pass_the_work_budget() {
+        let (w, h) = (2550, 3305);
+        let one = decode_jbig2(
+            &jbig2_mmr_white_regions(w, h, 1),
+            None,
+            w as usize,
+            h as usize,
+        );
+        assert!(one.is_ok(), "{:?}", one.err());
+        let eight = decode_jbig2(
+            &jbig2_mmr_white_regions(w, h, 8),
+            None,
+            w as usize,
+            h as usize,
+        );
+        assert!(
+            matches!(eight, Err(ImageError::Jbig2WorkBudget { .. })),
+            "{:?}",
+            eight.err()
+        );
     }
 
     // The decoder also checks its budget at each row of an MMR region, at
