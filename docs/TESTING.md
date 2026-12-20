@@ -34,6 +34,13 @@ Windows, `cargo check` for `armv7-unknown-linux-gnueabihf`, and `cargo audit`. S
   - `crates/omnidoc/tests/open_url.rs`: `Document::open_url` against a local server.
   - `crates/omnidoc/tests/os_fonts.rs`: the installed fonts and the bundled fonts for a
     document opened from a file.
+- **The JSON forms with `arbitrary_precision`** (`tests/serde-arbitrary-precision/`): the
+  xlsx and docx models of each fixture, read back by a `serde_json` with the feature
+  `arbitrary_precision`, also with the keys of each object in reverse order. The feature
+  changes how serde_json gives numbers to a deserializer, and Cargo turns it on for each
+  crate of a build, so this crate is not a member of the workspace. Run it with
+  `cargo test --manifest-path tests/serde-arbitrary-precision/Cargo.toml`. CI runs it, with
+  its own fmt and clippy.
 - **Snapshot tests** (`crates/omnidoc/tests/corpus.rs`) open each document of the corpus in
   `testdata/` and compare its rasters, its Markdown and text output and its log with the
   recorded snapshots in `testdata/snapshots/`. A change that must not change output leaves

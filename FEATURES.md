@@ -860,7 +860,10 @@ bullet's design rationale is in its PR:
   A finite float is a JSON number; NaN and the two infinities are the texts `"NaN"`,
   `"Infinity"` and `"-Infinity"`, and the reader refuses any other text in a float field. A
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
-  float can change by 1 ULP (`JSON.parse` of JavaScript is exact).
+  float can change by 1 ULP (`JSON.parse` of JavaScript is exact). The form also reads with the
+  feature `arbitrary_precision` of `serde_json` on (which Cargo turns on for the whole build when
+  one crate asks for it), in any key order; `tests/serde-arbitrary-precision` (a crate outside
+  the workspace, run by CI) checks this for each fixture.
   `crates/docx/tests/serde_golden.json` and `crates/xlsx/tests/serde_golden.json` pin the form.
 - **`omnidoc_xlsx::File::apply_workbook`** makes an editor file hold a whole `Workbook`: sheets
   (add, delete, rename, order, visibility), cell values, formulas and styles, merges, row and

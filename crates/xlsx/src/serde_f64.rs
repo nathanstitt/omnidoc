@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::{Error, Visitor};
+use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserializer, Serialize, Serializer};
 
 pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
@@ -27,7 +27,7 @@ pub fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::
 
 struct FloatVisitor;
 
-impl Visitor<'_> for FloatVisitor {
+impl<'de> Visitor<'de> for FloatVisitor {
     type Value = f64;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -54,7 +54,38 @@ impl Visitor<'_> for FloatVisitor {
             _ => Err(E::invalid_value(serde::de::Unexpected::Str(v), &self)),
         }
     }
+
+    /// A number of a serde_json with `arbitrary_precision`: Cargo turns the
+    /// feature on for each crate of a build when one crate asks for it, and
+    /// then `deserialize_any` gives each number as the one-key map
+    /// `{"$serde_json::private::Number": "<text of the number>"}`.
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<f64, A::Error> {
+        let key: Option<String> = map.next_key()?;
+        if key.as_deref() != Some(SERDE_JSON_NUMBER) {
+            return Err(A::Error::invalid_type(serde::de::Unexpected::Map, &self));
+        }
+        let text: String = map.next_value()?;
+        if map.next_key::<String>()?.is_some() {
+            return Err(A::Error::invalid_type(serde::de::Unexpected::Map, &self));
+        }
+        // Only the text of a JSON number: `str::parse` also takes "inf" and
+        // "NaN", which the map of a hostile input could hold.
+        let is_json_number = text.starts_with(|c: char| c == '-' || c.is_ascii_digit())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'+' | b'.' | b'e' | b'E'));
+        match text.parse::<f64>() {
+            Ok(v) if is_json_number => Ok(v),
+            _ => Err(A::Error::invalid_value(
+                serde::de::Unexpected::Str(&text),
+                &self,
+            )),
+        }
+    }
 }
+
+/// The key of the map form of a number (see [`FloatVisitor::visit_map`]).
+const SERDE_JSON_NUMBER: &str = "$serde_json::private::Number";
 
 pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
     deserializer.deserialize_any(FloatVisitor)

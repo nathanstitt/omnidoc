@@ -3,6 +3,7 @@
 
 # Build output
 /target/
+/tests/serde-arbitrary-precision/target/
 /dist/
 /node_modules/
 
