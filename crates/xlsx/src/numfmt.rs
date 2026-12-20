@@ -53,12 +53,11 @@ pub fn builtin_display(id: i64) -> Option<&'static str> {
 /// Serial 0 of the date system: 1899-12-30 (so that each serial from
 /// 1900-03-01 is correct, with the Lotus leap day of 1900) or 1904-01-01.
 pub fn epoch(date1904: bool) -> DateTime {
-    let (y, m, d) = if date1904 {
-        (1904, 1, 1)
+    if date1904 {
+        DateTime::EXCEL_1904
     } else {
-        (1899, 12, 30)
-    };
-    DateTime::new(y, m, d, 0, 0, 0, 0).expect("the epoch is in the range of a time")
+        DateTime::EXCEL_1900
+    }
 }
 
 /// The serials of a date, from -9999-01-01 to before 10000-01-01

@@ -6,14 +6,13 @@ pub fn column_name(col: i64) -> String {
         return String::new();
     }
     let mut col = col;
-    let mut out = Vec::new();
+    let mut out = String::new();
     while col > 0 {
         col -= 1;
-        out.push(b'A' + (col % 26) as u8);
+        out.push(char::from(b'A' + (col % 26) as u8));
         col /= 26;
     }
-    out.reverse();
-    String::from_utf8(out).expect("ASCII")
+    out.chars().rev().collect()
 }
 
 /// The A1 text of a one-based cell; "" when one is below 1.

@@ -411,7 +411,7 @@ impl File {
                 ch.tag == "Relationship" && ch.attr_or("Id", "") == rid
             });
         }
-        self.root_mut(WORKBOOK)?.remove_child_named("pivotCaches");
+        super::remove_children(self.root_mut(WORKBOOK)?, |e| e.tag == "pivotCaches");
         Ok(())
     }
 
@@ -633,8 +633,16 @@ impl File {
     pub fn set_defined_names(&mut self, names: &[DefinedName]) -> Result<(), Error> {
         let wb = self.root_mut(WORKBOOK)?;
         if names.is_empty() {
-            wb.remove_child_named("definedNames");
+            super::remove_children(wb, |e| e.tag == "definedNames");
             return Ok(());
+        }
+        // One container holds the names; the repeats of a damaged file go.
+        let repeats: Vec<usize> = super::indexed(wb, "definedNames")
+            .skip(1)
+            .map(|(i, _)| i)
+            .collect();
+        for at in repeats.into_iter().rev() {
+            wb.remove_at(at);
         }
         let container_prefix = wb.child("definedNames").unwrap_or(wb).space.clone();
         let dn = wb.ensure_child_in_order("definedNames", WORKBOOK_ORDER);
@@ -1058,6 +1066,54 @@ impl SheetEdit<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn workbook_with(f: &mut File, body: &str) {
+        let wb = format!(r#"<workbook {SPREADSHEET_MAIN_XNS}><sheets/>{body}</workbook>"#);
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+    }
+
+    fn count(f: &mut File, tag: &str) -> usize {
+        f.root(WORKBOOK).unwrap().children_named(tag).count()
+    }
+
+    #[test]
+    fn removing_pivot_tables_removes_repeated_pivot_caches() {
+        let mut f = File::new();
+        workbook_with(
+            &mut f,
+            r#"<pivotCaches/><pivotCaches><pivotCache cacheId="1" r:id="rId9"/></pivotCaches>"#,
+        );
+        f.remove_pivot_tables().unwrap();
+        assert_eq!(count(&mut f, "pivotCaches"), 0);
+    }
+
+    #[test]
+    fn setting_no_defined_names_removes_repeated_containers() {
+        let mut f = File::new();
+        workbook_with(
+            &mut f,
+            r#"<definedNames><definedName name="A">1</definedName></definedNames><definedNames><definedName name="B">2</definedName></definedNames>"#,
+        );
+        f.set_defined_names(&[]).unwrap();
+        assert_eq!(count(&mut f, "definedNames"), 0);
+    }
+
+    #[test]
+    fn setting_defined_names_leaves_one_container() {
+        let mut f = File::new();
+        workbook_with(
+            &mut f,
+            r#"<definedNames><definedName name="A">1</definedName></definedNames><definedNames><definedName name="B">2</definedName></definedNames>"#,
+        );
+        let names = [DefinedName {
+            name: "C".into(),
+            refers_to: "3".into(),
+            ..DefinedName::default()
+        }];
+        f.set_defined_names(&names).unwrap();
+        assert_eq!(count(&mut f, "definedNames"), 1);
+        assert_eq!(f.defined_names(), names);
+    }
 
     #[test]
     fn editing_a_range_preserves_attributes_on_each_defined_name() {

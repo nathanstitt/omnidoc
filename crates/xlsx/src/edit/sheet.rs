@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use omnidoc_xml::number::{format_g, parse_float};
 
-use super::{found, found_mut, remove_children, File};
+use super::{found_mut, indexed, remove_children, File};
 use crate::coords::{cell_ref, parse_range, Range};
 use crate::dom::Element;
 use crate::parse::{
@@ -183,21 +183,16 @@ impl<'a> SheetEdit<'a> {
             return;
         };
         if rgb.is_empty() {
-            if let Some(i) = root.index_of("sheetPr") {
-                let pr = found_mut(root, i);
-                pr.remove_child_named("tabColor");
+            if let Some(pr) = root.child_mut("sheetPr") {
+                remove_children(pr, |e| e.tag == "tabColor");
                 if pr.elements().next().is_none() && pr.attrs.is_empty() {
-                    root.remove_at(i);
+                    root.remove_child_named("sheetPr");
                 }
             }
             return;
         }
         let pr = root.ensure_child_in_order("sheetPr", WORKSHEET_ORDER);
-        let tc = match pr.index_of("tabColor") {
-            Some(i) => found_mut(pr, i),
-            // tabColor comes before the other children of sheetPr.
-            None => pr.insert_child_at(0, Element::new("tabColor")),
-        };
+        let tc = pr.ensure_child_in_order("tabColor", &["tabColor", "outlinePr", "pageSetUpPr"]);
         tc.create_attr("rgb", &format!("FF{}", omnidoc_xml::case::to_upper(rgb)));
     }
 
@@ -229,15 +224,12 @@ impl<'a> SheetEdit<'a> {
         }
         let root = self.doc_mut()?;
         let views = root.ensure_child_in_order("sheetViews", WORKSHEET_ORDER);
-        let view = match views.index_of("sheetView") {
-            Some(i) => found_mut(views, i),
-            None => {
-                let v = views.create_element("sheetView");
-                v.create_attr("workbookViewId", "0");
-                v
-            }
-        };
-        view.remove_child_named("pane");
+        let created = views.index_of("sheetView").is_none();
+        let view = views.ensure_child_in_order("sheetView", &["sheetView", "extLst"]);
+        if created {
+            view.create_attr("workbookViewId", "0");
+        }
+        remove_children(view, |e| e.tag == "pane");
         if rows == 0 && cols == 0 {
             return Ok(());
         }
@@ -383,14 +375,14 @@ impl<'a> SheetEdit<'a> {
     fn sheet_format_pr(&mut self) -> Result<&mut Element, Error> {
         let font = self.file.default_font();
         let root = self.doc_mut()?;
-        if let Some(i) = root.index_of("sheetFormatPr") {
-            return Ok(found_mut(root, i));
-        }
+        let created = root.index_of("sheetFormatPr").is_none();
         let pr = root.ensure_child_in_order("sheetFormatPr", WORKSHEET_ORDER);
-        pr.create_attr(
-            "defaultRowHeight",
-            &numfmt::general(crate::colwidth::excel_default_row_height(&font)),
-        );
+        if created {
+            pr.create_attr(
+                "defaultRowHeight",
+                &numfmt::general(crate::colwidth::excel_default_row_height(&font)),
+            );
+        }
         Ok(pr)
     }
 
@@ -413,7 +405,7 @@ impl<'a> SheetEdit<'a> {
         let Ok(root) = self.doc_mut() else {
             return;
         };
-        root.remove_child_named("mergeCells");
+        remove_children(root, |e| e.tag == "mergeCells");
         if ranges.is_empty() {
             return;
         }
@@ -495,7 +487,7 @@ impl<'a> SheetEdit<'a> {
             return Ok(());
         };
         if let Some(i) = row_index(sd, row) {
-            let el = found_mut(sd, i);
+            let el = found_mut(sd, i)?;
             el.remove_attr("hidden");
             if is_bare_row(el) {
                 sd.remove_at(i);
@@ -527,7 +519,7 @@ impl<'a> SheetEdit<'a> {
         let root = self.doc_mut()?;
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
         let el = match isolate_col(cols, col) {
-            Some(i) => found_mut(cols, i),
+            Some(i) => found_mut(cols, i)?,
             None => {
                 let mut el = Element::new("col");
                 el.create_attr("min", &col.to_string());
@@ -551,9 +543,9 @@ impl<'a> SheetEdit<'a> {
         let Some(ci) = root.index_of("cols") else {
             return Ok(());
         };
-        let cols = found_mut(root, ci);
+        let cols = found_mut(root, ci)?;
         if let Some(i) = isolate_col(cols, col) {
-            let el = found_mut(cols, i);
+            let el = found_mut(cols, i)?;
             el.remove_attr("width");
             el.remove_attr("customWidth");
             if is_default_col(el, "") {
@@ -575,7 +567,7 @@ impl<'a> SheetEdit<'a> {
         let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
-        let el = col_with_width(cols, col, &default_width);
+        let el = col_with_width(cols, col, &default_width)?;
         el.create_attr("style", &idx.to_string());
         Ok(())
     }
@@ -589,9 +581,9 @@ impl<'a> SheetEdit<'a> {
         let Some(ci) = root.index_of("cols") else {
             return Ok(());
         };
-        let cols = found_mut(root, ci);
+        let cols = found_mut(root, ci)?;
         if let Some(i) = isolate_col(cols, col) {
-            let el = found_mut(cols, i);
+            let el = found_mut(cols, i)?;
             el.remove_attr("style");
             if is_default_col(el, &default_width) {
                 cols.remove_at(i);
@@ -625,9 +617,9 @@ impl<'a> SheetEdit<'a> {
             let Some(ci) = root.index_of("cols") else {
                 return Ok(());
             };
-            let cols = found_mut(root, ci);
+            let cols = found_mut(root, ci)?;
             if let Some(i) = isolate_col(cols, col) {
-                let c = found_mut(cols, i);
+                let c = found_mut(cols, i)?;
                 c.remove_attr("hidden");
                 if is_default_col(c, &default_width) {
                     cols.remove_at(i);
@@ -639,7 +631,7 @@ impl<'a> SheetEdit<'a> {
             return Ok(());
         }
         let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
-        let c = col_with_width(cols, col, &default_width);
+        let c = col_with_width(cols, col, &default_width)?;
         c.create_attr("hidden", "1");
         Ok(())
     }
@@ -675,14 +667,19 @@ impl<'a> SheetEdit<'a> {
             .doc_mut()?
             .ensure_child_in_order("sheetData", WORKSHEET_ORDER);
         let mut before = None;
-        for i in sd.indices_named("row") {
-            let n = int_or_limit(found(sd, i).attr_or("r", "0"));
+        let mut hit = None;
+        for (i, el) in indexed(sd, "row") {
+            let n = int_or_limit(el.attr_or("r", "0"));
             if n == row {
-                return Ok(found_mut(sd, i));
+                hit = Some(i);
+                break;
             }
             if n > row && before.is_none() {
                 before = Some(i);
             }
+        }
+        if let Some(i) = hit {
+            return found_mut(sd, i);
         }
         let mut el = Element::new("row");
         el.create_attr("r", &row.to_string());
@@ -698,7 +695,7 @@ impl<'a> SheetEdit<'a> {
         self.ensure_row(row)?;
         self.file.invalidate_calc();
         let row_el = self.ensure_row(row)?;
-        let c = ensure_cell(row_el, row, col);
+        let c = ensure_cell(row_el, row, col)?;
         reset_cell(c);
         Ok(c)
     }
@@ -787,7 +784,7 @@ impl<'a> SheetEdit<'a> {
     ) -> Result<(), Error> {
         let form = cached_form(cached, self.file.date1904())?;
         check_cell(row, col)?;
-        let c = ensure_cell(self.ensure_row(row)?, row, col);
+        let c = ensure_cell(self.ensure_row(row)?, row, col)?;
         remove_children(c, |e| matches!(e.tag.as_str(), "v" | "is"));
         c.remove_attr("t");
         put_cached(c, form);
@@ -807,15 +804,16 @@ impl<'a> SheetEdit<'a> {
         let Some(sd) = self.sheet_data_mut() else {
             return;
         };
-        let Some(ri) = row_index(sd, row) else {
+        let Some(r) = row_element_mut(sd, row) else {
             return;
         };
-        let r = found_mut(sd, ri);
         if let Some(ci) = find_cell(r, row, col) {
             r.remove_at(ci);
         }
         if is_bare_row(r) {
-            sd.remove_at(ri);
+            if let Some(ri) = row_index(sd, row) {
+                sd.remove_at(ri);
+            }
         }
     }
 
@@ -827,10 +825,8 @@ impl<'a> SheetEdit<'a> {
         if !exists {
             return;
         }
-        if let Some(r) = self.row_mut(row) {
-            if let Some(i) = find_cell(r, row, col) {
-                reset_cell(found_mut(r, i));
-            }
+        if let Some(c) = self.row_mut(row).and_then(|r| find_cell_mut(r, row, col)) {
+            reset_cell(c);
         }
         self.file.invalidate_calc();
     }
@@ -981,7 +977,7 @@ impl<'a> SheetEdit<'a> {
         };
         if let Some(r) = self.row_mut(row) {
             if let Some(i) = find_cell(r, row, col) {
-                found_mut(r, i).create_attr("s", &s.to_string());
+                found_mut(r, i)?.create_attr("s", &s.to_string());
             }
         }
         Ok(())
@@ -1134,9 +1130,23 @@ fn active_pane(rows: i64, cols: i64) -> &'static str {
 
 /// The token index of the row element of a one-based row.
 fn row_index(sd: &Element, row: i64) -> Option<usize> {
-    sd.indices_named("row")
-        .into_iter()
-        .find(|&i| int_or_limit(found(sd, i).attr_or("r", "0")) == row)
+    indexed(sd, "row")
+        .find(|(_, el)| int_or_limit(el.attr_or("r", "0")) == row)
+        .map(|(i, _)| i)
+}
+
+/// The row element of a one-based row, for a change.
+fn row_element_mut(sd: &mut Element, row: i64) -> Option<&mut Element> {
+    sd.elements_mut()
+        .find(|e| e.tag == "row" && int_or_limit(e.attr_or("r", "0")) == row)
+}
+
+/// The cell element with the reference, for a change.
+fn find_cell_mut(row_el: &mut Element, row: i64, col: i64) -> Option<&mut Element> {
+    let want = cell_ref(row, col);
+    row_el
+        .elements_mut()
+        .find(|e| e.tag == "c" && e.attr_or("r", "") == want)
 }
 
 /// True for a row element with no cells and no attribute but `r`
@@ -1155,10 +1165,12 @@ fn col_span(c: &Element) -> (i64, i64) {
 
 /// The token index of the first `col` that covers `col`.
 fn find_col(cols: &Element, col: i64) -> Option<usize> {
-    cols.indices_named("col").into_iter().find(|&i| {
-        let (lo, hi) = col_span(found(cols, i));
-        col >= lo && col <= hi
-    })
+    indexed(cols, "col")
+        .find(|(_, c)| {
+            let (lo, hi) = col_span(c);
+            col >= lo && col <= hi
+        })
+        .map(|(i, _)| i)
 }
 
 /// Splits the range that covers `col` so that `col` has its own `col`
@@ -1193,11 +1205,10 @@ fn isolate_col(cols: &mut Element, col: i64) -> Option<usize> {
 /// Inserts a `col` element before the first range that starts after it.
 fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
     let (lo, _) = col_span(&el);
-    match cols
-        .indices_named("col")
-        .into_iter()
-        .find(|&i| col_span(found(cols, i)).0 > lo)
-    {
+    let before = indexed(cols, "col")
+        .find(|(_, c)| col_span(c).0 > lo)
+        .map(|(i, _)| i);
+    match before {
         Some(i) => cols.insert_child_at(i, el),
         None => cols.add_child(el),
     }
@@ -1207,9 +1218,13 @@ fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
 /// width gets the default width with no `customWidth`: some readers take a
 /// `col` with no width for width 0, and the reader of omnidoc reads it as
 /// no width.
-fn col_with_width<'e>(cols: &'e mut Element, col: i64, default_width: &str) -> &'e mut Element {
+fn col_with_width<'e>(
+    cols: &'e mut Element,
+    col: i64,
+    default_width: &str,
+) -> Result<&'e mut Element, Error> {
     let el = match isolate_col(cols, col) {
-        Some(i) => found_mut(cols, i),
+        Some(i) => found_mut(cols, i)?,
         None => {
             let mut el = Element::new("col");
             el.create_attr("min", &col.to_string());
@@ -1220,7 +1235,7 @@ fn col_with_width<'e>(cols: &'e mut Element, col: i64, default_width: &str) -> &
     if el.attr("width").is_none() {
         el.create_attr("width", default_width);
     }
-    el
+    Ok(el)
 }
 
 /// True for a `col` with nothing but its range and, if it has
@@ -1236,28 +1251,29 @@ fn is_default_col(el: &Element, default_width: &str) -> bool {
 /// The token index of the cell with the reference.
 pub(super) fn find_cell(row_el: &Element, row: i64, col: i64) -> Option<usize> {
     let want = cell_ref(row, col);
-    row_el
-        .indices_named("c")
-        .into_iter()
-        .find(|&i| found(row_el, i).attr_or("r", "") == want)
+    indexed(row_el, "c")
+        .find(|(_, c)| c.attr_or("r", "") == want)
+        .map(|(i, _)| i)
 }
 
 /// The cell element, inserted in column order.
-pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> &mut Element {
+pub(super) fn ensure_cell(row_el: &mut Element, row: i64, col: i64) -> Result<&mut Element, Error> {
     if let Some(i) = find_cell(row_el, row, col) {
         return found_mut(row_el, i);
     }
-    let before = row_el.indices_named("c").into_iter().find(|&i| {
-        // A cell with no reference is column 0.
-        let cc = parse_ref(found(row_el, i).attr_or("r", "")).map_or(0, |(_, cc)| cc as i64 + 1);
-        cc > col
-    });
+    let before = indexed(row_el, "c")
+        .find(|(_, c)| {
+            // A cell with no reference is column 0.
+            let cc = parse_ref(c.attr_or("r", "")).map_or(0, |(_, cc)| cc as i64 + 1);
+            cc > col
+        })
+        .map(|(i, _)| i);
     let mut el = Element::new("c");
     el.create_attr("r", &cell_ref(row, col));
-    match before {
+    Ok(match before {
         Some(i) => row_el.insert_child_at(i, el),
         None => row_el.add_child(el),
-    }
+    })
 }
 
 /// The error codes of Excel: the codes of ECMA-376 (18.17.3) and the newer

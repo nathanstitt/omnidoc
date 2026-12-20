@@ -381,6 +381,8 @@ impl<'a> Archive<'a> {
 }
 
 /// An archive that owns its bytes (for an editor that keeps its input).
+/// The default is an archive with no entries.
+#[derive(Default)]
 pub struct OwnedArchive {
     data: Vec<u8>,
     pub files: Vec<File>,

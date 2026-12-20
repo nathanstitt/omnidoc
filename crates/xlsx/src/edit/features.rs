@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::sheet::{quote_sheet_name, SheetEdit, WORKSHEET_ORDER};
-use super::{next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
+use super::{indexed, next_rel_id, rel_id_attr, File, CONTENT_TYPES, WORKBOOK};
 use crate::autofilter::{parse_auto_filter, parse_filter_column, strip_anchors};
 use crate::cf::parse_cf;
 use crate::comments::{parse_comments_part, REL_COMMENTS};
@@ -111,15 +111,17 @@ fn strict_rels(root: &Element) -> bool {
 /// A URL with the bytes a URI may not hold (space, controls,
 /// `" < > \ ^ ` { | }`) percent-escaped; `%` escapes and other text stay.
 pub(crate) fn escape_url(u: &str) -> String {
-    let mut out = Vec::with_capacity(u.len());
-    for &c in u.as_bytes() {
-        if c < 0x20 || c == 0x7f || b" \"<>\\^`{|}".contains(&c) {
-            out.extend_from_slice(format!("%{c:02X}").as_bytes());
+    let mut out = String::with_capacity(u.len());
+    for c in u.chars() {
+        // Every character to escape is ASCII; a multi-byte character has
+        // no byte below 0x80 and stays whole.
+        if c.is_ascii() && (c < ' ' || c == '\x7f' || " \"<>\\^`{|}".contains(c)) {
+            out.push_str(&format!("%{:02X}", c as u8));
         } else {
             out.push(c);
         }
     }
-    String::from_utf8(out).expect("escapes of ASCII bytes")
+    out
 }
 
 /// Text with `&`, `<`, `>` and `"` escaped; a character that XML does not
@@ -148,13 +150,24 @@ fn fragment_root(raw: &[u8]) -> Result<Element, Error> {
 /// Inserts `els` at the schema place of `name` (a placeholder that is then
 /// removed), after the old elements with the tag were removed.
 fn insert_in_order(root: &mut Element, name: &str, els: Vec<Element>) {
-    root.ensure_child_in_order(name, WORKSHEET_ORDER);
-    let at = root.index_of(name).expect("just ensured");
-    let n = els.len();
-    for (k, el) in els.into_iter().enumerate() {
-        root.insert_child_at(at + k, el);
-    }
-    root.remove_at(at + n);
+    insert_in_order_keep(root, name, els, false);
+}
+
+/// The token index where a new child `name` goes in the schema sequence
+/// `order`: before the first child that comes after it, else at the end. An
+/// unknown name goes at the end.
+fn schema_position(root: &Element, name: &str, order: &[&str]) -> usize {
+    let rank = |n: &str| order.iter().position(|o| *o == n);
+    let end = root.children.len();
+    let Some(mine) = rank(name) else {
+        return end;
+    };
+    root.children
+        .iter()
+        .position(
+            |n| matches!(n, crate::dom::Node::Element(e) if rank(&e.tag).is_some_and(|r| r > mine)),
+        )
+        .unwrap_or(end)
 }
 
 /// The `dateTimeGrouping` of a date group item: the declared one, else the
@@ -416,39 +429,43 @@ impl SheetEdit<'_> {
         };
 
         let need_rels = has_old_rels || links.iter().any(|h| !h.url.is_empty());
-        let mut ids = Vec::new();
+        // The relationship id of each link, in link order; none for a link
+        // with no URL.
+        let mut ids: Vec<Option<String>> = vec![None; links.len()];
         if need_rels {
             let rels = self.sheet_rels()?;
             super::remove_children(rels, |ch| {
                 ch.tag == "Relationship" && is_hyperlink_rel(ch.attr_or("Type", ""))
             });
-            for h in links.iter().filter(|h| !h.url.is_empty()) {
+            for (h, slot) in links.iter().zip(&mut ids) {
+                if h.url.is_empty() {
+                    continue;
+                }
                 let id = next_rel_id(rels);
                 let rel = rels.create_element("Relationship");
                 rel.create_attr("Id", &id);
                 rel.create_attr("Type", &link_type);
                 rel.create_attr("Target", &escape_url(&h.url));
                 rel.create_attr("TargetMode", "External");
-                ids.push(id);
+                *slot = Some(id);
             }
         }
 
         let root = self.doc_mut()?;
-        root.remove_child_named("hyperlinks");
+        super::remove_children(root, |e| e.tag == "hyperlinks");
         if links.is_empty() {
             return Ok(());
         }
-        let mut ids = ids.into_iter();
         let mut id_attr = String::new();
         let mut container = Element::new("hyperlinks");
-        for (h, r) in links.iter().zip(&refs) {
+        for ((h, r), id) in links.iter().zip(&refs).zip(&ids) {
             let mut el = Element::new("hyperlink");
             el.create_attr("ref", r);
-            if !h.url.is_empty() {
+            if let Some(id) = id {
                 if id_attr.is_empty() {
                     id_attr = rel_id_attr(root);
                 }
-                el.create_attr(&id_attr, &ids.next().expect("one id per URL"));
+                el.create_attr(&id_attr, id);
             }
             if !h.location.is_empty() {
                 el.create_attr("location", &h.location);
@@ -535,7 +552,7 @@ impl SheetEdit<'_> {
                 return Ok(());
             }
             let root = self.doc_mut()?;
-            root.remove_child_named("autoFilter");
+            super::remove_children(root, |e| e.tag == "autoFilter");
             if let Some(pr) = root.child_mut("sheetPr") {
                 pr.remove_attr("filterMode");
             }
@@ -554,7 +571,6 @@ impl SheetEdit<'_> {
             return self.set_filter_database(Some(&rng));
         }
         let root = self.doc_mut()?;
-        root.remove_child_named("autoFilter");
         insert_in_order(root, "autoFilter", vec![el]);
         self.set_filter_database(Some(&rng))
     }
@@ -565,28 +581,28 @@ impl SheetEdit<'_> {
         let name = self.name().to_string();
         let idx = self.file.sheet_index(&name)?.to_string();
         let wb = self.file.root(WORKBOOK)?;
-        let existing = wb.child("definedNames").and_then(|dn| {
-            dn.children_named("definedName")
-                .position(|el| {
-                    el.attr_or("name", "") == FILTER_DATABASE_NAME
-                        && el.attr_or("localSheetId", "") == idx
-                })
-                .map(|i| {
-                    (
-                        i,
-                        dn.children_named("definedName")
-                            .nth(i)
-                            .expect("found")
-                            .text(),
-                    )
-                })
-        });
+        // The token index and text of each filter-database name of the
+        // sheet; a damaged file may have more than one.
+        let found: Vec<(usize, String)> = wb
+            .child("definedNames")
+            .map(|dn| {
+                indexed(dn, "definedName")
+                    .filter(|(_, el)| {
+                        el.attr_or("name", "") == FILTER_DATABASE_NAME
+                            && el.attr_or("localSheetId", "") == idx
+                    })
+                    .map(|(i, el)| (i, el.text()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let existing = found.first();
         let refers_to = match rng {
             None if existing.is_none() => return Ok(()),
             None => String::new(),
             Some(r) => {
                 let t = format!("{}!{}", quote_sheet_name(&name), absolute_range(r));
-                if existing.as_ref().is_some_and(|(_, text)| text.trim() == t) {
+                // One name that already has the text is the state to keep.
+                if found.len() == 1 && existing.is_some_and(|(_, text)| text.trim() == t) {
                     return Ok(());
                 }
                 t
@@ -594,18 +610,20 @@ impl SheetEdit<'_> {
         };
         let root = self.file.root_mut(WORKBOOK)?;
         let dn = root.ensure_child_in_order("definedNames", WORKBOOK_ORDER);
-        let at = existing.map(|(i, _)| dn.indices_named("definedName")[i]);
+        // None, or all but the first for a set, go; from the last, so that
+        // the token indices stay valid.
+        let keep = usize::from(rng.is_some());
+        for (at, _) in found.iter().skip(keep).rev() {
+            dn.remove_at(*at);
+        }
         if rng.is_none() {
-            if let Some(at) = at {
-                dn.remove_at(at);
-            }
             if dn.elements().next().is_none() {
                 root.remove_child_named("definedNames");
             }
             return Ok(());
         }
-        let el = match at {
-            Some(at) => super::found_mut(dn, at),
+        let el = match existing {
+            Some((at, _)) => super::found_mut(dn, *at)?,
             None => {
                 let el = dn.create_element("definedName");
                 el.create_attr("name", FILTER_DATABASE_NAME);
@@ -622,14 +640,14 @@ impl SheetEdit<'_> {
 /// `insert_in_order`, or, when `keep` is set, the blocks with the
 /// placeholder left in place (the state after an error).
 fn insert_in_order_keep(root: &mut Element, name: &str, els: Vec<Element>, keep: bool) {
-    if !keep {
-        insert_in_order(root, name, els);
-        return;
-    }
-    root.ensure_child_in_order(name, WORKSHEET_ORDER);
-    let at = root.index_of(name).expect("just ensured");
+    super::remove_children(root, |e| e.tag == name);
+    let at = schema_position(root, name, WORKSHEET_ORDER);
+    let n = els.len();
     for (k, el) in els.into_iter().enumerate() {
         root.insert_child_at(at + k, el);
+    }
+    if keep {
+        root.insert_child_at(at + n, Element::new(name));
     }
 }
 
@@ -880,6 +898,113 @@ fn vml_xml(comments: &[Comment]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escape_url_keeps_multi_byte_text_and_escapes_ascii() {
+        assert_eq!(
+            escape_url("http://x/a b\u{1}é\"日本\u{7f}|"),
+            "http://x/a%20b%01é%22日本%7F%7C"
+        );
+    }
+
+    // Repeated `mergeCells` elements of a damaged sheet all go.
+    #[test]
+    fn clearing_the_merges_removes_repeated_elements() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetData/><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells><mergeCells count="1"><mergeCell ref="A2:B2"/></mergeCells><mergeCells/>"#,
+        );
+        f.sheet("Sheet1").unwrap().set_merges(&[]);
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "mergeCells"), 0);
+    }
+
+    // Repeated `pane` elements of a sheet view all go when the freeze goes.
+    #[test]
+    fn unfreezing_removes_repeated_panes() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" state="frozen"/><pane ySplit="1" state="frozen"/><pane xSplit="2"/></sheetView></sheetViews><sheetData/>"#,
+        );
+        f.sheet("Sheet1").unwrap().set_frozen(0, 0).unwrap();
+        let root = f.root("xl/worksheets/sheet1.xml").unwrap();
+        let view = root
+            .child("sheetViews")
+            .unwrap()
+            .child("sheetView")
+            .unwrap();
+        assert_eq!(view.children_named("pane").count(), 0);
+    }
+
+    fn sheet_with(f: &mut File, body: &str) {
+        let xml = format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{body}</worksheet>"#
+        );
+        f.set_part("xl/worksheets/sheet1.xml", xml.as_bytes())
+            .unwrap();
+    }
+
+    fn count(f: &mut File, part: &str, tag: &str) -> usize {
+        f.root(part).unwrap().children_named(tag).count()
+    }
+
+    // The tab colour of a damaged sheet with repeated `tabColor` elements
+    // goes whole.
+    #[test]
+    fn clearing_the_tab_color_removes_repeated_elements() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetPr><tabColor rgb="FF112233"/><tabColor rgb="FF445566"/></sheetPr><sheetData/>"#,
+        );
+        let mut sh = f.sheet("Sheet1").unwrap();
+        sh.set_tab_color("");
+        assert_eq!(sh.tab_color_rgb(), "");
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "sheetPr"), 0);
+    }
+
+    // `None` removes every `autoFilter` element and every filter-database
+    // name of the sheet.
+    #[test]
+    fn removing_the_auto_filter_removes_repeated_elements_and_names() {
+        let mut f = File::new();
+        sheet_with(
+            &mut f,
+            r#"<sheetData/><autoFilter ref="A1:B2"/><autoFilter ref="A1:C3"/>"#,
+        );
+        let wb = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A$1:$B$2</definedName><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">Sheet1!$A$1:$C$3</definedName></definedNames></workbook>"#;
+        f.set_part(WORKBOOK, wb.as_bytes()).unwrap();
+        f.sheet("Sheet1").unwrap().set_auto_filter(None).unwrap();
+        assert_eq!(count(&mut f, "xl/worksheets/sheet1.xml", "autoFilter"), 0);
+        assert_eq!(count(&mut f, WORKBOOK, "definedNames"), 0);
+    }
+
+    // A sheet part with three `autoFilter` elements (a damaged file) ends
+    // with the one that was set.
+    #[test]
+    fn set_auto_filter_replaces_repeated_elements() {
+        let mut f = File::new();
+        f.set_part(
+            "xl/worksheets/sheet1.xml",
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/><autoFilter ref="A1:B2"/><autoFilter ref="A1:C3"/><autoFilter ref="A1:E5"/><pageMargins/></worksheet>"#,
+        )
+        .unwrap();
+        let mut sh = f.sheet("Sheet1").unwrap();
+        let af = AutoFilter {
+            r#ref: "A1:D4".into(),
+            ..AutoFilter::default()
+        };
+        sh.set_auto_filter(Some(&af)).unwrap();
+        let root = f.root("xl/worksheets/sheet1.xml").unwrap();
+        let refs: Vec<&str> = root
+            .children_named("autoFilter")
+            .map(|e| e.attr_or("ref", ""))
+            .collect();
+        assert_eq!(refs, ["A1:D4"]);
+        let tags: Vec<&str> = root.elements().map(|e| e.tag.as_str()).collect();
+        assert_eq!(tags, ["sheetData", "autoFilter", "pageMargins"]);
+    }
 
     // XML 1.0 (2.2, `Char`) does not allow C0 controls other than tab, line
     // feed and carriage return, nor U+FFFE and U+FFFF; a part with one is
