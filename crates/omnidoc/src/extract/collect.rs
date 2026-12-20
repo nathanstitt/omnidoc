@@ -6,7 +6,7 @@ use omnidoc_content::{
     ExtGStateParams, Form, GlyphSource, Interpreter, Resources, TextGlyph, TintTransform,
     VectorKind, VectorOp,
 };
-use omnidoc_pdf::{int_value, Dict, Document};
+use omnidoc_pdf::{int_value, Dict, Document, Object};
 use omnidoc_raster::PageResources;
 use omnidoc_render::{
     AlphaKind, BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, MaskPath, Matrix, Path,
@@ -230,13 +230,18 @@ impl Device for NullDevice<'_> {
         if alpha.is_nan() || alpha <= 0.0 {
             return;
         }
-        // The placeholder of a lazy image stands for it; any other pixels
-        // are decoded already.
+        // The placeholder of a lazy image stands for it, and that of a
+        // skipped image for nothing; any other pixels are decoded already.
         let src = match pending {
-            Some((placeholder, image)) if std::ptr::eq(Arc::as_ptr(&placeholder), img) => image,
+            Some((placeholder, image)) if std::ptr::eq(Arc::as_ptr(&placeholder), img) => {
+                let Some(image) = image else { return };
+                image
+            }
             _ => Arc::new(SourceImage::ready(img)),
         };
-        let bytes = src.width as usize * src.height as usize * 4;
+        let bytes = (src.width as usize)
+            .saturating_mul(src.height as usize)
+            .saturating_mul(4);
         let Some(r) = ImageRef::new(src, ctm, self.clip) else {
             return;
         };
@@ -300,7 +305,10 @@ impl Device for NullDevice<'_> {
 
 /// The placeholder pixels that [`ExtractResources`] gave for an image, and
 /// the lazy image that they stand for, until the device draws them.
-type PendingImage = Arc<Mutex<Option<(Arc<Pixmap>, Arc<SourceImage>)>>>;
+/// The image is `None` for an image that is skipped (over the pixel limit):
+/// the interpreter then gets pixels, so it does not log the XObject as
+/// missing, and the device keeps nothing.
+type PendingImage = Arc<Mutex<Option<(Arc<Pixmap>, Option<Arc<SourceImage>>)>>>;
 
 /// The resources of a page for extraction: fonts, forms and images. Shadings, patterns,
 /// graphics states and color spaces do not change the structure, so they
@@ -336,11 +344,27 @@ impl ExtractResources {
     /// The placeholder of a lazy image of `w` x `h` pixels, kept for the
     /// device.
     fn pend(&self, w: u32, h: u32, decode: DecodePixels) -> Arc<Pixmap> {
-        let placeholder = Arc::new(Pixmap::new(1, 1, AlphaKind::Straight));
         let image = Arc::new(SourceImage::lazy(w, h, decode));
+        self.pend_image(Some(image))
+    }
+
+    /// The placeholder of `image` (`None`: an image that the device skips).
+    fn pend_image(&self, image: Option<Arc<SourceImage>>) -> Arc<Pixmap> {
+        let placeholder = Arc::new(Pixmap::new(1, 1, AlphaKind::Straight));
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) =
             Some((placeholder.clone(), image));
         placeholder
+    }
+
+    /// Pixels decoded at once (their size could not be read before): over
+    /// the pixel limit, the placeholder of a skipped image.
+    fn decoded(&self, what: &str, img: Option<Arc<Pixmap>>) -> Option<Arc<Pixmap>> {
+        let img = img?;
+        if self.within_limit(what, img.width, img.height) {
+            Some(img)
+        } else {
+            Some(self.pend_image(None))
+        }
     }
 }
 
@@ -349,26 +373,31 @@ impl Resources for ExtractResources {
         self.inner.font(name)
     }
     fn image(&self, name: &str, fill: Rgba8) -> Option<Arc<Pixmap>> {
+        let what = format!("image {name:?}");
         let Some((w, h)) = self.inner.image_size(name) else {
-            return self.inner.image(name, fill);
+            return self.decoded(&what, self.inner.image(name, fill));
         };
-        if !self.within_limit(&format!("image {name:?}"), w, h) {
-            return None;
+        if !self.within_limit(&what, w, h) {
+            return Some(self.pend_image(None));
         }
         let (inner, name) = (self.inner.clone(), name.to_string());
         let decode = move || inner.image(&name, fill).map(Arc::unwrap_or_clone);
         Some(self.pend(w, h, Box::new(decode)))
     }
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
+        // As the decoder reads the keys: a null value is absent, and the
+        // full key wins over its abbreviation.
+        let value = |key: &str| dict.get(key).filter(|v| !matches!(v, Object::Null));
         let side = |short: &str, long: &str| {
-            let v = int_value(dict.get(short).or_else(|| dict.get(long))?)?;
+            let v = int_value(value(long).or_else(|| value(short))?)?;
             u32::try_from(v).ok().filter(|&v| v > 0)
         };
+        let what = "inline image";
         let (Some(w), Some(h)) = (side("W", "Width"), side("H", "Height")) else {
-            return self.inner.inline_image(dict, data, fill);
+            return self.decoded(what, self.inner.inline_image(dict, data, fill));
         };
-        if !self.within_limit("inline image", w, h) {
-            return None;
+        if !self.within_limit(what, w, h) {
+            return Some(self.pend_image(None));
         }
         let (inner, dict, data) = (self.inner.clone(), dict.clone(), data.to_vec());
         let decode = move || {
@@ -678,6 +707,148 @@ mod tests {
         record_segment(0.0, 0.0, 100.0, 2.0, &mut rules);
         record_segment(0.0, 0.0, 2.0, 100.0, &mut rules);
         assert_eq!(rules.len(), 1);
+    }
+
+    /// Resources of one image XObject and inline images: the image has no
+    /// size that can be read without a decode when `sized` is false. Each
+    /// decode is counted.
+    struct FakeImages {
+        sized: bool,
+        pixels: (u32, u32),
+        decodes: std::sync::atomic::AtomicUsize,
+    }
+
+    impl FakeImages {
+        fn decoded(&self) -> Option<Arc<Pixmap>> {
+            self.decodes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (w, h) = self.pixels;
+            Some(Arc::new(Pixmap::new(w, h, AlphaKind::Straight)))
+        }
+    }
+
+    impl Resources for FakeImages {
+        fn font(&self, _: &str) -> Option<Arc<dyn GlyphSource>> {
+            None
+        }
+        fn image(&self, _: &str, _: Rgba8) -> Option<Arc<Pixmap>> {
+            self.decoded()
+        }
+        fn image_size(&self, _: &str) -> Option<(u32, u32)> {
+            self.sized.then_some(self.pixels)
+        }
+        fn inline_image(&self, _: &Dict, _: &[u8], _: Rgba8) -> Option<Arc<Pixmap>> {
+            self.decoded()
+        }
+        fn form(&self, _: &str) -> Option<Form> {
+            None
+        }
+        fn shading(&self, _: &str) -> Option<Arc<dyn Shader>> {
+            None
+        }
+        fn pattern(&self, _: &str) -> Option<(Arc<dyn Shader>, Matrix)> {
+            None
+        }
+        fn ext_gstate(&self, _: &str) -> Option<ExtGStateParams> {
+            None
+        }
+        fn color_space(&self, _: &str) -> Option<Arc<TintTransform>> {
+            None
+        }
+    }
+
+    /// The extraction resources over `inner` with a limit of 1000 pixels,
+    /// and a device that keeps what they give.
+    fn limited(inner: Arc<FakeImages>) -> (ExtractResources, PendingImage) {
+        let pending = PendingImage::default();
+        let res = ExtractResources {
+            inner,
+            pending: pending.clone(),
+            pixel_limit: 1000,
+        };
+        (res, pending)
+    }
+
+    /// Draws `img` on a device with the pending image `pending`, and gives
+    /// the images it kept.
+    fn draw(img: &Pixmap, pending: PendingImage) -> usize {
+        let mut budget = ImageBudget::default();
+        let mut dev = NullDevice {
+            w: 10,
+            h: 10,
+            images: Vec::new(),
+            clip: ClipBox::default(),
+            clip_stack: Vec::new(),
+            budget: &mut budget,
+            pending,
+        };
+        let ctm = Matrix {
+            a: 10.0,
+            b: 0.0,
+            c: 0.0,
+            d: -10.0,
+            e: 0.0,
+            f: 10.0,
+        };
+        dev.draw_image(img, ctm, 1.0, BlendMode::default());
+        dev.images.len()
+    }
+
+    // An image over the limit is skipped with one warning: the interpreter
+    // gets a placeholder that the device does not keep, so it does not also
+    // log the XObject as not found. With no size to read, the decoded size
+    // is checked.
+    #[test]
+    fn an_image_over_the_pixel_limit_is_skipped_with_one_warning() {
+        for sized in [true, false] {
+            let inner = Arc::new(FakeImages {
+                sized,
+                pixels: (100, 20),
+                decodes: Default::default(),
+            });
+            let (res, pending) = limited(inner.clone());
+            let (img, logs) = omnidoc_testlog::messages(|| res.image("Im0", Rgba8::default()));
+            let want = "image \"Im0\" of 100 x 20 pixels is over the image pixel limit of 1000";
+            assert!(logs.iter().any(|m| m.contains(want)), "{sized}: {logs:?}");
+            let img = img.expect("a placeholder, not a missing XObject");
+            assert_eq!(draw(&img, pending), 0, "{sized}");
+            let decodes = inner.decodes.load(std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(decodes, usize::from(!sized), "{sized}");
+        }
+    }
+
+    // With `image_pixel_limit(u64::MAX)`, an image may declare u32::MAX x
+    // u32::MAX pixels: its RGBA bytes are over the extraction budget, not an
+    // overflow.
+    #[test]
+    fn the_bytes_of_a_huge_declared_image_do_not_overflow() {
+        let huge = SourceImage::lazy(u32::MAX, u32::MAX, Box::new(|| None));
+        let placeholder = Arc::new(Pixmap::new(1, 1, AlphaKind::Straight));
+        let pending = PendingImage::default();
+        *pending.lock().unwrap() = Some((placeholder.clone(), Some(Arc::new(huge))));
+        assert_eq!(draw(&placeholder, pending), 0);
+    }
+
+    // A null value is an absent key (as for the decoder), and the full key
+    // wins over its abbreviation: `/W null /Width 22550` is 22550 wide.
+    #[test]
+    fn an_inline_image_size_reads_as_the_decoder_reads_it() {
+        let inner = Arc::new(FakeImages {
+            sized: true,
+            pixels: (22550, 10),
+            decodes: Default::default(),
+        });
+        let (res, pending) = limited(inner.clone());
+        let mut dict = Dict::new();
+        dict.insert("W".into(), omnidoc_pdf::Object::Null);
+        dict.insert("Width".into(), omnidoc_pdf::Object::Integer(22550));
+        dict.insert("H".into(), omnidoc_pdf::Object::Integer(10));
+        let (img, logs) =
+            omnidoc_testlog::messages(|| res.inline_image(&dict, &[], Rgba8::default()));
+        let want = "inline image of 22550 x 10 pixels is over the image pixel limit";
+        assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
+        assert_eq!(draw(&img.unwrap(), pending), 0);
+        assert_eq!(inner.decodes.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]
