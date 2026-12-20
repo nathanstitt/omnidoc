@@ -1,0 +1,1207 @@
+<!DOCTEmlYhPt  PUBLIC "-//W3C//DTD XHTML 1.0 *trict//EN" "http://www.w3<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w1.org/TR/xhtml1/DTD/xhtml1-strict.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+    <head>
+        <tl PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Omnidoc ‚Äî HTML Rendering Specimen</title>
+
+  <!-- Two linked author stylesheets resolved over HTTP relative to this document's
+       URL (css/‚Ä¶), exercising the multi-<link> cascade. reset.css is listed first
+       so main.css (second) wins on equal specificity. -->
+  <link rel="stylesheet" href="css/reset.css">
+  <link rel="stylesheet" href="css/main.css">
+
+  <!-- A downloaded web font (WOFF2) resolved relative to this document. The face
+       covers A‚ÄìZ/a‚Äìz only, so .wordmark text is letters-only. -->
+  <style>
+    @font-face {
+      font-family: "Specimen Script";
+      src: url(fonts/pacifico.woff2) format("woff2");
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Running head: position:running(rhead) lifts this OUT of the body flow and the
+       @page @top-left margin box re-paints it (content:element(rhead)) on every page.
+       It must NOT appear inline in the masthead below. -->
+  <div class="run-header">Omnidoc <span class="run-em">&middot;</span> HTML Rendering Specimen</div>
+
+  <!-- ===================== MASTHEAD ===================== -->
+  <header class="masthead">
+    <div class="bar">
+      <div class="wordmark">Omnidoc</div>
+      <p class="tagline">Pure&#8209;Go&nbsp;document&nbsp;toolkit<br>HTML rendering specimen</p>
+    </div>
+    <h1>The Rendering Feature Tour</h1>
+    <p class="tagline">A single document that exercises every implemented slice of the
+      HTML / CSS / image pipeline &mdash; typography, the box model, floats, flexbox,
+      CSS grid, tables, positioning, overflow, stacking, and decoded images &mdash;
+      fetched over HTTP and paginated onto Letter pages.</p>
+  </header>
+
+  <!-- ===================== 1 ¬∑ TYPOGRAPHY ===================== -->
+  <section class="section specimen">
+    <span class="kicker">01 / TYPE</span>
+    <h2>Typography &amp; Inline Flow</h2>
+    <p class="lede">Block stacking, inline wrapping, three font families, and inline
+      atoms sharing one baseline.</p>
+
+    <h3>Headings cascade from the UA sheet</h3>
+    <p class="drop">Body copy is set in <code>TeX Gyre Termes</code>, a serif. Headings
+      switch to <code>TeX Gyre Heros</code>, a grotesque. This paragraph carries enough
+      text to wrap across several lines at the page measure, so greedy line&#8209;breaking,
+      leading, and left alignment are all visible. Short inline runs such as
+      <code>display:inline-block</code> sit on the same line as the surrounding prose.</p>
+
+    <p>An inline&#8209;block atom <span class="mono" style="display:inline-block;
+      background:#f0e6c4; padding:0 4px;">BADGE</span> shrinks to fit its content and
+      rests on the text baseline &mdash; the words <em>before</em> and <em>after</em> it
+      stay on the same line and the same baseline.</p>
+
+    <blockquote class="pull">&ldquo;Accept interfaces, return concrete types.&rdquo;
+      A pull&#8209;quote drawn with a gold left rule and the sans family.</blockquote>
+
+    <h4>Alignment</h4>
+    <p style="text-align:center; background:#ece6d6; padding:4px;">This line is centered.</p>
+    <p style="text-align:right; background:#ece6d6; padding:4px;">This line is right&#8209;aligned.</p>
+  </section>
+
+  <!-- ===================== 2 ¬∑ BOX MODEL ===================== -->
+  <section class="section break">
+    <span class="kicker">02 / BOX</span>
+    <h2>The Box Model &amp; Borders</h2>
+    <p class="lede">Padding, margins, backgrounds, and every border style the engine
+      renders &mdash; including the four 3D bevels.</p>
+
+    <div class="swatches">
+      <div class="swatch b-outset">border:<br>outset</div>
+      <div class="swatch b-inset">border:<br>inset</div>
+      <div class="swatch b-ridge">border:<br>ridge</div>
+      <div class="swatch b-groove">border:<br>groove</div>
+    </div>
+    <p class="caption">Four <code>border-style</code> bevels. Outset reads raised, inset
+      sunken; ridge and groove are their two&#8209;facet cousins.</p>
+
+    <div class="lines" style="margin-top:16px;">
+      <div class="l-solid"></div>
+      <div class="l-dashed"></div>
+      <div class="l-dotted"></div>
+      <div class="l-double"></div>
+    </div>
+    <p class="caption">Line styles: <code>solid</code>, <code>dashed</code>,
+      <code>dotted</code>, <code>double</code>.</p>
+  </section>
+
+  <!-- ===================== 3 ¬∑ FLOATS ===================== -->
+  <section class="section break">
+    <span class="kicker">03 / FLOAT</span>
+    <h2>Floats &amp; Clear</h2>
+    <p class="lede">A floated figure with text wrapping beside it, then a cleared block
+      returning to full width.</p>
+
+    <div class="figure">
+      <img src="img/photo.jpg" alt="generated gradient disc">
+      <div class="cap">img/photo.jpg &middot; JPEG</div>
+    </div>
+    <p>This paragraph wraps its lines along the right edge of the left&#8209;floated
+      figure. The decoded JPEG to the left is a continuous&#8209;tone image, so it
+      exercises the baseline DCT decode path rather than a flat fill. As the text
+      continues past the bottom of the figure box, the lines reclaim the full measure of
+      the column and run edge to edge again, exactly as float behaviour requires. The
+      figure keeps its margin gap so the text never touches the frame.</p>
+    <div class="after-float">A <code>clear:left</code> block drops below the float and
+      spans the full width beneath it.</div>
+  </section>
+
+  <!-- ===================== 4 ¬∑ FLEXBOX ===================== -->
+  <section class="section break">
+    <span class="kicker">04 / FLEX</span>
+    <h2>Flexbox</h2>
+    <p class="lede">Proportional growth, space distribution, cross&#8209;axis
+      centering, and multi&#8209;line wrapping with <code>align-content</code>.</p>
+
+    <h4><code>flex-grow</code> in 1 : 2 : 3 proportion</h4>
+    <div class="flexrow">
+      <div class="grow1"></div>
+      <div class="grow2"></div>
+      <div class="grow3"></div>
+    </div>
+
+    <h4><code>justify-content: space-between</code></h4>
+    <div class="flexbetween">
+      <div class="chip"></div>
+      <div class="chip"></div>
+      <div class="chip"></div>
+      <div class="chip"></div>
+    </div>
+
+    <h4><code>align-items: center</code></h4>
+    <div class="flexcenter">
+      <div class="short"></div>
+      <div class="tall"></div>
+    </div>
+    <p class="caption">A short and a tall item, both centered in the strip.</p>
+
+    <h4><code>flex-wrap: wrap</code> with <code>gap</code></h4>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+      <div style="width: 230px; height: 34px; background: #c8401a;"></div>
+      <div style="width: 230px; height: 34px; background: #d9822b;"></div>
+      <div style="width: 230px; height: 34px; background: #3a7d5a;"></div>
+      <div style="width: 230px; height: 34px; background: #3a4a5a;"></div>
+    </div>
+    <p class="caption">Items too wide to share one line break onto the next; the
+      <code>gap</code> applies both between items and between the lines.</p>
+
+    <h4><code>align-content: space-between</code> on a taller container</h4>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; height: 130px;
+                align-content: space-between; background: #f4f1e8; padding: 6px;">
+      <div style="width: 420px; height: 28px; background: #8a8272;"></div>
+      <div style="width: 420px; height: 28px; background: #8a8272;"></div>
+      <div style="width: 420px; height: 28px; background: #8a8272;"></div>
+    </div>
+    <p class="caption">With more cross space than the lines need,
+      <code>align-content</code> distributes the surplus between them &mdash; here
+      pinning the first and last lines to the container's edges. The default is
+      <code>stretch</code>, which instead grows each line to absorb it.</p>
+  </section>
+
+  <!-- ===================== 5 ¬∑ GRID ===================== -->
+  <section class="section break">
+    <span class="kicker">05 / GRID</span>
+    <h2>CSS Grid</h2>
+    <p class="lede">Explicit tracks, named template areas, fractional units, spans, and
+      auto&#8209;placement.</p>
+
+    <h4>Named areas &amp; <code>fr</code> tracks</h4>
+    <div class="dash">
+      <div class="g-head"></div>
+      <div class="g-main"></div>
+      <div class="g-side"></div>
+    </div>
+    <p class="caption">A header spanning both columns over a 2fr main / 1fr side row.</p>
+
+    <h4>Auto&#8209;placement with a spanning tile</h4>
+    <div class="tiles">
+      <div class="span2"></div>
+      <div class="t"></div>
+      <div class="t"></div>
+      <div class="t"></div>
+      <div class="t"></div>
+    </div>
+    <p class="caption">The gold tile spans two columns; the rest auto&#8209;flow into the
+      grid.</p>
+  </section>
+
+  <!-- ===================== 6 ¬∑ TABLES ===================== -->
+  <section class="section break">
+    <span class="kicker">06 / TABLE</span>
+    <h2>Tables</h2>
+    <p class="lede">Collapsed borders, a caption, a spanning header, striped rows, and a
+      total rule &mdash; then separate borders with column / row background layers.</p>
+
+    <table class="ledger">
+      <caption>Quarterly Ledger</caption>
+      <thead>
+        <tr><th>Quarter</th><th>Region</th><th>Units</th><th>Revenue</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Q1</td><td>North</td><td>1,204</td><td>$48,160</td></tr>
+        <tr><td>Q2</td><td>North</td><td>1,560</td><td>$62ÿ400</td></tr>
+        <tr><td>Q3</td><td>South</td><td>1,028</td><td>$41,120</td></tr>
+        <tr class="total"><td colspan="3">Total</td><td>$151,680</td></tr>
+      </tbody>
+    </table>
+
+    <table class="matrix">
+      <colgroup><col><col class="hi"><col><col></colgroup>
+      <tr class="stripe"><td>a1</td><td>b1</td><td>c1</td><td>d1</td></tr>
+      <tr><td>a2</td><td>b2</td><td>c2</td><td>d2</td></tr>
+      <tr class="stripe"><td>a3</td><td>b3</td><td>c3</td><td>d3</td></tr>
+    </table>
+    <p class="caption">Separate borders: column&nbsp;2 carries a tint, alternating rows a
+      stripe; where they cross, the row layer wins.</p>
+  </section>
+
+  <!-- ===================== 7 ¬∑ POSITIONING / OVERFLOW / Z ===================== -->
+  <section class="section break">
+    <span class="kicker">07 / LAYER</span>
+    <h2>Positioning, Overflow &amp; Stacking</h2>
+    <p class="lede">Absolute pinning, relative paint&#8209;time offset, overflow clipping,
+      and z&#8209;index order.</p>
+
+    <div class="stage">
+      <div class="badge"><img src="img/icon.gif" alt="gold ring badge"></div>
+      <p style="margin:0; width:60%;">This stage is <code>position:relative</code>. The
+        gold badge is <code>position:absolute</code>, pinned to its top&#8209;right corner
+        and painted above this text. The GIF inside it decodes through the indexed
+        palette path.</p>
+      <div class="nudge"></div>
+    </div>
+    <p class="caption">The rust tag is <code>position:relative</code>, nudged down and
+      right from its in&#8209;flow slot at paint time.</p>
+
+    <div style="display:flex; justify-content:space-between;">
+      <div>
+        <h4><code>overflow: hidden</code></h4>
+        <div class="window"><div class="oversized"></div></div>
+        <p class="caption">A 320&times;320 child clipped to the padding box.</p>
+      </div>
+      <div>
+        <h4><code>z-index</code> order</h4>
+        <div class="zstack">
+          <div class="z z1"></div>
+          <div class="z z2"></div>
+          <div class="z z3"></div>
+        </div>
+        <p class="caption">Higher z paints on top: gold over slate over rust.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 8 ¬∑ IMAGES ===================== -->
+  <section class="section break">
+    <span class="kicker">08 / IMAGE</span>
+    <h2>Decoded Images &amp; <code>object-fit</code></h2>
+    <p class="lede">One source square fitted three ways into wide frames.</p>
+
+    <div class="gallery">
+      <figure>
+        <img class="fit contain" src="img/quad.png" alt="quad contain">
+        <figcaption>object-fit: contain</figcaption>
+      </figure>
+      <figure>
+        <img class="fit cover" src="img/quad.png" alt="quad cover">
+        <figcaption>object-fit: cover</figcaption>
+      </figure>
+      <figure>
+        <img class="fit none" src="img/quad.png" alt="quad none">
+        <figcaption>none + position</figcaption>
+      </figure>
+    </div>
+    <p class="caption">The four&#8209;quadrant PNG makes orientation unambiguous:
+      <em>contain</em> letterboxes the whole square, <em>cover</em> fills and crops, and
+      <em>none</em> pins the unscaled image to the bottom&#8209;right.</p>
+
+    <div class="gallery">
+      <figure>
+        <img class="fit contain" src="img/quad.heic" alt="quad heic">
+        <figcaption>HEIC (pure&#8209;Go HEVC decode)</figcaption>
+      </figure>
+      <figure>
+        <img class="fit contain" src="img/quad.png" alt="quad png reference">
+        <figcaption>PNG reference</figcaption>
+      </figure>
+    </div>
+    <p class="caption">The same quad image as an Apple&#8209;encoded HEIC decoded by the
+      in&#8209;tree HEVC decoder, beside its lossless PNG twin &mdash; identical layout, near&#8209;identical
+      pixels (HEIC is lossy 4:2:0).</p>
+
+    <div class="gallery">
+      <figure>
+        <img class="fit contain" src="img/quad.webp" alt="quad webp">
+        <figcaption>WebP (lossless VP8L)</figcaption>
+      </figure>
+      <figure>
+        <img class="fit contain" src="img/quad.png" alt="quad png reference">
+        <figcaption>PNG reference</figcaption>
+      </figure>
+    </div>
+    <p class="caption">The same quad again, round&#8209;tripped through the toolkit's own WebP
+      encoder and back through its decoder. VP8L is lossless, so unlike the HEIC pair above these
+      two must be pixel&#8209;identical &mdash; any visible difference is a bug.</p>
+  </section>
+
+  <!-- ===================== 9 ¬∑ FORMS ===================== -->
+  <section class="section break">
+    <span class="kicker">09 / FORMS</span>
+    <h2>Form Controls</h2>
+    <p class="lede">Static, non&#8209;interactive native widgets &mdash; text fields,
+      buttons, checkboxes, radios, a textarea, and a select &mdash; sized and painted
+      with classic chrome.</p>
+
+    <form class="signup">
+      <span class="flabel">Full name</span><input type="text" value="Ada Lovelace">
+      <span class="flabel">Email</span><input type="text" placeholder="you@example.com">
+      <span class="flabel">Password</span><input type="password" value="hunter2">
+      <span class="flabel">Notes</span><textarea>Notes go here.</textarea>
+      <span class="flabel">Plan</span><select><option>Free</option><option selected>Pro</option><option>Team</option></select>
+
+      <fieldset class="choices">
+        <span class="legend">Preferences</span>
+        <label><input type="checkbox" checked> Subscribe to updates</label>
+        <label><input type="checkbox"> Remember this device</label>
+        <label><input type="radio" checked> Contact by email</label>
+        <label><input type="radio"> Contact by phone</label>
+      </fieldset>
+
+      <div class="actions"><button>Save changes</button> <input type="submit" value="Submit"></div>
+    </form>
+  </section>
+
+  <!-- ===================== 10 ¬∑ WHITE-SPACE ===================== -->
+  <section class="section break">
+    <span class="kicker">10 / WHITE-SPACE</span>
+    <h2>The <code>white-space</code> Property</h2>
+    <p class="lede">How runs of spaces, tabs, and newlines are collapsed or preserved,
+      and whether lines wrap.</p>
+
+    <h4><code>pre</code> &mdash; preserve everything, no wrap (tab&#8209;aligned)</h4>
+    <pre class="demo">name      role        team
+ada       founder     core
+grace     compiler    tools
+margaret  navigation  apollo</pre>
+    <p class="caption">Spaces, the literal newlines, and tab stops are preserved; long
+      lines do not wrap (they overflow / are clipped by the box).</p>
+
+    <h4><code>pre-wrap</code> &mdash; preserve, but wrap</h4>
+    <pre class="demo prewrap" style="white-space:pre-wrap">This preformatted block keeps    its    runs of spaces and its
+explicit line breaks, but unlike pre it still wraps a line that is too long to fit within the width of its containing box.</pre>
+
+    <h4><code>pre-line</code> &mdash; collapse spaces, keep newlines</h4>
+    <p class="demo" style="white-space:pre-line">Spaces     collapse     to one,
+but each
+newline is kept.</p>
+
+    <h4><code>nowrap</code> &mdash; collapse, never wrap</h4>
+    <div class="nowrapbox"><span style="white-space:nowrap">This single line never wraps no m<noscript>atter how narrow the box is &mdash; it just runs straight off the right edge and is clipped.</span></div>
+    <p class="caption">The clip box (<code>overflow:hidden</code>) cuts the overflowing
+      line at its edge.</p>
+  </section>
+
+  <!-- ===================== 11 ¬∑ LISTS ===================== -->
+  <section class="section break">
+    <span class="kicker">11 / LISTS</span>
+    <h2>Lists &amp; Counters</h2>
+    <p class="lede">Bullets and numbers, nested marker rotation, the numbering styles,
+      and CSS counters.</p>
+
+    <div class="cols2">
+      <div>
+        <h4>Unordered (nested)</h4>
+        <ul>
+          <li>Disc at the top level</li>
+          <li>Another item
+            <ul>
+              <li>Circle one level in
+                <ul><li>Square two levels in</li></ul>
+              </li>
+            </ul>
+          </li>
+          <li>Back to disc</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Ordered styles</h4>
+        <ol>
+          <li>Decimal one</li>
+          <li>Decimal two</li>
+        </ol>
+        <ol style="list-style-type:lower-alpha">
+          <li>Lower-alpha</li>
+          <li>Lower-alpha</li>
+        </ol>
+        <ol style="list-style-type:upper-roman">
+          <li>Roman</li>
+          <li>Roman</li>
+          <li>Roman</li>
+          <li>Roman</li>
+        </ol>
+      </div>
+    </div>
+
+    <h4>Nested numbering with <code>counters()</code></h4>
+    <ol class="outline">
+      <li>First section
+        <ol><li>Subsection</li><li>Subsection</li></ol>
+      </li>
+      <li>Second section</li>
+    </ol>
+    <p class="caption">The inner list's <code>counter-reset</code> opens a new scope;
+      <code>counters(list-item, ".")</code> would join them as 1.1, 1.2 &mdash; here the
+      default per-list numbering restarts each level.</p>
+  </section>
+
+  <!-- ===================== 12 ¬∑ BACKGROUNDS ===================== -->
+4>
+        <ol>
+          <li>Decimal one</li>
+          <li>Decimal two</li>
+        </ol>
+        <ol style="list-style-type:lower-alpha">
+          <li>Lower-alpha</li>
+          <li>Lower-alpha</li>
+        </ol>
+        <ol style="list-style-type:upper-roman">
+          <li>Roman</li>
+          <li>Roman</li>
+          <li>Roman</li>
+          <li>Roman</li>
+        </ol>
+      </div>
+    </div>
+
+    <h4>Nested numbering with <code>counters()</code></h4>
+    <ol class="outline">
+      <li>First section
+        <ol><li>Subsection</li><li>Subsection</li></ol>
+      </li>
+      <li>Second section</li>
+    </ol>
+    <p class="caption">The inner list's <code>counter-reset</code> opens a new scope;
+      <code>counters(list-item, ".")</code> would join them as 1.1, 1.2 &mdash; here the
+      default per-list numbering restarts each level.</p>
+  </section>
+
+  <!-- ===================== 12 ¬∑ BACKGROUNDS ===================== -->
+  <section class="section break">
+    <span class="kicker">12 / BACKGROUNDS</span>
+    <h2>Background Images</h2>
+    <p class="lede">A tiled texture, a cover hero, and a positioned badge &mdash;
+      <code>background-image</code> with repeat, size and position.</p>
+
+    <h4>Tiled texture (<code>repeat</code>)</h4>
+    <div class="bg-tiled">
+      <p>A small seamless tile repeats to fill the panel. The text sits on top of the
+        background, which paints behind the content and inside the padding box.</p>
+    </div>
+
+    <div class="cols2">
+      <div>
+        <h4><code>cover</code>, centered</h4>
+        <div class="bg-cover"></div>
+        <p class="caption">The photo scales to cover the box, cropping the overflow.</p>
+      </div>
+      <div>
+        <h4>Positioned badge</h4>
+        <div class="bg-badge"></div>
+        <p class="caption">A single icon, <code>no-repeat</code>, pinned bottom-right
+          over a tint.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 13 ¬∑ LINKS ===================== -->
+  <section class="section break">
+    <span class="kicker">13 / LINKS</span>
+    <h2>Links</h2>
+    <p class="lede">The link pseudo-classes: a UA default, an author
+      <code>a:link</code> color, an underline opt-out, and an inert
+      <code>:visited</code> rule.</p>
+
+    <p>Body copy with a <a href="https://example.com">default hyperlink</a> &mdash;
+      blue and underlined, the user-agent style for an unvisited link.</p>
+
+    <p>A <a class="cta" href="https://example.com">call-to-action link</a> recolored
+      with <code>a:link { color }</code>, keeping its underline.</p>
+
+    <p>A <a class="bare" href="https://example.com">borderless link</a> with
+      <code>text-decoration: none</code> &mdash; colored but not underlined.</p>
+
+   A≤êÖ,d <p class="caption">A <code>:visited</code> rule is parsed but never matches in a
+      static render (no browsing history), so
+      <a class="seen" href="https://example.com">this link</a> stays the unvisited
+      style &mdash; and a bare anchor with no <code>href</code>,
+      <a>like this</a>, is not a link at all.</p>
+  </section>
+
+  <!-- ============== 14 ¬∑ LEGACY PRESENTATIONAL ATTRIBUTES ============== -->
+  <section class="section break">
+    <span class="kicker">14 / LEGACY ATTRIBUTES</span>
+    <h2>Presentational Attributes</h2>
+    <p class="lede">Pre&#8209;CSS styling via HTML attributes &mdash;
+      <code>bgcolor</code>, <code>align</code>, <code>cellpadding</code>,
+      <code>border</code>, <code>&lt;font&gt;</code> &mdash; mapped to CSS as
+      below&#8209;cascade hints (real CSS still wins).</p>
+
+    <p>The kind of table the early web was built from: colored rows, padded bordered
+      cells, and aligned columns, all set with attributes rather than a stylesheet.</p>
+
+    <table bgcolor="#efe9d8" cellpadding="6" cellspacing="0" border="1" width="100%">
+      <tr bgcolor="#3a4a5a">
+        <th align="left"><font color="#ffffff">Component</font></th>
+        <th align="left"><font color="#ffffff">Language</font></th>
+        <th align="right"><font color="#ffffff">Lines</font></th>
+      </tr>
+      <tr><td>Parser</td><td>Go</td><td align="right">4,210</td></tr>
+      <tr><td>Layout engine</td><td>Go</td><td align="right">11,930</td></tr>
+      <tr><td>Rasterizer</td><td>Go</td><td align="right">6,740</td></tr>
+    </table>
+
+    <p>An obsolete <code>&lt;font&gt;</code> still works:
+      <font color="#b03a2e" size="5">large red text</font>, and an
+      <code>&lt;ol type="I" start="3"&gt;</code> numbers with the attribute:</p>
+    <ol type="I" start="3">
+      <li>Third in Roman</li>
+      <li>Fourth in Roman</li>
+    </ol>
+
+  </section>
+
+  <!-- ===================== 15 ¬∑ RTL / BIDIRECTIONAL ===================== -->
+  <!-- The box-m<table>g demos below use LATIN text on purpose: mirroring a table's
+       column order is easier to SEE when the glyphs themselves are familiar. The
+       real-script demos at the end of the section exercise the other half ‚Äî inline
+       reordering (UAX#9 L2) and Arabic contextual joining ‚Äî through the bundled
+       Noto Sans Hebrew and Noto Naskh Arabic faces, which the shaper reaches by
+       per-rune script fallback. -->
+  <section class="section break">
+    <span class="kicker">15 / DIRECTION</span>
+    <h2>RTL &amp; Bidirectional Layout</h2>
+    <p class="lede"><code>direction: rtl</code> runs the inline axis
+      right&#8209;to&#8209;left. Tables mirror their column order, flex rows reverse
+      their main axis, grids mirror their tracks, and the
+      direction&#8209;relative <code>start</code>/<code>end</code> keywords resolve
+      against it.</p>
+
+    <p>The table below sets <code>dir="rtl"</code>. Column one is the
+      right&#8209;most, and the border&#8209;collapse grid lines mirror with it:</p>
+
+    <table dir="rtl" style="border-collapse: collapse; width: 100%;">
+      <tr style="background: #3a4a5a; color: #fff;">
+        <th style="border: 3px solid #22303c; padding: 6px;">First</th>
+        <th style="border: 2px solid #22303c; padding: 6px;">Second</th>
+        <th style="border: 1px solid #22303c; padding: 6px;">Third</th>
+      </tr>
+      <tr>
+        <td style="border: 3px solid #8a8272; padding: 6px;">Rightmost cell</td>
+        <td style="border: 2px solid #8a8272; padding: 6px;">Middle cell</td>
+        <td style="border: 1px solid #8a8272; padding: 6px;">Leftmost cell</td>
+      </tr>
+    </table>
+
+    <p>A flex row under <code>dir="rtl"</code> packs from the right. The items are
+      authored one&#8209;two&#8209;three in source order, so item&nbsp;one takes the
+      right&#8209;most slot:</p>
+    <div dir="rtl" style="display: flex; gap: 8px; margin: 10px 0;">
+      <div style="background: #c8401a; color: #fff; padding: 8px 0; width: 120px; text-align: center;">One</div>
+      <div style="background: #d9822b; color: #fff; padding: 8px 0; width: 120px; text-align: center;">Two</div>
+      <div style="background: #3a7d5a; color: #fff; padding: 8px 0; width: 120px; text-align: center;">Three</div>
+    </div>
+
+    <p>A grid mirrors its tracks the same way &mdash; the
+      <code>1fr&nbsp;2fr</code> ratio is preserved, but the single&#8209;width track
+      is now on the right:</p>
+    <div dir="rtl" style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin: 10px 0;">
+      <div style="background: #efe9d8; border: 1px solid #8a8272; padding: 8px;">1fr &mdash; right track</div>
+      <div style="background: #efe9d8; border: 1px solid #8a8272; padding: 8px;">2fr &mdash; left track</div>
+    </div>
+
+    <p>Finally, <code>text-align</code> takes the logical keywords. Both paragraphs
+      below use <code>text-align: end</code>; only their <code>direction</code>
+      differs, so <em>end</em> resolves to opposite edges:</p>
+    <p style="direction: ltr; text-align: end; background: #f4f1e8; padding: 6px;">
+      LTR &mdash; <code>end</code> resolves to the right edge</p>
+    <p style="direction: rtl; text-align: end; background: #f4f1e8; padding: 6px;">
+      RTL &mdash; <code>end</code> resolves to the left edge</p>
+
+  </section>
+
+  <!-- Real-script demos get their own page: the Arabic sample is set at 20px and the
+       preceding section already fills its page, so keeping them together pushed the
+       last line under the footer. -->
+  <section class="section break">
+    <span class="kicker">15 / DIRECTION</span>
+    <h3>Real script</h3>
+    <p>Everything above mirrors <em>boxes</em>. Text inside a line is reordered
+      separately, per UAX&#8239;#9: shaping and line&#8209;breaking run in logical
+      order, and each line is reordered to visual order once the break is chosen.
+      The Hebrew below is authored left&#8209;to&#8209;right in the source and reads
+      right&#8209;to&#8209;left on the page:</p>
+    <p dir="rtl" style="font-size: 18px; background: #f4f1e8; padding: 8px;">◊©◊ú◊ï◊ù ◊¢◊ï◊ú◊ù</p>
+
+    <p>A right&#8209;to&#8209;left phrase inside an otherwise left&#8209;to&#8209;right
+      paragraph reorders in place, and the Latin around it does not move &mdash; the
+      bracket pairs mirror too (rule&nbsp;L4):</p>
+    <p style="background: #f4f1e8; padding: 8px;">The greeting (◊©◊ú◊ï◊ù) sits inline.</p>
+
+    <p>Arabic additionally needs <em>contextual</em> shaping: a letter takes a
+      different form depending on whether it joins to its neighbours, and some pairs
+      fuse into one glyph. These are shaped through the font&#8217;s OpenType tables,
+      so the letters connect rather than standing as isolated forms:</p>
+    <p dir="rtl" style="font-size: 20px; background: #f4f1e8; padding: 8px;">ŸÖÿ±ÿ≠ÿ®ÿß ÿ®ÿßŸÑÿπÿßŸÑŸÖ</p>
+
+  </section>
+
+  <!-- ===================== 16 ¬∑ CROP ===================== -->
+  <section class="section break">
+    <span class="kicker">16 / CROP</span>
+    <h2>Exact-size Cropping</h2>
+    <p class="lede">Filling an exact pixel box, rather than fitting within one.</p>
+
+    <p><code>--max-width</code>/<code>--max-height</code> fit a render inside a box with
+      aspe"><head>
+<title>CSS Test: Test for wrapping around floats whose top is below the top of what must wrap around them.org/TR/xhtml       1/DTD/xhtml1-strict.dtd">
+
+<html xmln</title>
+<link rel="author" title="L. David Baron" href="https://dbaron.org/" />
+<link rel="author" title="Mozilla Corporation" href="http://mozilla.com/" />
+<style type="text/css">
+
+body { width: 400px; border: medium solid; text-align: right; }
+div { float: right; clear: right; }
+span { display: inline-block; vertical-align: top; width: 200px; height: 50px; background: aqua; }
+
+</style>
+</head>
+<body>
+
+<div style="width: 50px; hes="http://www.ˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇw3.org/1999/xhtml">
+
+ <hould be <strong>identical</strong>.</p>
+
+  <ol>
+    <li>-3. ight: 50px;"></div>
+<div style="width: 50px; height: 100px;"></div>
+<span>       <div>Filler Texign: top; width: 200px; height: 50px; background: aqua; }
+
+</style>
+</head>
+<body>
+
+<div style="width: 50px; hes="http://www.ˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇˇw3.org/1999/xhtml">
+
+ <hould be <strong>identical</strong>.</p>
+
+  <oct preserved, so a 3:2 source can never fill a square target &mdash; it comes
+      back 300&times;200, not 200&times;200. <code>ImageOptions.Crop</code> fills the
+      target instead, discarding what falls outside. The source below is 480&times;360:</p>
+
+    <div class="figure">
+      <img src="img/crop-source.jpg" alt="source photograph, hippo left of centre">
+      <div class="cap">img/crop-source.jpg &middot; 480&times;360 source</div>
+    </div>
+
+    <p>The same square target, placed three ways. <em>Saliency</em> scores candidate
+      windows on edge energy, saturation, skin likelihood and a centre prior &mdash; no
+      model, no training data &mdash; and picks the highest; the gravities place the
+      window deterministically:</p>
+
+    <div class="gallery">
+      <figure>
+        <img class="cropdemo" src="img/crop-saliency.jpg" alt="saliency crop">
+        <figcaption>saliency</figcaption>
+      </figure>
+      <figure>
+        <img class="cropdemo" src="img/crop-center.jpg" alt="centre crop">
+        <figcaption>center</figcaption>
+      </figure>
+      <figure>
+        <img class="cropdemo" src="img/crop-west.jpg" alt="west crop">
+        <figcaption>west</figcaption>
+      </figure>
+    </div>
+    <p class="caption">The hippo&#8217;s head &mdash; the most textured part of the frame
+      &mdash; sits right of centre, so the saliency window shifts toward it:
+      <code>(110,0)&ndash;(470,360)</code> against the centre crop&#8217;s
+      <code>(60,0)&ndash;(420,360)</code>. <code>EncodeImageRect</code> returns that
+      rectangle, so a caller can record where a smart crop landed and replay it later
+      with <code>StrategyRect</code>.</p>
+  </section>
+
+  <!-- ===================== 17 ¬∑ LANDSCAPE (named page) ===================== -->
+  <section class="section break land">
+    <span class="kicker">17 / LANDSCAPE</span>
+    <h2>Landscape Reflow</h2>
+    <p class="lede">This section selects a wider <code>@page landscape</code> via
+      <code>page: landscape</code>; its content reflows to the wider measure of a
+      landscape US&#8209;Letter page (1056&times;816px) instead of the portrait column.</p>
+
+    <p>Because the named page is wider, the flex row below stretches edge to edge across
+      the full landscape measure, and the table beneath it reflows to the same wide
+      width &mdash; both visibly wider than any portrait page in this specimen. The
+      running chrome (the head at top&#8209;left, the section title at top&#8209;right,
+      and the page counters along the bottom) carries over onto the landscape page band
+      unchanged.</p>
+
+    <div class="panels">
+      <div class="panel">Parser &amp; xref</div>
+      <div class="panel alt">Content interpreter</div>
+      <div class="panel gold">Raster backend</div>
+      <div class="panel">Reflow engine</div>
+      <div class="panel alt">CSS cascade</div>
+    </div>
+
+    <table class="wideledger">
+      <thead>
+        <tr><th>Pipeline stage</th><th>Package</th><th>Input</th><th>Output</th><th>Notes</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Parse</td><td>pkg/pdf</td><td>bytes</td><td>Document</td><td>xref tables &amp; streams, object streams</td></tr>
+        <tr><td>Interpret</td><td>pkg/pdf/content</td><td>content stream</td><td>paint ops</td><td>paths, text, images, shadings</td></tr>
+        <tr><td>Reflow</td><td>pkg/layout/css</td><td>cssbox tree</td><td>fragment tree</td><td>block / inline / flex / grid / table</td></tr>
+        <tr><td>Raster</td><td>pkg/render/raster</td><td>paint ops</td><td>bitmap</td><td>pure&#8209;Go, dependency&#8209;light</td></tr>
+      </tbody>
+    </table>
+
+    <div class="colophon">
+      <p>Omnidoc &middot; pure&#8209;Go, MIT&#8209;licensed &middot; rendered from
+        HTTP&#8209;fetched HTML, CSS, fonts and images, paginated onto US&#8209;Letter
+        pages. Set in TeX&nbsp;Gyre Heros &amp; Termes with Inconsolata; wordmark in
+        Pacifico.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 18 ¬∑ CSS FILTER ===================== -->
+  <section class="section break">
+    <span class="kicker">18 / FILTER</span>
+    <h2>CSS <code>filter</code></h2>
+    <p class="lede">Every swatch below is the <em>same</em> source rendering &mdash; a
+      bordered tile with text and two colour bands &mdash; under a different
+      <code>filter</code> declaration. The effect runs over the box's flattened
+      pixels, so its border, background, text and children are all filtered together.</p>
+
+    <div class="fxgrid">
+      <div class="fx"><div class="fxtile">none<div class="fxband"></div><div class="fxband alt"></div></div>unfiltered</div>
+      <div class="fx f-gray"><div class="fxtile">gray<div class="fxband"></div><div class="fxband alt"></div></div>grayscale(1)</div>
+      <div class="fx f-sepia"><div class="fxtile">sepia<div class="fxband"></div><div class="fxband alt"></div></div>sepia(1)</div>
+      <div class="fx f-saturate"><div class="fxtile">sat<div class="fxband"></div><div class="fxband alt"></div></div>saturate(2.5)</div>
+      <div class="fx f-hue"><div class="fxtile">hue<div class="fxband"></div><div class="fxband alt"></div></div>hue-rotate(140deg)</div>
+      <div class="fx f-invert"><div class="fxtile">inv<div class="fxband"></div><div class="fxband alt"></div></div>invert(1)</div>
+      <div class="fx f-bright"><div class="fxtile">bright<div class="fxband"></div><div class="fxband alt"></div></div>brightness(1.6)</div>
+      <div class="fx f-contrast"><div class="fxtile">contr<div class="fxband"></div><div class="fxbasd alt"></div></div>contrast(2.2)</div>
+      <div class="fx f-opacity"><div class="fxtile">alpha<div class="fxband"></div><div class="fxband alt"></div></div>opacity(0.4)</div>
+      <div class="fx f-blur"><div class="fxtile">blur<div class="fxband"></div><div class="fxband alt"></div></div>blur(2px)</div>
+      <div class="fx f-shadow"><div class="fxtile">shadow<div class="fxband"></div><div class="fxband alt"></div></div>drop-shadow(5px 5px 3px)</div>
+      <div class="fx f-chain"><div class="fxtile">chain<div class="fxband"></div><div class="fxband alt"></div></div>grayscale(1) brightness(1.5) contrast(1.4)</div>
+    </div>
+
+    <p class="caption">Look for: the two spatial functions. <code>blur(2px)</code> and
+      <code>drop-shadow()</code> both reach <em>outside</em> the tile's border box &mdash;
+      CSS, unlike SVG, does not clip a filter to a region &mdash; while the eight colour
+      adjustments recolour each pixel in place. The last swatch chains three functions,
+      which apply left to right: grey first, then brighten that result, then raise its
+      contrast.</p>
+
+    <p>The chain runs over the box's flattened pixels in an offscreen surface, which is
+      why a filtered box also establishes a block formatting context and a stacking
+      context: its whole rendering has to compose as one isolated group before the
+      effect can apply. In PDF output the same content paints <em>unfiltered</em> &mdash;
+      a PDF writer has no offscreen raster surface and PDF has no filter operator, so the
+      content stays vector and correctly placed rather than being rasterised into a
+      picture of itself.</p>
+  </section>
+
+
+  <section class="section break">
+    <span class="kicker">19 / CUSTOM PROPERTIES</span>
+    <h2>Custom properties and <code>var()</code></h2>
+    <p class="lede">The palette below is declared <em>once</em> on <code>:root</code> and
+      reached by every swatch through <code>var()</code>. Custom properties inherit, so a
+      value set at the document root is visible to any descendant without being
+      redeclared &mdash; the pattern almost every themed stylesheet is built on.</p>
+
+    <div class="vargrid">
+      <div class="vsw v-brand">var(--brand)</div>
+      <div class="vsw v-accent">var(--accent)</div>
+      <div class="vsw v-muted">var(--muted)</div>
+      <div class="vsw v-fallback">var(--absent, &#35;7a5cff)</div>
+      <div class="vsw v-indirect">var(--indirect)</div>
+      <div class="vsw v-override">scoped override</div>
+    </div>
+
+    <p class="caption">Look for: the last two swatches. <em>Indirect</em> resolves
+      <code>--indirect: var(--brand)</code> &mdash; a custom property whose own value is
+      another <code>var()</code>, substituted recursively. <em>Scoped override</em>
+      redeclares <code>--brand</code> on the swatch itself, so the same
+      <code>var(--brand)</code> reference resolves differently there than in the first
+      swatch: custom properties cascade and inherit exactly like any other property, and
+      the nearest declaration wins.</p>
+
+    <p>Substitution happens between the cascade and value parsing, so <code>var()</code>
+      works in <em>any</em> property, shorthands included &mdash; the rule below draws its
+      whole border from one variable. A reference that cannot be resolved is
+      <em>invalid at computed&#8209;value time</em>, which is not the same as a syntax
+      error: rather than leaving an earlier declaration showing, the property falls back
+      to its inherited or initial value, as though <code>unset</code> had been
+      specified.</p>
+
+    <div class="varbox">border: var(--rule)</div>
+  </section>
+
+  <section class="section break">
+    <span class="kicker">20 / COLOUR</span>
+    <h2>Alpha-bearing colour values</h2>
+    <p class="lede">The engine has one CSS Color&nbsp;4 colour grammar, shared by the HTML
+      cascade and the SVG parser. Every swatch below straddles a pale field and a dark
+      block, so an alpha channel that is honoured looks <em>different on each side</em>
+      while one that is dropped looks the same on both.</p>
+
+    <div class="colgrid">
+      <div class="col c-opaque"><div class="colback"><div class="dark"></div><div class="sw"></div></div>#4f9cff <em>(opaque reference)</em></div>
+      <div class="col c-rgba"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rgba(79,156,255,0.35)</div>
+      <div class="col c-hex8"><div class="colback"><div class="dark"></div><div class="sw"></div></div>#4f9cff59</div>
+      <div class="col c-hex4"><div class="colback"><div class="dark"></div><div class="sw"></div></div>#4bf6</div>
+      <div class="col c-hsl"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsl(214,100%,65%)</div>
+      <div class="col c-hsla"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsla(214,100%,65%,0.35)</div>
+      <div class="col c-slash"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rgb(79 156 255 / 35%)</div>
+      <div class="col c-hslslash"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsl(214deg 100% 65% / 35%)</div>
+      <div class="col c-named"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rebeccapurple</div>
+      <div class="col c-border"><div class="colback"><div class="dark"></div><div class="sw"></div></div>border rgba(176,48,48,0.5)</div>
+      <div class="col c-text"><div class="colback"><div class="dark"></div><div class="sw">Aa</div></div>color rgba(20,30,45,0.4)</div>
+      <div class="col c-trans"><div class="colback"><div class="dark"></div><div class="sw"></div></div>transparent <em>(valid, paints nothing)</em></div>
+      <div class="col c-bad"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rgb(nope,0,0) <em>(dropped &rarr; red stands)</em></div>
+    </div>
+
+    <p class="caption">Look for: <code>rgba(79,156,255,0.35)</code>,
+      <code>#4f9cff59</code> and <code>rgb(79 156 255 / 35%)</code> are the SAME colour at
+      the same alpha spelled three ways &mdash; 0.35 and 35&nbsp;% and the hex byte
+      <code>59</code> all resolve to an alpha of 89 &mdash; so those three swatches must be
+      pixel-identical. The two <code>hsl</code> swatches sit one step away at (77,154,255)
+      rather than (79,156,255): that is the honest result of converting HSL to RGB and
+      rounding, not a parsing error. <code>#4bf6</code> is deliberately a
+      <em>different</em> colour (#44bbff at alpha 102) to show the four-digit form
+      expanding each nibble. Every alpha-bearing swatch must read pale over the light
+      field and muted-blue over the dark block; a swatch that looks the same on both
+      halves has lost its alpha, and a swatch that is not there at all means the value
+      failed to parse and the declaration was dropped.</p>
+
+    <p class="caption">The last two swatches are the error cases, and they use the
+      <code>background-color</code> longhand deliberately. <code>transparent</code> is a
+      <em>valid</em> colour and correctly paints nothing. The malformed
+      <code>rgb(nope,0,0)</code> is dropped per CSS whole-declaration error handling, so
+      the earlier red declaration stays in force and the swatch renders solid red &mdash;
+      a blank swatch there would mean the engine had wrongly accepted the bad value and
+      painted transparent black. Through the <code>background</code> <em>shorthand</em>
+      the same bad value behaves differently, because that expander resets each
+      sub-property before classifying components and tolerates a component it cannot
+      classify; that divergence lives in the shorthand, not in the colour grammar.</p>
+
+    <p>Alpha survives the whole pipeline because the paint stack carries a live alpha
+      channel: parsing produces an RGBA, the painter hands it to the device unchanged, and
+      the rasteriser composites it over whatever it lands on. In PDF output the same
+      colours are emitted through the writer's own colour handling rather than being
+      pre-blended, so the text above stays selectable and the fills stay vector.</p>
+  </section>
+
+  <!-- ===================== 21 ¬∑ MISSING GLYPHS ===================== -->
+  <section class="section break">
+    <span class="kicker">21 / MISSING GLYPHS</span>
+    <h2>Characters No Font Can Draw</h2>
+    <p class="lede">No bundled face covers emoji or Devanagari, and none ever will
+      &mdash; the bundle is a handful of permissively&#8209;licensed Latin, Hebrew and
+      Arabic substitutes. A character none of them maps now draws
+      <code>.notdef</code>, the &ldquo;tofu&rdquo; box, exactly as a browser does.</p>
+
+    <p>Nine weather emoji. Every one is unmappable, so every one is a box:</p>
+    <p style="font-size: 22px;">&#127752;&#127780;&#127781;&#127782;&#127783;&#127784;&#127785;&#127786;&#127787;</p>
+
+    <p>The box is not a placeholder pasted over the line &mdash; it is a glyph, and it
+      shapes like one. Below, unmappable characters sit inline with text that resolves
+      normally, and the correct text keeps its own metrics on either side:</p>
+    <p>Latin, then Devanagari &#2325;&#2326;&#2327;, then Latin again.</p>
+
+    <p>Whether the mark is drawn by the font or by us depends on the font. A face that
+      ships its own <code>.notdef</code> gets <em>its</em> glyph &mdash; DejaVu draws a
+      hollow box, Noto draws a box containing the code point's hex digits. The bundled
+      TeX&nbsp;Gyre substitutes ship a <code>.notdef</code> that is <em>blank</em>, so
+      for the boxes above the geometry is synthesized. Each distinct missing character
+      is also reported once through the layout log, which is the half that makes a font
+      gap diagnosable rather than merely visible.</p>
+
+    <p>Invisible characters are deliberately excluded. A no&#8209;break space, a
+      zero&#8209;width joiner or a variation selector draws no ink even in a font that
+      maps it, so giving it a box would invent a mark the author never wrote. The
+      sentence you are reading contains a U+202F&#8239;NARROW NO&#8209;BREAK SPACE that
+      no bundled face maps; it renders as space, and nothing is logged, because nothing
+      is wrong.</p>
+    <p class="caption">Look for: the boxes have a side bearing, so they read as
+      separate marks rather than one bar, and they sit on the baseline with the text
+      around them. This matters more than it looks. Before <code>.notdef</code>, an
+      unmappable character rendered as <em>nothing</em> &mdash; and because the
+      surrounding text was untouched, a page with a font gap looked like a page with a
+      <em>layout</em> bug. It is worse when only some characters of a set are missing:
+      the report behind this section was a board carrying only DejaVu and Liberation,
+      where three of nine weather emoji drew and six vanished.</p>
+  </section>
+
+  <section class="section break">
+    <span class="kicker">22 / GRADIENTS</span>
+    <h2>CSS <code>linear-gradient()</code> and <code>radial-gradient()</code></h2>
+    <p class="lede">A gradient is a generated <em>background image</em>, not a colour:
+      it is painted by the same shading engine SVG paint servers use, evaluated per
+      device pixel rather than baked into a bitmap. Every tile below is 116&times;58
+      &mdash; deliberately not square, because a <code>to &lt;corner&gt;</code>
+      gradient's line is only 45&deg; on a square.</p>
+
+    <h3>Direction</h3>
+    <div class="gxgrid">
+      <div class="gx g-default"><div class="gxtile"></div>(none) &rarr; to bottom</div>
+      <div class="gx g-right"><div class="gxtile"></div>to right</div>
+      <div class="gx g-left"><div class="gxtile"></div>to left</div>
+      <div class="gx g-top"><div class="gxtile"></div>to top</div>
+      <div class="gx g-45deg"><div class="gxtile"></div>45deg</div>
+      <div class="gx g-turn"><div class="gxtile"></div>0.75turn</div>
+      <div class="gx g-corner"><div class="gxtile"></div>to bottom right</div>
+      <div class="gx g-corner2"><div class="gxtile"></div>to top right</div>
+    </div>
+    <p class="caption">Look for: the two corner swatches. Their bands are <em>not</em>
+      at 45&deg;. CSS angles the gradient line so the perpendicular through each end
+      lands exactly on a corner, which on a 2:1 box makes the line noticeably shallower
+      &mdash; and puts the two <em>other</em> corners at precisely the midpoint colour.
+      <code>0deg</code> points up and angles run clockwise, so <code>0.75turn</code>
+      (270&deg;) matches <code>to left</code>.</p>
+
+    <h3>Colour stops</h3>
+    <div class="gxgrid">
+      <div class="gx g-multi"><div class="gxtile"></div>four colours, no positions</div>
+      <div class="gx g-stops"><div class="gxtile"></div>25% &hellip; 75%</div>
+      <div class="gx g-hard"><div class="gxtile"></div>two stops at 50% (hard break)</div>
+      <div class="gx g-bands"><div class="gxtile"></div>four hard bands</div>
+      <div class="gx g-alpha"><div class="gxtile"></div>&rarr; transparent</div>
+    </div>
+    <p class="caption">Look for: stops with no position are spread <em>evenly</em>
+      between the ones that have them, so the four-colour swatch changes at 33% and 67%
+      without being told to. Two stops sharing a position give a hard edge with no blend
+      at all &mdash; the mechanism behind the four-band swatch. The last swatch fades to
+      <code>transparent</code> and stays <em>red</em> the whole way: interpolation runs
+      in premultiplied alpha, which is what keeps a grey band from appearing through the
+      middle of it.</p>
+
+    <h3>Radial</h3>
+    <div class="gxgrid">
+      <div class="gx g-radial"><div class="gxtile"></div>ellipse (default)</div>
+      <div class="gx g-circle"><div class="gxtile"></div>circle</div>
+      <div class="gx g-cside"><div class="gxtile"></div>closest-side</div>
+      <div class="gx g-fside"><div class="gxtile"></div>circle farthest-side</div>
+      <div class="gx g-at"><div class="gxtile"></div>circle at 20% 30%</div>
+    </div>
+    <p class="caption">Look for: the default ending shape is an <em>ellipse</em> sized
+      to the farthest corner, so it stretches with the box; adding <code>circle</code>
+      makes both radii equal and the rings become round. The sizing keyword picks which
+      box feature the shape must reach &mdash; <code>closest-side</code> lands the end
+      colour on the nearest edges, so the corners sit beyond the ramp and are solid.</p>
+
+  </section>
+
+  <section class="section break">
+    <span class="kicker">23 / GRADIENTS, CONTINUED</span>
+    <h2>Repeating gradients, and the <code>background-*</code> properties</h2>
+    <p class="lede">A gradient is a generated <em>image</em>, so it answers to the same
+      sizing, tiling and positioning properties a bitmap does. These swatches are the
+      proof: the same declarations that place a <code>url()</code> background place a
+      gradient one.</p>
+
+    <div class="gxgrid">
+      <div class="gx g-replin"><div class="gxtile"></div>repeating, 16px period</div>
+      <div class="gx g-repang"><div class="gxtile"></div>repeating at 45deg</div>
+      <div class="gx g-reprad"><div class="gxtile"></div>repeating radial</div>
+      <div class="gx g-sized"><div class="gxtile"></div>background-size: 40px</div>
+      <div class="gx g-norepeat"><div class="gxtile"></div>60% size, centered, no-repeat</div>
+    </div>
+    <p class="caption">Look for: a repeating gradient takes its <em>stop range</em> as
+      the period, so the ramp tiles rather than stretching once. The last two swatches
+      show a gradient really is a background image &mdash; <code>background-size</code>
+      resizes its box, and the result tiles or is placed by
+      <code>background-position</code> exactly as a bitmap would.</p>
+  </section>
+
+  <!-- ===================== 24 ¬∑ BORDER RADIUS ===================== -->
+  <section class="section break">
+    <span class="kicker">24 / BORDER RADIUS</span>
+    <h2>Rounded Corners</h2>
+    <p class="lede">Every form of <code>border-radius</code>: circular and elliptical
+      corners, the four per&#8209;corner longhands, percentage radii, the
+      overlap&#8209;correction rule, and rounded borders with their true inner curve.</p>
+
+    <div class="radgrid">
+      <div class="rad r-none"><div class="radtile">none</div>no radius</div>
+      <div class="rad r-small"><div class="radtile">8px</div>border-radius: 8px</div>
+      <div class="rad r-pill"><div class="radtile">pill</div>border-radius: 999px</div>
+      <div class="rad r-circle"><div class="radtile">50%</div>border-radius: 50%</div>
+      <div class="rad r-ellipse"><div class="radtile">30/12</div>border-radius: 30px / 12px</div>
+      <div class="rad r-corners"><div class="radtile">4 vals</div>2px 10px 20px 10px</div>
+    </div>
+    <p class="caption">Look for: the <code>50%</code> tile is a true ellipse rather than a
+      circle, because its box is wider than it is tall &mdash; a percentage resolves the
+      horizontal radius against the box's <em>width</em> and the vertical one against its
+      <em>height</em>. The <code>30px / 12px</code> tile shows the same asymmetry written
+      explicitly with the slash form, and the last tile gives all four corners a different
+      radius in one declaration.</p>
+
+    <div class="radgrid">
+      <div class="rad r-b-thin"><div class="radtile">thin</div>2px border, 14px radius</div>
+      <div class="rad r-b-thick"><div class="radtile">thick</div>10px border, 14px radius</div>
+      <div class="rad r-b-square"><div class="radtile">inner</div>12px border, 6px radius</div>
+      <div class="rad r-over"><div class="radtile">over</div>radius 200px, corrected</div>
+    </div>
+    <p class="caption">Look for: the inner curve. A rounded border is not the outer path
+      stroked &mdash; the inner edge's radius is the outer radius <em>minus</em> the border
+      width, so the thick tile's hole is far less round than its outside, and in the third
+      tile the border is thicker than the radius, which squares the inner corner completely
+      while the outside stays round. The last tile asks for a 200px radius on a box far
+      smaller than that; the corners cannot overlap, so every radius scales down by one
+      shared factor until they exactly meet.</p>
+
+    <p>The overlap correction (CSS Backgrounds&nbsp;3 &sect;5.1) is what makes an
+      over&#8209;large radius degrade gracefully rather than producing self&#8209;crossing
+      arcs: each side compares its length against the sum of the two radii meeting along
+      it, and the <em>smallest</em> of those ratios scales all eight radius components at
+      once. That single shared factor is why <code>border-radius: 999px</code> on the pill
+      above resolves to exactly half the box's height on every corner.</p>
+
+    <p>Backgrounds and borders both follow the rounded outline, and a background
+      <em>image</em> is clipped to it. In PDF output the corners stay genuinely curved: the
+      writer emits the same cubic curve path natively, so a rounded box remains vector
+      rather than being flattened to a picture. A rounded border is filled as one ring in a
+      single colour, so a dashed or multi&#8209;coloured rounded border paints solid &mdash;
+      the engine logs that substitution rather than making it silently.</p>
+  </section>
+
+  <!-- ===================== 25 ¬∑ OVERFLOW-WRAP / WORD-BREAK ===================== -->
+  <section class="section break">
+    <span class="kicker">25 / MID-WORD BREAKING</span>
+    <h2>The <code>overflow-wrap</code> &amp; <code>word-break</code> Properties</h2>
+    <p class="lede">Where a line may break <em>inside</em> a word. Normal wrapping only
+      breaks at spaces, so a single long token &mdash; a URL, a hash, a compound noun
+      &mdash; runs straight past the edge of its box. These two properties add
+      opportrehunities between characters, and they differ in when they take them.</p>
+
+    <h4>The problem &mdash; one unbreakable token</h4>
+    <div class="wrapbox">https://example.com/very/long/path/to/a/private/calendar/feed.ics</div>
+    <p class="caption">Default <code>overflow-wrap:normal</code>: the token has no space
+      in it, so there is nowhere to break and it overflows the box on a single line.</p>
+
+    <h4><code>overflow-wrap: break-word</code> &mdash; break only as a last resort</h4>
+    <div class="wrapbox" style="overflow-wrap:break-word">https://example.com/very/long/path/to/a/private/calendar/feed.ics</div>
+    <p class="caption">The same token now breaks between characters and stays inside the
+      box. The legacy alias <code>word-wrap:break-word</code> is accepted for the same
+      effect.</p>
+
+    <h4>Last resort vs. eager &mdash; the distinction that matters</h4>
+    <div class="wrapcols">
+      <div>
+        <div class="wrapbox" style="overflow-wrap:break-word">wrap this sesquipedalian</div>
+        <p class="caption"><code>break-word</code> moves a word that <em>fits on a line of
+          its own</em> down whole, breaking it only when it cannot fit anywhere.</p>
+      </div>
+l>
+    <li>-6. ight: 50px;"></div>
+<div style="width: 50px; height: 100px;"></div>
+<span>       <div>Filler Tex-3t<-3t</div>
+        </div>.</li>
+ 
+   <li>-2. -2.</li>
+    <li>-1. -1.</li>
+    <li>0. 0.</li>
+    <li>1. 1.      <div>
+        <div class="wrapbox" style="word-break:break-all">wrap this sesquipedalian</div>
+        <p class="caption"><code>break-all</code> is eager: every character boundary is an
+          ordinary opportunity, so the word is chopped at the line edge regardless.</p>
+      </div>
+    </div>
+
+    <h4><code>word-break: keep-all</code> &mdash; suppress mid&#8209;word breaking</h4>
+    <div class="wrapbox" style="word-break:keep-all;overflow-wrap:break-word">https://example.com/very/long/path/to/a/private/calendar/feed.ics</div>
+    <p class="caption"><code>keep-all</code> forbids breaking the affected text, so it
+      overrides <code>overflow-wrap</code> and the token overflows again.</p>
+
+    <p class="caption">Every mid&#8209;word break lands on a grapheme&#8209;cluster
+      boundary (UAX&nbsp;#29), so a combining mark is never separated from its base
+      letter and an emoji ZWJ sequence or a flag is never split in half.
+      <code>overflow-wrap:anywhere</code> breaks in the same places as
+      <code>break-word</code> but additionally shrinks a box's intrinsic
+      <em>min&#4104;content</em> width, which is visible in flex and grid sizing rather
+      than in the line breaking itself.</p>
+  </section>
+
+  <!-- ===================== 26 ¬∑ BOX-SHADOW ===================== -->
+  <section class="section break">
+    <span class="kicker">26 / BOX-SHADOW</span>
+    <h2>CSS <code>box-shadow</code></h2>
+    <p class="lede">Every tile below is identical &mdash; a flat fill inside a hairline
+      border &mdash; under a different <code>box-shadow</code> declaration. Unlike a
+      <code>filter</code>, a shadow is not computed from the box's pixels: it is the
+      box's own <em>shape</em>, displaced, grown and blurred, so it costs nothing to
+      draw and stays sharp at any resolution.</p>
+
+    <div class="bsgrid">
+      <div class="bs"><div class="bstile"></div>none</div>
+      <div class="bs bs-offset"><div class="bstile"></div>6px 6px</div>
+      <div class="bs bs-blur"><div class="bstile"></div>6px 6px 8px</div>
+      <div class="bs bs-spread"><div class="bstile"></div>0 0 0 5px</div>
+      <div class="bs bs-shrink"><div class="bstile"></div>8px 8px 4px &minus;4px</div>
+      <div class="bs bs-current"><div class="bstile"></div>5px 5px 4px<br>(currentColor)</div>
+      <div class="bs bs-inset"><div class="bstile"></div>inset 6px 6px 6px</div>
+      <div class="bs bs-spine"><div class="bstile"></div>inset 5px 0 0</div>
+      <div class="bs bs-ring"><div class="bstile"></div>inset 0 0 0 5px</div>
+      <div class="bs bs-stack"><div class="bstile"></div>three offsets,<br>comma&#8209;separated</div>
+      <div class="bs bs-both"><div class="bstile"></div>outer + inset<br>in one list</div>
+    </div>
+
+    <p class="caption">Look for: the four arguments separating cleanly. <em>offset</em>
+      moves twhich <em>thickens</em> the band. The last two swatches show a
+      comma&#8209;separated list, where the first shadow in the list paints on top of
+      the ones after it, and where an outer and an inset shadow coexist because they
+      sit in different slots of the box's paint order &mdash; outer behind the
+      background, inset over the background but under the border.</p>
+
+ v class="colback"><div class="dark"></div><div class="sw"></div></div>rgba(79,156,255,0.35)</div>
+      <div class="col c-hex8"><div class="colback"><div class="dark"></div><div class="sw"></div></div>#4f9cff59</div>
+      <div class="col c-hex4"><div class="colback"><div class="dark"></div><div class="sw"></div></div>#4bf6</div>
+      <div class="col c-hsl"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsl(214,100%,65%)</div>
+      <div class="col c-hsla"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsla(214,100%,65%,0.35)</div>
+      <div class="col c-slash"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rgb(79 156 255 / 35%)</div>
+      <div class="col c-hslslash"><div class="colback"><div class="dark"></div><div class="sw"></div></div>hsl(214deg 100% 65% / 35%)</div>
+      <div class="col c-named"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rebeccapurple</div>
+      <div class="col c-border"><div class="colback"><div class="dark"></div><div class="sw"></div></div>border rgba(176,48,48,0.5)</div>
+      <div class="col c-text"><div class="colback"><div class="dark"></div><div class="sw">Aa</div></div>color rgba(20,30,45,0.4)</div>
+      <div class="col c-trans"><div class="colback"><div class="dark"></div><div class="sw"></div></div>transparent <em>(valid, paints nothing)</em></div>
+      <div class="col c-bad"><div class="colback"><div class="dark"></div><div class="sw"></div></div>rgb(nope,0,0) <em>(dropped &rarr; red stands)</em></div>
+    </div>
+
+    <p class="caption">Look for: <code>rgba(79,156,255,0.35)</code>,
+      <code>#4f9cff59</code> and <code>rgb(79 156 255 / 35%)</code> are the SAME colour at
+      the same alphææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææææa spelled three ways &mdash; 0.35 and 35&nbsp;% and the hex byte
+      <code>59</code> all resolve to an alpha of 89 &mdash; so those three swatches must be
+      pixel-identical. The two <code>hsl</code> swatches sit one step away at (77,154,255)
+      rather than (79,156,255): that is the honest result of converting HSL to RGB and
+      rounding, not a parsing error. <code>#4bf6</code> is deliberately a
+      <em>different</em> colour (#44bbff at alpha 102) to show the four-digit form
+      expanding each nibble. Every alpha-bearing swatch must read pale over the light
+      field and muted-blue over the dark block; a swatch that looks the same on both
+      halves has lost its alpha, and a swatch that is not there at all means the value
+      failed to parse and the declaration was dropped.</p>
+
+    <p class="caption">The last two swatches are the error cases, and they use the
+      <code>background-color</code> longhand deliberately. <code>transparent</code> is a
+      <em>valid</em> colour and correctly paints nothing. The malformed
+      <code>rgb(nope,0,0)</code> is dropped per CSS whole-declaration error handling, so
+      the earlier red declaration stays in force and the swatch renders solid red &mdash;
+      a blank swatch there would mean the engine had wrongly accepted the bad value and
+      painted transparent black. Through the <code>background</code> <em>shorthand</em>
+      the same bad value behaves differently, because that expander resets each
+      sub-property before classifying components and tolerates a component it cannot
+      classify; that divergence lives in the shorthand, not in the colour grammar.</p>
+
+    <p>Alpha survives the whole pipeline because the paint stack carries a live alpha
+      channel: parsing produces an RGBA, the painter hands it to the device unchanged, and
+      the rasteriser composites it over whatever it lands on. In PDF output the same
+      colours are emitted through the writer's own colour handling rather than being
+      pre-blended, so the text above stays selectable and the fills stay vector.</p>
+  </section>
+
+  <!-- ===================== 21 ¬∑ MISSING GLYPHS ===================== -->
+  <section class="section break">
+    <span class="kicker">21 / MISSING GLYPHS</span>
+    <h2>Characters No Font Can Draw</h2>
+    <p class="lede">No bundled face covers emoji or Devanagari, and none ever will
+      &mdash; the bundle is a handful of permissively&#8209;licensed Latin, Hebrew and
+      Arabic substitutes. A character none of them maps now draws
+      <code>.notdef</code>, the &ldquo;tofu&rdquo; box, exactly as a browser does.</p>
+
+    <p>Nine weather emoji. Every one is unmappable, so every one is a box:</p>
+    <p style="font-size: 22px;">&#127752;&#127780;&#127781;&#127782;&#127783;&#127784;&#127785;&#127786;&#127787;</p>
+
+    <p>The box is not a placeholder pasted over the line &mdash; it is a glyph, and it
+      shapes like one. Below, unmappable characters sit inline with text that resolves
+      normally, and the correct text keeps its own metrics on either side:</p>
+    <p>Latin, then Devanagari &#2325;&#2326;&#2327;, then Latin again.</p>
+
+    <p>Whether the mark is drawn by the font or by us depends on the font. A face that
+      ships its own <code>.notdef</code> gets <em>its</em> glyph &mdash; DejaVu draws a
+      hollow box, Noto draws a box containing the code point's hex digits. The bundled
+      TeX&nbsp;Gyre substitutes ship a <code>.notdef</code> that is <em>blank</em>, so
+ 

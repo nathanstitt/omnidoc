@@ -116,6 +116,12 @@ pub(crate) struct SvgDevice<'o> {
     groups: Vec<GroupFrame>,
     /// The id of each glyph outline, by its path data.
     glyph_ids: HashMap<String, String>,
+    /// The id of each shared glyph outline of a face, by its address: a
+    /// glyph drawn again is not written as path data again.
+    outline_ids: HashMap<usize, (Arc<Path>, String)>,
+    /// The glyph outlines written as path data (a work count).
+    #[cfg(test)]
+    glyph_paths: usize,
     empty_clip_defined: bool,
     next_id: u64,
     warned: HashSet<&'static str>,
@@ -137,6 +143,9 @@ impl<'o> SvgDevice<'o> {
             clip_rect: None,
             groups: Vec::new(),
             glyph_ids: HashMap::new(),
+            outline_ids: HashMap::new(),
+            #[cfg(test)]
+            glyph_paths: 0,
             empty_clip_defined: false,
             next_id: 0,
             warned: HashSet::new(),
@@ -217,6 +226,25 @@ impl<'o> SvgDevice<'o> {
             self.emit(b"<defs>\n");
         }
         self.emit(s.as_bytes());
+    }
+
+    /// The id of the definition of a glyph outline, which is written at its
+    /// first use. The outline is in em space; one definition serves each
+    /// size and position, through the transform of the `<use>`.
+    fn glyph_def(&mut self, outline: &Path) -> String {
+        let mut data = String::new();
+        append_path_data(&mut data, outline);
+        #[cfg(test)]
+        {
+            self.glyph_paths += 1;
+        }
+        if let Some(id) = self.glyph_ids.get(&data) {
+            return id.clone();
+        }
+        let id = self.id("g");
+        self.write_def(&format!("<path id=\"{id}\" d=\"{data}\"/>\n"), true);
+        self.glyph_ids.insert(data, id.clone());
+        id
     }
 
     fn warn_once(&mut self, key: &'static str, msg: impl FnOnce() -> String) {
@@ -496,22 +524,23 @@ impl Device for SvgDevice<'_> {
     }
 
     fn draw_glyph(&mut self, g: &GlyphRef<'_>) {
-        let Some(outline) = g.face.outline(g.gid) else {
+        let Some(outline) = g.face.outline_shared(g.gid) else {
             return;
         };
         if outline.is_empty() {
             return;
         }
-        // The outline is in em space; one definition serves each size and
-        // position, through the transform of the `<use>`.
-        let mut data = String::new();
-        append_path_data(&mut data, &outline);
-        let id = match self.glyph_ids.get(&data) {
-            Some(id) => id.clone(),
+        let key = Arc::as_ptr(&outline) as usize;
+        let id = match self.outline_ids.get(&key) {
+            Some((_, id)) => id.clone(),
             None => {
-                let id = self.id("g");
-                self.write_def(&format!("<path id=\"{id}\" d=\"{data}\"/>\n"), true);
-                self.glyph_ids.insert(data, id.clone());
+                let id = self.glyph_def(&outline);
+                // Only an outline that the face keeps comes again with the
+                // same address. The map holds the `Arc`, so that no other
+                // outline gets the address while the device lives.
+                if Arc::strong_count(&outline) > 1 {
+                    self.outline_ids.insert(key, (outline, id.clone()));
+                }
                 id
             }
         };
@@ -877,27 +906,8 @@ fn png_data_uri(img: &Pixmap) -> Option<String> {
             .collect::<Vec<u8>>()
             .into(),
     };
-    let opaque = straight.chunks_exact(4).all(|p| p[3] == 255);
-    let mut out = Vec::new();
-    {
-        let mut enc = png::Encoder::new(&mut out, w, h);
-        enc.set_depth(png::BitDepth::Eight);
-        let rgb: Vec<u8>;
-        let data: &[u8] = if opaque {
-            enc.set_color(png::ColorType::Rgb);
-            rgb = straight
-                .chunks_exact(4)
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect();
-            &rgb
-        } else {
-            enc.set_color(png::ColorType::Rgba);
-            &straight
-        };
-        let mut writer = enc.write_header().ok()?;
-        writer.write_image_data(data).ok()?;
-        writer.finish().ok()?;
-    }
+    let samples = crate::png_samples::samples(w, h, &straight);
+    let out = crate::png_samples::encode_png(&samples).ok()?;
     let mut uri = String::from("data:image/png;base64,");
     base64::engine::general_purpose::STANDARD.encode_string(&out, &mut uri);
     Some(uri)
@@ -1142,6 +1152,53 @@ mod tests {
         assert!(out.contains("mix-blend-mode:color-dodge"));
     }
 
+    /// A face that keeps one outline for each glyph, as the font faces do.
+    struct SharedFace([Arc<Path>; 2]);
+    impl omnidoc_render::GlyphFace for SharedFace {
+        fn outline(&self, gid: u16) -> Option<Path> {
+            self.outline_shared(gid).map(|p| (*p).clone())
+        }
+        fn outline_shared(&self, gid: u16) -> Option<Arc<Path>> {
+            self.0.get(usize::from(gid)).cloned()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    // A fuzz input (convert_write: 28 KB of binary as Markdown, to SVG)
+    // drew 16 724 glyphs with 585 outlines. Each glyph was written as path
+    // data again to find its definition: 86% of 10.5 s in the fuzz build.
+    #[test]
+    fn a_glyph_drawn_again_is_not_written_as_path_data_again() {
+        let mut square = Path::new();
+        square.move_to(0.0, 0.0);
+        square.line_to(1.0, 0.0);
+        square.line_to(1.0, 1.0);
+        square.close();
+        let face = SharedFace([Arc::new(tri()), Arc::new(square)]);
+        let mut out = Vec::new();
+        let mut d = SvgDevice::new(&mut out, 10, 10, &Options::default());
+        for i in 0..1000u16 {
+            d.draw_glyph(&GlyphRef {
+                face: &face,
+                gid: i % 2,
+                chars: &['a'],
+                transform: Matrix::IDENTITY,
+                advance: 1.0,
+                color: Rgba8::new(0, 0, 0, 255),
+                blend: BlendMode::Normal,
+            });
+        }
+        let paths = d.glyph_paths;
+        d.finish().unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(paths, 2);
+        assert_eq!(out.matches("<path id=").count(), 2);
+        assert_eq!(out.matches("<use href=\"#g1\"").count(), 500);
+        assert_eq!(out.matches("<use href=\"#g2\"").count(), 500);
+    }
+
     #[test]
     fn shading_in_an_empty_clip_paints_nothing() {
         let desc = ShadingDesc {
@@ -1237,6 +1294,28 @@ mod tests {
             .unwrap();
         // IHDR colour type, at byte 25: 2 is RGB.
         assert_eq!(data[25], 2);
+    }
+
+    #[test]
+    fn black_and_white_image_is_one_bit_gray() {
+        // A scan as 8-bit RGB took 24 times the data, and made the SVG of a
+        // scanned PDF page slow.
+        let img = Pixmap {
+            width: 3,
+            height: 1,
+            alpha: AlphaKind::Straight,
+            data: vec![0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255],
+        };
+        let uri = png_data_uri(&img).unwrap();
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(&uri["data:image/png;base64,".len()..])
+            .unwrap();
+        // IHDR bit depth and colour type, at bytes 24 and 25: 1-bit gray.
+        assert_eq!((data[24], data[25]), (1, 0));
+        let pix = omnidoc_layout_css::decode_image_bytes(&data, "image/png")
+            .unwrap()
+            .data;
+        assert_eq!(pix, img.data);
     }
 
     #[test]

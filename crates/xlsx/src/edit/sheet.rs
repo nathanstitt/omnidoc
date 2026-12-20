@@ -94,7 +94,7 @@ pub(super) fn check_row(row: i64) -> Result<(), Error> {
 }
 
 /// A column of the sheet: 1 to 16384.
-fn check_col(col: i64) -> Result<(), Error> {
+pub(super) fn check_col(col: i64) -> Result<(), Error> {
     if (1..=MAX_SHEET_COLS).contains(&col) {
         Ok(())
     } else {
@@ -540,10 +540,13 @@ impl<'a> SheetEdit<'a> {
         Ok(())
     }
 
-    /// Removes the explicit width of a column. A column out of the sheet is
+    /// Removes the explicit width of a column. A `col` that stays (for a
+    /// style or a hidden flag) gets the default width with no
+    /// `customWidth`, which reads as no width. A column out of the sheet is
     /// an error.
     pub fn clear_col_width(&mut self, col: i64) -> Result<(), Error> {
         check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
         let Some(ci) = root.index_of("cols") else {
             return Ok(());
@@ -554,6 +557,43 @@ impl<'a> SheetEdit<'a> {
             el.remove_attr("width");
             el.remove_attr("customWidth");
             if is_default_col(el, "") {
+                cols.remove_at(i);
+            } else {
+                el.create_attr("width", &default_width);
+            }
+        }
+        if cols.elements().next().is_none() {
+            root.remove_at(ci);
+        }
+        Ok(())
+    }
+
+    /// Gives a column the xf `idx`. A `col` range that covers the column
+    /// is split (see `col_with_width` for its width).
+    pub(super) fn set_col_style_index(&mut self, col: i64, idx: i64) -> Result<(), Error> {
+        check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
+        let root = self.doc_mut()?;
+        let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
+        let el = col_with_width(cols, col, &default_width);
+        el.create_attr("style", &idx.to_string());
+        Ok(())
+    }
+
+    /// Removes the style of a column. A column out of the sheet is an
+    /// error.
+    pub fn clear_col_style(&mut self, col: i64) -> Result<(), Error> {
+        check_col(col)?;
+        let default_width = numfmt::general(self.default_col_width());
+        let root = self.doc_mut()?;
+        let Some(ci) = root.index_of("cols") else {
+            return Ok(());
+        };
+        let cols = found_mut(root, ci);
+        if let Some(i) = isolate_col(cols, col) {
+            let el = found_mut(cols, i);
+            el.remove_attr("style");
+            if is_default_col(el, &default_width) {
                 cols.remove_at(i);
             }
         }
@@ -580,18 +620,13 @@ impl<'a> SheetEdit<'a> {
         }
         let default_width = numfmt::general(self.default_col_width());
         let root = self.doc_mut()?;
-        let ci = match root.index_of("cols") {
-            Some(i) => i,
-            None => {
-                root.ensure_child_in_order("cols", WORKSHEET_ORDER);
-                root.index_of("cols").expect("just added")
-            }
-        };
-        let cols = found_mut(root, ci);
-        let el = isolate_col(cols, col);
         if !hidden {
             // A shown column was hidden, so a range covers it.
-            if let Some(i) = el {
+            let Some(ci) = root.index_of("cols") else {
+                return Ok(());
+            };
+            let cols = found_mut(root, ci);
+            if let Some(i) = isolate_col(cols, col) {
                 let c = found_mut(cols, i);
                 c.remove_attr("hidden");
                 if is_default_col(c, &default_width) {
@@ -603,16 +638,8 @@ impl<'a> SheetEdit<'a> {
             }
             return Ok(());
         }
-        let c = match el {
-            Some(i) => found_mut(cols, i),
-            None => {
-                let mut c = Element::new("col");
-                c.create_attr("min", &col.to_string());
-                c.create_attr("max", &col.to_string());
-                c.create_attr("width", &default_width);
-                insert_col_sorted(cols, c)
-            }
-        };
+        let cols = root.ensure_child_in_order("cols", WORKSHEET_ORDER);
+        let c = col_with_width(cols, col, &default_width);
         c.create_attr("hidden", "1");
         Ok(())
     }
@@ -1026,33 +1053,36 @@ pub(crate) fn rename_sheet_refs(formula: &str, old: &str, new: &str) -> String {
     }
     let repl = format!("{}!", quote_sheet_name(new));
     let b = formula.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut out = String::with_capacity(formula.len());
+    // `formula[..copied]` is in `out`; each copy ends at a reference, which
+    // starts at a character boundary.
+    let mut copied = 0;
     let mut in_string = false;
     let mut i = 0;
     while i < b.len() {
         let ch = b[i];
         if ch == b'"' {
             in_string = !in_string;
-            out.push(ch);
-            i += 1;
-            continue;
-        }
-        if !in_string && (i == 0 || b",;( =+-*/&^<>:".contains(&b[i - 1])) {
+        } else if !in_string && (i == 0 || b",;( =+-*/&^<>:".contains(&b[i - 1])) {
             let hit = forms.iter().find(|form| {
                 formula
                     .get(i..i + form.len())
                     .is_some_and(|w| omnidoc_xml::case::equal_fold(w, form))
             });
-            if let Some(form) = hit {
-                out.extend_from_slice(repl.as_bytes());
+            if let Some((form, before)) =
+                hit.and_then(|form| formula.get(copied..i).map(|before| (form, before)))
+            {
+                out.push_str(before);
+                out.push_str(&repl);
                 i += form.len();
+                copied = i;
                 continue;
             }
         }
-        out.push(ch);
         i += 1;
     }
-    String::from_utf8(out).expect("bytes of a string with whole replacements")
+    out.push_str(formula.get(copied..).unwrap_or_default());
+    out
 }
 
 /// A sheet name for a reference: bare for a plain name that cannot be read as a
@@ -1171,6 +1201,26 @@ fn insert_col_sorted(cols: &mut Element, el: Element) -> &mut Element {
         Some(i) => cols.insert_child_at(i, el),
         None => cols.add_child(el),
     }
+}
+
+/// The `col` of one column, split out of a range or new. A `col` with no
+/// width gets the default width with no `customWidth`: some readers take a
+/// `col` with no width for width 0, and the reader of omnidoc reads it as
+/// no width.
+fn col_with_width<'e>(cols: &'e mut Element, col: i64, default_width: &str) -> &'e mut Element {
+    let el = match isolate_col(cols, col) {
+        Some(i) => found_mut(cols, i),
+        None => {
+            let mut el = Element::new("col");
+            el.create_attr("min", &col.to_string());
+            el.create_attr("max", &col.to_string());
+            insert_col_sorted(cols, el)
+        }
+    };
+    if el.attr("width").is_none() {
+        el.create_attr("width", default_width);
+    }
+    el
 }
 
 /// True for a `col` with nothing but its range and, if it has
@@ -1328,6 +1378,20 @@ mod tests {
 
     fn date(y: i64, m: i64, d: i64, h: i64) -> DateTime {
         DateTime::new(y, m, d, h, 0, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn sheet_refs_are_renamed_around_other_text() {
+        assert_eq!(
+            rename_sheet_refs("'Ä'!A1+é&\"'Ä'!C3\"&SUM('ä'!D4)", "Ä", "Größe 1"),
+            "'Größe 1'!A1+é&\"'Ä'!C3\"&SUM('Größe 1'!D4)"
+        );
+        assert_eq!(
+            rename_sheet_refs("Data!A1*Daten!B2", "Data", "Neu"),
+            "Neu!A1*Daten!B2"
+        );
+        assert_eq!(rename_sheet_refs("1+€!A1", "Data", "New"), "1+€!A1");
+        assert_eq!(rename_sheet_refs("", "Data", "New"), "");
     }
 
     #[test]

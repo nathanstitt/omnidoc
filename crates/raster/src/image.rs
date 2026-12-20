@@ -49,6 +49,13 @@ pub(crate) enum ImageError {
     },
     #[error("JBIG2 file has no page")]
     Jbig2NoPage,
+    /// The JBIG2 decode passed its work budget (in checks of the decoder).
+    #[error("JBIG2 decode over its work budget of {max_checks} checks")]
+    Jbig2WorkBudget { max_checks: u64 },
+    /// The JBIG2 decode passed its memory limit (in bytes that the decoder
+    /// holds at once).
+    #[error("JBIG2 decode over its memory limit of {max_bytes} bytes")]
+    Jbig2MemoryLimit { max_bytes: usize },
     #[error("unsupported image filter {0}")]
     Filter(String),
     #[error("image stream")]
@@ -317,6 +324,19 @@ pub(crate) fn decode_raw_image(
     bpc: i64,
     cs: &ImageCs,
 ) -> Result<RgbaImage, ImageError> {
+    decode_raw_counted(data, w, h, bpc, cs, &mut 0)
+}
+
+/// [`decode_raw_image`], which adds the colour conversions that it does
+/// (calls of `pixel_color`) to `conversions`.
+fn decode_raw_counted(
+    data: &[u8],
+    w: usize,
+    h: usize,
+    bpc: i64,
+    cs: &ImageCs,
+    conversions: &mut usize,
+) -> Result<RgbaImage, ImageError> {
     if !matches!(bpc, 1 | 2 | 4 | 8 | 16) {
         return Err(ImageError::BitsPerComponent(bpc));
     }
@@ -341,9 +361,33 @@ pub(crate) fn decode_raw_image(
             want: row_bytes * h,
         });
     }
-    let max_val = f64::from((1u32 << bpc) - 1);
+    let max_val = (1u32 << bpc) - 1;
     let mut img = RgbaImage::new(w, h);
     let mut comps = vec![0.0; cs.n_comps];
+    // With one sample of at most 8 bits for each pixel, the colour of each
+    // sample value is found once: a per-pixel colour conversion made a
+    // large scan slow.
+    let one_sample = cs.kind == CsKind::Indexed || cs.n_comps == 1;
+    if one_sample && bpc <= 8 {
+        // Indexed by a sample of up to 8 bits; past `max_val` it is unused.
+        let mut table = [[0, 0, 0, 0xFF]; 256];
+        for (s, slot) in (0..=max_val).zip(table.iter_mut()) {
+            *conversions += 1;
+            let c = pixel_color(cs, max_val, &mut comps, || s);
+            *slot = [c.r, c.g, c.b, 0xFF];
+        }
+        let per_byte = 8 / bpc;
+        let mask = max_val as u8;
+        let (pixels, _) = img.pix.as_chunks_mut::<4>();
+        for (row, out) in data.chunks_exact(row_bytes).zip(pixels.chunks_exact_mut(w)) {
+            for (byte, &b) in out.chunks_mut(per_byte).zip(row) {
+                for (k, px) in byte.iter_mut().enumerate() {
+                    *px = table[usize::from((b >> (8 - bpc * (k + 1))) & mask)];
+                }
+            }
+        }
+        return Ok(img);
+    }
     for y in 0..h {
         let mut bits = BitReader {
             data: &data[y * row_bytes..(y + 1) * row_bytes],
@@ -352,38 +396,49 @@ pub(crate) fn decode_raw_image(
             bit_pos: 0,
         };
         for x in 0..w {
-            let color = if cs.kind == CsKind::Indexed {
-                let sample = bits.next();
-                // ISO 32000-1 8.9.5.2: `/Decode` maps the sample range to
-                // [Dmin, Dmax], whose default is [0, 2^bpc - 1]; the index is
-                // the nearest integer.
-                let index = match cs.decode.as_ref().and_then(|d| d.get(..2)) {
-                    Some(&[lo, hi]) => {
-                        let v = (lo + f64::from(sample) * (hi - lo) / max_val).round();
-                        // A negative or NaN value is past the palette also.
-                        if v >= 0.0 {
-                            v as usize
-                        } else {
-                            usize::MAX
-                        }
-                    }
-                    _ => sample as usize,
-                };
-                cs.palette.get(index).copied().unwrap_or_default()
-            } else {
-                for (c, slot) in comps.iter_mut().enumerate() {
-                    *slot = f64::from(bits.next()) / max_val;
-                    if let Some([lo, hi]) = cs.decode.as_ref().and_then(|d| d.get(2 * c..2 * c + 2))
-                    {
-                        *slot = lo + *slot * (hi - lo);
-                    }
-                }
-                components_to_rgba(cs.kind, &comps)
-            };
+            *conversions += 1;
+            let color = pixel_color(cs, max_val, &mut comps, || bits.next());
             img.set(x, y, Rgba8 { a: 0xFF, ..color });
         }
     }
     Ok(img)
+}
+
+/// The colour of one pixel, whose samples `next` reads; `max_val` is the
+/// largest sample and `comps` a buffer of `cs.n_comps` values.
+fn pixel_color(
+    cs: &ImageCs,
+    max_val: u32,
+    comps: &mut [f64],
+    mut next: impl FnMut() -> u32,
+) -> Rgba8 {
+    let max_val = f64::from(max_val);
+    if cs.kind == CsKind::Indexed {
+        let sample = next();
+        // ISO 32000-1 8.9.5.2: `/Decode` maps the sample range to
+        // [Dmin, Dmax], whose default is [0, 2^bpc - 1]; the index is
+        // the nearest integer.
+        let index = match cs.decode.as_ref().and_then(|d| d.get(..2)) {
+            Some(&[lo, hi]) => {
+                let v = (lo + f64::from(sample) * (hi - lo) / max_val).round();
+                // A negative or NaN value is past the palette also.
+                if v >= 0.0 {
+                    v as usize
+                } else {
+                    usize::MAX
+                }
+            }
+            _ => sample as usize,
+        };
+        return cs.palette.get(index).copied().unwrap_or_default();
+    }
+    for (c, slot) in comps.iter_mut().enumerate() {
+        *slot = f64::from(next()) / max_val;
+        if let Some([lo, hi]) = cs.decode.as_ref().and_then(|d| d.get(2 * c..2 * c + 2)) {
+            *slot = lo + *slot * (hi - lo);
+        }
+    }
+    components_to_rgba(cs.kind, comps)
 }
 
 /// The numbers of a `/Decode` array of a colour image. `None` if it is
@@ -467,56 +522,190 @@ fn decode_jpeg(data: &[u8], decode: Option<&[f64]>) -> Result<RgbaImage, ImageEr
     Ok(img)
 }
 
-/// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black).
+/// The decode work that a JBIG2 image may cost, in units of about one
+/// decoded pixel, for each pixel of the image. A generic region costs one
+/// unit for each pixel, and the symbols and the placements of a text region
+/// cost about as much as the pixels they make, so a valid image needs a few
+/// units for each pixel. Damaged data can make the decoder work with no
+/// end: the arithmetic decoder gives the same values again past the end of
+/// its data, and a symbol dictionary can then decode 2^32 empty height
+/// classes.
+const JBIG2_WORK_PER_PIXEL: u64 = 64;
+
+/// The least decode work of a JBIG2 image, for a small image with large
+/// symbol dictionaries.
+const JBIG2_MIN_WORK: u64 = 1 << 26;
+
+/// The decoder checks its work budget each time it has done about this
+/// much work (`CHECK_INTERVAL` of `hayro-jbig2`). It also checks at points
+/// that are not counted in work: each row of an MMR region (the Group 4
+/// decoder of `hayro-ccitt`), each segment, each bitplane of a gray-scale
+/// image, and each group of rows of some regions.
+const JBIG2_WORK_PER_CHECK: u64 = 1 << 16;
+
+/// The checks that the budget allows at most for each row of the image:
+/// the rows of an MMR region. The allowance does not cover the collective
+/// bitmaps of a Huffman symbol dictionary: their height is not bounded by
+/// `h`.
+const JBIG2_CHECKS_PER_ROW: u64 = 16;
+
+/// The pixels of the image for each check of the row allowance, above one
+/// check for each row. The decoder frees the memory of a segment at its
+/// end, so a row allowance of 16 checks for each row let 16 MMR regions
+/// over all of the page decode (each makes a check at each row), and its
+/// checks also count for arithmetic work: about 7 times the 64 units a
+/// pixel of a wide page.
+const JBIG2_PIXELS_PER_ROW_CHECK: u64 = 1024;
+
+/// The checks that the budget allows for the segments and the bitplanes.
+const JBIG2_FIXED_CHECKS: u64 = 4096;
+
+/// The work budget of a JBIG2 image of `w` by `h` pixels, in checks of the
+/// decoder: the checks of the work, and those for the rows (one for each
+/// row, or one for each `JBIG2_PIXELS_PER_ROW_CHECK` pixels if more, at
+/// most `JBIG2_CHECKS_PER_ROW` for each row) and the segments.
+fn jbig2_work_checks(w: usize, h: usize) -> u64 {
+    let (w, h) = (w as u64, h as u64);
+    let pixels = w.saturating_mul(h);
+    let work = pixels
+        .saturating_mul(JBIG2_WORK_PER_PIXEL)
+        .max(JBIG2_MIN_WORK)
+        / JBIG2_WORK_PER_CHECK;
+    let rows = (pixels / JBIG2_PIXELS_PER_ROW_CHECK)
+        .max(h)
+        .min(h.saturating_mul(JBIG2_CHECKS_PER_ROW));
+    work.saturating_add(rows).saturating_add(JBIG2_FIXED_CHECKS)
+}
+
+/// The bitmaps of the image that a JBIG2 decode may hold at once: the page,
+/// a region as large as the page, and the reference bitmaps of refinement.
+const JBIG2_PAGE_BITMAPS: usize = 4;
+
+/// The memory that a JBIG2 decode may hold past its page bitmaps: the
+/// symbols of its dictionaries and the patterns of a halftone region. The
+/// symbols of a valid dictionary are the shapes of glyphs, small next to
+/// the page (those of jbig2-scan.pdf hold 45 000 pixels for a page of 8.4
+/// million). A global dictionary of a whole book (jbig2enc `-s -p`) holds
+/// about 140 to 200 bytes for each symbol for Latin text at 300 dpi, and
+/// about 900 bytes for CJK at 600 dpi, so 32 MiB keeps about 35 000 CJK
+/// symbols. This is the default; a caller sets its own with
+/// [`PageResources::with_jbig2_dictionary_bytes`](crate::PageResources::with_jbig2_dictionary_bytes)
+/// or [`Options::jbig2_dictionary_bytes`](crate::Options::jbig2_dictionary_bytes).
+pub const JBIG2_DICTIONARY_BYTES: usize = 32 << 20;
+
+/// The bounds of one JBIG2 decode.
+#[derive(Debug, Clone, Copy)]
+struct Jbig2Budget {
+    /// The checks of the decoder that the decode may make.
+    max_checks: u64,
+    /// The bytes that the decoder may hold at once in one decode
+    /// (`memory_limit` of `hayro-jbig2`). The `/JBIG2Globals` stream is a
+    /// decode of its own with the same limit, so the globals and the page
+    /// together may hold up to twice this.
+    max_bytes: usize,
+}
+
+impl Jbig2Budget {
+    /// The budget of a JBIG2 image of `w` by `h` pixels, with the default
+    /// dictionary allowance.
+    #[cfg(test)]
+    fn of(w: usize, h: usize) -> Jbig2Budget {
+        Jbig2Budget::with_dictionary_bytes(w, h, JBIG2_DICTIONARY_BYTES)
+    }
+
+    /// The budget of a JBIG2 image of `w` by `h` pixels, with
+    /// `dictionary_bytes` for the dictionaries and patterns past the page
+    /// bitmaps.
+    fn with_dictionary_bytes(w: usize, h: usize, dictionary_bytes: usize) -> Jbig2Budget {
+        // A bitmap of the decoder has rows of 32-bit words. A narrow image
+        // pads each row to a word; its page bytes are capped at those of the
+        // largest image (MAX_PIXELS at one bit), so a declared size cannot
+        // take the limit past that.
+        let page_bytes = w
+            .div_ceil(32)
+            .saturating_mul(4)
+            .saturating_mul(h)
+            .min(MAX_PIXELS as usize / 8);
+        Jbig2Budget {
+            max_checks: jbig2_work_checks(w, h),
+            max_bytes: page_bytes
+                .saturating_mul(JBIG2_PAGE_BITMAPS)
+                .saturating_add(dictionary_bytes),
+        }
+    }
+}
+
+/// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black),
+/// with the default dictionary allowance.
+#[cfg(test)]
 fn decode_jbig2(
     data: &[u8],
     globals: Option<&[u8]>,
     w: usize,
     h: usize,
 ) -> Result<Vec<u8>, ImageError> {
-    use hayro_jbig2::{DecodeSettings, Decoder, File, Globals, Page};
+    decode_jbig2_within(data, globals, w, h, Jbig2Budget::of(w, h))
+}
 
-    let new_decoder = |source| ImageError::Jbig2 {
-        stage: "new decoder",
-        source,
-    };
+/// [`decode_jbig2`] within `budget`. Over its checks the decode stops with
+/// [`ImageError::Jbig2WorkBudget`], over its bytes with
+/// [`ImageError::Jbig2MemoryLimit`], each with a warning.
+fn decode_jbig2_within(
+    data: &[u8],
+    globals: Option<&[u8]>,
+    w: usize,
+    h: usize,
+    budget: Jbig2Budget,
+) -> Result<Vec<u8>, ImageError> {
+    use hayro_jbig2::{CancelHandle, DecodeError, DecodeSettings, File, Globals, Page};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
 
     const FILE_MAGIC: [u8; 8] = [0x97, b'J', b'B', b'2', 0x0D, 0x0A, 0x1A, 0x0A];
 
-    struct Rows {
-        row_bytes: usize,
-        w: usize,
-        h: usize,
-        /// 1 is white. A pixel that the page does not have is white.
-        out: Vec<u8>,
-        x: usize,
-        y: usize,
-    }
-    impl Rows {
-        fn black(&mut self, x: usize) {
-            if x < self.w && self.y < self.h {
-                self.out[self.y * self.row_bytes + x / 8] &= !(0x80 >> (x % 8));
-            }
-        }
-    }
-    impl Decoder for Rows {
-        fn push_pixel(&mut self, black: bool) {
-            if black {
-                self.black(self.x);
-            }
-            self.x += 1;
-        }
-        fn push_pixel_chunk(&mut self, black: bool, chunk_count: u32) {
-            for _ in 0..chunk_count as usize * 8 {
-                self.push_pixel(black);
-            }
-        }
-        fn next_line(&mut self) {
-            (self.x, self.y) = (0, self.y + 1);
-        }
+    // An image with no pixels has no rows to write (the caller refuses
+    // such an image before).
+    if w == 0 || h == 0 {
+        return Err(ImageError::Dimensions {
+            width: i64::try_from(w).unwrap_or(i64::MAX),
+            height: i64::try_from(h).unwrap_or(i64::MAX),
+        });
     }
 
-    let settings = DecodeSettings::default();
+    let Jbig2Budget {
+        max_checks,
+        max_bytes,
+    } = budget;
+    let counter = Arc::new(AtomicU64::new(0));
+    let settings = DecodeSettings {
+        cancel: Some(CancelHandle::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed) >= max_checks
+        })),
+        memory_limit: Some(max_bytes),
+        ..DecodeSettings::default()
+    };
+    let error = |stage, source| match source {
+        DecodeError::Cancelled => {
+            log(|| {
+                format!(
+                    "raster: JBIG2 image of {w} x {h} pixels stopped: its decode passed the \
+                     work budget of {max_checks} checks"
+                )
+            });
+            ImageError::Jbig2WorkBudget { max_checks }
+        }
+        DecodeError::MemoryLimitExceeded => {
+            log(|| {
+                format!(
+                    "raster: JBIG2 image of {w} x {h} pixels stopped: its decode passed the \
+                     memory limit of {max_bytes} bytes"
+                )
+            });
+            ImageError::Jbig2MemoryLimit { max_bytes }
+        }
+        source => ImageError::Jbig2 { stage, source },
+    };
+    let new_decoder = |source| error("new decoder", source);
     let globals = match globals {
         Some(g) => Some(Globals::new(g, &settings).map_err(new_decoder)?),
         None => None,
@@ -541,26 +730,38 @@ fn decode_jbig2(
     } else {
         Page::new_embedded(data, globals.as_ref(), &settings).map_err(new_decoder)?
     };
+    let bitmap = page.decode().map_err(|source| error("decode", source))?;
     let row_bytes = w.div_ceil(8);
-    let mut rows = Rows {
-        row_bytes,
-        w,
-        h,
-        out: vec![0; row_bytes * h],
-        x: 0,
-        y: 0,
-    };
-    // White: each bit of a real pixel is 1; the padding bits stay 0.
-    for y in 0..h {
-        for x in 0..w {
-            rows.out[y * row_bytes + x / 8] |= 0x80 >> (x % 8);
+    // White: each bit of a real pixel is 1; the padding bits stay 0. A
+    // pixel that the page does not have is white.
+    let mut out = vec![0xFF; row_bytes * h];
+    if !w.is_multiple_of(8) {
+        let pad = 0xFFu8 << (8 - w % 8);
+        for row in out.chunks_exact_mut(row_bytes) {
+            if let Some(last) = row.last_mut() {
+                *last = pad;
+            }
         }
     }
-    page.decode(&mut rows).map_err(|source| ImageError::Jbig2 {
-        stage: "decode",
-        source,
-    })?;
-    Ok(rows.out)
+    // The rows of the page are words of 32 pixels, the first pixel in the
+    // most significant bit, 1 for black; the bits past the page width are
+    // not defined.
+    let page_w = bitmap.width() as usize;
+    for (src, dst) in bitmap.rows().zip(out.chunks_exact_mut(row_bytes)) {
+        for (bx, byte) in dst.iter_mut().enumerate() {
+            let x = bx * 8;
+            if x >= page_w {
+                break;
+            }
+            let word = src.get(bx / 4).copied().unwrap_or(0);
+            let mut black = (word >> (24 - 8 * (bx % 4))) as u8;
+            if page_w - x < 8 {
+                black &= 0xFFu8 << (8 - (page_w - x));
+            }
+            *byte &= !black;
+        }
+    }
+    Ok(out)
 }
 
 /// The segments of the first page of a JBIG2 file in the sequential
@@ -748,10 +949,22 @@ fn unmatte(p: &mut [u8], m: Rgba8) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn decode_image_xobject(
     doc: &Document,
     s: &Stream,
     fill: Rgba8,
+) -> Result<Pixmap, ImageError> {
+    decode_image_xobject_with(doc, s, fill, JBIG2_DICTIONARY_BYTES)
+}
+
+/// Decodes an image XObject; a JBIG2 image has `jbig2_dictionary_bytes` for
+/// its dictionaries (see [`JBIG2_DICTIONARY_BYTES`]).
+pub(crate) fn decode_image_xobject_with(
+    doc: &Document,
+    s: &Stream,
+    fill: Rgba8,
+    jbig2_dictionary_bytes: usize,
 ) -> Result<Pixmap, ImageError> {
     let (data, filter) = doc.decoded_stream(s).map_err(ImageError::Stream)?;
     let dim = |key: &str| doc.get_int(s.dict.get(key)).unwrap_or(0);
@@ -773,7 +986,8 @@ pub(crate) fn decode_image_xobject(
     let mut filter = filter;
     if filter.as_deref() == Some("JBIG2Decode") {
         let globals = jbig2_globals(doc, &s.dict);
-        data = decode_jbig2(&data, globals.as_deref(), w, h)?.into();
+        let budget = Jbig2Budget::with_dictionary_bytes(w, h, jbig2_dictionary_bytes);
+        data = decode_jbig2_within(&data, globals.as_deref(), w, h, budget)?.into();
         filter = None; // now a raw 1-bit image
     }
     if matches!(
@@ -856,11 +1070,23 @@ fn inline_full_filter(o: &Object) -> Object {
 
 /// Decodes an inline image. The abbreviated keys, colour space names and
 /// filter names (ISO 32000-1 Tables 92 and 93) become the full names first.
+#[cfg(test)]
 pub(crate) fn decode_inline_image(
     doc: &Document,
     dict: &Dict,
     data: &[u8],
     fill: Rgba8,
+) -> Result<Pixmap, ImageError> {
+    decode_inline_image_with(doc, dict, data, fill, JBIG2_DICTIONARY_BYTES)
+}
+
+/// [`decode_inline_image`] with `jbig2_dictionary_bytes` for a JBIG2 image.
+pub(crate) fn decode_inline_image_with(
+    doc: &Document,
+    dict: &Dict,
+    data: &[u8],
+    fill: Rgba8,
+    jbig2_dictionary_bytes: usize,
 ) -> Result<Pixmap, ImageError> {
     // A null value is an absent key (ISO 32000-1 7.3.9), so it does not
     // hide the same key in the other form (`/DecodeParms null /DP << >>`).
@@ -899,12 +1125,253 @@ pub(crate) fn decode_inline_image(
         dict: std::sync::Arc::new(norm),
         raw: data.to_vec(),
     };
-    decode_image_xobject(doc, &stream, fill)
+    decode_image_xobject_with(doc, &stream, fill, jbig2_dictionary_bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_one_bit_image_converts_each_sample_value_once() {
+        // A scan page is millions of 1-bit pixels: a colour conversion for
+        // each pixel made it slow. Two values, two conversions.
+        let (w, h) = (1000, 300);
+        let data: Vec<u8> = (0..w / 8 * h).map(|i| (i * 37) as u8).collect();
+        let mut conversions = 0;
+        let img = decode_raw_counted(&data, w, h, 1, &ImageCs::of(CsKind::Gray), &mut conversions)
+            .unwrap();
+        assert_eq!(conversions, 2);
+        // The first byte, 0, is 8 black pixels; the second, 37, is 00100101.
+        let grays: Vec<u8> = img.pix.chunks_exact(4).take(16).map(|p| p[0]).collect();
+        assert_eq!(
+            grays,
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 0, 0, 255, 0, 255]
+        );
+    }
+
+    /// An embedded JBIG2 stream of one page of `w` x `h` pixels with no
+    /// region: each pixel is the default pixel, black or white.
+    fn jbig2_blank_page(w: u32, h: u32, black: bool) -> Vec<u8> {
+        let mut page_info = Vec::new();
+        page_info.extend_from_slice(&w.to_be_bytes());
+        page_info.extend_from_slice(&h.to_be_bytes());
+        page_info.extend_from_slice(&[0; 8]); // resolution
+        page_info.push(if black { 0b101 } else { 0b001 }); // default pixel, lossless
+        page_info.extend_from_slice(&[0, 0]); // no striping
+        let mut data = vec![0, 0, 0, 0, 48, 0, 1];
+        data.extend_from_slice(&(page_info.len() as u32).to_be_bytes());
+        data.extend_from_slice(&page_info);
+        data.extend_from_slice(&[0, 0, 0, 1, 49, 0, 1, 0, 0, 0, 0]); // end of page
+        data
+    }
+
+    /// An embedded JBIG2 stream of one white page of `w` x `h` pixels with
+    /// one immediate generic region over all of it, MMR coded: each row is
+    /// one V0 code (bit 1), a white row like the white reference row.
+    fn jbig2_mmr_white_page(w: u32, h: u32) -> Vec<u8> {
+        jbig2_mmr_white_regions(w, h, 1)
+    }
+
+    /// [`jbig2_mmr_white_page`] with `n` such regions, each over all of the
+    /// page.
+    fn jbig2_mmr_white_regions(w: u32, h: u32, n: u32) -> Vec<u8> {
+        let mut data = jbig2_blank_page(w, h, false);
+        // Take off the end-of-page segment; it goes after the regions.
+        data.truncate(data.len() - 11);
+        let mut region = Vec::new();
+        region.extend_from_slice(&w.to_be_bytes());
+        region.extend_from_slice(&h.to_be_bytes());
+        region.extend_from_slice(&[0; 8]); // x, y
+        region.push(0); // combination operator OR
+        region.push(1); // MMR
+        region.extend(std::iter::repeat_n(0xFF, h.div_ceil(8) as usize));
+        for i in 1..=n {
+            data.extend_from_slice(&i.to_be_bytes());
+            data.extend_from_slice(&[38, 0, 1]); // immediate lossless generic region
+            data.extend_from_slice(&(region.len() as u32).to_be_bytes());
+            data.extend_from_slice(&region);
+        }
+        data.extend_from_slice(&(n + 1).to_be_bytes());
+        data.extend_from_slice(&[49, 0, 1, 0, 0, 0, 0]); // end of page
+        data
+    }
+
+    // An MMR region makes a check at each row, and the decoder frees the
+    // memory of a segment at its end, so regions over all of the page can
+    // follow one another within the memory limit. The row allowance of 16
+    // checks for each row let 16 such regions decode (about 3330 checks
+    // each for 2550 x 3305); the allowance now follows the pixels too, so
+    // a page holds about one.
+    #[test]
+    fn many_mmr_regions_over_a_page_pass_the_work_budget() {
+        let (w, h) = (2550, 3305);
+        let one = decode_jbig2(
+            &jbig2_mmr_white_regions(w, h, 1),
+            None,
+            w as usize,
+            h as usize,
+        );
+        assert!(one.is_ok(), "{:?}", one.err());
+        let eight = decode_jbig2(
+            &jbig2_mmr_white_regions(w, h, 8),
+            None,
+            w as usize,
+            h as usize,
+        );
+        assert!(
+            matches!(eight, Err(ImageError::Jbig2WorkBudget { .. })),
+            "{:?}",
+            eight.err()
+        );
+    }
+
+    #[test]
+    fn a_jbig2_image_with_no_pixels_is_an_error() {
+        let data = jbig2_blank_page(1, 1, false);
+        for (w, h) in [(0, 5), (5, 0)] {
+            assert!(matches!(
+                decode_jbig2(&data, None, w, h),
+                Err(ImageError::Dimensions { .. })
+            ));
+        }
+    }
+
+    // The decoder also checks its budget at each row of an MMR region, at
+    // each segment and at each bitplane, not only every 2^16 units of
+    // work. A tall, narrow MMR image makes about one check for each row.
+    #[test]
+    fn a_valid_mmr_image_decodes_within_its_work_budget() {
+        for (w, h) in [(850, 1100), (600, 3000)] {
+            let res = decode_jbig2(&jbig2_mmr_white_page(w, h), None, w as usize, h as usize);
+            let page = res.unwrap_or_else(|e| panic!("{w} x {h}: {e:?}"));
+            assert_eq!(page.len(), (w as usize).div_ceil(8) * h as usize);
+        }
+    }
+
+    #[test]
+    fn jbig2_rows_keep_their_padding_bits_zero() {
+        // 13 pixels: two bytes a row, the last 3 bits of each row padding.
+        let white = decode_jbig2(&jbig2_blank_page(13, 2, false), None, 13, 2).unwrap();
+        assert_eq!(white, [0xFF, 0b1111_1000, 0xFF, 0b1111_1000]);
+        let black = decode_jbig2(&jbig2_blank_page(13, 2, true), None, 13, 2).unwrap();
+        assert_eq!(black, [0; 4]);
+        // A page smaller than the image: the pixels it does not have are
+        // white.
+        let small = decode_jbig2(&jbig2_blank_page(9, 1, true), None, 13, 2).unwrap();
+        assert_eq!(small, [0x00, 0b0111_1000, 0xFF, 0b1111_1000]);
+    }
+
+    /// The bytes of a PDF file of the repository, by its path from this crate.
+    fn jbig2_pdf(rel: &str) -> Vec<u8> {
+        std::fs::read(format!("{}{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    /// The JBIG2 file in the first stream of `pdf`.
+    fn jbig2_stream(pdf: &[u8]) -> &[u8] {
+        let start = pdf.windows(4).position(|w| w == b"\x97JB2").unwrap();
+        let len = pdf[start..]
+            .windows(9)
+            .position(|w| w == b"endstream")
+            .unwrap();
+        &pdf[start..start + len]
+    }
+
+    // The symbol dictionary of this fuzz input has empty height classes with
+    // no end past the end of its data. hayro-jbig2 0.5 allows as many empty
+    // height classes as new symbols (0.4 read 2^32 of them), so the decode
+    // fails at once, within its budget.
+    #[test]
+    fn jbig2_empty_height_classes_end_the_decode() {
+        let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-4.bin");
+        let res = decode_jbig2(jbig2_stream(&pdf), None, 2550, 3305);
+        assert!(
+            matches!(
+                res,
+                Err(ImageError::Jbig2 {
+                    stage: "decode",
+                    source: hayro_jbig2::DecodeError::Symbol(hayro_jbig2::SymbolError::Invalid),
+                })
+            ),
+            "{:?}",
+            res.as_ref().err()
+        );
+    }
+
+    // A fuzz input (open_pdf: jbig2-scan.pdf with damaged symbol data) made
+    // the decoder read 2^32 empty height classes of a symbol dictionary
+    // past the end of its data: 28 s natively, over 30 s in the fuzz build.
+    // The budget stops such a decode; a valid scan decodes within it.
+    #[test]
+    fn jbig2_decode_stops_at_its_work_budget() {
+        let pdf = jbig2_pdf("/../../testdata/external/pdf/jbig2-scan.pdf");
+        let data = jbig2_stream(&pdf);
+        let (w, h) = (2550, 3305);
+        let page = decode_jbig2(data, None, w, h).unwrap();
+        assert!(page.iter().any(|&b| b != 0xFF), "a blank page");
+        let budget = Jbig2Budget {
+            max_checks: 2,
+            ..Jbig2Budget::of(w, h)
+        };
+        let (res, logs) =
+            omnidoc_testlog::messages(|| decode_jbig2_within(data, None, w, h, budget));
+        assert!(
+            matches!(res, Err(ImageError::Jbig2WorkBudget { max_checks: 2 })),
+            "{:?}",
+            res.as_ref().err()
+        );
+        assert!(
+            logs.iter().any(|m| m.contains("work budget of 2 checks")),
+            "{logs:?}"
+        );
+    }
+
+    // A fuzz input (open_pdf: jbig2-scan.pdf cut short in its symbol data)
+    // has a symbol dictionary of 1620 symbols past the end of its data, up
+    // to 11 035 x 323 pixels each: 2.8 billion pixels for a page of 8.4
+    // million. Within the work budget that took 37 s in the fuzz build; the
+    // memory limit stops it after a small part of those symbols.
+    // The page bitmap of the decoder has rows of 32-bit words, so a one
+    // pixel wide image of 2^27 rows (within MAX_PIXELS) took 512 MiB a page
+    // bitmap: a limit of 2 GiB, over the 1 GiB default of hayro-jbig2.
+    #[test]
+    fn the_jbig2_memory_limit_has_a_cap() {
+        let cap = JBIG2_PAGE_BITMAPS * (MAX_PIXELS as usize / 8) + JBIG2_DICTIONARY_BYTES;
+        for (w, h) in [(1, 1 << 27), (1 << 27, 1), (1 << 13, 1 << 14)] {
+            let max_bytes = Jbig2Budget::of(w, h).max_bytes;
+            assert!(max_bytes <= cap, "{w} x {h}: {max_bytes} > {cap}");
+        }
+    }
+
+    #[test]
+    fn jbig2_symbols_past_the_memory_limit_stop_the_decode() {
+        let pdf = jbig2_pdf("/../omnidoc/tests/fuzz_regressions/open_pdf-5.bin");
+        let (w, h) = (2550, 3305);
+        let max_bytes = Jbig2Budget::of(w, h).max_bytes;
+        assert_eq!(max_bytes, 4 * 80 * 4 * 3305 + (32 << 20));
+        let (res, logs) =
+            omnidoc_testlog::messages(|| decode_jbig2(jbig2_stream(&pdf), None, w, h));
+        assert!(
+            matches!(res, Err(ImageError::Jbig2MemoryLimit { max_bytes: m }) if m == max_bytes),
+            "{:?}",
+            res.as_ref().err()
+        );
+        let want = format!("memory limit of {max_bytes} bytes");
+        assert!(logs.iter().any(|m| m.contains(&want)), "{logs:?}");
+    }
+
+    #[test]
+    fn raw_samples_of_two_and_four_bits() {
+        // Rows of 5 pixels: the last byte of each row has padding bits.
+        let cs = ImageCs::of(CsKind::Gray);
+        let img = decode_raw_image(&[0b00_01_10_11, 0b11_00_00_00, 0, 0], 5, 2, 2, &cs).unwrap();
+        let grays: Vec<u8> = img.pix.chunks_exact(4).map(|p| p[0]).collect();
+        assert_eq!(grays, [0, 85, 170, 255, 255, 0, 0, 0, 0, 0]);
+        let img = decode_raw_image(&[0x0F, 0x80, 0x10], 3, 1, 4, &cs).unwrap();
+        let grays: Vec<u8> = img.pix.chunks_exact(4).map(|p| p[0]).collect();
+        assert_eq!(grays, [0, 255, 136]);
+        assert!(img.pix.chunks_exact(4).all(|p| p[3] == 255));
+    }
 
     #[test]
     fn raw_gray_and_indexed() {

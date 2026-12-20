@@ -21,6 +21,7 @@ mod image_config;
 mod image_out;
 mod markdown;
 mod odf;
+mod png_samples;
 mod pptx;
 mod rtf;
 mod sniff;

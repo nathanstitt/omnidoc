@@ -3,8 +3,7 @@
 use std::sync::Arc;
 
 use omnidoc_css::{Length, LengthUnit};
-use omnidoc_layout::ObjectFit;
-use omnidoc_render::Pixmap;
+use omnidoc_layout::{Image, ObjectFit};
 use omnidoc_svg::cascade::HostContext;
 use omnidoc_svg::scene::Scene;
 
@@ -81,7 +80,7 @@ fn constrain_ratio(
 }
 
 impl<'a> Engine<'a> {
-    pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
+    pub(crate) fn image(&mut self, reference: &str) -> Option<Arc<Image>> {
         self.images.get(reference)
     }
 
@@ -120,11 +119,7 @@ impl<'a> Engine<'a> {
             let host = (!host.is_empty()).then_some(&host);
             return (self.svgs.get_inline(markup, host, key).scene, true);
         }
-        let Some(src) = c
-            .attrs
-            .get("src")
-            .filter(|s| c.tag == "img" && !s.is_empty())
-        else {
+        let Some(src) = c.src().filter(|s| c.tag == "img" && !s.is_empty()) else {
             return (None, false);
         };
         let parsed = self.svgs.get(src);
@@ -150,7 +145,7 @@ impl<'a> Engine<'a> {
             }
             (None, false) => {}
         }
-        let img = self.image(c.attrs.get("src").map_or("", String::as_str))?;
+        let img = self.image(c.src().unwrap_or(""))?;
         (img.width > 0 && img.height > 0).then(|| (f64::from(img.width), f64::from(img.height)))
     }
 
@@ -269,11 +264,7 @@ impl<'a> Engine<'a> {
                 ch: h,
             });
         } else {
-            let src = b
-                .replaced
-                .as_ref()
-                .and_then(|c| c.attrs.get("src"))
-                .map_or("", String::as_str);
+            let src = b.replaced.as_ref().and_then(|c| c.src()).unwrap_or("");
             let p = s.object_position;
             let fs = s.font_size_pt;
             let ((pos_x, pos_x_px), (pos_y, pos_y_px)) = (

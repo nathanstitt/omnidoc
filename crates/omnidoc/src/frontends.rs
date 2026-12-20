@@ -96,11 +96,20 @@ fn length_nl(b: &[u8]) -> usize {
 /// The rows of CSV text with `comma` as the separator (RFC 4180). The reader
 /// is lax and has no error: a quote in an unquoted field, or a lone quote in
 /// a quoted field, is kept as text. Empty lines are skipped. Rows can have
-/// different counts of fields; they are padded to the widest.
-pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>> {
+/// different counts of fields; [`rows_to_html`] pads them to the widest.
+///
+/// The read stops when the rows read have more than `max_fields` fields:
+/// the padded table then has more cells than that too. The error is the
+/// rows read and the widest of them.
+pub(crate) fn parse_separated_values(
+    data: &[u8],
+    comma: u8,
+    max_fields: usize,
+) -> Result<Vec<Vec<Vec<u8>>>, (usize, usize)> {
     let data = data.strip_prefix(BOM).unwrap_or(data);
     let mut pos = 0;
     let mut rows = Vec::new();
+    let mut fields_read = 0usize;
     'records: loop {
         let mut line = loop {
             match read_line(data, &mut pos) {
@@ -158,17 +167,32 @@ pub(crate) fn parse_separated_values(data: &[u8], comma: u8) -> Vec<Vec<Vec<u8>>
                 }
             }
         }
+        fields_read = fields_read.saturating_add(fields.len());
         rows.push(fields);
+        if fields_read > max_fields {
+            return Err((rows.len(), rows_width(&rows)));
+        }
     }
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-    for row in &mut rows {
-        row.resize(width, Vec::new());
-    }
-    rows
+    Ok(rows)
 }
 
-/// An HTML document with a table with the first row as its head.
+/// The count of fields of the widest of `rows`.
+pub(crate) fn rows_width(rows: &[Vec<Vec<u8>>]) -> usize {
+    rows.iter().map(Vec::len).max().unwrap_or(0)
+}
+
+/// The fields of `row`, then empty fields up to `width`.
+fn padded_row(row: &[Vec<u8>], width: usize) -> impl Iterator<Item = &[u8]> {
+    let pad = width.saturating_sub(row.len());
+    row.iter()
+        .map(Vec::as_slice)
+        .chain(std::iter::repeat_n(&[][..], pad))
+}
+
+/// An HTML document with a table with the first row as its head. Each row
+/// is padded with empty cells to the widest ([`rows_width`]).
 pub(crate) fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
+    let width = rows_width(rows);
     let mut b = Vec::new();
     b.extend_from_slice(b"<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<style>\n");
     b.extend_from_slice(b"body { font-family: sans-serif; margin: 32px; }\n");
@@ -177,7 +201,7 @@ pub(crate) fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
     b.extend_from_slice(b"</style>\n</head>\n<body>\n");
     if let Some((head, body)) = rows.split_first() {
         b.extend_from_slice(b"<table>\n<thead><tr>");
-        for cell in head {
+        for cell in padded_row(head, width) {
             b.extend_from_slice(b"<th>");
             escape_into(&mut b, cell);
             b.extend_from_slice(b"</th>");
@@ -185,7 +209,7 @@ pub(crate) fn rows_to_html(rows: &[Vec<Vec<u8>>]) -> Vec<u8> {
         b.extend_from_slice(b"</tr></thead>\n<tbody>\n");
         for row in body {
             b.extend_from_slice(b"<tr>");
-            for cell in row {
+            for cell in padded_row(row, width) {
                 b.extend_from_slice(b"<td>");
                 escape_into(&mut b, cell);
                 b.extend_from_slice(b"</td>");
@@ -318,5 +342,16 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foob"), "Zm9vYg==");
+    }
+
+    // The read stops at the row that takes the fields past the limit, so a
+    // long input does not make field buffers past the budget.
+    #[test]
+    fn separated_values_stop_past_the_field_limit() {
+        let data = b"a,b\n".repeat(1000);
+        let rows = parse_separated_values(&data, b',', 10).map(|r| r.len());
+        assert_eq!(rows, Err((6, 2)));
+        let rows = parse_separated_values(&data, b',', 2000).map(|r| r.len());
+        assert_eq!(rows, Ok(1000));
     }
 }

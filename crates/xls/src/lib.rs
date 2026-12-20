@@ -23,11 +23,10 @@ mod styles;
 mod workbook;
 pub use omnidoc_xlsx::Workbook;
 
-/// The cap on the cells (rows × columns of the used range) of the grid of
-/// one sheet. A full BIFF8 sheet is 65536 × 256 cells; a larger used range
-/// gives [`Error::TooLarge`], so a small hostile file cannot make the
-/// reader allocate gigabytes.
-pub const MAX_GRID_CELLS: usize = 1 << 23;
+/// The cap of the xlsx crate on the cells that a caller lays out (see
+/// [`omnidoc_xlsx::MAX_GRID_CELLS`]). The reader does not use it: a full
+/// BIFF8 sheet is 65536 × 256 cells, and the cells are sparse.
+pub const MAX_GRID_CELLS: usize = omnidoc_xlsx::MAX_GRID_CELLS;
 
 /// The cap on the size of a file that [`open`] reads.
 pub const MAX_FILE_SIZE: u64 = 256 << 20;
@@ -62,12 +61,16 @@ pub enum Error {
     /// The record stream is broken.
     #[error("corrupt workbook")]
     Corrupt(#[source] Corrupt),
-    /// The used range of a sheet has more than [`MAX_GRID_CELLS`] cells.
-    #[error(
-        "used range of {rows}x{cols} cells is more than the limit of {} cells",
-        MAX_GRID_CELLS
-    )]
-    GridTooLarge { rows: usize, cols: usize },
+    /// The used range of a sheet (`rows` × `cols`) takes the cells of the
+    /// sheets past `limit`, the cell budget of the caller (by default
+    /// [`MAX_GRID_CELLS`]). The reader does not give it; a caller that caps
+    /// the cells it lays out does.
+    #[error("used range of {rows}x{cols} cells takes the sheets past the limit of {limit} cells")]
+    GridTooLarge {
+        rows: usize,
+        cols: usize,
+        limit: usize,
+    },
     /// The file is larger than [`MAX_FILE_SIZE`].
     #[error("{} is {size} bytes, more than the limit of {} bytes", path.display(), MAX_FILE_SIZE)]
     FileTooLarge { path: std::path::PathBuf, size: u64 },

@@ -20,6 +20,7 @@ pub use edit::{
 };
 
 mod autofilter;
+mod cells;
 mod cf;
 mod colwidth;
 mod comments;
@@ -38,6 +39,17 @@ mod value;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+pub use cells::Cells;
+
+/// A cap on the cells of the used ranges of the sheets that a caller lays
+/// out (rows times columns): a full BIFF8 sheet is 65536 × 256 cells. The
+/// reader does not use it, as [`Cells`] is sparse: a sheet of one cell at
+/// XFD1048576 opens as one cell. A caller that makes a cell for each place
+/// of a range (omnidoc lays out each as a table cell) caps the ranges with
+/// it, and gives [`Error::GridTooLarge`] over the cap: a small hostile file
+/// cannot make a conversion of millions of empty cells.
+pub const MAX_GRID_CELLS: usize = 1 << 23;
 
 pub use autofilter::{
     AutoFilter, ColorFilter, CustomFilter, CustomFilters, DateGroupItem, DynamicFilter,
@@ -92,6 +104,16 @@ pub enum Error {
     /// A sheet position outside the sheet list.
     #[error("sheet index {index} outside the {count} sheets")]
     SheetIndex { index: i64, count: usize },
+    /// The used range of a sheet (`rows` × `cols`) takes the cells of the
+    /// sheets past `limit`, the cell budget of the caller (by default
+    /// [`MAX_GRID_CELLS`]). The reader does not give it; a caller that caps
+    /// the cells it lays out does.
+    #[error("used range of {rows}x{cols} cells takes the sheets past the limit of {limit} cells")]
+    GridTooLarge {
+        rows: usize,
+        cols: usize,
+        limit: usize,
+    },
     /// A cell reference or range that is not valid.
     #[error(transparent)]
     Ref(#[from] BadRef),
@@ -310,7 +332,7 @@ pub enum Visibility {
     VeryHidden,
 }
 
-/// One worksheet: its used range as a dense grid.
+/// One worksheet: its used range, with the sheet facts.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[cfg_attr(
     feature = "serde",
@@ -320,8 +342,9 @@ pub enum Visibility {
 pub struct Sheet {
     pub name: String,
     pub visibility: Visibility,
-    /// The used range, row-major, each row of the same length.
-    pub cells: Vec<Vec<Cell>>,
+    /// The used range: the cells of the file, and the blank cells of the
+    /// rest (see [`Cells`]).
+    pub cells: Cells,
     /// The merged ranges in file order.
     pub merges: Vec<Merge>,
     /// The tab colour as `RRGGBB`, or "".
@@ -384,6 +407,19 @@ impl Default for Cell {
             formula: String::new(),
             style_id: 0,
             style: Arc::default(),
+        }
+    }
+}
+
+impl Cell {
+    /// An empty cell of the style `style`: no text, value or formula.
+    pub fn styled(style_id: i64, style: Arc<Style>) -> Cell {
+        Cell {
+            text: String::new(),
+            value: Value::Empty,
+            formula: String::new(),
+            style_id,
+            style,
         }
     }
 }
@@ -576,5 +612,25 @@ impl Workbook {
             return Err(NotXlsx::NoContentTypes.into());
         }
         parse::parse_workbook(&pkg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A styled cell is a default cell with the style it is given, and holds
+    // that style, not a copy.
+    #[test]
+    fn a_styled_cell_holds_its_style() {
+        let style = Arc::new(Style::default());
+        let cell = Cell::styled(7, Arc::clone(&style));
+        assert!(Arc::ptr_eq(&cell.style, &style));
+        let expected = Cell {
+            style_id: 7,
+            style: Arc::clone(&style),
+            ..Cell::default()
+        };
+        assert_eq!(cell, expected);
     }
 }

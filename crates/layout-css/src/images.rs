@@ -1,11 +1,14 @@
 //! The images of a document: load, decode and cache.
 //!
-//! PNG, JPEG, GIF, WebP and HEIF are decoded.
+//! PNG, JPEG, GIF, WebP and HEIF are decoded. A layout reads only the size
+//! from the header of a file; the pixels are decoded when a painter first
+//! asks for them (see [`Image`]).
 
 use crate::decode_errors::{self, ImageError};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use omnidoc_layout::Image;
 use omnidoc_render::ErrorChain;
 
 use omnidoc_render::{AlphaKind, Pixmap};
@@ -13,7 +16,7 @@ use omnidoc_resource::{load_data_url, ResourceLoader};
 
 pub(crate) struct ImageCache<'a> {
     loader: Option<&'a dyn ResourceLoader>,
-    by_ref: HashMap<String, Option<Arc<Pixmap>>>,
+    by_ref: HashMap<String, Option<Arc<Image>>>,
 }
 
 impl<'a> ImageCache<'a> {
@@ -24,16 +27,16 @@ impl<'a> ImageCache<'a> {
         }
     }
 
-    /// The image of a reference; `None` if it does not load or decode. The
-    /// failure is logged one time.
-    pub(crate) fn get(&mut self, reference: &str) -> Option<Arc<Pixmap>> {
+    /// The image of a reference; `None` if it does not load or its header
+    /// does not read. The failure is logged one time.
+    pub(crate) fn get(&mut self, reference: &str) -> Option<Arc<Image>> {
         if reference.is_empty() {
             return None;
         }
         if let Some(found) = self.by_ref.get(reference) {
             return found.clone();
         }
-        let image = self.decode(reference);
+        let image = self.probe(reference);
         self.by_ref.insert(reference.to_string(), image.clone());
         image
     }
@@ -58,7 +61,9 @@ impl<'a> ImageCache<'a> {
             .ok()
     }
 
-    fn decode(&self, reference: &str) -> Option<Arc<Pixmap>> {
+    /// The image of a reference, with its size from the header of the file.
+    /// Its pixels are decoded on first use; a failed decode is logged then.
+    fn probe(&self, reference: &str) -> Option<Arc<Image>> {
         let resource = self.load(reference)?;
         let content_type = resource
             .content_type
@@ -67,27 +72,44 @@ impl<'a> ImageCache<'a> {
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        match decode_image_bytes(&resource.data, &content_type) {
-            Ok(image) => Some(Arc::new(image)),
+        let size = image_format(&resource.data, &content_type)
+            .and_then(|format| Ok((format, image_size(&resource.data, format)?)));
+        let (format, (width, height)) = match size {
+            Ok(found) => found,
             Err(e) => {
                 tracing::warn!(
                     "css layout: decode image {reference:?} ({}) failed: {}",
                     resource.content_type,
                     ErrorChain(&e)
                 );
-                None
+                return None;
             }
-        }
+        };
+        let data = resource.data;
+        let (reference, declared) = (reference.to_string(), resource.content_type);
+        let decode = move || {
+            decode_format(&data, format)
+                .map_err(|e| {
+                    tracing::warn!(
+                        "css layout: decode image {reference:?} ({declared}) failed: {}",
+                        ErrorChain(&e)
+                    )
+                })
+                .ok()
+        };
+        Some(Arc::new(Image::new(width, height, Box::new(decode))))
     }
 }
 
-/// Decodes an image by its content type, or by its first bytes for a type
-/// that is not known.
-pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, ImageError> {
-    let format = match content_type {
-        "image/png" | "image/jpeg" | "image/gif" | "image/heic" | "image/heif" | "image/webp" => {
-            content_type
-        }
+/// The format of an image by its content type, or by its first bytes for a
+/// type that is not known.
+fn image_format(data: &[u8], content_type: &str) -> Result<&'static str, ImageError> {
+    Ok(match content_type {
+        "image/png" => "image/png",
+        "image/jpeg" => "image/jpeg",
+        "image/gif" => "image/gif",
+        "image/heic" | "image/heif" => "image/heif",
+        "image/webp" => "image/webp",
         // With no known content type, the format comes from the magic
         // string at the start of the data.
         _ if data.starts_with(b"\x89PNG\r\n\x1a\n") => "image/png",
@@ -96,15 +118,61 @@ pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, Ima
         _ if data.starts_with(b"RIFF") && data.get(8..15) == Some(b"WEBPVP8") => "image/webp",
         _ if data.get(4..8) == Some(b"ftyp") => "image/heif",
         _ => return Err(ImageError::UnknownFormat),
-    };
+    })
+}
+
+/// Decodes an image by its content type, or by its first bytes for a type
+/// that is not known.
+pub fn decode_image_bytes(data: &[u8], content_type: &str) -> Result<Pixmap, ImageError> {
+    decode_format(data, image_format(data, content_type)?)
+}
+
+/// The most pixels of an image that the layout takes, the cap of the
+/// raster of omnidoc: 128 Mi pixels, 512 MiB of RGBA. A larger image is not
+/// decoded, and the size in its header is not used.
+const MAX_IMAGE_PIXELS: u64 = 1 << 27;
+
+fn decode_format(data: &[u8], format: &str) -> Result<Pixmap, ImageError> {
+    // The size check of the layout, so that the decode fails for each
+    // image that the layout does not size.
+    image_size(data, format)?;
     match format {
         "image/png" => decode_png(data),
         "image/jpeg" => decode_jpeg(data),
         "image/gif" => decode_gif(data),
-        "image/heic" | "image/heif" => decode_heif(data),
+        "image/heif" => decode_heif(data),
         "image/webp" => decode_webp(data),
         _ => Err(ImageError::UnknownFormat),
     }
+}
+
+/// The size in pixels of an image from the header of its file, the same
+/// size that its decode gives. No pixel data is decoded. A size over
+/// [`MAX_IMAGE_PIXELS`] is an error, as for the decode.
+fn image_size(data: &[u8], format: &str) -> Result<(u32, u32), ImageError> {
+    let (width, height) = header_size(data, format)?;
+    if u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return Err(ImageError::TooLarge("image"));
+    }
+    Ok((width, height))
+}
+
+fn header_size(data: &[u8], format: &str) -> Result<(u32, u32), ImageError> {
+    match format {
+        "image/png" => png_size(data),
+        "image/jpeg" => jpeg_size(data),
+        "image/gif" => gif_size(data),
+        "image/heif" => {
+            let (w, h) = omnidoc_heif::config(data).map_err(ImageError::Heif)?;
+            Ok((pixels_u32(w)?, pixels_u32(h)?))
+        }
+        "image/webp" => webp_size(data),
+        _ => Err(ImageError::UnknownFormat),
+    }
+}
+
+fn pixels_u32(n: usize) -> Result<u32, ImageError> {
+    u32::try_from(n).map_err(|_| ImageError::TooLarge("image"))
 }
 
 /// A `png` error: a short read is [`ImageError::Truncated`].
@@ -117,13 +185,26 @@ fn png_error(e: png::DecodingError) -> ImageError {
     }
 }
 
-fn decode_png(data: &[u8]) -> Result<Pixmap, ImageError> {
+fn png_signature(data: &[u8]) -> Result<(), ImageError> {
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
     match data.len() {
-        n if n < SIGNATURE.len() => return Err(ImageError::Truncated),
-        _ if !data.starts_with(SIGNATURE) => return Err(ImageError::PngSignature),
-        _ => {}
+        n if n < SIGNATURE.len() => Err(ImageError::Truncated),
+        _ if !data.starts_with(SIGNATURE) => Err(ImageError::PngSignature),
+        _ => Ok(()),
     }
+}
+
+/// The size of a PNG image from the chunks before its image data.
+fn png_size(data: &[u8]) -> Result<(u32, u32), ImageError> {
+    png_signature(data)?;
+    let reader = png::Decoder::new(std::io::Cursor::new(data))
+        .read_info()
+        .map_err(png_error)?;
+    Ok(reader.info().size())
+}
+
+fn decode_png(data: &[u8]) -> Result<Pixmap, ImageError> {
+    png_signature(data)?;
     let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(png_error)?;
@@ -154,6 +235,18 @@ fn decode_png(data: &[u8]) -> Result<Pixmap, ImageError> {
         alpha: AlphaKind::Straight,
         data,
     })
+}
+
+/// The size of a JPEG image from its headers.
+fn jpeg_size(data: &[u8]) -> Result<(u32, u32), ImageError> {
+    use zune_jpeg::zune_core::bytestream::ZCursor;
+    decode_errors::jpeg_header(data)?;
+    let mut decoder = zune_jpeg::JpegDecoder::new(ZCursor::new(data));
+    decoder
+        .decode_headers()
+        .map_err(decode_errors::jpeg_error)?;
+    let (width, height) = decoder.dimensions().ok_or(ImageError::JpegSize)?;
+    Ok((width as u32, height as u32))
 }
 
 fn decode_jpeg(data: &[u8]) -> Result<Pixmap, ImageError> {
@@ -209,6 +302,19 @@ fn decode_heif(data: &[u8]) -> Result<Pixmap, ImageError> {
         alpha: AlphaKind::Straight,
         data: pixels,
     })
+}
+
+/// The size of the first frame of a GIF, from its descriptor.
+fn gif_size(data: &[u8]) -> Result<(u32, u32), ImageError> {
+    decode_errors::gif_header(data)?;
+    let mut decoder = gif::DecodeOptions::new()
+        .read_info(std::io::Cursor::new(data))
+        .map_err(ImageError::Gif)?;
+    let frame = decoder
+        .next_frame_info()
+        .map_err(ImageError::Gif)?
+        .ok_or(ImageError::GifNoFrame)?;
+    Ok((u32::from(frame.width), u32::from(frame.height)))
 }
 
 /// The first frame of a GIF, in the rectangle of the frame. A transparent
@@ -295,20 +401,15 @@ fn simple_webp(id: &[u8; 4], payload: &[u8], alpha: bool) -> Vec<u8> {
     out
 }
 
-/// A still WebP image. An animated one is an error.
-///
-/// The colours of a lossy image are converted from the planes of the VP8
-/// decoder with `ycbcr_to_rgb` and the nearest chroma sample, so that the
-/// pixels do not change from earlier versions. The alpha plane and a
-/// lossless image are exact.
-fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
+/// The file that the WebP decoder reads for `data` (`None` for `data`
+/// itself), and whether the image chunk is cut. An animated image is an
+/// error.
+fn webp_source(data: &[u8]) -> Result<(Option<Vec<u8>>, bool), ImageError> {
     const VP8X_ANIMATION: u8 = 1 << 1;
     if data.get(12..16) == Some(b"VP8X") && data.get(20).is_some_and(|f| f & VP8X_ANIMATION != 0) {
         return Err(ImageError::WebpAnimated);
     }
     let image = decode_errors::webp_container(data)?;
-    let cut = image.cut;
-    let webp_error = |e: image_webp::DecodingError| decode_errors::webp_error(e, cut);
     // The image chunk is decoded also after other chunks, and a lossless
     // image keeps its alpha. The decoder is given a file of that chunk
     // only, with the alpha flag of a lossless header set.
@@ -317,6 +418,36 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
         (false, false) => Some(simple_webp(b"VP8 ", image.payload, false)),
         (false, true) => None,
     };
+    Ok((simple, image.cut))
+}
+
+/// The size of a WebP image from its headers.
+fn webp_size(data: &[u8]) -> Result<(u32, u32), ImageError> {
+    let (simple, cut) = webp_source(data)?;
+    let source = simple.as_deref().unwrap_or(data);
+    let decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(source))
+        .map_err(|e| decode_errors::webp_error(e, cut))?;
+    Ok(decoder.dimensions())
+}
+
+/// RGB pixels as RGBA, opaque.
+fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgb.len() / 3 * 4);
+    for p in rgb.chunks_exact(3) {
+        out.extend_from_slice(&[p[0], p[1], p[2], 255]);
+    }
+    out
+}
+
+/// A still WebP image. An animated one is an error.
+///
+/// The colours of a lossy image are converted from the planes of the VP8
+/// decoder with `ycbcr_to_rgb` and the nearest chroma sample, so that the
+/// pixels do not change from earlier versions. The alpha plane and a
+/// lossless image are exact.
+fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
+    let (simple, cut) = webp_source(data)?;
+    let webp_error = |e: image_webp::DecodingError| decode_errors::webp_error(e, cut);
     let source = simple.as_deref().unwrap_or(data);
     let mut decoder =
         image_webp::WebPDecoder::new(std::io::Cursor::new(source)).map_err(webp_error)?;
@@ -331,11 +462,7 @@ fn decode_webp(data: &[u8]) -> Result<Pixmap, ImageError> {
             .ok_or(ImageError::TooLarge("WebP"))?
     ];
     decoder.read_image(&mut buf).map_err(webp_error)?;
-    let bpp = if has_alpha { 4 } else { 3 };
-    let mut pixels: Vec<u8> = buf
-        .chunks_exact(bpp)
-        .flat_map(|p| [p[0], p[1], p[2], if has_alpha { p[3] } else { 255 }])
-        .collect();
+    let mut pixels = if has_alpha { buf } else { rgb_to_rgba(&buf) };
     if lossy {
         let chunk = riff_chunk(source, b"VP8 ").ok_or(ImageError::WebpNoVp8)?;
         let frame = image_webp::vp8::Vp8Decoder::decode_frame(std::io::Cursor::new(chunk))

@@ -56,8 +56,60 @@ look for weak points, look at these edges:
 - `std::panic::catch_unwind` around the layout and the paint of each page. A panic
   stops only that page, not the batch.
 
-The workspace has no `unsafe` code. There are no fuzz targets in the Rust workspace
-yet.
+The workspace has no `unsafe` code.
+
+The workspace has 25 cargo-fuzz targets in `fuzz/` (its own Cargo workspace, because
+`libfuzzer-sys` is C++ and needs a nightly toolchain). There is one target for each
+parser that a host runs on untrusted files: `Document::open_bytes_as` for each input
+format, format detection with each writer (`convert_write`), and the reader crates for
+DOCX, XLSX, XLS and HTML. Two targets cover the edit paths: the DOCX Editor
+(`docx_editor`: `Editor::open`, `set_document`, `save`) and the XLSX `apply_workbook`
+(`xlsx_apply_workbook`: `File::edit`, `apply_workbook`, `save`). A target gets bytes only:
+no file and no network. Seeds come from `testdata/` with `fuzz/seed.sh`. See
+[fuzz/README.md](fuzz/README.md).
+
+The acceptance run of the targets found 20 defects, all fixed (see the CHANGELOG, "Fixed"
+and "Performance"; each has a regression test): `open_pdf` 6, `convert_write` 5,
+`open_xls` 3, `open_xlsx` 2, `xls_reader` 2, `open_html` 1, `open_webp` 1. At the end, no
+target had a finding. Each target ran 1 000 000 executions, except the targets under 50
+exec/s, which ran at least 100 000 (the six `open_*` text targets below stopped at the
+count shown). `open_pdf` and `convert_write` ran 100 000 on the final code, as 8 workers
+of 12 500 each.
+
+| Target | Executions | Exec/s |
+| --- | --- | --- |
+| `docx_editor` | 1 000 000 | 50 |
+| `docx_reader` | 1 000 000 | 94 |
+| `html_parse` | 1 000 000 | 231 |
+| `open_docx` | 1 000 000 | 37 |
+| `open_epub` | 1 000 000 | 399 |
+| `open_heic` | 1 000 000 | 1 801 |
+| `open_jpeg` | 1 000 000 | 184 |
+| `open_png` | 1 000 000 | 230 |
+| `open_pptx` | 1 000 000 | 106 |
+| `open_svg` | 1 000 000 | 1 119 |
+| `open_webp` | 1 000 000 | 494 |
+| `open_xls` | 1 000 000 | 12 |
+| `open_xlsx` | 1 000 000 | 25 |
+| `xls_reader` | 1 000 000 | 1 394 |
+| `xlsx_apply_workbook` | 1 000 000 | 49 |
+| `xlsx_edit_save` | 1 000 000 | 4 310 |
+| `xlsx_reader` | 1 000 000 | 138 |
+| `open_csv` | 285 154 | 3 |
+| `open_html` | 678 947 | 8 |
+| `open_md` | 144 445 | 1 |
+| `open_rtf` | 432 859 | 5 |
+| `open_tsv` | 260 851 | 3 |
+| `open_txt` | 379 202 | 4 |
+| `open_pdf` | 100 004 | 13 per worker |
+| `convert_write` | 100 008 | 2 per worker |
+
+The CI job `fuzz` builds each target and replays its seeds once. This finds a target that
+no longer builds, and a seed that now crashes. It does not search for new inputs.
+
+When a run finds a crash, the input becomes a regression test in the crate whose API the
+target calls (not a file in `fuzz/`), together with the fix. See "Fuzz targets" in
+[docs/TESTING.md](docs/TESTING.md).
 
 A dependency is checked for its licence and for native code, not for its behaviour on
 hostile input. If you find a defect in a dependency, report it here and to its

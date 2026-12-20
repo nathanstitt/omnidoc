@@ -420,9 +420,19 @@ struct Type0Font {
     /// CID to width in em units.
     widths: HashMap<i64, f64>,
     to_unicode: Option<HashMap<u32, u32>>,
-    /// The `/CIDToGIDMap` stream; `None` is the identity.
-    cid_to_gid: Option<Vec<u8>>,
+    cid_to_gid: CidToGid,
     style: FontStyle,
+}
+
+/// How a CID selects a glyph of the program.
+enum CidToGid {
+    /// The CID is the glyph id.
+    Identity,
+    /// A `/CIDToGIDMap` stream: the glyph id of each CID in two bytes.
+    Stream(Vec<u8>),
+    /// The charset of a CID-keyed CFF program of a `CIDFontType0`: the
+    /// glyph id of each CID (ISO 32000-1, 9.7.4.2).
+    Charset(Vec<u32>),
 }
 
 impl Type0Font {
@@ -448,11 +458,17 @@ impl Type0Font {
             .and_then(number)
             .map_or(1.0, |w| w / 1000.0);
         let w = doc.get_array(cid_font.get("W"));
-        let cid_to_gid = doc.get_stream(cid_font.get("CIDToGIDMap")).and_then(|s| {
-            doc.decoded_stream(&s)
-                .ok()
-                .map(|(data, _)| data.into_owned())
-        });
+        let stream = || {
+            doc.get_stream(cid_font.get("CIDToGIDMap")).and_then(|s| {
+                doc.decoded_stream(&s)
+                    .ok()
+                    .map(|(data, _)| data.into_owned())
+            })
+        };
+        let is_type0 = doc
+            .get_name(cid_font.get("Subtype"))
+            .is_some_and(|s| s == "CIDFontType0");
+        let cid_to_gid = cid_to_gid_for(is_type0, stream, || program.cff_cid_glyphs());
         // The base font name of the Type 0 font is the CIDFont name with
         // the CMap name after it.
         let base_font = doc
@@ -471,11 +487,12 @@ impl Type0Font {
 
     fn gid(&self, cid: u32) -> u32 {
         let gid = match &self.cid_to_gid {
-            None => cid,
-            Some(map) => match map.get(2 * cid as usize..2 * cid as usize + 2) {
+            CidToGid::Identity => cid,
+            CidToGid::Stream(map) => match map.get(2 * cid as usize..2 * cid as usize + 2) {
                 Some(b) => u32::from(u16::from_be_bytes([b[0], b[1]])),
                 None => 0,
             },
+            CidToGid::Charset(glyphs) => glyphs.get(cid as usize).copied().unwrap_or(0),
         };
         if gid < self.program.num_glyphs() {
             gid
@@ -483,6 +500,22 @@ impl Type0Font {
             0
         }
     }
+}
+
+/// How a CIDFont maps a CID to a glyph (ISO 32000-1, 9.7.4.2 and Table
+/// 117). A `CIDFontType0` (`is_type0`) takes the charset of its CID-keyed
+/// CFF program, else the CID is the glyph id; its `/CIDToGIDMap` is not
+/// read, as the map is for a `CIDFontType2` only. A `CIDFontType2` takes
+/// its map stream, else the identity.
+fn cid_to_gid_for(
+    is_type0: bool,
+    stream: impl FnOnce() -> Option<Vec<u8>>,
+    charset: impl FnOnce() -> Option<Vec<u32>>,
+) -> CidToGid {
+    if is_type0 {
+        return charset().map_or(CidToGid::Identity, CidToGid::Charset);
+    }
+    stream().map_or(CidToGid::Identity, CidToGid::Stream)
 }
 
 /// The `/W` array: `c [w1 w2 ...]` gives widths to consecutive CIDs from
@@ -572,6 +605,29 @@ mod tests {
         assert_eq!(strip_style_suffix("Times-Roman"), "Times-Roman");
         assert_eq!(strip_style_suffix("AB+Arial-Bold"), "AB+Arial");
         assert_eq!(strip_style_suffix("Symbol"), "Symbol");
+    }
+
+    // ISO 32000-1 Table 117: `/CIDToGIDMap` is for a CIDFontType2 only. A
+    // CIDFontType0 takes its glyphs from the charset of its CID-keyed CFF
+    // program, also when it has a map stream.
+    #[test]
+    fn a_cid_to_gid_map_is_only_for_cid_font_type_2() {
+        fn kind(map: CidToGid) -> &'static str {
+            match map {
+                CidToGid::Identity => "identity",
+                CidToGid::Stream(_) => "stream",
+                CidToGid::Charset(_) => "charset",
+            }
+        }
+        let bogus = || Some(vec![0xff; 8]);
+        let charset = || Some(vec![0, 7, 9]);
+        let no_stream = || None;
+        let no_charset = || None;
+        let (type0, type2) = (true, false);
+        assert_eq!(kind(cid_to_gid_for(type0, bogus, charset)), "charset");
+        assert_eq!(kind(cid_to_gid_for(type0, bogus, no_charset)), "identity");
+        assert_eq!(kind(cid_to_gid_for(type2, bogus, charset)), "stream");
+        assert_eq!(kind(cid_to_gid_for(type2, no_stream, charset)), "identity");
     }
 
     // Rule `no-go-int-wrap-pdf`: a CID list at the end of the integer range

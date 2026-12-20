@@ -11,7 +11,7 @@ omnidoc-render = { path = "../render" }
 omnidoc-pdf = { path = "../pdf" }
 omnidoc-content = { path = "../content" }
 omnidoc-font = { path = "../font" }
-hayro-jbig2 = "0.4"
+hayro-jbig2 = "0.5"
 libm = "0.2"
 zune-jpeg = "0.5"
 thiserror = "2.0.21"

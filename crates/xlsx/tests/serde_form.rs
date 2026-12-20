@@ -9,8 +9,9 @@ use std::sync::Arc;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use omnidoc_xlsx::{
-    AutoFilter, Cell, CfRule, Color, Comment, ConditionalFormatting, DateTime, DefinedName, Fill,
-    FilterColumn, Font, Hyperlink, Merge, Sheet, Style, Top10Filter, Value, Visibility, Workbook,
+    AutoFilter, Cell, Cells, CfRule, Color, Comment, ConditionalFormatting, DateTime, DefinedName,
+    Fill, FilterColumn, Font, Hyperlink, Merge, Sheet, Style, Top10Filter, Value, Visibility,
+    Workbook,
 };
 
 fn fixtures() -> Vec<PathBuf> {
@@ -57,7 +58,7 @@ fn fixed_workbook(bold: bool) -> Workbook {
     let mut sheet = Sheet {
         name: "Data".into(),
         visibility: Visibility::Hidden,
-        cells: vec![vec![
+        cells: Cells::from_rows(vec![vec![
             cell("a", Value::String("a".into())),
             cell("2.5", Value::Number(2.5)),
             cell("TRUE", Value::Bool(true)),
@@ -70,7 +71,7 @@ fn fixed_workbook(bold: bool) -> Workbook {
             ),
             cell("#N/A", Value::Error("#N/A".into())),
             Cell::default(),
-        ]],
+        ]]),
         merges: vec![Merge {
             row: 0,
             col: 0,
@@ -153,7 +154,7 @@ fn the_fixed_workbook_round_trips_and_shares_no_arc() {
     let back: Workbook = serde_json::from_str(&pretty(&book)).unwrap();
     assert_eq!(back, book);
     // Two cells that shared one `Arc` get two `Arc`s, equal in value.
-    let row = &back.sheets[0].cells[0];
+    let row: Vec<&Cell> = back.sheets[0].cells.row(0).collect();
     assert!(!Arc::ptr_eq(&row[0].style, &row[1].style));
     assert_eq!(row[0].style, row[1].style);
 }
@@ -180,13 +181,13 @@ fn a_hard_float_round_trips_exactly() {
         .collect();
     let book = Workbook {
         sheets: vec![Sheet {
-            cells: vec![cells],
+            cells: Cells::from_rows(vec![cells]),
             ..Sheet::default()
         }],
         ..Workbook::default()
     };
     let back: Workbook = serde_json::from_str(&serde_json::to_string(&book).unwrap()).unwrap();
-    for (cell, want) in back.sheets[0].cells[0].iter().zip(values) {
+    for (cell, want) in back.sheets[0].cells.row(0).zip(values) {
         match cell.value {
             Value::Number(got) => assert_eq!(got.to_bits(), want.to_bits(), "{want}"),
             _ => panic!("not a number"),
@@ -283,12 +284,12 @@ fn non_finite_workbook() -> Workbook {
         ..Cell::default()
     };
     let mut sheet = Sheet {
-        cells: vec![vec![
+        cells: Cells::from_rows(vec![vec![
             number(f64::NAN),
             number(f64::INFINITY),
             number(f64::NEG_INFINITY),
             number(1.5),
-        ]],
+        ]]),
         default_row_height: f64::INFINITY,
         ..Sheet::default()
     };
@@ -316,8 +317,8 @@ fn a_non_finite_float_round_trips_as_text() {
     let text = serde_json::to_string(&non_finite_workbook()).unwrap();
     let back: Workbook = serde_json::from_str(&text).unwrap();
     let sheet = &back.sheets[0];
-    let number = |i: usize| match sheet.cells[0][i].value {
-        Value::Number(n) => n,
+    let number = |i: usize| match sheet.cells.get(0, i).map(|c| &c.value) {
+        Some(Value::Number(n)) => *n,
         _ => panic!("not a number"),
     };
     assert!(number(0).is_nan());

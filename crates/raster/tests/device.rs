@@ -628,6 +628,48 @@ fn draw_glyph_matches_fill_glyph() {
     assert_eq!(want.data, got.data);
 }
 
+/// A face that keeps its outline: `outline` gives nothing, so a glyph
+/// paints only through `outline_shared`.
+struct SharedGlyph(Arc<Path>);
+
+impl GlyphFace for SharedGlyph {
+    fn outline(&self, _gid: u16) -> Option<Path> {
+        None
+    }
+    fn outline_shared(&self, _gid: u16) -> Option<Arc<Path>> {
+        Some(self.0.clone())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+// The font faces keep the outline of each glyph; a glyph drawn again is not
+// decoded again.
+#[test]
+fn draw_glyph_paints_the_shared_outline() {
+    let mut outline = Path::new();
+    outline.move_to(0.1, 0.0);
+    outline.line_to(0.5, 0.9);
+    outline.line_to(0.9, 0.0);
+    outline.close();
+    let face = SharedGlyph(Arc::new(outline));
+    let mut d = RasterDevice::new(50, 50, Rgba8::default()).unwrap();
+    d.draw_glyph(&GlyphRef {
+        face: &face,
+        gid: 7,
+        chars: &['A'],
+        transform: Matrix::scale(40.0, -40.0).then(Matrix::translate(5.0, 45.0)),
+        advance: 0.0,
+        color: BLACK,
+        blend: BlendMode::Normal,
+    });
+    assert!(
+        d.finish().data.iter().any(|&b| b != 0),
+        "the glyph must paint"
+    );
+}
+
 // --- Strokes ---
 
 fn line_path(x0: f64, y0: f64, x1: f64, y1: f64) -> Path {

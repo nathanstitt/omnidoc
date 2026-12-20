@@ -3,7 +3,7 @@
 //! and reuses an equal record when there is one, so the facets that the
 //! editor does not model stay.
 
-use super::sheet::{check_cell, check_row, ensure_cell, find_cell, SheetEdit};
+use super::sheet::{check_cell, check_col, check_row, ensure_cell, find_cell, SheetEdit};
 use super::{next_free_id, next_rel_id, File, CONTENT_TYPES, MINIMAL_STYLES, WORKBOOK_RELS};
 use crate::dom::{equal, Element};
 use crate::parse::{on_off, StyleTable};
@@ -454,6 +454,14 @@ impl SheetEdit<'_> {
         self.ensure_row(row)?;
         let idx = self.file.xf_for_style(st)?;
         self.set_row_style_index(row, idx)
+    }
+
+    /// Gives a column exactly this style: the blank places of the column
+    /// take it. A column out of the sheet is an error.
+    pub fn set_col_style(&mut self, col: i64, st: &Style) -> Result<(), Error> {
+        check_col(col)?;
+        let idx = self.file.xf_for_style(st)?;
+        self.set_col_style_index(col, idx)
     }
 
     fn set_row_style_index(&mut self, row: i64, idx: i64) -> Result<(), Error> {

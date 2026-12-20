@@ -275,12 +275,16 @@ impl Writer<'_> {
             return String::new();
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
-        let (src, alt) = (attr("src"), attr("alt"));
+        let (src, alt) = (rc.src().unwrap_or(""), attr("alt"));
         let fail = |msg: String| {
             crate::warn(&format!("rtfwrite: {msg}; keeping alt text"));
             escape_rtf(alt)
         };
         if src.is_empty() {
+            // A lazy src that could not be made was logged where it failed.
+            if rc.lazy_src.is_some() {
+                return escape_rtf(alt);
+            }
             return fail("image with no src".into());
         }
         let loaded = if src.starts_with("data:") {

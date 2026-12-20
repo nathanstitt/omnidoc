@@ -1343,3 +1343,156 @@ fn a_long_footnote_continues_on_the_next_page() {
     assert_eq!(backgrounds(&pages[2], rgb(0, 0, 255)).len(), 1);
     assert!(backgrounds(&pages[2], rgb(0, 255, 0)).is_empty());
 }
+
+// The rest of a long note goes on a page of notes only. That page has no
+// flow, so a float of the last page of the text stays on that page.
+#[test]
+fn a_float_stays_on_its_page_when_the_notes_run_on() {
+    let float = "<div style='float:right; width:10px; height:5px; background:rgb(255,0,0)'></div>";
+    let body = format!("{float}{}", line_p(&format!("x{CALL}")));
+    let words: Vec<String> = (1..=15).map(|i| format!("n{i}")).collect();
+    let pages = note_pages(&body, &[&line_p(&words.join("<br>"))]);
+    assert!(pages.len() >= 2, "{}", pages.len());
+    assert!(page_text(&pages[0]).contains('x'));
+    assert!(!page_text(&pages[1]).contains('x'));
+    let red: Vec<usize> = pages
+        .iter()
+        .map(|p| backgrounds(p, rgb(255, 0, 0)).len())
+        .collect();
+    assert_eq!(red[0], 1, "the float is on pages {red:?}");
+    assert_eq!(
+        red.iter().sum::<usize>(),
+        1,
+        "the float is on pages {red:?}"
+    );
+}
+
+// The copy of a repeated table header goes above the flow of the next page,
+// but the page starts at the split line: a positioned box or a float whose
+// top is just above the line stays on the page before it.
+#[test]
+fn a_box_just_above_a_table_split_stays_on_its_page() {
+    // Rows of 20 pt from y=0 (the header is the first): the page of 300 pt
+    // ends at the bottom of the row at 280, and the split line is at 300.
+    let rows = "<tr><td></td></tr>".repeat(40);
+    let html = format!(
+        "<html><head><style>table {{ border-spacing: 0 }} td, th {{ padding: 0; height: 20px }}\
+         </style></head><body style='margin:0'>\
+         <div style='position:absolute; top:290px; left:300px; width:10px; height:5px; \
+         background:rgb(255,0,0)'></div>\
+         <div style='float:right; width:10px; height:5px; margin-top:285px; \
+         background:rgb(0,0,255)'></div>\
+         <table style='width:100px'><thead><tr><th></th></tr></thead><tbody>{rows}</tbody>\
+         </table></body></html>"
+    );
+    let pages = pages(&html, 400.0, 300.0);
+    let count = |color| {
+        pages
+            .iter()
+            .map(|p| backgrounds(p, color).len())
+            .collect::<Vec<_>>()
+    };
+    let first = |v: Vec<usize>| v.iter().position(|n| *n > 0);
+    assert_eq!(first(count(rgb(255, 0, 0))), Some(0), "the positioned box");
+    assert_eq!(first(count(rgb(0, 0, 255))), Some(0), "the float");
+}
+
+/// A lossless WebP file of 44 bytes with 13319 x 9633 pixels, from the fuzz
+/// target open_webp. Its decode took 45 s in the fuzz build.
+const WEBP_128_MPX: [u8; 44] = [
+    0x52, 0x49, 0x46, 0x46, 0x3a, 0x01, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c,
+    0x2d, 0x01, 0x00, 0x00, 0x2f, 0x06, 0x34, 0x68, 0x09, 0xcd, 0x55, 0x20, 0x22, 0x02, 0x99, 0x99,
+    0x99, 0x99, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x34, 0x8f, 0x00,
+];
+
+// A layout reads the size of an image from the header of its file; the
+// pixels are decoded only when a painter asks for them. A document that is
+// opened and written as text does not decode its images.
+#[test]
+fn layout_reads_only_the_header_of_an_image() {
+    let resource = omnidoc_resource::Resource {
+        data: WEBP_128_MPX.to_vec(),
+        content_type: "image/webp".into(),
+    };
+    let loader = omnidoc_resource::MapLoader([("a.webp".to_string(), resource)].into());
+    let html =
+        r#"<html><body style="margin:0"><img src="a.webp" style="width:100px"></body></html>"#;
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let tree = build(&doc, Some(&loader), Media::Screen);
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), Some(&loader));
+    engine.set_author_sheets(tree.author_sheets.clone());
+    let pages = engine.layout_paged(&tree.root, 400.0, 0.0).pages;
+    let images: Vec<_> = pages[0]
+        .items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Image(i) => Some(i),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(images.len(), 1);
+    let image = &images[0];
+    assert_eq!((image.img.width, image.img.height), (13319, 9633));
+    // The height follows the ratio of the size in the header.
+    assert!((image.h_pt - 100.0 * 9633.0 / 13319.0).abs() < 1e-6);
+    assert!(!image.img.is_decoded());
+}
+
+/// A PNG chunk: its length, type, data and CRC-32.
+fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut crc = !0u32;
+    for &b in kind.iter().chain(data) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    let len = u32::try_from(data.len()).expect("a short chunk");
+    [&len.to_be_bytes()[..], kind, data, &(!crc).to_be_bytes()].concat()
+}
+
+/// The pages of an `<img>` of `src`, then a red block, with `png` as the
+/// resource `a.png`.
+fn image_then_block(png: Vec<u8>, src: &str) -> Vec<Page> {
+    let resource = omnidoc_resource::Resource {
+        data: png,
+        content_type: "image/png".into(),
+    };
+    let loader = omnidoc_resource::MapLoader([("a.png".to_string(), resource)].into());
+    let html = format!(
+        "<html><body style='margin:0'><img src='{src}'>\
+         <div style='height:10px; background:rgb(255,0,0)'></div></body></html>"
+    );
+    let doc = Document::parse(html.as_bytes()).expect("the HTML parses");
+    let tree = build(&doc, Some(&loader), Media::Screen);
+    let mut engine = Engine::new(Arc::new(FaceCache::new()), Some(&loader));
+    engine.set_author_sheets(tree.author_sheets.clone());
+    engine.layout_paged(&tree.root, 400.0, 0.0).pages
+}
+
+// A header that gives a size over the pixel cap of the decode is not used
+// for the layout: the image lays out as one that failed to load, not as a
+// box of 100000 x 100000 points with nothing painted in it.
+#[test]
+fn an_image_over_the_pixel_cap_lays_out_as_a_failed_image() {
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&100_000u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    let png = [
+        &b"\x89PNG\r\n\x1a\n"[..],
+        &png_chunk(b"IHDR", &ihdr),
+        &png_chunk(b"IDAT", b"not zlib data"),
+        &png_chunk(b"IEND", b""),
+    ]
+    .concat();
+    let block = |pages: &[Page]| backgrounds(&pages[0], rgb(255, 0, 0)).first().map(rect);
+    let huge = image_then_block(png, "a.png");
+    let missing = image_then_block(Vec::new(), "missing.png");
+    assert!(huge[0].items.iter().all(|it| !matches!(it, Item::Image(_))));
+    assert_eq!(block(&huge), block(&missing));
+}

@@ -111,7 +111,7 @@ pub(crate) fn paint_background_image(dev: &mut dyn Device, it: &BackgroundImageI
                     .then(mat);
                 scene.draw_vector(dev, ctm);
             }
-        } else if let Some(img) = &it.img {
+        } else if let Some(img) = it.img.as_ref().and_then(|img| img.pixels()) {
             let image_matrix = Matrix::scale(tw, -th).then(Matrix::translate(tx, ty + th));
             dev.draw_image(img, image_matrix.then(mat), 1.0, BlendMode::Normal);
         }

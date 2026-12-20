@@ -5,6 +5,7 @@
 //! is in the list of its parent, of its float context and of its stacking
 //! context.
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,10 +14,10 @@ use omnidoc_font::Face;
 use omnidoc_inline::{InlineBoxStyle, InlineEdge};
 use omnidoc_layout::{
     BackgroundGradient, BackgroundImageItem, BgSizeKind, BorderItem, BorderRing, BorderStyle,
-    CornerRadii, EdgeSide, FilterItem, GlyphItem, ImageItem, Item, NaturalSize, ObjectFit, Page,
-    RuleItem, Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
+    CornerRadii, EdgeSide, FilterItem, GlyphItem, Image, ImageItem, Item, NaturalSize, ObjectFit,
+    Page, RuleItem, Runes, ShadowItem, TileRepeat, VectorItem, VectorScene,
 };
-use omnidoc_render::{Matrix, Path, Pixmap, Rgba8};
+use omnidoc_render::{Matrix, Path, Rgba8};
 
 use crate::boxtree::{BoxNode, PositionKind};
 use crate::control::ControlContent;
@@ -70,7 +71,7 @@ pub struct PositionedInfo {
 /// The image of a replaced box, in its content box.
 #[derive(Debug, Clone)]
 pub struct ImageContent {
-    pub img: Option<Arc<Pixmap>>,
+    pub img: Option<Arc<Image>>,
     pub cx: f64,
     pub cy: f64,
     pub cw: f64,
@@ -96,7 +97,7 @@ pub struct VectorContent {
 /// One background image layer of a box.
 #[derive(Clone, Default)]
 pub struct BackgroundImageContent {
-    pub img: Option<Arc<Pixmap>>,
+    pub img: Option<Arc<Image>>,
     pub scene: Option<Arc<dyn VectorScene>>,
     pub scene_w: f64,
     pub scene_h: f64,
@@ -160,7 +161,7 @@ pub struct Fragment<'a> {
     /// By [`EdgeSide`].
     pub border: [BorderEdge; 4],
     pub lines: Vec<LineFragment>,
-    pub children: Vec<FragId>,
+    pub children: VecDeque<FragId>,
     pub image: Option<ImageContent>,
     pub vector: Option<VectorContent>,
     pub control: Option<Box<ControlContent>>,
@@ -188,8 +189,9 @@ pub struct Fragment<'a> {
     /// [`PositionedInfo`] each.
     pub positioned: Vec<FragId>,
     pub positioned_info: Vec<PositionedInfo>,
-    /// The borders of a table with collapsed borders.
-    pub collapsed: Vec<BorderItem>,
+    /// The borders of a table with collapsed borders. A page split takes
+    /// the borders of its head from the front.
+    pub collapsed: VecDeque<BorderItem>,
     pub clips: bool,
     pub clip_rect: Rect,
     /// The `clip` of an absolutely positioned box: the top, right, bottom

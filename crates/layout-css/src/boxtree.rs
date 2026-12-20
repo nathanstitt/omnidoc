@@ -146,7 +146,79 @@ pub struct ReplacedContent {
     /// For an inline `<svg>`: its ancestors in the HTML document, the
     /// parent first, as the selectors of the page CSS see them.
     pub host_ancestors: Vec<omnidoc_svg::cascade::HostElement>,
+    /// A `src` that is made only when a reader asks for it ([`Self::src`]),
+    /// in place of the `src` attribute: a writer that drops images then
+    /// does not decode them. Two [`LazySrc`] are equal only when they are the
+    /// same one (clones of it), so two `ReplacedContent` (and two `BoxNode`)
+    /// with lazy sources that would make the same `src` are not equal.
+    pub lazy_src: Option<LazySrc>,
 }
+
+impl ReplacedContent {
+    /// The `src` attribute, or else the lazy `src`, made now if it was not
+    /// made before. `None` with neither, or when the lazy `src` cannot be
+    /// made.
+    pub fn src(&self) -> Option<&str> {
+        match self.attrs.get("src") {
+            Some(src) => Some(src),
+            None => self.lazy_src.as_ref().and_then(LazySrc::get),
+        }
+    }
+
+    /// Whether the box has a `src` (an attribute that is not empty, or a
+    /// lazy one), without making a lazy one.
+    pub fn has_src(&self) -> bool {
+        self.attrs.get("src").is_some_and(|s| !s.is_empty()) || self.lazy_src.is_some()
+    }
+}
+
+/// Makes the `src` of a lazy image; `None` if it cannot be made.
+pub type MakeSrc = Box<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// A `src` made on the first [`LazySrc::get`] and then kept. Clones share
+/// it. Two are equal when they are the same.
+#[derive(Clone)]
+pub struct LazySrc(Arc<LazySrcInner>);
+
+struct LazySrcInner {
+    make: MakeSrc,
+    src: std::sync::OnceLock<Option<String>>,
+}
+
+impl LazySrc {
+    pub fn new(make: MakeSrc) -> LazySrc {
+        LazySrc(Arc::new(LazySrcInner {
+            make,
+            src: std::sync::OnceLock::new(),
+        }))
+    }
+
+    /// The `src`, made on the first call.
+    pub fn get(&self) -> Option<&str> {
+        self.0.src.get_or_init(|| (self.0.make)()).as_deref()
+    }
+
+    /// Whether [`LazySrc::get`] has made the `src`.
+    pub fn is_made(&self) -> bool {
+        self.0.src.get().is_some()
+    }
+}
+
+impl std::fmt::Debug for LazySrc {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LazySrc")
+            .field("is_made", &self.is_made())
+            .finish()
+    }
+}
+
+impl PartialEq for LazySrc {
+    fn eq(&self, other: &LazySrc) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for LazySrc {}
 
 /// The marker of a list item.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

@@ -19,6 +19,13 @@ pub trait Resources: Send + Sync {
     /// mask.
     fn image(&self, name: &str, fill: Rgba8) -> Option<Arc<Pixmap>>;
 
+    /// The size (`/Width`, `/Height`) that an image XObject declares, read
+    /// without a decode; `None` for an XObject that is not an image, or
+    /// when the backend does not know it.
+    fn image_size(&self, _name: &str) -> Option<(u32, u32)> {
+        None
+    }
+
     /// An inline image (`BI ... ID ... EI`). The dictionary has the keys as
     /// written (abbreviated).
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>>;

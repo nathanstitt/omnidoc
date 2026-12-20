@@ -232,15 +232,21 @@ impl<'a> Writer<'a> {
     /// text, the alt text.
     fn image_markup(&self, r: &ReplacedContent) -> String {
         let attr = |k: &str| r.attrs.get(k).map_or("", String::as_str);
-        let mut src = attr("src").to_string();
+        // Plain text writes no image, so it does not make (decode) a lazy
+        // `src`, nor write an image file.
+        if self.plain {
+            return if r.has_src() {
+                attr("alt").to_string()
+            } else {
+                String::new()
+            };
+        }
+        let mut src = r.src().unwrap_or("").to_string();
         if !src.is_empty() {
             src = (self.image_src)(&src);
         }
         if src.is_empty() {
             return String::new();
-        }
-        if self.plain {
-            return attr("alt").to_string();
         }
         format!("![{}]({})", escape_text(attr("alt")), escape_url(&src))
     }

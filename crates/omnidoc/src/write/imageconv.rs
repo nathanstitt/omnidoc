@@ -63,12 +63,34 @@ pub(crate) fn transcode_to_png(data: &[u8]) -> Result<(Vec<u8>, ImageConfig), Tr
     let cfg = decode_config(data).map_err(TranscodeError::Decode)?;
     // The decoders give pixels that are not premultiplied.
     let pix = decode_image_bytes(data, "").map_err(TranscodeError::Decode)?;
-    let mut out = Vec::new();
-    let mut enc = png::Encoder::new(&mut out, pix.width, pix.height);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()
-        .and_then(|mut w| w.write_image_data(&pix.data))
-        .map_err(TranscodeError::Encode)?;
+    let samples = crate::png_samples::samples(pix.width, pix.height, &pix.data);
+    let out = crate::png_samples::encode_png(&samples).map_err(TranscodeError::Encode)?;
     Ok((out, cfg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gray_image_is_a_gray_png() {
+        // A page image (a WebP of a document) is gray text on white: as
+        // RGBA its PNG had 4 times the data.
+        let rgba: Vec<u8> = [0u8, 90, 255, 200]
+            .iter()
+            .flat_map(|&v| [v, v, v, 255])
+            .collect();
+        let mut src = Vec::new();
+        let mut enc = png::Encoder::new(&mut src, 2, 2);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .and_then(|mut w| w.write_image_data(&rgba))
+            .unwrap();
+        let (png, cfg) = transcode_to_png(&src).unwrap();
+        assert_eq!((cfg.width, cfg.height), (2, 2));
+        // IHDR bit depth and colour type, at bytes 24 and 25: 8-bit gray.
+        assert_eq!((png[24], png[25]), (8, 0));
+        assert_eq!(decode_image_bytes(&png, "image/png").unwrap().data, rgba);
+    }
 }

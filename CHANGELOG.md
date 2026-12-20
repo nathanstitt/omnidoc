@@ -10,12 +10,138 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Breaking
+
+- `omnidoc_xlsx::Sheet::cells` is a `Cells`, not a `Vec<Vec<Cell>>`. `Cells` is sparse: it
+  keeps the cells of the file and one blank cell for each row style, each column style and the
+  rest of the used range. Read a cell with `get(row, col)`, a row with `row(r)`, all rows with
+  `iter_rows()`, and the cells of the file with `stored()`. `Cells::from_rows` builds one from
+  rows. Change a cell with `get_mut(row, col)` (a blank place becomes a cell of its own), add
+  one with `insert`, shrink the range with `truncate`, and change each kept cell with
+  `cells_mut()`; read the blank cells with `row_blanks()`, `col_blanks()` and
+  `default_blank()`. The JSON form (feature `serde`) is the same dense array of rows as before.
+  `File::apply_workbook` writes a blank place of the model only where the file has a cell. It
+  writes the blank cell of a column as the column style, and logs a WARN for a row blank cell
+  that `row_styles` does not give and for a default blank cell with a style other than xf 0.
+- `omnidoc_xls::Error::GridTooLarge` has a third field, `limit`. The xls reader no longer gives
+  it: the omnidoc open gives it when the sheets pass `OpenOptions::sheet_cell_budget`.
+- `omnidoc_layout_css::Fragment::children` is a `VecDeque<FragId>`, not a `Vec<FragId>`.
+- `omnidoc_layout::ImageItem::img` is an `Arc<Image>`, not an `Arc<Pixmap>`, and
+  `omnidoc_layout::BackgroundImageItem::img`, `omnidoc_layout_css::ImageContent::img` and
+  `omnidoc_layout_css::BackgroundImageContent::img` are an `Option<Arc<Image>>`, not an
+  `Option<Arc<Pixmap>>`. Read the pixels with `Image::pixels()`.
+- `omnidoc_raster::Options` has a new public field, `jbig2_dictionary_bytes`; a struct literal
+  of it needs the field (or `..Default::default()`). `omnidoc_layout_css::ReplacedContent` has a
+  new public field, `lazy_src`, and its equality (and that of `BoxNode`) compares a lazy `src`
+  by identity.
+
+### Added
+
+- `omnidoc_layout::Image` (the size of an image and its pixels, decoded on the first call of
+  `pixels()`) and `omnidoc_layout::DecodeImage`.
+- `omnidoc_xlsx::Cells` (see Breaking) and `omnidoc_xlsx::Cell::styled`, an empty cell of a
+  style that shares the `Arc<Style>`.
+- `omnidoc_xlsx::SheetEdit::set_col_style` and `clear_col_style`.
+- `omnidoc_render::GlyphFace::outline_shared`: the outline of a glyph as an `Arc<Path>`. The
+  default makes a new `Arc`; `omnidoc_font::Face` gives the outline that it keeps.
+- `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX, XLS, CSV or TSV
+  input may lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
+- `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
+- `OpenOptions::jbig2_dictionary_bytes` (default `omnidoc_raster::JBIG2_DICTIONARY_BYTES`, 32
+  MiB): the bytes that a JBIG2 image of a PDF may hold for its dictionaries past four page
+  bitmaps, for the structure and for the raster pages. `omnidoc_raster::Options` has
+  `jbig2_dictionary_bytes` and `PageResources` has `with_jbig2_dictionary_bytes`.
+- `OpenOptions::image_pixel_limit`: the most pixels (declared `/Width` x `/Height`) of an image
+  of the structure of a PDF input; an image over it is dropped with a warning, before any
+  decode. The default is 2^27, the pixel cap of the image decoders.
+- `Document::decode_images`: decodes and encodes the images of the structure of a PDF now, and
+  gives how many decoded.
+- `omnidoc_layout_css::LazySrc` and `ReplacedContent::lazy_src`, `src` and `has_src`: a `src`
+  made when a reader first asks for it. `omnidoc_content::Resources::image_size` (default
+  `None`): the declared size of an image XObject.
+
+### Changed
+
+- The images of the structure of a PDF are decoded and encoded when a writer first asks for
+  them, not when the structure is made. A writer that drops images (plain text, CSV, TSV, XLSX)
+  does not decode them. An image that does not decode is then left out by the writer (no
+  `src`), where before it was not in the structure. Plain text with `image_dir` no longer
+  writes image files: their references are not in the text.
+- The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
+  as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
+- The XLSX reader reads a `<col>` width that is the default column width of the sheet and has
+  no `customWidth` as no width: it is not in `Sheet::col_widths`. A `<col>` that the editor
+  writes for a column style, a hidden column or a cleared width has the default width with no
+  `customWidth`; before, a column style and a cleared width had no width.
+- The size of an `<img>` or a background image comes from the header of its file, and the
+  pixels decode on the first paint. An image whose header gives more than 2^27 pixels lays out
+  as an image that failed to load, and `omnidoc_layout_css::decode_image_bytes` gives an error
+  for it.
+- An image is a PNG in its smallest exact form: 1-bit gray for black and white, 8-bit gray, RGB
+  or RGBA. This applies to the data URI of an extracted image in the Markdown and HTML output,
+  to the images of the SVG writer, and to the PNG that the DOCX, PPTX, EPUB and RTF writers make
+  of a WebP or HEIC image (and of a GIF for RTF only; the other three keep a GIF as it is). Before, each was 8-bit RGB or RGBA. An extracted black-and-white
+  image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
+  The pixels of a PNG do not change.
+
 ### Fixed
 
 - The JSON form of the xlsx model did not read when the build had the feature
   `arbitrary_precision` of `serde_json` on: that feature gives a number to a float field as a
   one-key map, and each float field refused it (the first was `defaultFont.size`). A float field
   now takes that map, and only the text of a JSON number in it.
+- A float or a positioned box just above the page split of a table with a repeated header went
+  to the next page.
+- A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
+  CFF program, for its glyphs. The map is for a CIDFontType2 font only.
+- A CIDFontType0 font with a CID-keyed CFF program and no `/CIDToGIDMap` used the CID as the
+  glyph id. The charset of the CFF program now gives the glyph of each CID (ISO 32000-1,
+  9.7.4.2), for a bare CFF and for the CFF table of an OpenType file.
+- A float or a positioned box of the last page of text also painted on the pages of notes only
+  that hold the rest of a long footnote.
+- A JBIG2 image with damaged symbol data could make the decoder read 2^32 empty height classes
+  (28 s for a 9 KB PDF). `hayro-jbig2` is 0.5, which stops at as many empty height classes as
+  new symbols, and the decode of a JBIG2 image has a work budget: 64 units (about one decoded
+  pixel each) for each pixel of the image, at least 2^26, and an allowance for the checks of
+  the decoder at each row (one for each row of the image, or one for each 1024 pixels if more,
+  at most 16 for each row) and segment (4096). Over the budget the image fails to decode with a
+  warning.
+- A JBIG2 image whose symbol dictionary went on past the end of its data decoded symbols of 2.8
+  billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The
+  decoder may now hold at most four page bitmaps and 32 MiB more at once in the decode of the
+  page, and the same in the decode of its `/JBIG2Globals` (`memory_limit` of `hayro-jbig2`,
+  which was 1 GiB); over it the image fails to decode with a warning. A page
+  bitmap counts at most as that of the largest image (2^27 pixels), so a declared size cannot
+  take the limit past 96 MiB.
+- The CSV and TSV readers pad each row to the widest row, and each place is a bordered cell of
+  the layout, but no budget counted them: a 30 KB TSV with one row of 47 fields laid out 24 800
+  cells (11 s in the fuzz build), and a ragged CSV of 400 KB padded 10^10 places before any
+  check. The padded table now counts against `OpenOptions::sheet_cell_budget`, checked before
+  the padding; over it the open fails with "read CSV" (or "read TSV"), whose source is
+  `omnidoc_xlsx::Error::GridTooLarge`.
+
+### Performance
+
+- A PDF written as plain text no longer decodes its images and encodes them as PNG data URIs
+  that the text writer drops (a 9 KB PDF that declared a 74.5 Mpx image: 0.27 s natively, 16 s
+  in the fuzz build, for no output).
+- The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
+  the run. It is linear.
+- A long grapheme cluster (a letter with many combining marks) was walked again for each of its
+  glyphs under `overflow-wrap` or `word-break`. The cluster starts of a line are found once.
+- The glyph name of a character walked the whole name table for each glyph of a text with a
+  bundled face. It is a binary search.
+- The SVG writer decoded the outline of each glyph and wrote it as path data again to find its
+  definition. A glyph that is drawn again is found by its shared outline; the output is the same.
+- The raster device (PNG, JPEG and WebP output) and the outline glyphs of the PDF writer decoded
+  the outline of a glyph again for each draw. They use the outline that the face keeps.
+- The colour of each pixel of a 1-bit image was converted one at a time with floating point. It
+  comes from a table of the sample values. The JBIG2 decoder skips white runs as a whole.
+- The page split of a long table is linear in its rows, with or without a repeated header, and
+  does not search every band for each cell.
+- The XLSX and XLS readers made a padding cell, with a new style that was dropped at once, for
+  each blank place of the used range of a sheet. A sheet keeps the cells of the file (see
+  `Cells` under Breaking), and a blank cell shares the style of its row or column.
 
 ## [2.0.0] — 2026-12-05
 

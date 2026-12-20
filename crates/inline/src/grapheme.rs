@@ -91,6 +91,10 @@ fn contributes_state(g: &Glyph) -> bool {
 /// Reports whether a line can break before glyph `i`: glyph `i` is the
 /// start of a grapheme cluster. A glyph with no characters, a break and an
 /// atomic box are boundaries.
+///
+/// Each call walks back over the cluster before `i`; a search that asks for
+/// glyph after glyph uses [`ClusterStarts`].
+#[cfg(test)]
 pub(crate) fn cluster_start(glyphs: &[Glyph], i: usize) -> bool {
     if i == 0 || i >= glyphs.len() {
         return false;
@@ -119,6 +123,70 @@ pub(crate) fn cluster_start(glyphs: &[Glyph], i: usize) -> bool {
         }
     }
     boundary(next, last, class(next), state)
+}
+
+/// The cluster starts of the glyphs of one line ([`cluster_start`] for
+/// each glyph), worked out forward once and kept. The state before glyph
+/// `i` folds the glyphs from the start of its cluster; the state before
+/// `i + 1` is that state and glyph `i` when glyph `i - 1` can be in a
+/// cluster with it, and glyph `i` alone if not. So the starts of n glyphs
+/// cost O(n), where asking [`cluster_start`] for each glyph of one long
+/// cluster (a letter and many marks) costs O(n^2).
+///
+/// The glyphs must stay the same, or only grow at the end, between calls;
+/// [`ClusterStarts::clear`] starts again.
+#[derive(Default)]
+pub(crate) struct ClusterStarts {
+    starts: Vec<bool>,
+    state: State,
+    last: u8,
+    /// The glyphs folded into the state, a work counter for the tests.
+    pub(crate) work: usize,
+}
+
+impl ClusterStarts {
+    pub(crate) fn clear(&mut self) {
+        self.starts.clear();
+        (self.state, self.last) = (State::default(), OTHER);
+    }
+
+    /// [`cluster_start`] of glyph `i`.
+    pub(crate) fn is_start(&mut self, glyphs: &[Glyph], i: usize) -> bool {
+        if i >= glyphs.len() {
+            return false;
+        }
+        while self.starts.len() <= i {
+            let s = self.next_start(glyphs, self.starts.len());
+            self.starts.push(s);
+        }
+        self.starts[i]
+    }
+
+    /// The start of glyph `i`, with the state before glyph `i - 1` held.
+    fn next_start(&mut self, glyphs: &[Glyph], i: usize) -> bool {
+        if i == 0 {
+            return false;
+        }
+        if i == 1 || !contributes_state(&glyphs[i - 2]) {
+            (self.state, self.last) = (State::default(), OTHER);
+        }
+        let (prev, cur) = (&glyphs[i - 1], &glyphs[i]);
+        self.work += 1;
+        for &r in prev.runes.as_slice() {
+            self.last = class(r);
+            self.state.advance(r, self.last);
+        }
+        if cur.atomic.is_some() || prev.atomic.is_some() || cur.hard_break || prev.hard_break {
+            return true;
+        }
+        let Some(&next) = cur.runes.as_slice().first() else {
+            return true;
+        };
+        if prev.runes.as_slice().is_empty() {
+            return true;
+        }
+        boundary(next, self.last, class(next), self.state)
+    }
 }
 
 #[cfg(test)]
@@ -158,5 +226,75 @@ mod tests {
         let mut g = glyphs("ab");
         g[1].runes = Default::default();
         assert!(cluster_start(&g, 1) && !cluster_start(&g, 0) && !cluster_start(&g, 2));
+    }
+
+    /// The pieces of the generated glyph rows: a letter, a mark, a joiner,
+    /// a pictograph, a regional indicator, CR, LF, Hangul L and V, a glyph
+    /// with no characters, a break, and a glyph of two characters.
+    fn piece(k: usize) -> Glyph {
+        let one = |c: char| Glyph {
+            runes: std::iter::once(c).collect(),
+            ..Default::default()
+        };
+        match k {
+            0 => one('a'),
+            1 => one('\u{301}'),
+            2 => one('\u{200D}'),
+            3 => one('\u{1F468}'),
+            4 => one('\u{1F1FA}'),
+            5 => one('\r'),
+            6 => one('\n'),
+            7 => one('\u{1100}'),
+            8 => one('\u{1161}'),
+            9 => Glyph::default(),
+            10 => Glyph {
+                hard_break: true,
+                ..Default::default()
+            },
+            _ => Glyph {
+                runes: ['\u{1F468}', '\u{200D}'].into_iter().collect(),
+                ..Default::default()
+            },
+        }
+    }
+
+    const PIECES: usize = 12;
+
+    fn same_starts(g: &[Glyph]) {
+        let mut cs = ClusterStarts::default();
+        for i in 0..=g.len() {
+            assert_eq!(cs.is_start(g, i), cluster_start(g, i), "glyph {i}");
+        }
+        // Asked in reverse, as the break search asks.
+        let mut cs = ClusterStarts::default();
+        for i in (0..=g.len()).rev() {
+            assert_eq!(cs.is_start(g, i), cluster_start(g, i), "glyph {i}, reverse");
+        }
+    }
+
+    /// The kept starts are the starts of `cluster_start`: every row of up
+    /// to four pieces, and rows of 40 pieces from a fixed generator.
+    #[test]
+    fn kept_starts_are_the_starts() {
+        for len in 0..=4u32 {
+            for mut code in 0..PIECES.pow(len) {
+                let mut g = Vec::new();
+                for _ in 0..len {
+                    g.push(piece(code % PIECES));
+                    code /= PIECES;
+                }
+                same_starts(&g);
+            }
+        }
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..2000 {
+            let g: Vec<Glyph> = (0..40)
+                .map(|_| {
+                    x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    piece((x >> 33) as usize % PIECES)
+                })
+                .collect();
+            same_starts(&g);
+        }
     }
 }

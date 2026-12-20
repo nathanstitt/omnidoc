@@ -32,6 +32,11 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   output. These matter beyond fidelity: a stack overflow and an out-of-memory abort the process,
   and `catch_unwind` cannot catch them, so the per-page panic guard depends on
   them. Every one was found by fuzzing, not by reading the code.
+- **Fuzz targets** (`fuzz/`, its own Cargo workspace): 25 cargo-fuzz targets, one for each parser that a
+  host runs on untrusted files (`Document::open_bytes_as` for each input format, format detection with each
+  writer, the DOCX, XLSX, XLS and HTML reader crates, and the DOCX `Editor` and XLSX `apply_workbook` edit
+  paths), with seeds from `testdata/` (`fuzz/seed.sh`) and
+  dictionaries. The CI job `fuzz` builds them and replays the seeds. See [docs/TESTING.md](docs/TESTING.md).
 - **Every raster allocation is bounded** (`MAX_PIXELS` in `crates/raster`, 2^27 px): the page canvas and every image
   decoded onto it both take their dimensions from the file, so both are capped. The page path
   compares in `f64` (which cannot wrap); the image path compares by **division**, so a large
@@ -49,8 +54,13 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   `Error::NeedsPassword`; an unsupported handler returns `Error::Encrypted`.
 - **Filters** (`crates/filter`): Flate, LZW, ASCIIHex, ASCII85, and RunLength, all with PNG/TIFF predictors, plus
   CCITTFax (Group 4 / Group 3 1D+2D) and DCTDecode (JPEG, through `zune-jpeg`). JBIG2 runs through the `hayro-jbig2`
-  decoder, in the image path of `crates/raster` (`decode_image_xobject`). JPX/JPEG2000 is
-  pending: the image path gives an "unsupported image filter" error for it.
+  decoder, in the image path of `crates/raster` (`decode_image_xobject`), with a work budget of 64
+  units (about one decoded pixel each) for each pixel of the image, at least 2^26, plus an
+  allowance for the decoder's checks at each row and segment, and a memory limit of four page
+  bitmaps plus 32 MiB (for the page, and again for its `/JBIG2Globals`); over either the image
+  fails to decode with a warning. The 32 MiB is the default of
+  `OpenOptions::jbig2_dictionary_bytes` (the fuzz targets set 16 MiB). JPX/JPEG2000 is pending: the image path gives an "unsupported
+  image filter" error for it.
 - **Content interpreter** (`crates/content`): path construction and painting, graphics state,
   device color, Separation/DeviceN spot color through the tint-transform `/Function`, clipping, the
   text operators including text render modes, and `Do` XObjects.
@@ -64,7 +74,10 @@ external documents, the resvg fixtures and the goldens) is not in the repository
   (FontFile3), classic Type1 (FontFile, eexec), Type0/CIDFont (Identity-H/V), and symbolic subset
   TrueType. An embedded sfnt with no `cmap` table (PDF does not require one for CIDFontType2) loads
   with an empty `cmap` added, so glyphs come from `/CIDToGIDMap`, glyph names, or raw codes; web
-  fonts without a `cmap` are still rejected, as browsers do. **A malformed font program cannot take the process down**:
+  fonts without a `cmap` are still rejected, as browsers do. A CIDFontType0 with a CID-keyed CFF
+  program (bare, or the `CFF ` table of an OpenType file) and no `/CIDToGIDMap` finds the glyph of
+  a CID through the CFF charset (ISO 32000-1, 9.7.4.2); a name-keyed CFF takes the CID as the
+  glyph id. **A malformed font program cannot take the process down**:
   the font parse (`crates/font`, on `skrifa`) checks the bounds of its tables, and a malformed
   program is a load failure, not a panic. It
   matters because a font program is untrusted document input, embedded in a PDF or fetched as a web
@@ -159,9 +172,15 @@ bullet's design rationale is in its PR:
   and last-child, but an EMPTY block's own top and bottom margins do not collapse THROUGH it
   (CSS 2.1 §8.3.1), so an empty `<div style="margin:40px 0">` between two paragraphs opens a gap up
   to twice a browser's. That now logs once per layout rather than diverging silently.
-- **Replaced content + images** (`crates/layout-css/src/images.rs`+`replaced.rs`): `<img>` decodes through
-  `png`, `zune-jpeg` and `gif` for PNG/JPEG/GIF, `crates/heif` for HEIC, and `image-webp` for WebP, then goes through CSS
-  replaced-sizing and paints via `Device::draw_image`, honoring `object-fit`/`object-position`.
+- **Replaced content + images** (`crates/layout-css/src/images.rs`+`replaced.rs`): the size of an
+  `<img>` comes from the header of its file, with no decode of the pixels. The CSS replaced-sizing
+  uses that size, and the pixels decode on the first paint through `png`, `zune-jpeg` and `gif`
+  for PNG/JPEG/GIF, `crates/heif` for HEIC, and `image-webp` for WebP. The image paints via
+  `Device::draw_image`, honoring `object-fit`/`object-position`. A header that gives more than
+  2^27 pixels (the cap of the raster) is an error: the image lays out as an image that failed to
+  load, and the decode refuses the same sizes. **Degrades:** a file with a valid header and bad
+  pixel data lays out at the size of its header, and its box paints no image; the failed decode
+  logs a warning at the first paint, not at the layout.
   A decode error has the text of the former Go decoders for the container checks
   (`crates/layout-css/src/decode_errors.rs`).
 - **Floats + clear** (`crates/layout-css/src/floats.rs`): a per-BFC float context, narrowing and wrapping,
@@ -244,9 +263,12 @@ bullet's design rationale is in its PR:
   Y is recorded on the table fragment as `header_bottom` and the cells above it are deep-cloned onto
   each tail. The tail's own `header_bottom` is then re-anchored to its copy, so a table spanning three
   or more pages keeps repeating. A top `<caption>` stays with the table's first part and is not
-  repeated. Each repeat makes the tail taller, and that growth is carried to everything after the
-  table (later siblings at any depth, later blocks, root floats, and the html/body wrapper), so the
-  content that follows starts below the table's last row. A `border-collapse: collapse` table
+  repeated. The copy of the header goes above the split line, and the top of the tail moves up by
+  the height of the header: the rows of the tail and the content after the table do not move, so
+  a split costs the rows of its page, not the rest of the document. The page of the tail starts
+  at the top of the copy, so the rows land where they would if they moved down. A float or a
+  positioned box takes its page from the split line, not from the top of the copy, so a box just
+  above the split stays on its page. A `border-collapse: collapse` table
   keeps its grid lines on every page: the strips are divided at the split (a row rule on the
   split line closes the head and opens the tail; a column rule through a row split mid-cell is
   clipped to each side), and the header's rules repeat with the header.
@@ -857,6 +879,13 @@ bullet's design rationale is in its PR:
   string, and an `Arc<Style>` is written as a value (two cells that shared one style read back
   with two equal `Arc`s). A key that the type does not have is an error, in a struct and in an
   enum object. A missing field is an error, except an `Option` field, which reads as `None`.
+  The `cells` of a sheet is the dense grid: an array of rows with one cell for each place of the
+  used range, blank places too. A row that is shorter than the longest row reads back padded
+  with default cells (`Cell::default()`), so it writes back at the full length; ragged rows are
+  not an error. The dense form of a range over `MAX_GRID_CELLS` places is an error of the
+  write (`a used range of RxC cells is too large for the dense JSON form`): a sheet of one cell
+  at XFD1048576 would write 2^34 cells. `==` on `Cells` walks the places up to the same size; over it,
+  `==` compares the cells as the file has them (the stored cells and the blank cells).
   A finite float is a JSON number; NaN and the two infinities are the texts `"NaN"`,
   `"Infinity"` and `"-Infinity"`, and the reader refuses any other text in a float field. A
   Rust reader of the form must turn on the feature `float_roundtrip` of `serde_json`, or a
@@ -877,10 +906,19 @@ bullet's design rationale is in its PR:
   or a reorder moves no sheet part: the data that the model does not hold (tables, pivot tables,
   drawings, charts, images, data validation, protection, page setup) stays with its sheet name.
   A cell keeps its `xf` when the xf has the model's style. A cell outside the model grid is
-  removed, so it takes the style of its row or column. A changed cached value of a formula
+  removed, so it takes the style of its row or column. A blank place of the model (a place that
+  `Cells` does not store) is written only where the file has a cell; elsewhere it gets no
+  element, so an apply visits the cells of the model and of the file, not each place of the used
+  range. The blank cell of a column is written as the column style (`SheetEdit::set_col_style`,
+  in the range of the model); the blank cell of a row comes from `row_styles`. A row blank cell
+  that `row_styles` does not give, and a default blank cell with a style other than xf 0, are
+  logged with a WARN and skipped. A changed cached value of a formula
   rewrites only the value, so an array or shared formula stays one; a cached date is written
-  from its time in the date system of the file. A hidden column with no width in the model gets
-  no width. An error value must be an Excel error code (`SheetEdit::set_error` and
+  from its time in the date system of the file. A `col` that the editor writes for a hidden
+  column or a column style, with no width in the model, gets the default column width with no
+  `customWidth` (some readers take a `col` with no width for width 0); the reader reads such a
+  default width as no width, so the model round-trips. An error value must be an Excel error
+  code (`SheetEdit::set_error` and
   `set_formula` refuse another text). A sheet list that a file cannot hold (a name that is
   empty, longer than 31 characters, with `[ ] : * ? / \`, with an apostrophe at an end, or
   `History`; two names that differ only in case; no visible sheet) is an error before the first
@@ -1020,7 +1058,10 @@ bullet's design rationale is in its PR:
   4096 × 4096 pixels.
 - **Images are carried through** (`crates/omnidoc/src/extract/images.rs`). The extractor's device records every
   image the interpreter draws, and image XObjects and inline images decode through the same
-  raster image path a page render uses. Each image lowers to a block-level
+  raster image path a page render uses, when a writer first asks for the image (a lazy `src`):
+  the plain text writer drops images and decodes none. An image that declares more than
+  `OpenOptions::image_pixel_limit` pixels (default 2^27) is dropped before any decode, with a
+  warning. Each image lowers to a block-level
   `<p><img src="data:…">` placed among the prose by its top edge and column (an image in the left column
   of a two-column page lands in the left column's flow; a page of only pictures, like a scan, yields just
   them). The CTM's flips and rotations, `/Rotate` included, are baked into the pixels because an `<img>`
@@ -1124,7 +1165,9 @@ bullet's design rationale is in its PR:
 `Format::Csv`/`Format::Tsv`, `Document::write_csv`/`write_tsv`, `CsvOptions`):
 
 - Input: a port of the Go `encoding/csv` rules (lazy quotes, ragged rows padded, BOM/CRLF) becomes an HTML table
-  with the first row as header, through the reflow pipeline. CSV and TSV are distinct formats, so
+  with the first row as header, through the reflow pipeline. The padded table (rows x the
+  widest row) counts against the sheet cell budget (`OpenOptions::sheet_cell_budget`), checked
+  before the padding. CSV and TSV are distinct formats, so
   csv ⇄ tsv are real conversions; detection is extension-only. Output: a tables-only structure
   writer over the boxwalk occupancy grid. Spans are duplicated (the GFM strategy), multiple tables
   are blank-line separated, prose is dropped and logged, and table-less documents produce empty
@@ -1148,6 +1191,21 @@ bullet's design rationale is in its PR:
   instead of every visible sheet. A single selected sheet drops its heading, an explicitly named
   hidden sheet renders, and an unknown name fails with `ErrorKind::SheetNotFound`. `sheets` is an
   option of `OpenOptions` and stays inert for non-XLSX inputs.
+- **Sparse cells**: `Sheet::cells` is a `Cells` (`crates/xlsx/src/cells.rs`). It keeps the cells
+  of the file, plus one blank cell for each row or column style and one for the rest of the used
+  range. A sheet of one cell at XFD1048576 is one cell, so the XLSX and XLS readers have no cap on
+  a used range.
+- **Sheet cell budget** (`OpenOptions::sheet_cell_budget`, XLSX, XLS, CSV and TSV input): the
+  most cells that the rendered sheets may lay out, summed over the sheets. The frontend writes
+  each place of a used range as a bordered `td`, so the count is the count of laid-out cells, not
+  of cells with content. Over the budget, the open fails before the layout with the
+  `GridTooLarge { rows, cols, limit }` error of the reader (`omnidoc_xlsx::Error` or
+  `omnidoc_xls::Error`; for CSV and TSV, `omnidoc_xlsx::Error` as the source of "read CSV" or
+  "read TSV"): the used range of the sheet that passed the budget, and the budget. The areas of
+  the merges of the sheets (each clipped to its used range) are a second sum against the same
+  budget, checked before a place of a merge is written: a valid sheet's merges cover its range
+  once at most, so only a sheet with overlapping merges passes it. The default is
+  `omnidoc_xlsx::MAX_GRID_CELLS` (2^23 cells); the fuzz targets set 3 000.
 
 **XLSX output** (`crates/omnidoc/src/write/xlsx.rs`, `Document::write_xlsx`, `XlsxOptions`, `convert.. out.xlsx`):
 
@@ -1198,8 +1256,10 @@ bullet's design rationale is in its PR:
 - Not read (BACKLOG L1–L4): formula source text (`Cell::formula` is empty), defined names,
   hyperlinks, notes, conditional formats, autofilters — skipped silently, as the reader has no
   logger. Number formats beyond dates and percents show as General, as in the XLSX reader.
-- A used range above `MAX_GRID_CELLS` (8M cells) gives `Error::TooLarge`, so a small file cannot force
-  a huge grid.
+- The cells are sparse, as in the XLSX reader, so the reader has no cap on a used range. The
+  omnidoc open caps the cells that it lays out with `OpenOptions::sheet_cell_budget` (see XLSX
+  input), and over the budget fails with `Error::GridTooLarge { rows, cols, limit }`, so a small
+  file cannot force a huge grid.
 - `detect_format`: a compound file with a `Workbook`/`Book` stream is `xls`; a readable compound
   file without one (`.doc`, `.ppt`) is unknown even when named `.xls`; a damaged one falls back
   on the extension so the reader reports the damage. `.xls` extension, `--from xls`, and
@@ -1286,7 +1346,7 @@ bullet's design rationale is in its PR:
   `scheme`. Records dedupe semantically (equal XML trees). numFmt patterns
   reuse builtin ids deterministically, then reuse custom codes, and otherwise allocate ≥164. Adds
   whole-style `set_cell_style`, row-style variants (`patch_row_style`, `set_row_style`,
-  `clear_row_style`), and memoized `cell_style` reads.
+  `clear_row_style`), column styles (`set_col_style`, `clear_col_style`), and memoized `cell_style` reads.
 
 **RTF input** (`crates/omnidoc/src/rtf.rs`, `Format::Rtf`, `convert in.rtf..`):
 
@@ -1930,8 +1990,8 @@ read+write vocabulary for the tinycld text adoption path):
 - **Safe on hostile input**: `Scene::parse` survives arbitrary bytes through XML parsing, the
   cascade, and scene building. A `<text>` position list whose recorded character range outlives
   the characters after a trailing space is stripped does not cause an index panic, and a
-  `closepath` followed by numbers does not repeat forever (no hang). The Go fuzz targets are not
-  ported as fuzz targets.
+  `closepath` followed by numbers does not repeat forever (no hang). The `open_svg` fuzz target
+  (`fuzz/`) runs this path.
 - **Bounded HTML nesting** (`crates/html`, `MAX_NESTING_DEPTH` 510): the nesting is counted on the
   tokens that go to the `html5ever` tree builder, in one pass, and a deeper document gives
   `ParseError::TooDeeplyNested` rather than a tree. More than 512 open elements

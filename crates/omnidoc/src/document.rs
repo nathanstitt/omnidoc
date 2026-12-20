@@ -28,6 +28,9 @@ pub const LETTER_WIDTH_PT: f64 = 816.0;
 pub const LETTER_HEIGHT_PT: f64 = 1056.0;
 /// The largest raster, in pixels.
 const MAX_RASTER_PIXELS: f64 = (1u64 << 27) as f64;
+/// The default of [`OpenOptions::image_pixel_limit`]: the pixel cap of the
+/// image decoders.
+const MAX_IMAGE_PIXELS: u64 = 1 << 27;
 
 /// The options of an open.
 #[derive(Clone)]
@@ -46,6 +49,12 @@ pub struct OpenOptions {
     media: Media,
     /// The sheets of an XLSX input (see [`OpenOptions::sheets`]).
     sheets: Vec<String>,
+    /// See [`OpenOptions::sheet_cell_budget`].
+    sheet_cell_budget: usize,
+    /// See [`OpenOptions::image_pixel_limit`].
+    image_pixel_limit: u64,
+    /// See [`OpenOptions::jbig2_dictionary_bytes`].
+    jbig2_dictionary_bytes: usize,
     /// The size options in the order of the calls: a frontend that puts a
     /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
@@ -72,6 +81,9 @@ impl Default for OpenOptions {
             doc_font_dir: None,
             media: Media::Screen,
             sheets: Vec::new(),
+            sheet_cell_budget: omnidoc_xlsx::MAX_GRID_CELLS,
+            image_pixel_limit: MAX_IMAGE_PIXELS,
+            jbig2_dictionary_bytes: omnidoc_raster::JBIG2_DICTIONARY_BYTES,
             size_calls: Vec::new(),
         }
     }
@@ -176,6 +188,53 @@ impl OpenOptions {
         self
     }
 
+    /// The most cells that the sheets of an XLSX, XLS, CSV or TSV input may lay out,
+    /// summed over the rendered sheets. The frontend writes each place of
+    /// the used range of a sheet as a `td`, and its CSS gives each `td` a
+    /// border (`th, td { border: 1px solid … }`), so the count is the count
+    /// of the laid-out cells (less the places that a merge covers), not
+    /// the count of cells with content. The readers have no cap on a used
+    /// range, as their cells are sparse: this budget is the guard. Over the
+    /// budget, the open fails with the `GridTooLarge` error of the reader
+    /// (`omnidoc_xlsx::Error` or `omnidoc_xls::Error`), with the range of
+    /// the sheet that passed the budget and the budget as `limit`. The
+    /// areas of the merges of the sheets (each clipped to its used range)
+    /// are a second sum against the same budget: a valid sheet has merges
+    /// that cover its range once at most, so only overlapping merges pass
+    /// it. A CSV or TSV input is one sheet: its rows are padded to the
+    /// widest, so it lays out rows x widest-row cells; over the budget its
+    /// open fails with the error "read CSV" (or "read TSV"), whose source is
+    /// `omnidoc_xlsx::Error::GridTooLarge`. The default is
+    /// `omnidoc_xlsx::MAX_GRID_CELLS`.
+    pub fn sheet_cell_budget(mut self, cells: usize) -> Self {
+        self.sheet_cell_budget = cells;
+        self
+    }
+
+    /// The most pixels of an image of the structure of a PDF input (the
+    /// images that the Markdown, HTML, DOCX and other flow writers write).
+    /// The limit is checked against the `/Width` x `/Height` that the image
+    /// declares, before any decode: an image over it is dropped from the
+    /// structure, with a warning, as an image that does not decode. The
+    /// pages of a PDF that are rastered (PNG, JPEG, WebP, SVG output) do not
+    /// use it. The default is 2^27, the pixel cap of the image decoders.
+    pub fn image_pixel_limit(mut self, pixels: u64) -> Self {
+        self.image_pixel_limit = pixels;
+        self
+    }
+
+    /// The bytes that a JBIG2 image of a PDF input may hold for its symbol
+    /// dictionaries and halftone patterns, past four page bitmaps (the
+    /// memory limit of the JBIG2 decoder, for the page and again for its
+    /// `/JBIG2Globals`). Over it the image fails to decode with a warning.
+    /// It applies to the structure (flow writers) and to the pages that are
+    /// rastered. The default is `omnidoc_raster::JBIG2_DICTIONARY_BYTES`
+    /// (32 MiB).
+    pub fn jbig2_dictionary_bytes(mut self, bytes: usize) -> Self {
+        self.jbig2_dictionary_bytes = bytes;
+        self
+    }
+
     /// Lays out for print media (`@media print`) in place of screen.
     pub fn print_media(mut self) -> Self {
         self.media = Media::Print;
@@ -237,6 +296,9 @@ enum Renderer {
     Pdf {
         doc: Arc<omnidoc_pdf::Document>,
         root: std::sync::OnceLock<BoxNode>,
+        /// See [`OpenOptions::image_pixel_limit`] and
+        /// [`OpenOptions::jbig2_dictionary_bytes`].
+        images: crate::extract::ImageLimits,
     },
     /// `root` is the box tree that the writers read; an SVG document has
     /// none.
@@ -296,9 +358,35 @@ impl Document {
                 root: Some(root), ..
             } => Ok(root),
             Renderer::Reflow { root: None, .. } => Err(Repr::NoStructure(to).into()),
-            Renderer::Pdf { doc, root } => Ok(root.get_or_init(|| crate::extract::lower(doc))),
+            Renderer::Pdf { doc, root, images } => {
+                Ok(root.get_or_init(|| crate::extract::lower(doc, *images)))
+            }
         }
     }
+
+    /// Decodes and encodes now the images of the structure of a PDF input,
+    /// which the writers that keep images do when they first ask for them,
+    /// and gives the count of images that decoded. A writer that drops
+    /// images (plain text, CSV) does not decode them. Other inputs: 0.
+    pub fn decode_images(&self) -> usize {
+        let Renderer::Pdf { .. } = &self.renderer else {
+            return 0;
+        };
+        match self.structure_root(Format::Html) {
+            Ok(root) => count_made_srcs(root),
+            Err(_) => 0,
+        }
+    }
+}
+
+/// Makes each lazy `src` under `b`, and gives how many were made.
+fn count_made_srcs(b: &BoxNode) -> usize {
+    let own = b
+        .replaced
+        .as_ref()
+        .and_then(|r| r.lazy_src.as_ref())
+        .is_some_and(|src| src.get().is_some());
+    usize::from(own) + b.children.iter().map(count_made_srcs).sum::<usize>()
 }
 
 /// A loader of `data:` URIs only.
@@ -594,7 +682,7 @@ impl Document {
 
     fn render_page(&self, index: usize, opts: &RasterOptions) -> Result<Pixmap, Error> {
         match &self.renderer {
-            Renderer::Pdf { doc, .. } => {
+            Renderer::Pdf { doc, images, .. } => {
                 let page = pdf_page(doc, index)?;
                 omnidoc_raster::render_page(
                     doc,
@@ -603,6 +691,7 @@ impl Document {
                         dpi: Some(opts.dpi()),
                         background: opts.background,
                         font_provider: opts.font_provider(),
+                        jbig2_dictionary_bytes: Some(images.jbig2_dictionary_bytes),
                     },
                 )
                 .map_err(|e| Repr::Raster(e).into())
@@ -781,7 +870,7 @@ impl Document {
         opts: &SvgOptions,
     ) -> Result<(), Error> {
         match &self.renderer {
-            Renderer::Pdf { doc, .. } => {
+            Renderer::Pdf { doc, images, .. } => {
                 let page = pdf_page(doc, index)?;
                 let raster = RasterOptions {
                     font_provider: opts.font_provider.clone(),
@@ -797,6 +886,7 @@ impl Document {
                         dpi: Some(scale * 72.0),
                         background: None,
                         font_provider: raster.font_provider(),
+                        jbig2_dictionary_bytes: Some(images.jbig2_dictionary_bytes),
                     },
                 );
                 Ok(())
@@ -895,6 +985,10 @@ pub(crate) fn open_detected(
                 renderer: Renderer::Pdf {
                     doc: Arc::new(doc),
                     root: std::sync::OnceLock::new(),
+                    images: crate::extract::ImageLimits {
+                        pixels: opts.image_pixel_limit,
+                        jbig2_dictionary_bytes: opts.jbig2_dictionary_bytes,
+                    },
                 },
                 format: Format::Pdf,
             })
@@ -931,7 +1025,20 @@ pub(crate) fn open_detected(
                 with_dir(opts, dir)
             };
             let comma = if format == Format::Csv { b',' } else { b'\t' };
-            let rows = frontends::parse_separated_values(&data, comma);
+            // Each row is padded to the widest, and each place is a
+            // bordered cell of the layout, as for a sheet. The read stops
+            // past the budget in fields.
+            let limit = opts.sheet_cell_budget;
+            let over = |rows, cols| {
+                let source = omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit };
+                Error::from(Repr::Separated { format, source })
+            };
+            let rows = frontends::parse_separated_values(&data, comma, limit)
+                .map_err(|(rows, cols)| over(rows, cols))?;
+            let cols = frontends::rows_width(&rows);
+            if rows.len().saturating_mul(cols) > limit {
+                return Err(over(rows.len(), cols));
+            }
             html_document(&frontends::rows_to_html(&rows), opts).map(|d| d.with_format(format))
         }
         Format::Xlsx | Format::Xls => {
@@ -941,9 +1048,9 @@ pub(crate) fn open_detected(
                 with_dir(opts, dir)
             };
             let html = if format == Format::Xlsx {
-                crate::xlsx::workbook_html(&data, &opts.sheets)?
+                crate::xlsx::workbook_html(&data, &opts.sheets, opts.sheet_cell_budget)?
             } else {
-                crate::xlsx::xls_workbook_html(&data, &opts.sheets)?
+                crate::xlsx::xls_workbook_html(&data, &opts.sheets, opts.sheet_cell_budget)?
             };
             html_document(&html, opts).map(|d| d.with_format(format))
         }
@@ -1181,6 +1288,129 @@ fn html_document(data: &[u8], opts: OpenOptions) -> Result<Document, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ConvertOptions;
+
+    /// A PDF of one scanned page: one JBIG2 image of 2550 x 3305 pixels.
+    fn scan_pdf(opts: OpenOptions) -> Document {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/external/pdf/jbig2-scan.pdf"
+        );
+        let data = std::fs::read(path).unwrap();
+        Document::open_bytes_as(Format::Pdf, data, opts).unwrap()
+    }
+
+    /// The lazy `src` of each image box under `b`.
+    fn lazy_srcs(b: &BoxNode, out: &mut Vec<omnidoc_layout_css::LazySrc>) {
+        if let Some(src) = b.replaced.as_ref().and_then(|r| r.lazy_src.clone()) {
+            out.push(src);
+        }
+        for c in &b.children {
+            lazy_srcs(c, out);
+        }
+    }
+
+    // The text writer drops images, so the images of a PDF are not decoded
+    // for it; the Markdown writer decodes and encodes them when it asks.
+    #[test]
+    fn a_pdf_written_as_text_does_not_decode_its_images() {
+        let doc = scan_pdf(OpenOptions::new());
+        let mut out = Vec::new();
+        doc.write(&mut out, Format::Text, &ConvertOptions::default())
+            .unwrap();
+        let mut srcs = Vec::new();
+        lazy_srcs(doc.structure_root(Format::Text).unwrap(), &mut srcs);
+        assert_eq!(srcs.len(), 1);
+        assert!(!srcs[0].is_made(), "the text writer decoded the image");
+        let mut md = Vec::new();
+        doc.write(&mut md, Format::Markdown, &ConvertOptions::default())
+            .unwrap();
+        assert!(srcs[0].is_made());
+        assert!(String::from_utf8_lossy(&md).contains("](data:image/png;base64,"));
+    }
+
+    // The limit is checked against the declared size, before any decode.
+    #[test]
+    fn a_pdf_image_over_the_pixel_limit_is_dropped_with_a_warning() {
+        let (doc, logs) = omnidoc_testlog::messages(|| {
+            let doc = scan_pdf(OpenOptions::new().image_pixel_limit(8_000_000));
+            doc.structure_root(Format::Html).unwrap();
+            doc
+        });
+        let mut srcs = Vec::new();
+        lazy_srcs(doc.structure_root(Format::Html).unwrap(), &mut srcs);
+        assert!(srcs.is_empty(), "{srcs:?}");
+        assert_eq!(doc.decode_images(), 0);
+        let want = "of 2550 x 3305 pixels is over the image pixel limit of 8000000 pixels";
+        assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
+        assert_eq!(scan_pdf(OpenOptions::new()).decode_images(), 1);
+    }
+
+    // open_pdf-5: jbig2-scan.pdf cut short in its symbol dictionary, which
+    // decodes symbols past the end of its data until the memory limit of the
+    // JBIG2 decoder: four page bitmaps of 2550 x 3305 (80 words a row) and
+    // the dictionary allowance. The option reaches the decode of the
+    // structure and of the raster page.
+    #[test]
+    fn the_jbig2_dictionary_allowance_reaches_the_decoders() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fuzz_regressions/open_pdf-5.bin"
+        );
+        let data = std::fs::read(path).unwrap();
+        let page_bitmaps = 4 * 80 * 4 * 3305;
+        for (bytes, opts) in [
+            (1 << 20, OpenOptions::new().jbig2_dictionary_bytes(1 << 20)),
+            (32 << 20, OpenOptions::new()),
+        ] {
+            let doc = Document::open_bytes_as(Format::Pdf, data.clone(), opts).unwrap();
+            let want = format!("memory limit of {} bytes", page_bitmaps + bytes);
+            let (decoded, logs) = omnidoc_testlog::messages(|| doc.decode_images());
+            assert_eq!(decoded, 0);
+            assert!(logs.iter().any(|m| m.contains(&want)), "{want}: {logs:?}");
+            let raster = RasterOptions {
+                dpi: Some(10.0),
+                ..RasterOptions::default()
+            };
+            let (_, logs) = omnidoc_testlog::messages(|| doc.rasterize_page(0, &raster));
+            assert!(logs.iter().any(|m| m.contains(&want)), "{want}: {logs:?}");
+        }
+    }
+
+    // An image whose lazy src cannot be made (here its JBIG2 decode passes
+    // the memory limit) is logged where it fails; the DOCX, RTF and PPTX
+    // writers keep its alt text with no second warning, and the DOCX body
+    // has no empty paragraph for it.
+    #[test]
+    fn a_failed_lazy_image_is_not_logged_again_by_the_writers() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fuzz_regressions/open_pdf-5.bin"
+        );
+        let doc = Document::open_bytes_as(
+            Format::Pdf,
+            std::fs::read(path).unwrap(),
+            OpenOptions::new(),
+        )
+        .unwrap();
+        for to in [Format::Docx, Format::Rtf, Format::Pptx] {
+            let mut out = Vec::new();
+            let (res, logs) =
+                omnidoc_testlog::messages(|| doc.write(&mut out, to, &ConvertOptions::default()));
+            res.unwrap();
+            let again = logs.iter().find(|m| m.contains("image with no src"));
+            assert_eq!(again, None, "{to}: {logs:?}");
+            if to == Format::Docx {
+                let zip = omnidoc_zip::Archive::new(&out).unwrap();
+                let part = zip.files.iter().find(|f| f.name == b"word/document.xml");
+                let xml = zip.read(part.unwrap(), 1 << 24).unwrap();
+                // The paragraph of the failed image is empty, and the
+                // writer leaves it out.
+                let xml = String::from_utf8_lossy(&xml);
+                assert!(!xml.contains("<w:p>") && !xml.contains("<w:p "), "{xml}");
+            }
+        }
+    }
 
     #[test]
     fn odf_input_that_is_not_a_zip_is_a_read_error() {

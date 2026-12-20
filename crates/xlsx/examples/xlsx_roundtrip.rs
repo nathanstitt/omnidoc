@@ -12,8 +12,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cell = book
         .sheets
         .first()
-        .and_then(|s| s.cells.first())
-        .and_then(|row| row.first())
+        .and_then(|s| s.cells.get(0, 0))
         .ok_or("missing A1")?;
     let Value::String(text) = &cell.value else {
         return Err("A1 did not reopen as a string".into());

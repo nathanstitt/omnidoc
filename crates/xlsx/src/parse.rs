@@ -1,6 +1,6 @@
 //! The workbook, styles, shared strings and sheets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::dom::{Element, Part, Token, Tokenizer};
@@ -10,7 +10,7 @@ use crate::unmarshal::{
     ShapeError,
 };
 use crate::{
-    Alignment, Border, Cell, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
+    Alignment, Border, Cell, Cells, Color, DefinedName, Edge, Error, Fill, Font, Merge, NotXlsx,
     Protection, Sheet, Style, Visibility, Workbook,
 };
 
@@ -718,8 +718,9 @@ pub(crate) struct RawCell {
     pub shared_si: Option<i64>,
 }
 
-/// One worksheet into a dense grid, with the sheet facts.
-/// A part that is not well-formed gives what was read before the error.
+/// One worksheet, with the sheet facts. A part that is not well-formed
+/// gives what was read before the error. The used range has no cap: the
+/// cells are sparse (see [`Cells`]).
 pub(crate) fn parse_sheet(
     data: &[u8],
     shared: &[String],
@@ -733,6 +734,7 @@ pub(crate) fn parse_sheet(
     let mut shared_masters: HashMap<i64, (usize, usize, String)> = HashMap::new();
     let mut seen_view = false;
     let mut col_styles: HashMap<usize, i64> = HashMap::new();
+    let mut soft_widths: HashSet<usize> = HashSet::new();
     let mut row_xfs: HashMap<usize, i64> = HashMap::new();
     let mut base_col_width = crate::colwidth::DEFAULT_BASE_COL_WIDTH;
 
@@ -776,7 +778,7 @@ pub(crate) fn parse_sheet(
                     }
                 }
                 "row" => parse_row_element(&attrs, &mut sheet, styles, &mut row_xfs),
-                "col" => parse_col_element(&attrs, &mut sheet, &mut col_styles),
+                "col" => parse_col_element(&attrs, &mut sheet, &mut col_styles, &mut soft_widths),
                 "sheetView" => {
                     if !seen_view {
                         seen_view = true;
@@ -861,27 +863,20 @@ pub(crate) fn parse_sheet(
         sheet.default_col_width =
             crate::colwidth::derived_default_col_width(base_col_width, &styles.default_font);
     }
+    drop_default_widths(&mut sheet, &soft_widths);
     let Some((max_row, max_col)) = extent else {
         return sheet;
     };
+    let (rows, cols) = (max_row + 1, max_col + 1);
     // A cell with no `c` element has the style of its row (custom format),
     // else of its column, else xf 0.
-    let (rows, cols) = (max_row + 1, max_col + 1);
-    let mut grid: Vec<Vec<Cell>> = Vec::with_capacity(rows);
-    for i in 0..rows {
-        let row_xf = row_xfs.get(&i).copied();
-        grid.push(
-            (0..cols)
-                .map(|j| {
-                    let xf = row_xf.or_else(|| col_styles.get(&j).copied()).unwrap_or(0);
-                    Cell {
-                        style_id: xf,
-                        style: styles.style_for(xf),
-                        ..Default::default()
-                    }
-                })
-                .collect(),
-        );
+    let blank = |xf: i64| Cell::styled(xf, styles.style_for(xf));
+    let mut grid = Cells::new(rows, cols, blank(0));
+    for (&j, &xf) in col_styles.iter().filter(|(j, _)| **j < cols) {
+        grid.set_col_blank(j, blank(xf));
+    }
+    for (&i, &xf) in row_xfs.iter().filter(|(i, _)| **i < rows) {
+        grid.set_row_blank(i, blank(xf));
     }
     for (row, col, mut c) in cells {
         let master = c.shared_si.and_then(|si| shared_masters.get(&si));
@@ -890,13 +885,14 @@ pub(crate) fn parse_sheet(
             let (dr, dc) = (row as i64 - *m_row as i64, col as i64 - *m_col as i64);
             c.formula = crate::formula::shift_formula(src, dr, dc);
         }
-        grid[row][col] = Cell {
+        let cell = Cell {
             text: crate::value::display_value(&c, shared, styles, date1904),
             value: crate::value::typed_value(&c, shared, styles, date1904),
             style_id: c.style_idx,
             style: styles.style_for(c.style_idx),
             formula: c.formula,
         };
+        grid.insert(row, col, cell);
     }
     sheet.cells = grid;
     sheet
@@ -955,13 +951,18 @@ fn parse_row_element(
     }
 }
 
+/// Reads a `col` element. A column whose width has no `customWidth` goes
+/// in `soft_widths`: a default width there is no width (see
+/// `drop_default_widths`).
 fn parse_col_element(
     attrs: &[crate::dom::Attr],
     sheet: &mut Sheet,
     col_styles: &mut HashMap<usize, i64>,
+    soft_widths: &mut HashSet<usize>,
 ) {
     let (mut min_col, mut max_col) = (None, None);
     let mut width = None;
+    let mut custom_width = false;
     let mut hidden = false;
     let mut style = None;
     for a in attrs {
@@ -989,6 +990,7 @@ fn parse_col_element(
                 }
             }
             "hidden" => hidden = on_off(&a.value),
+            "customWidth" => custom_width = on_off(&a.value),
             _ => {}
         }
     }
@@ -1001,6 +1003,11 @@ fn parse_col_element(
     for c in min_col..=max_col {
         if let Some(w) = width {
             sheet.col_widths.insert(c, w);
+            if custom_width {
+                soft_widths.remove(&c);
+            } else {
+                soft_widths.insert(c);
+            }
         }
         if hidden {
             sheet.hidden_cols.insert(c);
@@ -1009,6 +1016,17 @@ fn parse_col_element(
             col_styles.insert(c, s);
         }
     }
+}
+
+/// Removes the widths of `soft_widths` that are the default width of the
+/// sheet. A `col` with a style or a hidden flag has a width so that no
+/// reader takes it for width 0; with no `customWidth`, a default width
+/// there says nothing, and the editor writes one for a model with none.
+fn drop_default_widths(sheet: &mut Sheet, soft_widths: &HashSet<usize>) {
+    let default = sheet.default_col_width;
+    sheet.col_widths.retain(|c, w| {
+        !(soft_widths.contains(c) && crate::colwidth::is_default_width(*w, default))
+    });
 }
 
 fn parse_pane_element(attrs: &[crate::dom::Attr], sheet: &mut Sheet) {
@@ -1207,11 +1225,13 @@ mod tests {
         assert_eq!(sheet.hidden_rows.iter().collect::<Vec<_>>(), [&1_048_575]);
 
         let mut col_styles = HashMap::new();
+        let mut soft_widths = HashSet::new();
         for (min, max) in [("-9223372036854775808", "1"), ("1", "16385"), ("0", "2")] {
             parse_col_element(
                 &attrs(&[("min", min), ("max", max), ("width", "5")]),
                 &mut sheet,
                 &mut col_styles,
+                &mut soft_widths,
             );
         }
         assert!(sheet.col_widths.is_empty());
@@ -1219,7 +1239,88 @@ mod tests {
             &attrs(&[("min", "16384"), ("max", "16384"), ("width", "5")]),
             &mut sheet,
             &mut col_styles,
+            &mut soft_widths,
         );
         assert_eq!(sheet.col_widths.keys().collect::<Vec<_>>(), [&16_383]);
+    }
+
+    // A `col` gets the default width so that no reader takes it for width
+    // 0 (the editor writes one for a column style or a hidden column). With
+    // no `customWidth` it is no width of the model; with one, it is.
+    #[test]
+    fn a_default_width_with_no_custom_width_is_no_width() {
+        let styles = StyleTable::default();
+        let xml = "<worksheet><sheetFormatPr defaultColWidth=\"9.5\"/><cols>\
+                   <col min=\"1\" max=\"1\" width=\"9.5\" style=\"1\"/>\
+                   <col min=\"2\" max=\"2\" width=\"9.5\" customWidth=\"1\"/>\
+                   <col min=\"3\" max=\"3\" width=\"12\"/>\
+                   </cols><sheetData/></worksheet>";
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
+        let widths: Vec<_> = sheet.col_widths.iter().map(|(c, w)| (*c, *w)).collect();
+        assert_eq!(widths, [(1, 9.5), (2, 12.0)]);
+
+        // The default from the font, as the editor writes it.
+        let derived = crate::colwidth::derived_default_col_width(
+            crate::colwidth::DEFAULT_BASE_COL_WIDTH,
+            &styles.default_font,
+        );
+        let xml = format!(
+            "<worksheet><cols><col min=\"1\" max=\"1\" width=\"{}\" hidden=\"1\"/>\
+             </cols><sheetData/></worksheet>",
+            crate::numfmt::general(derived)
+        );
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
+        assert!(sheet.col_widths.is_empty(), "{:?}", sheet.col_widths);
+        assert_eq!(sheet.hidden_cols.iter().collect::<Vec<_>>(), [&0]);
+    }
+
+    /// A sheet whose two cells are at A1 and at row `rows`, column 200.
+    fn far_apart(rows: usize) -> Vec<u8> {
+        format!(
+            "<worksheet><cols><col min=\"5\" max=\"5\" style=\"1\"/></cols><sheetData>\
+             <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>a</t></is></c></row>\
+             <row r=\"3\" s=\"1\" customFormat=\"1\"/>\
+             <row r=\"{rows}\"><c r=\"GR{rows}\"/></row></sheetData></worksheet>"
+        )
+        .into_bytes()
+    }
+
+    // The reader keeps the cells of the file, and one blank cell for each
+    // row or column style and for the rest: not a cell for each place of
+    // the used range. An xls file of 11 KB had a range of 6 million cells.
+    #[test]
+    fn a_sparse_sheet_keeps_its_cells_and_its_blanks() {
+        let styles = StyleTable::default();
+        let sheet = parse_sheet(&far_apart(3000), &[], &styles, false);
+        let cells = &sheet.cells;
+        assert_eq!((cells.rows(), cells.cols()), (3000, 200));
+        assert_eq!(cells.get(0, 0).map(|c| c.text.as_str()), Some("a"));
+        let style_ids = |r: usize| cells.row(r).take(6).map(|c| c.style_id).collect::<Vec<_>>();
+        assert_eq!(style_ids(1), [0, 0, 0, 0, 1, 0]);
+        assert_eq!(style_ids(2), [1, 1, 1, 1, 1, 1]);
+        assert!(
+            cells.stored_len() <= 2,
+            "{} cells stored",
+            cells.stored_len()
+        );
+        let blank = cells.get(1, 1).map(|c| Arc::strong_count(&c.style));
+        assert!(blank < Some(10), "the blank style is held {blank:?} times");
+    }
+
+    // The reader has no cap on the used range: the sheet is sparse, so a
+    // cell at the last place of a sheet is one cell. The caller of the
+    // reader caps the range that it lays out (`OpenOptions::
+    // sheet_cell_budget` of omnidoc).
+    #[test]
+    fn a_cell_at_the_last_place_of_a_sheet_is_one_cell() {
+        let styles = StyleTable::default();
+        let xml = "<worksheet><sheetData><row r=\"1048576\">\
+                   <c r=\"XFD1048576\" t=\"inlineStr\"><is><t>z</t></is></c>\
+                   </row></sheetData></worksheet>";
+        let sheet = parse_sheet(xml.as_bytes(), &[], &styles, false);
+        let cells = &sheet.cells;
+        assert_eq!((cells.rows(), cells.cols()), (1_048_576, 16_384));
+        assert_eq!(cells.stored_len(), 1);
+        assert_eq!(cells.get(1_048_575, 16_383).unwrap().text, "z");
     }
 }

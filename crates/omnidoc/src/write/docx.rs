@@ -313,9 +313,8 @@ impl Writer<'_> {
             return String::new();
         }
         let attr = |k: &str| rc.attrs.get(k).map_or("", String::as_str);
-        let (src, alt) = (attr("src"), attr("alt"));
-        let fail = |msg: String| {
-            crate::warn(&format!("docxwrite: {msg}; keeping alt text"));
+        let (src, alt) = (rc.src().unwrap_or(""), attr("alt"));
+        let keep_alt = || {
             if alt.is_empty() {
                 return String::new();
             }
@@ -328,7 +327,15 @@ impl Writer<'_> {
                 }));
             PENDING_MARKER.to_string()
         };
+        let fail = |msg: String| {
+            crate::warn(&format!("docxwrite: {msg}; keeping alt text"));
+            keep_alt()
+        };
         if src.is_empty() {
+            // A lazy src that could not be made was logged where it failed.
+            if rc.lazy_src.is_some() {
+                return keep_alt();
+            }
             return fail("image with no src".into());
         }
         // A data: URL needs no loader (rule docx-data-uri).

@@ -11,7 +11,7 @@ use omnidoc_layout_css::{BoxKind, BoxNode, DisplayKind, FormattingContext, Marke
 use omnidoc_pdf::Document;
 
 use super::blocks::{order_blocks, style_runs, Block, BlockKind};
-use super::collect::{collect, ImageBudget, PageContent};
+use super::collect::{collect, ImageBudget, ImageLimits, PageContent};
 use super::images::{block_top, lower_image, place_images, ImageRef, MIN_IMAGE_PT};
 use super::log;
 use super::tables::{detect, Table};
@@ -21,12 +21,13 @@ use super::words::{body_font_size, build_lines, Line};
 const SNAP_TOL: f64 = 3.0;
 
 /// The box tree of the document. A root block holds a body
-/// block, which holds the blocks of each page in order.
-pub(crate) fn lower(doc: &Arc<Document>) -> BoxNode {
+/// block, which holds the blocks of each page in order. The images have
+/// the bounds `limits`.
+pub(crate) fn lower(doc: &Arc<Document>, limits: ImageLimits) -> BoxNode {
     let mut body = block_box(FormattingContext::Block);
     let mut budget = ImageBudget::default();
     for i in 0..doc.page_count() {
-        let pc = collect(doc, i, &mut budget);
+        let pc = collect(doc, i, &mut budget, limits);
         body.children.extend(lower_page(pc));
     }
     let mut root = block_box(FormattingContext::Block);
@@ -269,7 +270,7 @@ fn text_box(text: &str, parent: &ComputedStyle) -> BoxNode {
 }
 
 fn image_boxes(imgs: Vec<ImageRef>) -> Vec<BoxNode> {
-    imgs.iter().filter_map(lower_image).collect()
+    imgs.iter().map(lower_image).collect()
 }
 
 #[cfg(test)]

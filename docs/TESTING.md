@@ -79,6 +79,50 @@ measured.
   no `unsafe` code, so the compiler rejects data races. There is no race detector
   step.
 
+## Fuzz targets
+
+`fuzz/` holds one cargo-fuzz target for each parser that a host runs on untrusted files
+(the list is in [fuzz/README.md](../fuzz/README.md)). It is its own Cargo workspace.
+`libfuzzer-sys` is C++ and needs a nightly toolchain, so it is outside the library build.
+
+To install the tools (once):
+
+```sh
+rustup toolchain install nightly
+cargo install cargo-fuzz
+```
+
+To fill the seed corpora from `testdata/`, and to run one target with its dictionary, run
+these commands from the repository root (CI runs from the same working directory). CI does not
+use the dictionary. Its `Seed corpora` step runs `fuzz/seed.sh`. Its `Seed maker and harness
+tests` step runs `cargo +nightly test --manifest-path fuzz/Cargo.toml --lib --bin make_seeds`.
+Its `Replay seeds` step replays the seeds of each target with
+`-runs=0 -timeout=30 -rss_limit_mb=2048` and no dictionary:
+
+```sh
+fuzz/seed.sh
+cargo +nightly fuzz run open_docx fuzz/corpus/open_docx -- -dict=fuzz/dict/ooxml.dict -timeout=30 -rss_limit_mb=2048
+```
+
+A target is accepted when a long run of it ends with no crash, no hang and no
+out-of-memory. Write the length of the run in the pull request.
+
+To add a regression test for a crash input (the file in `fuzz/artifacts/<target>/`):
+
+1. Find the crate whose API the target calls (`open_docx` calls `omnidoc`; `docx_reader`
+   calls `omnidoc-docx`).
+2. Make the input in the test, in code, when it is small. When it is not, commit a small
+   file and record its source (see "Rules").
+3. Call the same API as the target. Assert that the call returns (an `Err` is a good
+   result) and does not panic or hang.
+4. Fix the cause in the parser, not in the target.
+5. Do not commit the crash file in `fuzz/`; `artifacts/` is ignored by git.
+
+CI runs the job `fuzz` on each push to `main` and each pull request. It runs
+`fuzz/seed.sh`, builds all targets, and replays the seeds of each target once with
+`-runs=0`. It finds rot (a target that does not build) and a seed that now crashes. It
+does not search for new inputs.
+
 ## Images
 
 - **Compare PNGs by decoded pixels, not by raw bytes.** PNG filters (Paeth, Average,
