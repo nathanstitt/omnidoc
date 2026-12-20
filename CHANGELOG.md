@@ -43,6 +43,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `OpenOptions::sheet_cell_budget`: the most cells that the sheets of an XLSX, XLS, CSV or TSV
   input may lay out, summed over the sheets. The default is `omnidoc_xlsx::MAX_GRID_CELLS` (2^23).
 - `omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }` and `omnidoc_xlsx::MAX_GRID_CELLS`.
+- `OpenOptions::jbig2_dictionary_bytes` (default `omnidoc_raster::JBIG2_DICTIONARY_BYTES`, 32
+  MiB): the bytes that a JBIG2 image of a PDF may hold for its dictionaries past four page
+  bitmaps, for the structure and for the raster pages. `omnidoc_raster::Options` has
+  `jbig2_dictionary_bytes` and `PageResources` has `with_jbig2_dictionary_bytes`.
 - `OpenOptions::image_pixel_limit`: the most pixels (declared `/Width` x `/Height`) of an image
   of the structure of a PDF input; an image over it is dropped with a warning, before any
   decode. The default is 2^27, the pixel cap of the image decoders.

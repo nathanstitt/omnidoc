@@ -23,6 +23,7 @@ mod lower;
 mod tables;
 mod words;
 
+pub(crate) use collect::ImageLimits;
 pub(crate) use lower::lower;
 
 /// Logs a step of the extraction; `message` runs only when a subscriber

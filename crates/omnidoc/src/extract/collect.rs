@@ -35,6 +35,17 @@ pub(crate) struct PageContent {
     pub width: f64,
 }
 
+/// The bounds of the images of the extraction (see
+/// `OpenOptions::image_pixel_limit` and
+/// `OpenOptions::jbig2_dictionary_bytes`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ImageLimits {
+    /// The most pixels that an image may declare.
+    pub pixels: u64,
+    /// The bytes that a JBIG2 image may hold for its dictionaries.
+    pub jbig2_dictionary_bytes: usize,
+}
+
 /// The budget, in bytes of RGBA pixels, of the images that the extraction of
 /// one document keeps. Without a limit, a small file that paints a large
 /// image many times takes much memory.
@@ -406,13 +417,13 @@ fn page_extract_matrix(w: f64, h: f64, rotate: i64) -> Matrix {
 
 /// The content of the page at `index`. A panic in the
 /// interpreter is caught, and the content collected before it is kept.
-/// The images are not decoded (see [`ExtractResources`]); one of more than
-/// `pixel_limit` pixels is dropped.
+/// The images are not decoded (see [`ExtractResources`]); they have the
+/// bounds `limits`.
 pub(crate) fn collect(
     doc: &Arc<Document>,
     index: usize,
     budget: &mut ImageBudget,
-    pixel_limit: u64,
+    limits: ImageLimits,
 ) -> PageContent {
     let Some(pg) = doc.page(index) else {
         return PageContent::default();
@@ -434,12 +445,13 @@ pub(crate) fn collect(
             return pc;
         }
     };
-    let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract");
+    let res = PageResources::new(doc.clone(), pg.resources.clone(), None, "extract")
+        .with_jbig2_dictionary_bytes(limits.jbig2_dictionary_bytes);
     let pending = PendingImage::default();
     let res: Arc<dyn Resources> = Arc::new(ExtractResources {
         inner: Arc::new(res),
         pending: pending.clone(),
-        pixel_limit,
+        pixel_limit: limits.pixels,
     });
     // The page size is rounded up to whole pixels; the device size is not
     // read.

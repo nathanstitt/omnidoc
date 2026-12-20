@@ -16,14 +16,23 @@ budget of the targets replaces the default, `omnidoc_xlsx::MAX_GRID_CELLS`
 (8 388 608 cells). A CSV or TSV input counts its padded table (rows x the
 widest row) against the same budget.
 
-They also open with `image_pixel_limit(4_194_304)`: an image of the structure
-of a PDF that declares more than 4 Mpx is dropped with a warning, before any
+They also open with `image_pixel_limit(9_000_000)`: an image of the structure
+of a PDF that declares more than 9 Mpx is dropped with a warning, before any
 decode. The cost of an image is linear in its pixels (decode, upright, PNG
 encode, about 215 ns a pixel in the fuzz build), and a 9 KB PDF that declared
-22550 x 3305 pixels took 16 s for one run. The default is 2^27 pixels. The
-`open_*` targets call `Document::decode_images` before the write: the text
-writer drops images and does not decode them, so without the call `open_pdf`
-would not run the PDF image decoders.
+22550 x 3305 pixels took 16 s for one run. 9 Mpx keeps a US Letter page at
+300 dpi (2550 x 3305, 8.4 Mpx), so the scanned page of `jbig2-scan.pdf` and
+its variants stay decoded and the JBIG2 decoder stays in `open_pdf`. The
+default is 2^27 pixels. The `open_*` targets call `Document::decode_images`
+before the write: the text writer drops images and does not decode them, so
+without the call `open_pdf` would not run the PDF image decoders.
+
+They also open with `jbig2_dictionary_bytes(16 << 20)` (the default is 32
+MiB): the bytes that a JBIG2 image may hold for its dictionaries past four
+page bitmaps. A damaged symbol dictionary decodes symbols past the end of its
+data until that memory limit, so the cost of such an input follows the
+allowance: for a page of 2550 x 3305, one run took 4.0 to 5.4 s in the fuzz
+build with 32 MiB and 2.2 s with 16 MiB.
 
 | Target | Calls | Dictionary |
 | --- | --- | --- |

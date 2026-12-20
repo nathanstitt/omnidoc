@@ -53,6 +53,8 @@ pub struct OpenOptions {
     sheet_cell_budget: usize,
     /// See [`OpenOptions::image_pixel_limit`].
     image_pixel_limit: u64,
+    /// See [`OpenOptions::jbig2_dictionary_bytes`].
+    jbig2_dictionary_bytes: usize,
     /// The size options in the order of the calls: a frontend that puts a
     /// page size before the caller's size options replays them after it.
     size_calls: Vec<SizeCall>,
@@ -81,6 +83,7 @@ impl Default for OpenOptions {
             sheets: Vec::new(),
             sheet_cell_budget: omnidoc_xlsx::MAX_GRID_CELLS,
             image_pixel_limit: MAX_IMAGE_PIXELS,
+            jbig2_dictionary_bytes: omnidoc_raster::JBIG2_DICTIONARY_BYTES,
             size_calls: Vec::new(),
         }
     }
@@ -220,6 +223,18 @@ impl OpenOptions {
         self
     }
 
+    /// The bytes that a JBIG2 image of a PDF input may hold for its symbol
+    /// dictionaries and halftone patterns, past four page bitmaps (the
+    /// memory limit of the JBIG2 decoder, for the page and again for its
+    /// `/JBIG2Globals`). Over it the image fails to decode with a warning.
+    /// It applies to the structure (flow writers) and to the pages that are
+    /// rastered. The default is `omnidoc_raster::JBIG2_DICTIONARY_BYTES`
+    /// (32 MiB).
+    pub fn jbig2_dictionary_bytes(mut self, bytes: usize) -> Self {
+        self.jbig2_dictionary_bytes = bytes;
+        self
+    }
+
     /// Lays out for print media (`@media print`) in place of screen.
     pub fn print_media(mut self) -> Self {
         self.media = Media::Print;
@@ -281,8 +296,9 @@ enum Renderer {
     Pdf {
         doc: Arc<omnidoc_pdf::Document>,
         root: std::sync::OnceLock<BoxNode>,
-        /// See [`OpenOptions::image_pixel_limit`].
-        image_pixel_limit: u64,
+        /// See [`OpenOptions::image_pixel_limit`] and
+        /// [`OpenOptions::jbig2_dictionary_bytes`].
+        images: crate::extract::ImageLimits,
     },
     /// `root` is the box tree that the writers read; an SVG document has
     /// none.
@@ -342,11 +358,9 @@ impl Document {
                 root: Some(root), ..
             } => Ok(root),
             Renderer::Reflow { root: None, .. } => Err(Repr::NoStructure(to).into()),
-            Renderer::Pdf {
-                doc,
-                root,
-                image_pixel_limit,
-            } => Ok(root.get_or_init(|| crate::extract::lower(doc, *image_pixel_limit))),
+            Renderer::Pdf { doc, root, images } => {
+                Ok(root.get_or_init(|| crate::extract::lower(doc, *images)))
+            }
         }
     }
 
@@ -668,7 +682,7 @@ impl Document {
 
     fn render_page(&self, index: usize, opts: &RasterOptions) -> Result<Pixmap, Error> {
         match &self.renderer {
-            Renderer::Pdf { doc, .. } => {
+            Renderer::Pdf { doc, images, .. } => {
                 let page = pdf_page(doc, index)?;
                 omnidoc_raster::render_page(
                     doc,
@@ -677,6 +691,7 @@ impl Document {
                         dpi: Some(opts.dpi()),
                         background: opts.background,
                         font_provider: opts.font_provider(),
+                        jbig2_dictionary_bytes: Some(images.jbig2_dictionary_bytes),
                     },
                 )
                 .map_err(|e| Repr::Raster(e).into())
@@ -855,7 +870,7 @@ impl Document {
         opts: &SvgOptions,
     ) -> Result<(), Error> {
         match &self.renderer {
-            Renderer::Pdf { doc, .. } => {
+            Renderer::Pdf { doc, images, .. } => {
                 let page = pdf_page(doc, index)?;
                 let raster = RasterOptions {
                     font_provider: opts.font_provider.clone(),
@@ -871,6 +886,7 @@ impl Document {
                         dpi: Some(scale * 72.0),
                         background: None,
                         font_provider: raster.font_provider(),
+                        jbig2_dictionary_bytes: Some(images.jbig2_dictionary_bytes),
                     },
                 );
                 Ok(())
@@ -969,7 +985,10 @@ pub(crate) fn open_detected(
                 renderer: Renderer::Pdf {
                     doc: Arc::new(doc),
                     root: std::sync::OnceLock::new(),
-                    image_pixel_limit: opts.image_pixel_limit,
+                    images: crate::extract::ImageLimits {
+                        pixels: opts.image_pixel_limit,
+                        jbig2_dictionary_bytes: opts.jbig2_dictionary_bytes,
+                    },
                 },
                 format: Format::Pdf,
             })
@@ -1325,6 +1344,37 @@ mod tests {
         let want = "of 2550 x 3305 pixels is over the image pixel limit of 8000000 pixels";
         assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
         assert_eq!(scan_pdf(OpenOptions::new()).decode_images(), 1);
+    }
+
+    // open_pdf-5: jbig2-scan.pdf cut short in its symbol dictionary, which
+    // decodes symbols past the end of its data until the memory limit of the
+    // JBIG2 decoder: four page bitmaps of 2550 x 3305 (80 words a row) and
+    // the dictionary allowance. The option reaches the decode of the
+    // structure and of the raster page.
+    #[test]
+    fn the_jbig2_dictionary_allowance_reaches_the_decoders() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fuzz_regressions/open_pdf-5.bin"
+        );
+        let data = std::fs::read(path).unwrap();
+        let page_bitmaps = 4 * 80 * 4 * 3305;
+        for (bytes, opts) in [
+            (1 << 20, OpenOptions::new().jbig2_dictionary_bytes(1 << 20)),
+            (32 << 20, OpenOptions::new()),
+        ] {
+            let doc = Document::open_bytes_as(Format::Pdf, data.clone(), opts).unwrap();
+            let want = format!("memory limit of {} bytes", page_bitmaps + bytes);
+            let (decoded, logs) = omnidoc_testlog::messages(|| doc.decode_images());
+            assert_eq!(decoded, 0);
+            assert!(logs.iter().any(|m| m.contains(&want)), "{want}: {logs:?}");
+            let raster = RasterOptions {
+                dpi: Some(10.0),
+                ..RasterOptions::default()
+            };
+            let (_, logs) = omnidoc_testlog::messages(|| doc.rasterize_page(0, &raster));
+            assert!(logs.iter().any(|m| m.contains(&want)), "{want}: {logs:?}");
+        }
     }
 
     #[test]

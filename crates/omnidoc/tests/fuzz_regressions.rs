@@ -62,11 +62,11 @@ fn open_pdf_inputs_write_text() {
 
 // jbig2-scan.pdf with /Width 22550: an image of 74.5 Mpx (under the decoder
 // cap), whose decode and PNG encode took 16 s in the fuzz build, linear in
-// its pixels. The fuzz targets set an image pixel limit of 4 Mpx, so the
+// its pixels. The fuzz targets set an image pixel limit of 9 Mpx, so the
 // image is dropped before any decode.
 #[test]
 fn open_pdf_image_over_the_fuzz_pixel_limit_is_not_decoded() {
-    let opts = OpenOptions::new().image_pixel_limit(4_194_304);
+    let opts = OpenOptions::new().image_pixel_limit(9_000_000);
     let doc = Document::open_bytes_as(Format::Pdf, input("open_pdf-6"), opts).unwrap();
     assert_eq!(doc.decode_images(), 0);
 }

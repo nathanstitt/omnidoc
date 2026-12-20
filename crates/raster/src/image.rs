@@ -587,8 +587,10 @@ const JBIG2_PAGE_BITMAPS: usize = 4;
 /// million). A global dictionary of a whole book (jbig2enc `-s -p`) holds
 /// about 140 to 200 bytes for each symbol for Latin text at 300 dpi, and
 /// about 900 bytes for CJK at 600 dpi, so 32 MiB keeps about 35 000 CJK
-/// symbols.
-const JBIG2_EXTRA_BYTES: usize = 32 << 20;
+/// symbols. This is the default; a caller sets its own with
+/// [`PageResources::with_jbig2_dictionary_bytes`](crate::PageResources::with_jbig2_dictionary_bytes)
+/// or [`Options::jbig2_dictionary_bytes`](crate::Options::jbig2_dictionary_bytes).
+pub const JBIG2_DICTIONARY_BYTES: usize = 32 << 20;
 
 /// The bounds of one JBIG2 decode.
 #[derive(Debug, Clone, Copy)]
@@ -603,8 +605,17 @@ struct Jbig2Budget {
 }
 
 impl Jbig2Budget {
-    /// The budget of a JBIG2 image of `w` by `h` pixels.
+    /// The budget of a JBIG2 image of `w` by `h` pixels, with the default
+    /// dictionary allowance.
+    #[cfg(test)]
     fn of(w: usize, h: usize) -> Jbig2Budget {
+        Jbig2Budget::with_dictionary_bytes(w, h, JBIG2_DICTIONARY_BYTES)
+    }
+
+    /// The budget of a JBIG2 image of `w` by `h` pixels, with
+    /// `dictionary_bytes` for the dictionaries and patterns past the page
+    /// bitmaps.
+    fn with_dictionary_bytes(w: usize, h: usize, dictionary_bytes: usize) -> Jbig2Budget {
         // A bitmap of the decoder has rows of 32-bit words. A narrow image
         // pads each row to a word; its page bytes are capped at those of the
         // largest image (MAX_PIXELS at one bit), so a declared size cannot
@@ -618,12 +629,14 @@ impl Jbig2Budget {
             max_checks: jbig2_work_checks(w, h),
             max_bytes: page_bytes
                 .saturating_mul(JBIG2_PAGE_BITMAPS)
-                .saturating_add(JBIG2_EXTRA_BYTES),
+                .saturating_add(dictionary_bytes),
         }
     }
 }
 
-/// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black).
+/// Decodes a JBIG2 image to packed 1-bit rows in the PDF sense (0 is black),
+/// with the default dictionary allowance.
+#[cfg(test)]
 fn decode_jbig2(
     data: &[u8],
     globals: Option<&[u8]>,
@@ -935,10 +948,22 @@ fn unmatte(p: &mut [u8], m: Rgba8) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn decode_image_xobject(
     doc: &Document,
     s: &Stream,
     fill: Rgba8,
+) -> Result<Pixmap, ImageError> {
+    decode_image_xobject_with(doc, s, fill, JBIG2_DICTIONARY_BYTES)
+}
+
+/// Decodes an image XObject; a JBIG2 image has `jbig2_dictionary_bytes` for
+/// its dictionaries (see [`JBIG2_DICTIONARY_BYTES`]).
+pub(crate) fn decode_image_xobject_with(
+    doc: &Document,
+    s: &Stream,
+    fill: Rgba8,
+    jbig2_dictionary_bytes: usize,
 ) -> Result<Pixmap, ImageError> {
     let (data, filter) = doc.decoded_stream(s).map_err(ImageError::Stream)?;
     let dim = |key: &str| doc.get_int(s.dict.get(key)).unwrap_or(0);
@@ -960,7 +985,8 @@ pub(crate) fn decode_image_xobject(
     let mut filter = filter;
     if filter.as_deref() == Some("JBIG2Decode") {
         let globals = jbig2_globals(doc, &s.dict);
-        data = decode_jbig2(&data, globals.as_deref(), w, h)?.into();
+        let budget = Jbig2Budget::with_dictionary_bytes(w, h, jbig2_dictionary_bytes);
+        data = decode_jbig2_within(&data, globals.as_deref(), w, h, budget)?.into();
         filter = None; // now a raw 1-bit image
     }
     if matches!(
@@ -1043,11 +1069,23 @@ fn inline_full_filter(o: &Object) -> Object {
 
 /// Decodes an inline image. The abbreviated keys, colour space names and
 /// filter names (ISO 32000-1 Tables 92 and 93) become the full names first.
+#[cfg(test)]
 pub(crate) fn decode_inline_image(
     doc: &Document,
     dict: &Dict,
     data: &[u8],
     fill: Rgba8,
+) -> Result<Pixmap, ImageError> {
+    decode_inline_image_with(doc, dict, data, fill, JBIG2_DICTIONARY_BYTES)
+}
+
+/// [`decode_inline_image`] with `jbig2_dictionary_bytes` for a JBIG2 image.
+pub(crate) fn decode_inline_image_with(
+    doc: &Document,
+    dict: &Dict,
+    data: &[u8],
+    fill: Rgba8,
+    jbig2_dictionary_bytes: usize,
 ) -> Result<Pixmap, ImageError> {
     // A null value is an absent key (ISO 32000-1 7.3.9), so it does not
     // hide the same key in the other form (`/DecodeParms null /DP << >>`).
@@ -1086,7 +1124,7 @@ pub(crate) fn decode_inline_image(
         dict: std::sync::Arc::new(norm),
         raw: data.to_vec(),
     };
-    decode_image_xobject(doc, &stream, fill)
+    decode_image_xobject_with(doc, &stream, fill, jbig2_dictionary_bytes)
 }
 
 #[cfg(test)]
@@ -1297,7 +1335,7 @@ mod tests {
     // bitmap: a limit of 2 GiB, over the 1 GiB default of hayro-jbig2.
     #[test]
     fn the_jbig2_memory_limit_has_a_cap() {
-        let cap = JBIG2_PAGE_BITMAPS * (MAX_PIXELS as usize / 8) + JBIG2_EXTRA_BYTES;
+        let cap = JBIG2_PAGE_BITMAPS * (MAX_PIXELS as usize / 8) + JBIG2_DICTIONARY_BYTES;
         for (w, h) in [(1, 1 << 27), (1 << 27, 1), (1 << 13, 1 << 14)] {
             let max_bytes = Jbig2Budget::of(w, h).max_bytes;
             assert!(max_bytes <= cap, "{w} x {h}: {max_bytes} > {cap}");

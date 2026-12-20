@@ -13,7 +13,9 @@ use omnidoc_render::ErrorChain;
 use omnidoc_render::{Device, Matrix, Pixmap, Rgba8, Shader};
 
 use crate::function::Function;
-use crate::image::{decode_image_xobject, decode_inline_image, MAX_PIXELS};
+use crate::image::{
+    decode_image_xobject_with, decode_inline_image_with, JBIG2_DICTIONARY_BYTES, MAX_PIXELS,
+};
 use crate::shading::{form_matrix, new_shader, shading_dict};
 use crate::RasterDevice;
 
@@ -27,6 +29,9 @@ pub struct Options {
     /// Gives font files for fonts that are not embedded; `None` uses the
     /// bundled substitutes only.
     pub font_provider: Option<Arc<dyn Provider>>,
+    /// The bytes that a JBIG2 image may hold for its dictionaries and
+    /// patterns past its page bitmaps; [`JBIG2_DICTIONARY_BYTES`] if `None`.
+    pub jbig2_dictionary_bytes: Option<usize>,
 }
 
 /// A page cannot be rendered. Sizes are in points for the MediaBox and in
@@ -143,6 +148,10 @@ pub fn run_page(
         page.resources.clone(),
         opts.font_provider.clone(),
         "raster",
+    )
+    .with_jbig2_dictionary_bytes(
+        opts.jbig2_dictionary_bytes
+            .unwrap_or(JBIG2_DICTIONARY_BYTES),
     );
     let interp_opts = omnidoc_content::Options {
         max_ops: Some(5_000_000),
@@ -187,6 +196,8 @@ pub struct PageResources {
     prefix: &'static str,
     /// Shared with the resources of the forms of the page.
     fonts: Arc<FontCache>,
+    /// See [`PageResources::with_jbig2_dictionary_bytes`].
+    jbig2_dictionary_bytes: usize,
 }
 
 impl PageResources {
@@ -204,7 +215,16 @@ impl PageResources {
             provider,
             prefix,
             fonts: Arc::default(),
+            jbig2_dictionary_bytes: JBIG2_DICTIONARY_BYTES,
         }
+    }
+
+    /// The bytes that a JBIG2 image may hold for its dictionaries and
+    /// patterns past its page bitmaps (default [`JBIG2_DICTIONARY_BYTES`]).
+    /// Over them the image fails to decode with a warning.
+    pub fn with_jbig2_dictionary_bytes(mut self, bytes: usize) -> Self {
+        self.jbig2_dictionary_bytes = bytes;
+        self
     }
 
     fn child(&self, dict: Arc<Dict>) -> Arc<dyn Resources> {
@@ -213,6 +233,7 @@ impl PageResources {
             dict,
             provider: self.provider.clone(),
             prefix: self.prefix,
+            jbig2_dictionary_bytes: self.jbig2_dictionary_bytes,
             fonts: self.fonts.clone(),
         })
     }
@@ -388,7 +409,7 @@ impl Resources for PageResources {
         {
             return None;
         }
-        match decode_image_xobject(&self.doc, &s, fill) {
+        match decode_image_xobject_with(&self.doc, &s, fill, self.jbig2_dictionary_bytes) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
                 log(|| format!("raster: image {name:?}: {}", ErrorChain(&e)));
@@ -414,7 +435,8 @@ impl Resources for PageResources {
     }
 
     fn inline_image(&self, dict: &Dict, data: &[u8], fill: Rgba8) -> Option<Arc<Pixmap>> {
-        match decode_inline_image(&self.doc, dict, data, fill) {
+        let bytes = self.jbig2_dictionary_bytes;
+        match decode_inline_image_with(&self.doc, dict, data, fill, bytes) {
             Ok(img) => Some(Arc::new(img)),
             Err(e) => {
                 log(|| format!("raster: inline image: {}", ErrorChain(&e)));

@@ -43,10 +43,17 @@ const SHEET_CELL_BUDGET: usize = 3_000;
 /// The most pixels of an image of the structure of a PDF in the fuzz
 /// targets. A declared image of 22550 x 3305 pixels (a 9 KB PDF) took 16 s
 /// for one run in the fuzz build, linear in its pixels (decode, upright,
-/// PNG encode, about 215 ns a pixel). 4 Mpx is under 1 s. Over the limit
-/// the image is dropped with a warning, which is code that the default does
-/// not run.
-const IMAGE_PIXEL_LIMIT: u64 = 4_194_304;
+/// PNG encode, about 215 ns a pixel). 9 Mpx keeps a US Letter page at 300
+/// dpi (2550 x 3305, 8.4 Mpx, the scanned page of jbig2-scan.pdf), so the
+/// JBIG2 seeds stay decoded. Over the limit the image is dropped with a
+/// warning, which is code that the default does not run.
+const IMAGE_PIXEL_LIMIT: u64 = 9_000_000;
+
+/// The bytes that a JBIG2 image may hold for its dictionaries in the fuzz
+/// targets (the default is 32 MiB). A damaged dictionary decodes symbols
+/// until the memory limit; for a page of 2550 x 3305 that took 4.0 to 5.4 s
+/// for one run in the fuzz build with 32 MiB, and 2.2 s with 16 MiB.
+const JBIG2_DICTIONARY_BYTES: usize = 16 << 20;
 
 /// The options of each open: the defaults, with a sheet cell budget of
 /// `SHEET_CELL_BUDGET`. Each place of the used range of a sheet is a
@@ -56,11 +63,12 @@ const IMAGE_PIXEL_LIMIT: u64 = 4_194_304;
 /// run. 3 000 cells is about 3.6 s, under the 5 s bound of one run. Over
 /// the budget the open fails with `GridTooLarge`, which is code that the
 /// default does not run. The images of a PDF have the limit
-/// `IMAGE_PIXEL_LIMIT`.
+/// `IMAGE_PIXEL_LIMIT`, and a JBIG2 image `JBIG2_DICTIONARY_BYTES`.
 fn open_options() -> OpenOptions {
     OpenOptions::new()
         .sheet_cell_budget(SHEET_CELL_BUDGET)
         .image_pixel_limit(IMAGE_PIXEL_LIMIT)
+        .jbig2_dictionary_bytes(JBIG2_DICTIONARY_BYTES)
 }
 
 /// The worker path: detect the format, then run the writer that byte 0
