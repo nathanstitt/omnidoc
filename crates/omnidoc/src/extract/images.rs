@@ -3,7 +3,7 @@
 //! of the blocks.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use omnidoc_layout_css::{
     BoxKind, BoxNode, DisplayKind, FormattingContext, LazySrc, ReplacedContent,
@@ -76,48 +76,63 @@ pub(crate) type DecodePixels = Box<dyn Fn() -> Option<Pixmap> + Send + Sync>;
 /// [`SourceImage::pixels`], and the size that its dictionary declares. A
 /// writer that drops images never asks for them, so it does not decode
 /// them.
+///
+/// The image keeps no decoded pixels: the lazy `src` of its box keeps the
+/// data URI that it makes of them, and asks for them once.
 pub(crate) struct SourceImage {
     pub width: u32,
     pub height: u32,
-    decode: DecodePixels,
-    pixels: OnceLock<Option<Arc<Pixmap>>>,
+    /// Decodes the pixels (for a lazy image).
+    decode: Option<DecodePixels>,
+    /// The pixels of an image that was decoded already, until they are
+    /// asked for.
+    ready: Mutex<Option<Pixmap>>,
 }
 
 impl SourceImage {
-    /// An image of `width` x `height` pixels that `decode` decodes on the
-    /// first call of [`SourceImage::pixels`].
+    /// An image of `width` x `height` pixels that `decode` decodes at each
+    /// call of [`SourceImage::pixels`].
     pub(crate) fn lazy(width: u32, height: u32, decode: DecodePixels) -> SourceImage {
         SourceImage {
             width,
             height,
-            decode,
-            pixels: OnceLock::new(),
+            decode: Some(decode),
+            ready: Mutex::new(None),
         }
     }
 
-    /// An image whose pixels are decoded already.
+    /// An image whose pixels are decoded already; the first call of
+    /// [`SourceImage::pixels`] gives them away.
     pub(crate) fn ready(img: &Pixmap) -> SourceImage {
-        let pixels = OnceLock::new();
-        let _ = pixels.set(Some(Arc::new(straight(img))));
         SourceImage {
             width: img.width,
             height: img.height,
-            decode: Box::new(|| None),
-            pixels,
+            decode: None,
+            ready: Mutex::new(Some(straight(img))),
         }
     }
 
-    /// The pixels with straight alpha, decoded on the first call; `None` if
-    /// they do not decode.
+    /// The pixels with straight alpha; `None` if they do not decode, or
+    /// for an image decoded already, after the first call.
     pub(crate) fn pixels(&self) -> Option<Arc<Pixmap>> {
-        self.pixels
-            .get_or_init(|| (self.decode)().map(|p| Arc::new(straight(&p))))
-            .clone()
+        match &self.decode {
+            Some(decode) => decode().map(|p| Arc::new(straight(&p))),
+            None => self
+                .ready
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .map(Arc::new),
+        }
     }
 
-    /// Whether the pixels were decoded.
-    pub(crate) fn is_decoded(&self) -> bool {
-        self.pixels.get().is_some()
+    /// Whether the image holds decoded pixels.
+    #[cfg(test)]
+    fn holds_pixels(&self) -> bool {
+        self.ready
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 }
 
@@ -126,7 +141,7 @@ impl std::fmt::Debug for SourceImage {
         f.debug_struct("SourceImage")
             .field("width", &self.width)
             .field("height", &self.height)
-            .field("is_decoded", &self.is_decoded())
+            .field("lazy", &self.decode.is_some())
             .finish()
     }
 }
@@ -603,7 +618,7 @@ mod tests {
             ClipBox::default(),
         )
         .unwrap();
-        assert!(Arc::ptr_eq(&r.pixels().unwrap(), &r.img.pixels().unwrap()));
+        assert_eq!(r.pixels().unwrap().data, img.data);
         // Singular: the same pixels.
         let r = image_ref(
             &img,
@@ -611,7 +626,7 @@ mod tests {
             ClipBox::default(),
         )
         .unwrap();
-        assert!(Arc::ptr_eq(&r.pixels().unwrap(), &r.img.pixels().unwrap()));
+        assert_eq!(r.pixels().unwrap().data, img.data);
     }
 
     /// The lazy `src` of the image box of `r`.
@@ -634,6 +649,35 @@ mod tests {
         assert_eq!(got, None);
         let want = "recovered from panic decoding the image at (0,0): decoder bug";
         assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
+    }
+
+    // The lazy `src` keeps its data URI; the decoded pixels are not kept
+    // past it, so a document that was written once does not hold the RGBA
+    // of each image (up to the 512 MiB budget of the extraction).
+    #[test]
+    fn the_pixels_are_not_kept_after_the_src_is_made() {
+        let m = mat(40.0, 0.0, 0.0, -20.0, 0.0, 20.0);
+        let ready = Arc::new(SourceImage::ready(&side_by_side()));
+        let r = ImageRef::new(ready.clone(), m, ClipBox::default()).unwrap();
+        let src = lazy_src_of(&r);
+        assert!(src.get().is_some());
+        assert!(!ready.holds_pixels(), "decoded pixels kept after the src");
+
+        let decodes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = decodes.clone();
+        let lazy = Arc::new(SourceImage::lazy(
+            4,
+            2,
+            Box::new(move || {
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Some(side_by_side())
+            }),
+        ));
+        let r = ImageRef::new(lazy.clone(), m, ClipBox::default()).unwrap();
+        let src = lazy_src_of(&r);
+        assert!(src.get().is_some() && src.get().is_some());
+        assert_eq!(decodes.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(!lazy.holds_pixels(), "decoded pixels kept after the src");
     }
 
     #[test]
