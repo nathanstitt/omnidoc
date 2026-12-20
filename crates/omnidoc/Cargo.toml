@@ -49,6 +49,7 @@ omnidoc-xlsx = { path = "../xlsx" }
 omnidoc-css = { path = "../css" }
 omnidoc-layout-css = { path = "../layout-css" }
 omnidoc-zip = { path = "../zip" }
+omnidoc-filter = { path = "../filter" }
 
 [lints]
 workspace = true

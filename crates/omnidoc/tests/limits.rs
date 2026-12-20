@@ -1,7 +1,7 @@
 //! Documents built to use much memory or time. The input is user documents,
 //! so each must open and raster within the limits of the layout.
 
-use omnidoc::{Document, Format, OpenOptions, RasterOptions};
+use omnidoc::{Document, ErrorKind, Format, OpenOptions, RasterOptions};
 
 fn raster_first_page(format: Format, data: Vec<u8>) -> Document {
     let doc = Document::open_bytes_as(format, data, OpenOptions::new()).expect("it opens");
@@ -183,4 +183,149 @@ fn a_ragged_csv_of_ten_billion_cells_fails_before_its_padding() {
         Some((100_000, 100_000, limit)),
         "{err:?}"
     );
+}
+
+/// A budget refusal is a `TooLarge` error, not an `Other` one: a host
+/// tells it from a corrupt file by its kind.
+#[test]
+fn an_xlsx_over_the_cell_budget_is_too_large() {
+    let err = Document::open_bytes_as(
+        Format::Xlsx,
+        far_apart_xlsx(),
+        OpenOptions::new().sheet_cell_budget(1999),
+    )
+    .err()
+    .expect("over the budget");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn a_csv_over_the_cell_budget_is_too_large() {
+    for (format, sep) in [(Format::Csv, b','), (Format::Tsv, b'\t')] {
+        let err = Document::open_bytes_as(
+            format,
+            ragged_rows(sep, 100, 20),
+            OpenOptions::new().sheet_cell_budget(1999),
+        )
+        .err()
+        .expect("over the budget");
+        assert_eq!(err.kind(), ErrorKind::TooLarge, "{format}: {err:?}");
+    }
+}
+
+#[test]
+fn an_xls_over_the_cell_budget_is_too_large() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
+    let file = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("open_xls-"))
+        })
+        .expect("the xls regression input");
+    let err = Document::open_bytes_as(
+        Format::Xls,
+        std::fs::read(file).unwrap(),
+        OpenOptions::new().sheet_cell_budget(3_000),
+    )
+    .err()
+    .expect("over the budget");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn a_page_over_the_pixel_limit_is_too_large() {
+    let doc = Document::open_bytes_as(Format::Html, b"<p>x</p>".to_vec(), OpenOptions::new())
+        .expect("it opens");
+    let opts = RasterOptions {
+        dpi: Some(100_000.0),
+        ..Default::default()
+    };
+    let err = doc.rasterize_page(0, &opts).expect_err("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+#[test]
+fn a_crop_over_the_output_limit_is_too_large() {
+    let img = omnidoc::Pixmap::new(4, 4, omnidoc::AlphaKind::Premultiplied);
+    let opts = omnidoc::crop::Options {
+        width: 5000,
+        height: 5000,
+        ..Default::default()
+    };
+    let err = omnidoc::crop::scale(&img, &opts).expect_err("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
+}
+
+/// `<span/>` opens an element that the tag nesting count does not see, so
+/// 600 of them pass the open-element limit of the tree.
+#[test]
+fn an_html_tree_over_the_open_element_limit_is_too_deeply_nested() {
+    let html = "<span/>".repeat(600).into_bytes();
+    let err = Document::open_bytes_as(Format::Html, html, OpenOptions::new())
+        .err()
+        .expect("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooDeeplyNested, "{err:?}");
+}
+
+/// A PDF whose page tree is a chain of 70 nodes, deeper than the reader
+/// walks.
+#[test]
+fn a_pdf_with_a_too_deep_page_tree_is_too_deeply_nested() {
+    let mut pdf = String::from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n");
+    for n in 2..72 {
+        pdf.push_str(&format!(
+            "{n} 0 obj<</Type/Pages/Kids[{} 0 R]/Count 1>>endobj\n",
+            n + 1
+        ));
+    }
+    pdf.push_str("72 0 obj<</Type/Page/Parent 71 0 R/MediaBox[0 0 10 10]>>endobj\n");
+    pdf.push_str("trailer<</Root 1 0 R>>\n%%EOF\n");
+    let err = Document::open_bytes_as(Format::Pdf, pdf.into_bytes(), OpenOptions::new())
+        .err()
+        .expect("over the limit");
+    assert_eq!(err.kind(), ErrorKind::TooDeeplyNested, "{err:?}");
+}
+
+/// A gzip stream of one zero byte and 270 000 matches of 258 bytes at
+/// distance 1 (a fixed-Huffman block): 420 KB that inflate to 69 MB, past
+/// the 64 MiB cap of an SVGZ.
+fn svgz_bomb() -> Vec<u8> {
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
+    // The stream bits in order. A Huffman code goes out from its high bit.
+    let mut bits: Vec<bool> = vec![
+        true,  // final block
+        true,  // BTYPE 01 (fixed Huffman) goes out low bit first:
+        false, // a 1, then a 0
+    ];
+    let mut put = |value: u32, count: u32| {
+        for i in (0..count).rev() {
+            bits.push(value >> i & 1 == 1);
+        }
+    };
+    put(0b0011_0000, 8); // literal 0
+    for _ in 0..270_000 {
+        put(0b1100_0101, 8); // length 258
+        put(0, 5); // distance 1
+    }
+    put(0, 7); // end of block
+    for chunk in bits.chunks(8) {
+        let mut byte = 0u8;
+        for (i, bit) in chunk.iter().enumerate() {
+            byte |= u8::from(*bit) << i;
+        }
+        out.push(byte);
+    }
+    out.extend_from_slice(&[0; 8]); // CRC-32 and size: not read at the cap
+    out
+}
+
+#[test]
+fn an_svgz_that_inflates_past_its_cap_is_too_large() {
+    let err = Document::open_bytes_as(Format::Svg, svgz_bomb(), OpenOptions::new())
+        .err()
+        .expect("over the cap");
+    assert_eq!(err.kind(), ErrorKind::TooLarge, "{err:?}");
 }

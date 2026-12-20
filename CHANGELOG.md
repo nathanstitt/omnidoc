@@ -37,6 +37,12 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- `omnidoc::ErrorKind::TooLarge`: the input or the output passes a size limit or a budget of
+  the options (the sheet cell budget of an XLSX, XLS, CSV or TSV, the pixel limit of a page, a crop limit,
+  an SVGZ, ODF, PDF stream or response body over its cap, a HEIF image over the size limits, a
+  package that a ZIP archive cannot hold). These errors were `ErrorKind::Other`, so a host had to
+  walk `source()` to tell them from a corrupt file. Also `omnidoc_pdf::Error::is_too_large` and
+  `omnidoc_resource::LoadError::is_too_large`.
 - `omnidoc_layout::Image` (the size of an image and its pixels, decoded on the first call of
   `pixels()`) and `omnidoc_layout::DecodeImage`.
 - `omnidoc_xlsx::Cells` (see Breaking) and `omnidoc_xlsx::Cell::styled`, an empty cell of a
@@ -67,6 +73,13 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   does not decode them. An image that does not decode is then left out by the writer (no
   `src`), where before it was not in the structure. Plain text with `image_dir` no longer
   writes image files: their references are not in the text.
+- Breaking, kind only: a crop over a size limit (`crop::MAX_OUTPUT_PIXELS`,
+  `crop::MAX_SALIENCY_PIXELS`) is `ErrorKind::TooLarge`, no longer `ErrorKind::InvalidSize`.
+  A response body over the limit of `Document::open_url` is `ErrorKind::TooLarge`, no longer
+  `ErrorKind::NotFound`.
+- Breaking, kind only: an HTML tree with more than 512 open elements is
+  `ErrorKind::TooDeeplyNested`, no longer `ErrorKind::Other`. So is a PDF whose objects or
+  page tree nest past the reader limits (`omnidoc_pdf::Error::is_too_deep`).
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
 - The XLSX reader reads a `<col>` width that is the default column width of the sheet and has
