@@ -30,6 +30,10 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `omnidoc_layout::BackgroundImageItem::img`, `omnidoc_layout_css::ImageContent::img` and
   `omnidoc_layout_css::BackgroundImageContent::img` are an `Option<Arc<Image>>`, not an
   `Option<Arc<Pixmap>>`. Read the pixels with `Image::pixels()`.
+- `omnidoc_raster::Options` has a new public field, `jbig2_dictionary_bytes`; a struct literal
+  of it needs the field (or `..Default::default()`). `omnidoc_layout_css::ReplacedContent` has a
+  new public field, `lazy_src`, and its equality (and that of `BoxNode`) compares a lazy `src`
+  by identity.
 
 ### Added
 
@@ -63,7 +67,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   does not decode them. An image that does not decode is then left out by the writer (no
   `src`), where before it was not in the structure. Plain text with `image_dir` no longer
   writes image files: their references are not in the text.
-
 - The XLSX and XLS readers have no cap on a used range. A sheet of one cell at XFD1048576 opens
   as one cell; the omnidoc open of it fails with `GridTooLarge` under the default budget.
 - The XLSX reader reads a `<col>` width that is the default column width of the sheet and has
@@ -101,8 +104,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   new symbols, and the decode of a JBIG2 image has a work budget: 64 units (about one decoded
   pixel each) for each pixel of the image, at least 2^26, and an allowance for the checks of
   the decoder at each row (one for each row of the image, or one for each 1024 pixels if more,
-  at most 16 for each row) and segment (4096). Over the budget
-  the image fails to decode with a warning.
+  at most 16 for each row) and segment (4096). Over the budget the image fails to decode with a
+  warning.
 - A JBIG2 image whose symbol dictionary went on past the end of its data decoded symbols of 2.8
   billion pixels for a page of 8.4 million (a 6 KB PDF, 37 s in the fuzz build, 500 MB). The
   decoder may now hold at most four page bitmaps and 32 MiB more at once in the decode of the

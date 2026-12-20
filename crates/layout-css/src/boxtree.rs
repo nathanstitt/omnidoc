@@ -148,7 +148,9 @@ pub struct ReplacedContent {
     pub host_ancestors: Vec<omnidoc_svg::cascade::HostElement>,
     /// A `src` that is made only when a reader asks for it ([`Self::src`]),
     /// in place of the `src` attribute: a writer that drops images then
-    /// does not decode them.
+    /// does not decode them. Two [`LazySrc`] are equal only when they are the
+    /// same one (clones of it), so two `ReplacedContent` (and two `BoxNode`)
+    /// with lazy sources that would make the same `src` are not equal.
     pub lazy_src: Option<LazySrc>,
 }
 
