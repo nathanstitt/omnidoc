@@ -544,8 +544,9 @@ const JBIG2_MIN_WORK: u64 = 1 << 26;
 const JBIG2_WORK_PER_CHECK: u64 = 1 << 16;
 
 /// The checks that the budget allows at most for each row of the image:
-/// the rows of an MMR region, and of the collective bitmaps of a Huffman
-/// symbol dictionary.
+/// the rows of an MMR region. The allowance does not cover the collective
+/// bitmaps of a Huffman symbol dictionary: their height is not bounded by
+/// `h`.
 const JBIG2_CHECKS_PER_ROW: u64 = 16;
 
 /// The pixels of the image for each check of the row allowance, above one
@@ -1225,9 +1226,6 @@ mod tests {
         );
     }
 
-    // The decoder also checks its budget at each row of an MMR region, at
-    // each segment and at each bitplane, not only every 2^16 units of
-    // work. A tall, narrow MMR image makes about one check for each row.
     #[test]
     fn a_jbig2_image_with_no_pixels_is_an_error() {
         let data = jbig2_blank_page(1, 1, false);
@@ -1239,6 +1237,9 @@ mod tests {
         }
     }
 
+    // The decoder also checks its budget at each row of an MMR region, at
+    // each segment and at each bitplane, not only every 2^16 units of
+    // work. A tall, narrow MMR image makes about one check for each row.
     #[test]
     fn a_valid_mmr_image_decodes_within_its_work_budget() {
         for (w, h) in [(850, 1100), (600, 3000)] {
