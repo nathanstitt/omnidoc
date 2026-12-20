@@ -38,7 +38,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `omnidoc::ErrorKind::TooLarge`: the input or the output passes a size limit or a budget of
-  the options (the sheet cell budget of an XLSX or XLS, the pixel limit of a page, a crop limit,
+  the options (the sheet cell budget of an XLSX, XLS, CSV or TSV, the pixel limit of a page, a crop limit,
   an SVGZ, ODF, PDF stream or response body over its cap, a HEIF image over the size limits, a
   package that a ZIP archive cannot hold). These errors were `ErrorKind::Other`, so a host had to
   walk `source()` to tell them from a corrupt file. Also `omnidoc_pdf::Error::is_too_large` and

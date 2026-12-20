@@ -267,6 +267,10 @@ impl Repr {
             | Repr::Docx(omnidoc_docx::Error::TooDeeplyNested) => ErrorKind::TooDeeplyNested,
             Repr::Xls(e) if xls_too_large(e) => ErrorKind::TooLarge,
             Repr::Xlsx(omnidoc_xlsx::Error::GridTooLarge { .. })
+            | Repr::Separated {
+                source: omnidoc_xlsx::Error::GridTooLarge { .. },
+                ..
+            }
             | Repr::PageTooLarge { .. }
             | Repr::Raster(omnidoc_raster::RasterError::TooLarge { .. })
             | Repr::SvgzTooLarge(_)

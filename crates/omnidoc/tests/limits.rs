@@ -200,6 +200,20 @@ fn an_xlsx_over_the_cell_budget_is_too_large() {
 }
 
 #[test]
+fn a_csv_over_the_cell_budget_is_too_large() {
+    for (format, sep) in [(Format::Csv, b','), (Format::Tsv, b'\t')] {
+        let err = Document::open_bytes_as(
+            format,
+            ragged_rows(sep, 100, 20),
+            OpenOptions::new().sheet_cell_budget(1999),
+        )
+        .err()
+        .expect("over the budget");
+        assert_eq!(err.kind(), ErrorKind::TooLarge, "{format}: {err:?}");
+    }
+}
+
+#[test]
 fn an_xls_over_the_cell_budget_is_too_large() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fuzz_regressions");
     let file = std::fs::read_dir(dir)

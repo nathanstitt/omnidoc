@@ -1103,7 +1103,7 @@ bullet's design rationale is in its PR:
   `omnidoc` and `omnidoc_xlsx::Error::SheetNotFound` in the XLSX crate. `svg → md` gives
   `NoStructure` and does not write an empty file.
 - **A size limit or a budget is `ErrorKind::TooLarge`**, not `Other`: the sheet cell budget of
-  an XLSX or XLS open (and the reader caps of the XLS file and its streams), the pixel limit of a
+  an XLSX, XLS, CSV or TSV open (and the reader caps of the XLS file and its streams), the pixel limit of a
   page, the limit of a crop, an SVGZ or an ODF part that decompresses past its cap, a response body
   or a PDF stream over its cap, a HEIF image over the size limits, an image or a package that the
   output format cannot hold. A corrupt file stays `Other`.
