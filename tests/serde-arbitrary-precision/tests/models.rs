@@ -184,6 +184,73 @@ fn numbers_in_an_enum_read_with_value_before_type() {
     ]);
 }
 
+fn number_cell(value: omnidoc_xlsx::Value, size: f64) -> omnidoc_xlsx::Cell {
+    let mut style = omnidoc_xlsx::Style::default();
+    style.font.size = size;
+    omnidoc_xlsx::Cell {
+        value,
+        style: std::sync::Arc::new(style),
+        ..omnidoc_xlsx::Cell::default()
+    }
+}
+
+// `Cells` has its own serde form (the dense rows of a sparse range); its
+// floats are in the cells and in the styles of the blank cells of a row or a
+// column.
+#[test]
+fn the_cells_form_reads_numbers() {
+    let mut sparse = omnidoc_xlsx::Cells::new(3, 4, omnidoc_xlsx::Cell::default());
+    sparse.insert(0, 1, number_cell(omnidoc_xlsx::Value::Number(2.5), 11.0));
+    sparse.insert(
+        2,
+        3,
+        number_cell(
+            omnidoc_xlsx::Value::Date {
+                serial: 45293.25,
+                time: omnidoc_xlsx::DateTime::new(2024, 1, 2, 6, 0, 0, 0).unwrap(),
+            },
+            0.0,
+        ),
+    );
+    sparse.set_row_blank(1, number_cell(omnidoc_xlsx::Value::Empty, 9.5));
+    sparse.set_col_blank(2, number_cell(omnidoc_xlsx::Value::Empty, 14.25));
+    let dense = omnidoc_xlsx::Cells::from_rows(vec![
+        vec![number_cell(omnidoc_xlsx::Value::Number(-3.0), 12.0)],
+        vec![
+            number_cell(omnidoc_xlsx::Value::Number(1e-7), 8.5),
+            number_cell(omnidoc_xlsx::Value::Number(1.0e300), 10.0),
+        ],
+    ]);
+    for cells in [&sparse, &dense] {
+        let text = serde_json::to_string(cells).unwrap();
+        let back = serde_json::from_str::<omnidoc_xlsx::Cells>(&text);
+        let error = back.as_ref().err().map(ToString::to_string);
+        assert!(back.is_ok_and(|b| b == *cells), "{text}: {error:?}");
+    }
+    round_trips_reversed(&[sparse, dense]);
+}
+
+#[test]
+fn the_map_form_holds_only_the_text_of_a_number_in_a_cell() {
+    let cells = omnidoc_xlsx::Cells::from_rows(vec![vec![number_cell(
+        omnidoc_xlsx::Value::Number(2.5),
+        0.0,
+    )]]);
+    let text = serde_json::to_string(&cells).unwrap();
+    assert!(text.contains("2.5"), "{text}");
+    for bad in ["inf", "NaN", "0x10", "1.5x", ""] {
+        let hostile = text.replacen(
+            "2.5",
+            &format!("{{\"$serde_json::private::Number\":\"{bad}\"}}"),
+            1,
+        );
+        assert!(
+            serde_json::from_str::<omnidoc_xlsx::Cells>(&hostile).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
 #[test]
 fn the_map_form_holds_only_the_text_of_a_number() {
     let book = Workbook::open(&xlsx_fixtures()[0]).unwrap();
