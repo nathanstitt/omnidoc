@@ -438,7 +438,29 @@ fn encode_jpeg(w: u32, h: u32, samples: &[u8], color: image::ExtendedColorType) 
 pub(crate) fn lower_image(r: &ImageRef) -> BoxNode {
     let image = r.clone();
     let src = LazySrc::new(Box::new(move || {
-        let src = image.pixels().and_then(|p| data_uri(&p));
+        // The decode runs when a writer asks, outside the catch of the page
+        // collection (`collect`), so a panic of a decoder is caught here: the
+        // image is left out, as before when the page caught it.
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            image.pixels().and_then(|p| data_uri(&p))
+        }));
+        let src = match made {
+            Ok(src) => src,
+            Err(panic) => {
+                let what = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                log(|| {
+                    format!(
+                        "extract: recovered from panic decoding the image at ({:.0},{:.0}): {what}",
+                        image.x0, image.y0
+                    )
+                });
+                return None;
+            }
+        };
         if src.is_none() {
             log(|| {
                 format!(
@@ -590,6 +612,28 @@ mod tests {
         )
         .unwrap();
         assert!(Arc::ptr_eq(&r.pixels().unwrap(), &r.img.pixels().unwrap()));
+    }
+
+    /// The lazy `src` of the image box of `r`.
+    fn lazy_src_of(r: &ImageRef) -> LazySrc {
+        let b = lower_image(r);
+        let img = b.children[0].replaced.as_ref().unwrap();
+        img.lazy_src.clone().unwrap()
+    }
+
+    // The decode runs when a writer asks for the `src`, outside the catch
+    // of the page collection: a panic of a decoder leaves the image out
+    // with a warning, and the write goes on.
+    #[test]
+    fn a_decoder_panic_leaves_the_image_out() {
+        let img = SourceImage::lazy(4, 2, Box::new(|| panic!("decoder bug")));
+        let m = mat(40.0, 0.0, 0.0, -20.0, 0.0, 20.0);
+        let r = ImageRef::new(Arc::new(img), m, ClipBox::default()).unwrap();
+        let src = lazy_src_of(&r);
+        let (got, logs) = omnidoc_testlog::messages(|| src.get().map(str::to_owned));
+        assert_eq!(got, None);
+        let want = "recovered from panic decoding the image at (0,0): decoder bug";
+        assert!(logs.iter().any(|m| m.contains(want)), "{logs:?}");
     }
 
     #[test]
