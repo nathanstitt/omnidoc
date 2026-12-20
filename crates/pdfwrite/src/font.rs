@@ -50,6 +50,12 @@ pub(crate) struct GlyphCode<'a> {
     pub(crate) code: u16,
     /// A Type 1 code is one byte; an Identity-H code is two.
     pub(crate) one_byte: bool,
+    /// The advance that the font dictionary gives the glyph (`/W` or
+    /// `/Widths`), in 1000 units of the em. A reader moves the pen by this
+    /// value, not by the advance in the font program.
+    pub(crate) width: i64,
+    /// The characters that the ToUnicode CMap gives the code (none: U+FFFD).
+    pub(crate) runes: &'a [char],
 }
 
 /// The faces that the pages draw, and the code of each glyph. The codes
@@ -102,6 +108,12 @@ impl FontEmbedder {
             return;
         };
         if fu.code.contains_key(&gid) {
+            // A glyph that a cluster drew with no characters (a mark, or
+            // the second glyph of a letter) maps to the characters of a
+            // later use that has some.
+            if let Some(r) = fu.runes.get_mut(&gid).filter(|r| r.is_empty()) {
+                r.extend_from_slice(runes);
+            }
             return;
         }
         let code = match fu.model {
@@ -127,6 +139,8 @@ impl FontEmbedder {
             font: &fu.name,
             code: *fu.code.get(&gid)?,
             one_byte: matches!(fu.model, Model::Type1 { .. }),
+            width: width(&fu.face, gid),
+            runes: fu.runes.get(&gid).map_or(&[], Vec::as_slice),
         })
     }
 
@@ -288,8 +302,8 @@ fn base_font(fu: &FaceUse, n: usize, subset: bool) -> String {
 }
 
 /// An advance in 1000 units of the em: plus 0.5, then truncated toward 0.
-fn width(face: &Face, gid: u16) -> Obj {
-    Obj::Int((face.glyph_advance(u32::from(gid)) * 1000.0 + 0.5) as i64)
+fn width(face: &Face, gid: u16) -> i64 {
+    (face.glyph_advance(u32::from(gid)) * 1000.0 + 0.5) as i64
 }
 
 /// Writes a Type0 font with Identity-H codes (the glyph ids). `n` is the
@@ -328,7 +342,12 @@ fn emit_type0(w: &mut Writer, fu: &FaceUse, n: usize, sfnt: &[u8], cff: bool) ->
             "W",
             Obj::Array(
                 gids.iter()
-                    .flat_map(|&g| [Obj::Int(i64::from(g)), Obj::Array(vec![width(&fu.face, g)])])
+                    .flat_map(|&g| {
+                        [
+                            Obj::Int(i64::from(g)),
+                            Obj::Array(vec![Obj::Int(width(&fu.face, g))]),
+                        ]
+                    })
                     .collect(),
             ),
         ),
@@ -378,7 +397,7 @@ fn emit_type1(w: &mut Writer, fu: &FaceUse, n: usize, prog: &[u8], lengths: [usi
             Some(&g) => {
                 let n = fu.face.glyph_name(u32::from(g));
                 let n = if n.is_empty() { ".notdef".into() } else { n };
-                (n, width(&fu.face, g))
+                (n, Obj::Int(width(&fu.face, g)))
             }
             None => (".notdef".into(), Obj::Int(0)),
         };

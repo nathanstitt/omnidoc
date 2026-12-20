@@ -31,8 +31,17 @@ pub(crate) struct Line {
     pub words: Vec<Word>,
 }
 
-/// A gap wider than this part of the font size starts a word.
+/// A gap wider than this part of the font size, more than the
+/// letter-spacing of the line, starts a word.
 const WORD_GAP_FRAC: f64 = 0.15;
+/// Gaps that differ by less than this part of the font size are equal
+/// (poppler `uniformSpacing`): word gaps, not letter-spacing.
+const UNIFORM_GAP_FRAC: f64 = 0.07;
+/// The largest letter-spacing that the gaps of a line give, as a part of
+/// the font size. A wider smallest gap is between the cells of a table.
+const MAX_LETTER_SPACING_FRAC: f64 = 0.5;
+/// The fewest gaps of a line that are equal to its letter-spacing.
+const MIN_SPACED_GAPS: usize = 3;
 /// A baseline shift larger than this part of the font size starts a line.
 const LINE_GAP_FRAC: f64 = 0.5;
 
@@ -50,16 +59,27 @@ pub(crate) fn build_lines(glyphs: &[Glyph]) -> Vec<Line> {
         return Vec::new();
     }
     let mut sorted = glyphs.to_vec();
-    sorted.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    // The glyphs of each rotation are in a frame of their own, so they
+    // make lines of their own.
+    sorted.sort_by(|a, b| {
+        a.rotation
+            .cmp(&b.rotation)
+            .then(a.y.total_cmp(&b.y))
+            .then(a.x.total_cmp(&b.x))
+    });
 
     let mut lines = Vec::new();
     let mut cur: Vec<Glyph> = Vec::new();
     let mut cur_y = sorted[0].y;
     let mut cur_size = 0.0_f64;
+    let mut cur_rotation = sorted[0].rotation;
     for g in sorted {
-        if !cur.is_empty() && !nearly(g.y, cur_y, line_tol(g.size, cur_size)) {
+        let same_line =
+            g.rotation == cur_rotation && nearly(g.y, cur_y, line_tol(g.size, cur_size));
+        if !cur.is_empty() && !same_line {
             lines.push(assemble_line(std::mem::take(&mut cur)));
         }
+        cur_rotation = g.rotation;
         if cur.is_empty() {
             cur_y = g.y;
             cur_size = 0.0;
@@ -84,6 +104,8 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
     let mut wstyle = FontStyle::default();
     let mut started = false;
     let mut prev_x1 = 0.0;
+    let mut prev_size = 0.0;
+    let spacing = letter_spacing(&glyphs);
     let mut end_word = |text: &mut String, started: &mut bool, x0, x1, y, size, style| {
         if *started && !text.is_empty() {
             words.push(Word {
@@ -105,8 +127,8 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
             prev_x1 = g.x1;
             continue;
         }
-        let gap = g.x - prev_x1;
-        if started && gap > WORD_GAP_FRAC * g.size.max(wsize) {
+        let gap = g.x - prev_x1 - spacing;
+        if started && gap > WORD_GAP_FRAC * gap_size(prev_size, g.size) {
             end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
         }
         if started {
@@ -119,6 +141,7 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
         text.push(rune_or_placeholder(g.rune));
         wx1 = g.x1;
         prev_x1 = g.x1;
+        prev_size = g.size;
     }
     end_word(&mut text, &mut started, wx0, wx1, wy, wsize, wstyle);
 
@@ -134,6 +157,57 @@ fn assemble_line(mut glyphs: Vec<Glyph>) -> Line {
         size: median(&sizes),
         words,
     }
+}
+
+/// The font size that sets the word gap between two glyphs: the smaller of
+/// their sizes (a space after large text is in the size of the text after
+/// it, and before it in the size of the text before it); the other one if
+/// a size is not above 0.
+fn gap_size(before: f64, after: f64) -> f64 {
+    if before > 0.0 && after > 0.0 {
+        before.min(after)
+    } else {
+        before.max(after)
+    }
+}
+
+/// The letter-spacing of a line (in x order): the smallest gap between two
+/// glyphs that are not spaces, when it is above 0, not above
+/// [`MAX_LETTER_SPACING_FRAC`] of the font size, the gaps are not all
+/// equal, and more than half of the gaps, and at least
+/// [`MIN_SPACED_GAPS`], are equal to it. 0 for a line with no
+/// letter-spacing.
+///
+/// Letter-spacing puts a gap after each glyph, so the smallest gap is the
+/// spacing, most gaps are equal to it, and the word gaps are wider by a
+/// space. Equal gaps are the word gaps of one-letter words, as poppler
+/// reads them; gaps of two widths (a formula of one-glyph tokens) are word
+/// gaps too.
+fn letter_spacing(glyphs: &[Glyph]) -> f64 {
+    let gaps: Vec<f64> = glyphs
+        .windows(2)
+        .filter(|w| !w[0].is_space && !w[1].is_space)
+        .map(|w| w[1].x - w[0].x1)
+        .collect();
+    let sizes: Vec<f64> = glyphs.iter().map(|g| g.size).filter(|&s| s > 0.0).collect();
+    let size = median(&sizes);
+    let (Some(min), Some(max)) = (
+        gaps.iter().copied().reduce(f64::min),
+        gaps.iter().copied().reduce(f64::max),
+    ) else {
+        return 0.0;
+    };
+    if min <= 0.0 || min > MAX_LETTER_SPACING_FRAC * size || max - min < UNIFORM_GAP_FRAC * size {
+        return 0.0;
+    }
+    let spaced = gaps
+        .iter()
+        .filter(|&&g| g - min < UNIFORM_GAP_FRAC * size)
+        .count();
+    if spaced < MIN_SPACED_GAPS || 2 * spaced <= gaps.len() {
+        return 0.0;
+    }
+    min
 }
 
 impl Line {
@@ -210,6 +284,7 @@ pub(crate) mod tests {
             size: 10.0,
             is_space: false,
             style: FontStyle::default(),
+            rotation: 0,
         }
     }
 
@@ -251,6 +326,63 @@ pub(crate) mod tests {
         gs.push(sp);
         gs.extend(glyph_string("cd", 10.0, 100.0, 5.0, 0.0));
         assert_eq!(build_lines(&gs)[0].text(), "ab cd");
+    }
+
+    /// Letter-spacing (CSS `letter-spacing`, or `Tc`) puts a gap wider than
+    /// the word gap fraction after each glyph; the words are where the gap
+    /// is wider than that spacing.
+    #[test]
+    fn letter_spacing_keeps_words() {
+        let mut gs = glyph_string("spaced", 0.0, 100.0, 5.0, 2.0);
+        gs.extend(glyph_string("out", 46.0, 100.0, 5.0, 2.0));
+        gs.extend(glyph_string("words", 71.0, 100.0, 5.0, 2.0));
+        assert_eq!(build_lines(&gs)[0].text(), "spaced out words");
+    }
+
+    /// The word gap after a large glyph is the space of the smaller text
+    /// that follows: the test uses the sizes of the two glyphs at the gap,
+    /// not the size of the large word.
+    #[test]
+    fn gap_after_large_text_is_a_word_gap() {
+        let mut gs = glyph_string("Big", 0.0, 100.0, 15.0, 0.0);
+        gs.iter_mut().for_each(|g| g.size = 30.0);
+        // 3 points: a space at 10 points, a tenth of the large size.
+        gs.extend(glyph_string("and", 48.0, 100.0, 5.0, 0.0));
+        gs.extend(glyph_string("more", 66.0, 100.0, 5.0, 0.0));
+        assert_eq!(build_lines(&gs)[0].text(), "Big and more");
+    }
+
+    /// Gaps that are all equal are word gaps (one-letter words), not
+    /// letter-spacing; a gap wider than half an em is not letter-spacing
+    /// (the cells of a table row).
+    #[test]
+    fn equal_or_wide_gaps_are_word_gaps() {
+        let gs = glyph_string("abcd", 0.0, 100.0, 5.0, 2.0);
+        assert_eq!(build_lines(&gs)[0].text(), "a b c d");
+        let mut gs = glyph_string("12", 0.0, 100.0, 5.0, 6.0);
+        gs.extend(glyph_string("3", 30.0, 100.0, 5.0, 0.0));
+        assert_eq!(build_lines(&gs)[0].text(), "1 2 3");
+    }
+
+    /// One-glyph tokens with gaps of two widths (TeX puts a medium space
+    /// around `+` and a thick one around `=`, and the side bearings
+    /// differ): the smaller gaps are not letter-spacing, so each token is
+    /// a word.
+    #[test]
+    fn unequal_gaps_of_one_glyph_tokens_are_word_gaps() {
+        for (narrow, wide) in [(2.2, 2.8), (2.2, 3.0)] {
+            let mut gs = Vec::new();
+            let mut x = 0.0;
+            for (i, c) in "a+b=c+d".chars().enumerate() {
+                gs.push(glyph(c, x, 100.0, 5.0));
+                x += 5.0 + if i % 2 == 0 { narrow } else { wide };
+            }
+            assert_eq!(
+                build_lines(&gs)[0].text(),
+                "a + b = c + d",
+                "gaps {narrow} and {wide}"
+            );
+        }
     }
 
     #[test]

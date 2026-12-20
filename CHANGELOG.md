@@ -34,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of it needs the field (or `..Default::default()`). `omnidoc_layout_css::ReplacedContent` has a
   new public field, `lazy_src`, and its equality (and that of `BoxNode`) compares a lazy `src`
   by identity.
+- `omnidoc_content::TextGlyph` has a new public field, `rotation: u8`: the direction of the
+  baseline to the nearest quarter turn (0 to the right, 1 down, 2 to the left, 3 up). A struct
+  literal of `TextGlyph` must set it; use 0 for upright text.
 
 ### Added
 
@@ -115,10 +118,8 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`Error::LastVisibleSheet`).
 - The XLSX editor removes every repeated `tabColor`, `autoFilter`, `hyperlinks` element and
   every filter-database name of a sheet when it clears or replaces them, not only the first.
-
   The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
   `definedNames` container that `set_defined_names` replaces.
-
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
@@ -148,11 +149,6 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   check. The padded table now counts against `OpenOptions::sheet_cell_budget`, checked before
   the padding; over it the open fails with "read CSV" (or "read TSV"), whose source is
   `omnidoc_xlsx::Error::GridTooLarge`.
-- An image converted to an image (WebP to JPEG, PNG to WebP, and so on) was 1.5625x too large
-  (150 dpi on a page of one point for each pixel). It now has the pixel size of the source when
-  the caller sets no `dpi` and no largest raster. A lossless target (PNG, WebP) keeps the pixels
-  and the alpha of the source; before, the raster was on opaque white. A JPEG output still has
-  the white page. A `page_size` of the caller (the CLI default is US Letter) no longer applies
 - An image converted to an image (WebP to JPEG, PNG to WebP, and so on) was 2.083x too large
   (150 dpi on a page of one point for each pixel; 150/72). It now has the pixel size of the
   source when the caller sets no `dpi` (or one that is not above 0) and no largest raster. A
@@ -160,17 +156,43 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before, the raster was on opaque white. A JPEG output still has the white page. New:
   `Document::image_pixels` and `image_pixels_pages` give the pixels that `write_image` encodes;
   the CLI uses them. A `page_size` of the caller (the CLI default is US Letter) no longer applies
-
   to an image input: the image is one page of its own size. This also changes an image to PDF
   through the CLI, which had a Letter page. The CLI no longer sets 150 dpi itself; the library
   default (150 dpi, or 72 dpi for an image input) applies.
-
+- The PDF structure extraction read letter-spaced text (a gap of more than 0.15 em after each
+  glyph) one letter at a time: "S p a c e d". The letter-spacing of a line is now subtracted
+  from each gap before the word-gap test. A line has letter-spacing only when more than half of
+  its gaps, and at least 3, are equal to its smallest gap, so the tokens of a formula with gaps
+  of two widths (`a + b = c`) stay words.
+- The PDF structure extraction read turned text (Latin text in vertical writing, a rotated page
+  or table) one or two letters for each line: "V er ti ca l". Each glyph is now turned back by
+  the direction of its baseline before the line grouping, and the ruling lines turn with the
+  text of the page, so a rotated table keeps its text in its cells.
+- The PDF structure extraction measured a word gap in the size of the first glyph of the word,
+  so after a large word the spaces of the smaller text that followed were lost ("Bigandmore").
+  The gap is measured in the smaller size of the two glyphs at it.
+- The PDF structure extraction ignored `/ActualText` and logged `BDC` and `EMC` as unsupported
+  operators. The text of a marked-content sequence with an `/ActualText` is that text. An
+  `/ActualText` gives at most 1024 characters and the spans of a page at most 65536, so a small
+  file cannot make a very large text; a form ends only the sequences that it opens.
+- The PDF writer gave Arabic garbled text: the bundled Naskh face draws the dots of a letter as
+  glyphs of their own, on a tooth that several letters share, and the ToUnicode CMap mapped
+  each glyph, not each letter ("مرح ب�ا" for "مرحبا"). A cluster whose codes do not give its
+  characters is now written with `/ActualText`, and omnidoc and `pdftotext` extract the
+  logical text.
 
 ### Performance
 
 - A PDF written as plain text no longer decodes its images and encodes them as PNG data URIs
   that the text writer drops (a 9 KB PDF that declared a 74.5 Mpx image: 0.27 s natively, 16 s
   in the fuzz build, for no output).
+- The PDF writer wrote each glyph in a text object of its own (`BT`, `Tf`, `Tm`, `Tj`, `ET`). The
+  glyphs that follow one another with the same alpha and blend mode now share one text object,
+  and the glyphs of a baseline are one `TJ` array whose adjustments put each glyph at its
+  laid-out position; a glyph less than one em off the baseline (an Arabic dot) gets a text
+  rise. For a 61 KB Markdown file the page content is 0.30 MB, not 3.1 MB
+  (68 KB, not 337 KB, compressed), and the PDF is 443 KB, not 712 KB. The glyph positions and
+  the extracted text do not change.
 - The search for a line break in an unbreakable (`nowrap`) run was quadratic in the glyphs of
   the run. It is linear.
 - A long grapheme cluster (a letter with many combining marks) was walked again for each of its

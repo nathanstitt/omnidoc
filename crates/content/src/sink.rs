@@ -10,7 +10,7 @@ pub struct TextGlyph {
     pub y: f64,
     /// The effective font size in device units.
     pub size_pt: f64,
-    /// The horizontal advance in device units.
+    /// The advance along the baseline in device units.
     pub advance: f64,
     /// The single-byte space (code 32).
     pub is_space: bool,
@@ -20,6 +20,25 @@ pub struct TextGlyph {
     /// The font is bold or italic ([`GlyphSource::style`](crate::GlyphSource::style)).
     pub bold: bool,
     pub italic: bool,
+    /// The direction of the baseline in device space (y down), to the
+    /// nearest quarter turn clockwise: 0 to the right, 1 down (Latin text
+    /// in vertical writing), 2 to the left (upside down), 3 up.
+    pub rotation: u8,
+}
+
+/// The quarter turn of a baseline direction in device space (y down).
+pub(crate) fn quarter_turn(dx: f64, dy: f64) -> u8 {
+    if dx.abs() >= dy.abs() {
+        if dx >= 0.0 {
+            0
+        } else {
+            2
+        }
+    } else if dy > 0.0 {
+        1
+    } else {
+        3
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

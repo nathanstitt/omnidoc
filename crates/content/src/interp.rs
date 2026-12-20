@@ -6,8 +6,9 @@ use omnidoc_render::{
     Device, FillPaint, FillRule, GroupMask, LineCap, LineJoin, Matrix, Path, Segment, StrokePaint,
 };
 
+use crate::marked::MarkedContent;
 use crate::resources::{Form, Resources, SoftMask, TintTransform};
-use crate::sink::{TextGlyph, VectorKind, VectorOp};
+use crate::sink::{quarter_turn, TextGlyph, VectorKind, VectorOp};
 use crate::state::{color_from_components, with_alpha, Blend, ColorSpace, GState};
 use crate::Glyph;
 
@@ -50,6 +51,8 @@ pub struct Interpreter<'d, 'o> {
     pending_clip: Option<FillRule>,
     /// The current point in user space, for `v`.
     cur_user: (f64, f64),
+    /// The open marked-content sequences, for `/ActualText`.
+    marked: MarkedContent,
 }
 
 fn num(operands: &[Object], i: usize) -> f64 {
@@ -182,13 +185,49 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             path: Path::new(),
             pending_clip: None,
             cur_user: (0.0, 0.0),
+            marked: MarkedContent::default(),
         }
     }
 
     /// Interprets a content stream. A malformed stream is not an error: the
-    /// interpreter logs, and stops or skips.
+    /// interpreter logs, and stops or skips. An `/ActualText` sequence that
+    /// is not closed ends with the stream.
     pub fn run(&mut self, content: &[u8]) {
         self.run_depth(content, 0);
+        let rest = self.marked.finish();
+        self.send_text(rest);
+    }
+
+    fn send_text(&mut self, glyphs: Vec<TextGlyph>) {
+        if let Some(sink) = self.text_sink.as_mut() {
+            for g in glyphs {
+                sink(g);
+            }
+        }
+    }
+
+    /// `BMC` and `BDC`: the `/ActualText` of the property list (inline, or
+    /// named in `/Properties`). The property list is read only when the
+    /// sequence can start a span.
+    fn begin_marked(&mut self, operands: &[Object], with_props: bool) {
+        if !with_props || !self.marked.can_open_span() {
+            self.marked.begin(None);
+            return;
+        }
+        match operands.get(1) {
+            Some(Object::Dict(d)) => match d.get("ActualText") {
+                Some(Object::String(s)) => self.marked.begin(Some(s)),
+                _ => self.marked.begin(None),
+            },
+            Some(Object::Name(n)) => {
+                let actual = self
+                    .res
+                    .as_ref()
+                    .and_then(|r| r.actual_text(&n.to_string()));
+                self.marked.begin(actual.as_deref());
+            }
+            _ => self.marked.begin(None),
+        }
     }
 
     fn run_depth(&mut self, content: &[u8], depth: usize) {
@@ -393,6 +432,15 @@ impl<'d, 'o> Interpreter<'d, 'o> {
                 self.show_text(str_operand(operands));
             }
             "TJ" => self.show_text_array(operands),
+
+            // Marked content.
+            "BMC" => self.begin_marked(operands, false),
+            "BDC" => self.begin_marked(operands, true),
+            "EMC" => {
+                let text = self.marked.end();
+                self.send_text(text);
+            }
+            "MP" | "DP" => {}
 
             "sh" => self.paint_shading(operands),
             "Do" => self.do_xobject(operands, depth),
@@ -798,9 +846,12 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             font_id,
             bold: style.bold || synthetic_bold,
             italic: style.italic || slanted,
+            rotation: quarter_turn(base.0, base.1),
         };
-        if let Some(sink) = self.text_sink.as_mut() {
-            sink(glyph);
+        if let Some(glyph) = self.marked.take(glyph) {
+            if let Some(sink) = self.text_sink.as_mut() {
+                sink(glyph);
+            }
         }
     }
 
@@ -861,7 +912,10 @@ impl<'d, 'o> Interpreter<'d, 'o> {
             self.clip_form_bbox(bbox);
         }
         self.res = form.resources.clone();
+        let caller_floor = self.marked.enter_form();
         self.run_depth(&form.content, depth + 1);
+        let rest = self.marked.leave_form(caller_floor);
+        self.send_text(rest);
         self.res = saved_res;
         self.gs = saved;
         self.dev.restore();

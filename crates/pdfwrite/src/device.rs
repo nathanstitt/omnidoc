@@ -16,7 +16,7 @@ use omnidoc_render::{
     StrokePaint,
 };
 
-use crate::font::FontEmbedder;
+use crate::font::{FontEmbedder, GlyphCode};
 use crate::object::{format_real, Dict};
 use crate::shading;
 
@@ -154,7 +154,215 @@ struct GroupFrame {
     soft_mask: Option<GroupMask>,
 }
 
-type GsNames = HashMap<(Option<u64>, Option<u64>, BlendMode, Option<SoftMask>), String>;
+type GsKey = (Option<u64>, Option<u64>, BlendMode, Option<SoftMask>);
+type GsNames = HashMap<GsKey, String>;
+
+/// Half a unit of the last decimal that [`format_real`] writes (the most
+/// that a written number is from its value), and 1e-9 for the error of the
+/// arithmetic: a baseline at 29.34375 is written 29.3438, half a unit off. A
+/// glyph that a `TJ` adjustment would place further than this from its
+/// laid-out origin gets a `Tm` of its own, so a position is as exact as when
+/// each glyph has its `Tm`.
+const HALF_UNIT: f64 = 0.000_05 + 1e-9;
+
+/// The largest text rise, in ems (the unit of text space, as the text
+/// matrix holds the em scale). A glyph nearer to the baseline than this
+/// (a dot, a mark) gets a `Ts`; a glyph further away (another line) gets a
+/// `Tm`.
+const MAX_RISE: f64 = 1.0;
+
+/// A number as a reader reads it back from what [`format_real`] writes.
+fn written(v: f64) -> f64 {
+    format_real(v).parse().unwrap_or(0.0)
+}
+
+/// A text rise as the writer writes it: 9 decimals. A rise is in ems, and
+/// the text matrix scales it by the font size, so 4 decimals could put a
+/// glyph further than [`HALF_UNIT`] from its place.
+fn format_rise(v: f64) -> String {
+    let mut s = format!("{v:.9}");
+    s.truncate(s.trim_end_matches('0').trim_end_matches('.').len());
+    if s.is_empty() || s == "-0" {
+        s = "0".into();
+    }
+    s
+}
+
+/// A text rise as a reader reads it back from what [`format_rise`] writes.
+fn written_rise(v: f64) -> f64 {
+    format_rise(v).parse().unwrap_or(0.0)
+}
+
+/// The text object that is open at the end of the content (rule
+/// pdf-text-runs). The glyphs that follow one another with the same alpha
+/// and blend mode share it; a glyph adds a `rg`, a `Tf` or a `Tm` only when
+/// its colour, its font or its baseline and matrix differ, and is otherwise
+/// placed by a `TJ` adjustment. Any other paint, clip or state operator
+/// closes it first, so the paint order does not change.
+struct OpenText {
+    /// The state of the `gs` that the object is in (none for the default).
+    gs: GsKey,
+    /// The `q` that holds the `gs`, which the end of the object closes.
+    scoped: bool,
+    color: Rgba8,
+    /// The font resource of the last `Tf`; empty before the first.
+    font: String,
+    /// The last `Tm`; `None` before the first.
+    place: Option<TextPlace>,
+    /// The pen in text space after the last glyph, as a reader computes it
+    /// from the written widths and adjustments.
+    pen: f64,
+    /// The text rise of the last `Ts`, as written. The rise is a part of
+    /// the graphics state, not of the text object, so the end of the
+    /// object sets it back to 0.
+    rise: f64,
+    /// A `TJ` array is open, and a string in it.
+    array: bool,
+    string: bool,
+}
+
+/// The text matrix of an open text object, as a reader reads it.
+#[derive(Clone, Copy)]
+struct TextPlace {
+    tm: Matrix,
+    /// The inverse of the linear part, `None` if it has none: each glyph
+    /// then gets a `Tm` of its own.
+    inv: Option<[f64; 4]>,
+}
+
+impl TextPlace {
+    fn new(m: Matrix) -> Self {
+        let tm = Matrix {
+            a: written(m.a),
+            b: written(m.b),
+            c: written(m.c),
+            d: written(m.d),
+            e: written(m.e),
+            f: written(m.f),
+        };
+        let det = tm.a * tm.d - tm.b * tm.c;
+        let inv = (det.is_finite() && det.abs() > 1e-12)
+            .then(|| [tm.d / det, -tm.b / det, -tm.c / det, tm.a / det]);
+        TextPlace { tm, inv }
+    }
+
+    /// The adjustment (in 1000 units of the em, as written) that moves the
+    /// pen from `pen` to the origin of a glyph drawn with `m`, and the text
+    /// rise (as written) that moves it off the baseline; or `None` if the
+    /// glyph cannot be placed in this matrix: another size, slant or
+    /// rotation, a rise of [`MAX_RISE`] or more, or a place further than
+    /// [`HALF_UNIT`] from its origin.
+    fn placement(&self, pen: f64, m: Matrix) -> Option<(f64, f64)> {
+        let (tm, inv) = (self.tm, self.inv?);
+        let same_linear = written(m.a) == tm.a
+            && written(m.b) == tm.b
+            && written(m.c) == tm.c
+            && written(m.d) == tm.d;
+        if !same_linear {
+            return None;
+        }
+        // Device = (a x + c y + e, b x + d y + f), so text space is the
+        // inverse of the linear part applied to the offset.
+        let (dx, dy) = (m.e - tm.e, m.f - tm.f);
+        let x = inv[0] * dx + inv[2] * dy;
+        let rise = written_rise(inv[1] * dx + inv[3] * dy);
+        if rise.abs() >= MAX_RISE {
+            return None;
+        }
+        let adj = written((pen - x) * 1000.0);
+        let at = pen - adj / 1000.0;
+        // The text rise moves the glyph along the y axis of text space,
+        // which does not move the pen.
+        let px = tm.e + tm.a * at + tm.c * rise;
+        let py = tm.f + tm.b * at + tm.d * rise;
+        ((px - m.e).abs() <= HALF_UNIT && (py - m.f).abs() <= HALF_UNIT).then_some((adj, rise))
+    }
+}
+
+impl OpenText {
+    /// Closes the `TJ` array and its string, if they are open.
+    fn close_array(&mut self, buf: &mut String) {
+        if self.string {
+            buf.push('>');
+            self.string = false;
+        }
+        if self.array {
+            buf.push_str("] TJ\n");
+            self.array = false;
+        }
+    }
+
+    /// Sets the text rise, if it is not `rise` (as written).
+    fn set_rise(&mut self, buf: &mut String, rise: f64) {
+        if rise != self.rise {
+            self.close_array(buf);
+            let _ = writeln!(buf, "{} Ts", format_rise(rise));
+            self.rise = rise;
+        }
+    }
+
+    /// Shows one glyph: a `rg`, `Tf`, `Tm` or `Ts` when it needs one, an
+    /// adjustment when it is not at the pen, then its code.
+    fn show(&mut self, buf: &mut String, m: Matrix, color: Rgba8, code: &GlyphCode<'_>) {
+        if color != self.color {
+            self.close_array(buf);
+            write_color(buf, color, "rg");
+            self.color = color;
+        }
+        if self.font != code.font {
+            self.close_array(buf);
+            let _ = writeln!(buf, "/{} 1 Tf", code.font);
+            self.font = code.font.to_string();
+        }
+        let placement = self.place.and_then(|p| p.placement(self.pen, m));
+        if let Some((_, rise)) = placement {
+            self.set_rise(buf, rise);
+        }
+        match placement.map(|(adj, _)| adj) {
+            None => {
+                self.close_array(buf);
+                self.set_rise(buf, 0.0);
+                // The text matrix is the glyph transform; the font size is
+                // 1 because the matrix holds the em scale.
+                PageDevice::write_matrix(buf, m, "Tm");
+                self.place = Some(TextPlace::new(m));
+                self.pen = 0.0;
+            }
+            Some(adj) if adj != 0.0 => {
+                if self.string {
+                    buf.push('>');
+                    self.string = false;
+                }
+                if !self.array {
+                    buf.push('[');
+                    self.array = true;
+                }
+                buf.push_str(&format_real(adj));
+                self.pen -= adj / 1000.0;
+            }
+            Some(_) => {}
+        }
+        if !self.array {
+            buf.push('[');
+            self.array = true;
+        }
+        if !self.string {
+            buf.push('<');
+            self.string = true;
+        }
+        let _ = if code.one_byte {
+            write!(buf, "{:02X}", code.code & 0xFF)
+        } else {
+            write!(buf, "{:04X}", code.code)
+        };
+        self.pen += code.width as f64 / 1000.0;
+    }
+}
+
+fn write_color(buf: &mut String, c: Rgba8, op: &str) {
+    let ch = |v: u8| format_real(f64::from(v) / 255.0);
+    let _ = writeln!(buf, "{} {} {} {op}", ch(c.r), ch(c.g), ch(c.b));
+}
 
 /// The device that writes the content of one page.
 pub(crate) struct PageDevice<'e> {
@@ -171,6 +379,36 @@ pub(crate) struct PageDevice<'e> {
     /// stand for. `end_group` finds a mask by identity.
     soft_masks: Vec<(GroupMask, SoftMask)>,
     warned: Vec<&'static str>,
+    text: Option<OpenText>,
+    /// The glyphs of the cluster that is not written yet, and its
+    /// characters (rule pdf-actual-text).
+    cluster: Vec<PendingGlyph<'e>>,
+    cluster_text: Vec<char>,
+}
+
+/// A glyph that waits for the end of its cluster.
+struct PendingGlyph<'e> {
+    code: GlyphCode<'e>,
+    transform: Matrix,
+    color: Rgba8,
+    gs: ExtGState,
+}
+
+/// The characters as a text string: UTF-16BE with its byte order mark, in
+/// hex; `()` for none.
+fn actual_text_string(text: &[char]) -> String {
+    if text.is_empty() {
+        return "()".into();
+    }
+    let mut s = String::from("<FEFF");
+    let mut units = [0u16; 2];
+    for c in text {
+        for u in c.encode_utf16(&mut units) {
+            let _ = write!(s, "{u:04X}");
+        }
+    }
+    s.push('>');
+    s
 }
 
 impl<'e> PageDevice<'e> {
@@ -187,6 +425,9 @@ impl<'e> PageDevice<'e> {
             groups: Vec::new(),
             soft_masks: Vec::new(),
             warned: Vec::new(),
+            text: None,
+            cluster: Vec::new(),
+            cluster_text: Vec::new(),
         }
     }
 
@@ -194,6 +435,7 @@ impl<'e> PageDevice<'e> {
     /// closed, and a save that is still open is restored, so that the
     /// operators are balanced.
     pub(crate) fn finish(mut self) -> (String, Resources) {
+        self.end_text();
         while !self.groups.is_empty() {
             self.end_group();
         }
@@ -206,6 +448,7 @@ impl<'e> PageDevice<'e> {
     /// Clips to the content area of a band: the page width, `h` high from
     /// `y`. The caller restores it.
     pub(crate) fn clip_band(&mut self, y: f64, h: f64) {
+        self.end_text();
         self.save();
         let _ = write!(
             self.buf,
@@ -296,8 +539,103 @@ impl<'e> PageDevice<'e> {
     }
 
     fn set_color(&mut self, c: Rgba8, op: &str) {
-        let ch = |v: u8| format_real(f64::from(v) / 255.0);
-        let _ = writeln!(self.buf, "{} {} {} {op}", ch(c.r), ch(c.g), ch(c.b));
+        write_color(&mut self.buf, c, op);
+    }
+
+    /// Writes the glyphs that wait, and ends the open text object and the
+    /// `q` of its state. Each operator that is not text calls this first.
+    fn end_text(&mut self) {
+        self.flush_cluster();
+        self.close_text();
+    }
+
+    /// Writes the glyphs of the cluster. When their codes do not give the
+    /// characters of the cluster through the ToUnicode CMap (more than one
+    /// glyph, a code that maps to other characters, or a cluster with no
+    /// characters), they are a `/Span` with the characters as its
+    /// `/ActualText` (ISO 32000-1 14.9.4), so that a reader extracts the
+    /// characters once, in logical order (rule pdf-actual-text). The glyphs
+    /// of a cluster share their state, so they are in one text object.
+    fn flush_cluster(&mut self) {
+        let cluster = std::mem::take(&mut self.cluster);
+        let text = std::mem::take(&mut self.cluster_text);
+        let Some(first) = cluster.first() else {
+            return;
+        };
+        let span = cluster.len() > 1 || text.is_empty() || first.code.runes != text.as_slice();
+        // A reader places the text of a span from the pen at its first
+        // glyph to the pen after its last one. So the base of the cluster
+        // (its widest glyph, on the baseline) is a span with the
+        // characters, and each other glyph (a mark, a dot above or below
+        // the baseline) a span with no text.
+        let base = (0..cluster.len())
+            .rev()
+            .max_by_key(|&i| cluster[i].code.width)
+            .unwrap_or(0);
+        for (i, p) in cluster.iter().enumerate() {
+            self.open_text(&p.gs, p.color);
+            let Some(t) = self.text.as_mut() else {
+                continue;
+            };
+            if span {
+                t.close_array(&mut self.buf);
+                let actual = if i == base { text.as_slice() } else { &[] };
+                let _ = writeln!(
+                    self.buf,
+                    "/Span <</ActualText {}>> BDC",
+                    actual_text_string(actual)
+                );
+            }
+            t.show(&mut self.buf, p.transform, p.color, &p.code);
+            if span {
+                t.close_array(&mut self.buf);
+                self.buf.push_str("EMC\n");
+            }
+        }
+    }
+
+    /// Opens a text object in the state `gs`, unless one is open in it. A
+    /// `gs` cannot change in a text object without a `q` around it, so
+    /// another state starts a new object.
+    fn open_text(&mut self, gs: &ExtGState, color: Rgba8) {
+        let key = gs.key();
+        if self.text.as_ref().is_some_and(|t| t.gs != key) {
+            self.close_text();
+        }
+        if self.text.is_some() {
+            return;
+        }
+        let scoped = gs.needed();
+        if scoped {
+            self.buf.push_str("q\n");
+            self.emit_gstate(gs.clone());
+        }
+        self.set_color(color, "rg");
+        self.buf.push_str("BT\n");
+        self.text = Some(OpenText {
+            gs: key,
+            scoped,
+            color,
+            font: String::new(),
+            place: None,
+            pen: 0.0,
+            rise: 0.0,
+            array: false,
+            string: false,
+        });
+    }
+
+    /// Ends the open text object, and the `q` of its state. A text rise is
+    /// set back to 0, so that it does not move the text that follows.
+    fn close_text(&mut self) {
+        if let Some(mut t) = self.text.take() {
+            t.set_rise(&mut self.buf, 0.0);
+            t.close_array(&mut self.buf);
+            self.buf.push_str("ET\n");
+            if t.scoped {
+                self.buf.push_str("Q\n");
+            }
+        }
     }
 
     /// Writes the dash pattern. A pattern with no positive entry is a solid
@@ -562,6 +900,7 @@ impl Device for PageDevice<'_> {
         if path.is_empty() {
             return;
         }
+        self.end_text();
         let g = ExtGState {
             fill_alpha: Some(f64::from(paint.color.a) / 255.0),
             blend: paint.blend,
@@ -587,6 +926,7 @@ impl Device for PageDevice<'_> {
         if path.is_empty() {
             return;
         }
+        self.end_text();
         let g = ExtGState {
             stroke_alpha: Some(f64::from(paint.color.a) / 255.0),
             blend: paint.blend,
@@ -635,6 +975,7 @@ impl Device for PageDevice<'_> {
             self.log("pdfwrite: image embed failed: pdfwrite: empty image");
             return;
         };
+        self.end_text();
         let name = format!("Im{}", self.res.images.len());
         self.res.images.push((name.clone(), encoded));
         self.buf.push_str("q\n");
@@ -664,7 +1005,8 @@ impl Device for PageDevice<'_> {
             self.fill_glyph_outline(g);
             return;
         };
-        let Some(code) = self.embed.code(face, g.gid) else {
+        let embed = self.embed;
+        let Some(code) = embed.code(face, g.gid) else {
             self.log(&format!(
                 "pdfwrite: glyph {} not embeddable as text; drawing outline",
                 g.gid
@@ -672,7 +1014,6 @@ impl Device for PageDevice<'_> {
             self.fill_glyph_outline(g);
             return;
         };
-        let (font, code, one_byte) = (code.font.to_string(), code.code, code.one_byte);
         // The alpha and the blend mode of the text apply (rule
         // pdf-text-alpha).
         let gs = ExtGState {
@@ -680,34 +1021,32 @@ impl Device for PageDevice<'_> {
             blend: g.blend,
             ..ExtGState::default()
         };
-        let scope = gs.needed();
-        if scope {
-            self.buf.push_str("q\n");
-            self.emit_gstate(gs);
+        // A glyph with characters starts a cluster; the glyphs with none
+        // that follow it (the marks, the other glyphs of the letter) are
+        // part of it (rule pdf-actual-text).
+        let joins =
+            g.chars.is_empty() && self.cluster.first().is_some_and(|p| p.gs.key() == gs.key());
+        if !joins {
+            self.flush_cluster();
+            self.cluster_text = g.chars.to_vec();
         }
-        self.set_color(g.color, "rg");
-        // The text matrix is the glyph transform; the font size is 1
-        // because the matrix holds the em scale.
-        let _ = writeln!(self.buf, "BT\n/{font} 1 Tf");
-        Self::write_matrix(&mut self.buf, g.transform, "Tm");
-        if one_byte {
-            let _ = writeln!(self.buf, "<{:02X}> Tj", code & 0xFF);
-        } else {
-            let _ = writeln!(self.buf, "<{code:04X}> Tj");
-        }
-        self.buf.push_str("ET\n");
-        if scope {
-            self.buf.push_str("Q\n");
-        }
+        self.cluster.push(PendingGlyph {
+            code,
+            transform: g.transform,
+            color: g.color,
+            gs,
+        });
     }
 
     fn fill_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
+        self.end_text();
         if !self.try_native_shading(shader, ctm, blend) {
             self.rasterize_shading(shader, ctm, blend);
         }
     }
 
     fn push_clip(&mut self, path: &Path, rule: FillRule) {
+        self.end_text();
         if path.is_empty() {
             // A clip to nothing hides what follows (rule pdf-empty-clip).
             self.buf.push_str("0 0 0 0 re\nW n\n");
@@ -739,6 +1078,7 @@ impl Device for PageDevice<'_> {
         clip_mask: Option<&GroupMask>,
         soft_mask: Option<&GroupMask>,
     ) {
+        self.end_text();
         self.groups.push(GroupFrame {
             buf: std::mem::take(&mut self.buf),
             res: std::mem::take(&mut self.res),
@@ -759,6 +1099,7 @@ impl Device for PageDevice<'_> {
         let Some(frame) = self.groups.pop() else {
             return;
         };
+        self.end_text();
         let (alpha, blend) = (frame.alpha, frame.blend);
         let (clip_mask, soft_mask) = (frame.clip_mask.as_ref(), frame.soft_mask.as_ref());
         // Close what the group left open.
@@ -819,6 +1160,7 @@ impl Device for PageDevice<'_> {
     }
 
     fn save(&mut self) {
+        self.end_text();
         self.buf.push_str("q\n");
         self.clip_stack.push(self.clip_rect);
     }
@@ -827,6 +1169,7 @@ impl Device for PageDevice<'_> {
         // A restore with no save (in this group) does nothing, so no `Q`
         // has no `q`.
         if let Some(c) = self.clip_stack.pop() {
+            self.end_text();
             self.buf.push_str("Q\n");
             self.clip_rect = c;
         }
@@ -1206,6 +1549,81 @@ mod tests {
         });
         let (c, _) = d.finish();
         assert!(c.contains("1 2 m\n3 2 l\n3 4 l\nh\n"), "{c}");
+    }
+
+    /// Glyphs with the same state share one text object; another alpha
+    /// starts a new one in its own `q`, and the end of the content closes
+    /// the last one.
+    #[test]
+    fn text_object_ends_at_a_new_alpha() {
+        let face =
+            Arc::new(Face::load_standard("Helvetica", omnidoc_font::Style::default()).unwrap());
+        let gid = face.gid('A' as u32).unwrap() as u16;
+        let mut e = FontEmbedder::default();
+        e.use_glyph(&face, gid, &['A']);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        let glyph = |x: f64, a: u8| GlyphRef {
+            face: face.as_ref(),
+            gid,
+            chars: &['A'],
+            transform: Matrix::translate(x, 0.0),
+            advance: 1.0,
+            color: red(a),
+            blend: BlendMode::Normal,
+        };
+        d.draw_glyph(&glyph(0.0, 255));
+        d.draw_glyph(&glyph(2.0, 255));
+        d.draw_glyph(&glyph(4.0, 128));
+        let (c, _) = d.finish();
+        assert_eq!(
+            c,
+            "1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 0 0 Tm\n[<00>-1333<00>] TJ\nET\n\
+             q\n/GS0 gs\n1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 4 0 Tm\n[<00>] TJ\nET\nQ\n"
+        );
+    }
+
+    /// A glyph whose code maps to its characters is plain text. A cluster
+    /// of two glyphs is two spans: the wider glyph (the base) has the
+    /// characters, the other one none. A glyph that maps to other
+    /// characters has its own.
+    #[test]
+    fn clusters_have_their_actual_text() {
+        let face =
+            Arc::new(Face::load_standard("Helvetica", omnidoc_font::Style::default()).unwrap());
+        let gid = |c: char| face.gid(c as u32).unwrap() as u16;
+        let mut e = FontEmbedder::default();
+        e.use_glyph(&face, gid('m'), &['m']);
+        e.use_glyph(&face, gid('i'), &['i']);
+        let mut d = PageDevice::new(10.0, 10.0, &e);
+        let glyph = |c: char, chars: &'static [char]| GlyphRef {
+            face: face.as_ref(),
+            gid: gid(c),
+            chars,
+            transform: Matrix::IDENTITY,
+            advance: 1.0,
+            color: red(255),
+            blend: BlendMode::Normal,
+        };
+        d.draw_glyph(&glyph('m', &['m']));
+        d.draw_glyph(&glyph('i', &['\u{0628}']));
+        d.draw_glyph(&glyph('m', &[]));
+        d.draw_glyph(&glyph('i', &['x']));
+        let (c, _) = d.finish();
+        let spans: Vec<&str> = c.lines().filter(|l| l.ends_with("BDC")).collect();
+        assert_eq!(
+            spans,
+            [
+                "/Span <</ActualText ()>> BDC",
+                "/Span <</ActualText <FEFF0628>>> BDC",
+                "/Span <</ActualText <FEFF0078>>> BDC",
+            ],
+            "{c}"
+        );
+        assert_eq!(c.matches("EMC").count(), 3, "{c}");
+        assert!(
+            c.starts_with("1 0 0 rg\nBT\n/F0 1 Tf\n1 0 0 1 0 0 Tm\n[<00>"),
+            "{c}"
+        );
     }
 
     #[test]
