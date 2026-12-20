@@ -524,7 +524,19 @@ bullet's design rationale is in its PR:
   preferring a larger one so the image is downscaled rather than enlarged; these do NOT scale like
   outlines. A `.ttc` collection resolves its first face's tables. Emoji in ordinary prose reach an
   **installed** colour font through the script-fallback chain (Apple Color Emoji, Segoe UI Emoji,
-  Noto Color Emoji…), because a colour emoji font is far too large to bundle. On a host with none,
+  Noto Color Emoji…), because a colour emoji font is far too large to bundle. An emoji sequence
+  (a ZWJ sequence, a flag, a skin tone, a keycap, U+FE0F; one UAX #29 extended grapheme cluster
+  of at most 32 characters) takes one font for the whole cluster and is shaped there, so the
+  font's ligature draws it as one glyph. The fonts are the face of the run if it has the first
+  character, its fallback in the family list, then the emoji fonts; with U+FE0F or a keycap, an
+  author font with a colour glyph for the first character, then the emoji fonts, then the other
+  author fonts. The first one whose shaping gives no `.notdef` wins; with none, each character
+  takes its own font. Each cluster is scanned once. A bitmap glyph is drawn upright
+  (the top row of its PNG at the top) and turns with its glyph. A face holds its font
+  file once: the colour tables are ranges of it, an installed collection face is read table by
+  table, and each installed file is one face for all styles and lookups, so the memory of emoji
+  text is about the size of the emoji font (192 MB for Apple Color Emoji), not a multiple of it. On
+  a host with none,
   the run degrades to the missing-glyph path. A colour glyph keeps the FONT's palette rather than
   the CSS `color`, unless the font opts a layer into the foreground via the palette sentinel.
   Showcase §36. Not modeled: **sweep (conic) gradients** and **composite paints**, refused as a
@@ -724,7 +736,14 @@ bullet's design rationale is in its PR:
   Bundled mode (`OpenOptions::bundled_fonts`) skips installed fonts, unless the caller supplies a provider,
   but keeps the supplied directory. A directory face serves every style (no bold/italic
   selection). The directory skips font collections (`.ttc`, `.otc`) and unreadable files with a log. Answers cache
-  per (rune, family list, style). A fallback glyph carries the face it resolved from, since a GID is
+  per (rune, family list, style). The installed font files that a document loads are bounded by
+  `OpenOptions::installed_font_budget` (default 512 MiB, each file counted once): a file that does
+  not fit is skipped with one log line for each file, and the lookup goes on as if the family were
+  not installed. A provider that implements `SystemFontProvider::locate` (the disk, installed and
+  chain providers do) names the file and face before the read: each file is read one time for a
+  document, in all styles, and a file over the budget is not read. A provider with no `locate`
+  is read for each family and style, and its files are compared by their bytes.
+  A fallback glyph carries the face it resolved from, since a GID is
   only meaningful against its own face.
 - **Vertical font metrics** (`crates/font` `program.rs`, `face.rs`): `Face::glyph_v_advance` and
   `Face::v_metrics` expose `vmtx`/`vhea` alongside the horizontal `glyph_advance`/`metrics`, for
@@ -929,7 +948,15 @@ bullet's design rationale is in its PR:
 **HTML/DOCX → PDF writer** (`crates/pdfwrite`, the crate `omnidoc-pdfwrite`; `Document::write_pdf`, `PdfOptions`):
 
 - A second `Device` (`PageDevice`) that emits a real PDF with **selectable/searchable text**. TrueType goes
-  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`; the bundled substitutes
+  out as Type0/Identity-H CIDFontType2 with a glyf-subsetted `/FontFile2`. An embedded SFNT has no
+  colour or bitmap tables (`sbix`, `CBDT`/`CBLC`, `COLR`/`CPAL`, `SVG `, `EBDT`/`EBLC`/`EBSC`,
+  `bdat`/`bloc`, and `bhed` beside a `head`): a reader draws only outlines, and the writer draws
+  colour glyphs itself. A rebuilt SFNT has a correct `head.checkSumAdjustment`. Equal images
+  are one image object in the file (a repeated emoji, a logo on each page), up to 32 MiB of
+  distinct images kept to compare; after that, an image is written again for each page. The image
+  of a colour glyph is decoded and encoded one time for each document (up to 32 MiB). A colour
+  glyph is also text in render mode 3 (not seen), so an emoji extracts and is found by a search;
+  a bitmap-only emoji font (CBDT) is embedded with empty glyphs for its codes and ToUnicode. The bundled substitutes
   go out as simple `/Type1` with `/FontFile` (codes in the order of first use, at most 256); an
   OpenType CFF face goes out as `/FontFile3 /OpenType`. Every face carries `/ToUnicode`. Pages are painted
   on `PdfOptions::workers` threads, and the output does not change with the number of threads.
@@ -1068,7 +1095,8 @@ bullet's design rationale is in its PR:
   whitespace, auto-selected between them (one table for each page). It all lowers to a synthetic box tree the Markdown
   writer reuses. The HTML writer serializes the box tree to HTML with native
   `colspan`/`rowspan`. The first writer that asks for the tree of a PDF document makes it (lazy
-  extraction, held in a `OnceLock`). ToUnicode CMaps
+  extraction, held in a `OnceLock`). A `/ToUnicode` code that maps to more than one character
+  (a ligature `fi`, an emoji sequence) gives each of them, in the extent of its glyph. ToUnicode CMaps
   (Type0/CID text), font weight/slant, and scanned-PDF OCR are follow-ups.
 - **Line grouping**: the glyphs are sorted by baseline and then x, and a glyph joins a line when
   its baseline is within the tolerance of the largest font size of the line. So near lines do not

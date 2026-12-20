@@ -7,12 +7,14 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use omnidoc_render::{Path, Point};
+use skrifa::font::{Blob, Kind};
 use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::tables::os2::SelectionFlags;
 use skrifa::raw::{FontRef, TableProvider};
-use skrifa::{font::Kind, DrawMemory, Font, GlyphId, PathSink, ScalerFont, Tag};
+use skrifa::{DrawMemory, Font, GlyphId, PathSink, ScalerFont, Tag};
 
 use crate::glyf::{GlyfTables, Seg};
 use crate::glyph_names::glyph_to_rune;
@@ -38,8 +40,9 @@ pub struct UnsupportedFontProgram;
 pub struct Program {
     kind: ProgramKind,
     font: Font,
-    /// The font file, for the raw SFNT tables.
-    data: std::sync::Arc<[u8]>,
+    /// The font file, for the raw SFNT tables. `font` reads the same
+    /// buffer, so the program holds one copy of the file.
+    data: Arc<Vec<u8>>,
     /// Units per em; always above 0.
     upm: f64,
     num_glyphs: u32,
@@ -84,8 +87,15 @@ impl PathSink for Collect {
 impl Program {
     /// Parses a font program of the given kind.
     pub fn parse(data: &[u8], kind: ProgramKind) -> Result<Program, UnsupportedFontProgram> {
-        let data: std::sync::Arc<[u8]> = data.into();
-        let font = Font::new(data.to_vec(), 0).ok_or(UnsupportedFontProgram)?;
+        Program::parse_vec(data.to_vec(), kind)
+    }
+
+    /// Parses a font program of the given kind, and keeps `data` with no
+    /// copy.
+    pub fn parse_vec(data: Vec<u8>, kind: ProgramKind) -> Result<Program, UnsupportedFontProgram> {
+        let data = Arc::new(data);
+        let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = data.clone();
+        let font = Font::new(Blob::Shared(shared), 0).ok_or(UnsupportedFontProgram)?;
         let matches = matches!(
             (kind, font.kind()),
             (ProgramKind::TrueType, Kind::Sfnt(..))
@@ -194,6 +204,23 @@ impl Program {
     /// The bytes of the font program.
     pub fn data(&self) -> &[u8] {
         &self.data
+    }
+
+    /// The bytes of the font program, to share with the tables that a face
+    /// keeps.
+    pub(crate) fn shared_data(&self) -> &Arc<Vec<u8>> {
+        &self.data
+    }
+
+    /// The byte buffers that the program holds: its own, and the one that
+    /// the shaper reads.
+    #[cfg(test)]
+    pub(crate) fn buffers(&self) -> Vec<&[u8]> {
+        let mut out = vec![self.data()];
+        if let skrifa::font::Source::Blob(blob) = self.font.source() {
+            out.push(blob.as_ref());
+        }
+        out
     }
 
     fn sfnt(&self) -> Option<FontRef<'_>> {

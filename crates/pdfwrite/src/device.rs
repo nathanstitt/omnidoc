@@ -7,13 +7,13 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use omnidoc_font::Face;
 use omnidoc_render::{
-    AlphaKind, AlphaMask, BlendMode, Device, FillPaint, FillRule, GlyphRef, GroupMask, IRect,
-    LineCap, LineJoin, MaskPath, Matrix, Path, Pixmap, Rgba8, Segment, Shader, ShadingDesc,
-    StrokePaint,
+    AlphaKind, AlphaMask, BlendMode, Device, FillPaint, FillRule, GlyphImage, GlyphImageKey,
+    GlyphRef, GroupMask, IRect, LineCap, LineJoin, MaskPath, Matrix, Path, Pixmap, Rgba8, Segment,
+    Shader, ShadingDesc, StrokePaint,
 };
 
 use crate::font::{FontEmbedder, GlyphCode};
@@ -26,6 +26,7 @@ const MAX_PIXELS: u64 = 1 << 27;
 
 /// An image as its XObject holds it: the RGB samples and, if a pixel is not
 /// opaque, the alpha, each compressed.
+#[derive(PartialEq, Eq, Hash)]
 pub(crate) struct EncodedImage {
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -91,10 +92,114 @@ impl ExtGState {
 /// The resources that one content stream refers to, by name.
 #[derive(Default)]
 pub(crate) struct Resources {
-    pub(crate) images: Vec<(String, EncodedImage)>,
+    pub(crate) images: Vec<(String, Arc<EncodedImage>)>,
+    /// The index in `images` of each image, by a hash of its content.
+    /// Add an image with [`Resources::add_image`], which keeps it.
+    pub(crate) image_index: HashMap<u64, Vec<usize>>,
     pub(crate) shadings: Vec<(String, Dict)>,
     pub(crate) ext_gstates: Vec<(String, ExtGState)>,
     pub(crate) forms: Vec<PendingForm>,
+}
+
+impl Resources {
+    /// The name of an image. An image equal to one that the content drew
+    /// before has the name of that one: a colour glyph (an emoji) is an
+    /// image, and a line of one emoji draws the same image again and again.
+    pub(crate) fn add_image(&mut self, img: EncodedImage) -> String {
+        let key = content_hash(&img);
+        self.add_shared_image(Arc::new(img), key)
+    }
+
+    /// [`Resources::add_image`] for an image that is shared, with its
+    /// [`content_hash`].
+    fn add_shared_image(&mut self, img: Arc<EncodedImage>, key: u64) -> String {
+        let same = self.image_index.get(&key).and_then(|at| {
+            at.iter().find_map(|&i| {
+                self.images
+                    .get(i)
+                    .filter(|(_, e)| Arc::ptr_eq(e, &img) || **e == *img)
+            })
+        });
+        if let Some((name, _)) = same {
+            return name.clone();
+        }
+        let name = format!("Im{}", self.images.len());
+        self.image_index
+            .entry(key)
+            .or_default()
+            .push(self.images.len());
+        self.images.push((name.clone(), img));
+        name
+    }
+}
+
+/// The most bytes of encoded colour-glyph images that a document keeps.
+/// An image after that is decoded and encoded at each draw.
+const GLYPH_IMAGES_BUDGET: usize = 32 << 20;
+
+/// An encoded glyph image, its content hash, and its place relative to
+/// the pen.
+type KeptGlyphImage = (Arc<EncodedImage>, u64, Matrix);
+
+/// The colour-glyph images of one document, encoded, so that a glyph that
+/// the pages draw again (an emoji on each line) is decoded and encoded
+/// one time. The pages paint at the same time, so they share it through a
+/// lock. A glyph with no image is kept as `None`.
+#[derive(Default)]
+pub(crate) struct GlyphImages {
+    state: Mutex<GlyphImagesState>,
+}
+
+#[derive(Default)]
+struct GlyphImagesState {
+    images: HashMap<GlyphImageKey, Option<KeptGlyphImage>>,
+    bytes: usize,
+}
+
+impl GlyphImages {
+    fn lock(&self) -> std::sync::MutexGuard<'_, GlyphImagesState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The image of `key`: the kept one, or the one that `decode` gives,
+    /// encoded. The lock is not held while the image decodes, so two pages
+    /// can decode the same new glyph one time each.
+    fn get(
+        &self,
+        key: GlyphImageKey,
+        decode: &mut dyn FnMut() -> Option<GlyphImage>,
+    ) -> Option<KeptGlyphImage> {
+        if let Some(kept) = self.lock().images.get(&key) {
+            return kept.clone();
+        }
+        let made = decode().and_then(|gi| {
+            let encoded = encode_image(&gi.img)?;
+            let hash = content_hash(&encoded);
+            Some((Arc::new(encoded), hash, gi.local))
+        });
+        let size = made.as_ref().map_or(0, |(e, _, _)| {
+            e.rgb.len() + e.alpha.as_ref().map_or(0, Vec::len)
+        });
+        let mut state = self.lock();
+        if state
+            .bytes
+            .checked_add(size)
+            .is_some_and(|n| n <= GLYPH_IMAGES_BUDGET)
+        {
+            state.bytes += size;
+            state.images.insert(key, made.clone());
+        }
+        made
+    }
+}
+
+/// A hash of the content of an image, to find an equal image fast. Equal
+/// images are then compared in full.
+pub(crate) fn content_hash(img: &EncodedImage) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    img.hash(&mut h);
+    h.finish()
 }
 
 /// A Form XObject that is not written yet: a transparency group or the
@@ -216,6 +321,10 @@ struct OpenText {
     /// the graphics state, not of the text object, so the end of the
     /// object sets it back to 0.
     rise: f64,
+    /// The render mode is 3 (no paint), from a `3 Tr`. Like the rise, it
+    /// is a part of the graphics state, so the end of the object sets it
+    /// back to 0.
+    hidden: bool,
     /// A `TJ` array is open, and a string in it.
     array: bool,
     string: bool,
@@ -301,9 +410,22 @@ impl OpenText {
         }
     }
 
-    /// Shows one glyph: a `rg`, `Tf`, `Tm` or `Ts` when it needs one, an
-    /// adjustment when it is not at the pen, then its code.
-    fn show(&mut self, buf: &mut String, m: Matrix, color: Rgba8, code: &GlyphCode<'_>) {
+    /// Sets the render mode: 3 (no paint) if `hidden`, else 0.
+    fn set_hidden(&mut self, buf: &mut String, hidden: bool) {
+        if hidden != self.hidden {
+            self.close_array(buf);
+            buf.push_str(if hidden { "3 Tr\n" } else { "0 Tr\n" });
+            self.hidden = hidden;
+        }
+    }
+
+    /// Shows one glyph: a `Tr`, `rg`, `Tf`, `Tm` or `Ts` when it needs
+    /// one, an adjustment when it is not at the pen, then its code. A
+    /// glyph that is not seen keeps the colour of the object.
+    fn show(&mut self, buf: &mut String, p: &PendingGlyph<'_>) {
+        let (m, code) = (p.transform, &p.code);
+        self.set_hidden(buf, p.hidden);
+        let color = if p.hidden { self.color } else { p.color };
         if color != self.color {
             self.close_array(buf);
             write_color(buf, color, "rg");
@@ -384,6 +506,8 @@ pub(crate) struct PageDevice<'e> {
     /// characters (rule pdf-actual-text).
     cluster: Vec<PendingGlyph<'e>>,
     cluster_text: Vec<char>,
+    /// The glyph images of the document, if the pages share them.
+    glyph_images: Option<&'e GlyphImages>,
 }
 
 /// A glyph that waits for the end of its cluster.
@@ -392,6 +516,9 @@ struct PendingGlyph<'e> {
     transform: Matrix,
     color: Rgba8,
     gs: ExtGState,
+    /// Text that is not seen (render mode 3): a colour glyph that is
+    /// painted as an image or as layers, written so that it extracts.
+    hidden: bool,
 }
 
 /// The characters as a text string: UTF-16BE with its byte order mark, in
@@ -414,6 +541,7 @@ fn actual_text_string(text: &[char]) -> String {
 impl<'e> PageDevice<'e> {
     pub(crate) fn new(w_pt: f64, h_pt: f64, embed: &'e FontEmbedder) -> Self {
         Self {
+            glyph_images: None,
             buf: String::new(),
             w_pt,
             h_pt,
@@ -429,6 +557,26 @@ impl<'e> PageDevice<'e> {
             cluster: Vec::new(),
             cluster_text: Vec::new(),
         }
+    }
+
+    /// The device keeps the colour-glyph images in `images`, which the
+    /// pages of the document share.
+    pub(crate) fn with_glyph_images(mut self, images: &'e GlyphImages) -> Self {
+        self.glyph_images = Some(images);
+        self
+    }
+
+    /// Draws the image XObject `name` through `ctm`.
+    fn draw_named_image(&mut self, name: &str, ctm: Matrix, alpha: f64, blend: BlendMode) {
+        self.buf.push_str("q\n");
+        self.emit_gstate(ExtGState {
+            fill_alpha: Some(alpha),
+            blend,
+            ..ExtGState::default()
+        });
+        Self::write_matrix(&mut self.buf, ctm, "cm");
+        let _ = writeln!(self.buf, "/{name} Do");
+        self.buf.push_str("Q\n");
     }
 
     /// The content and its resources. A group that is still open is
@@ -586,7 +734,7 @@ impl<'e> PageDevice<'e> {
                     actual_text_string(actual)
                 );
             }
-            t.show(&mut self.buf, p.transform, p.color, &p.code);
+            t.show(&mut self.buf, p);
             if span {
                 t.close_array(&mut self.buf);
                 self.buf.push_str("EMC\n");
@@ -620,22 +768,52 @@ impl<'e> PageDevice<'e> {
             place: None,
             pen: 0.0,
             rise: 0.0,
+            hidden: false,
             array: false,
             string: false,
         });
     }
 
-    /// Ends the open text object, and the `q` of its state. A text rise is
-    /// set back to 0, so that it does not move the text that follows.
+    /// Ends the open text object, and the `q` of its state. A text rise and
+    /// a render mode are set back to 0, so that they do not change the text
+    /// that follows.
     fn close_text(&mut self) {
         if let Some(mut t) = self.text.take() {
             t.set_rise(&mut self.buf, 0.0);
+            t.set_hidden(&mut self.buf, false);
             t.close_array(&mut self.buf);
             self.buf.push_str("ET\n");
             if t.scoped {
                 self.buf.push_str("Q\n");
             }
         }
+    }
+
+    /// Adds a glyph to the cluster that waits to be written.
+    fn queue_glyph(&mut self, g: &GlyphRef<'_>, code: GlyphCode<'e>, hidden: bool) {
+        // The alpha and the blend mode of the text apply (rule
+        // pdf-text-alpha).
+        let gs = ExtGState {
+            fill_alpha: Some(f64::from(g.color.a) / 255.0),
+            blend: g.blend,
+            ..ExtGState::default()
+        };
+        // A glyph with characters starts a cluster; the glyphs with none
+        // that follow it (the marks, the other glyphs of the letter) are
+        // part of it (rule pdf-actual-text).
+        let joins =
+            g.chars.is_empty() && self.cluster.first().is_some_and(|p| p.gs.key() == gs.key());
+        if !joins {
+            self.flush_cluster();
+            self.cluster_text = g.chars.to_vec();
+        }
+        self.cluster.push(PendingGlyph {
+            code,
+            transform: g.transform,
+            color: g.color,
+            gs,
+            hidden,
+        });
     }
 
     /// Writes the dash pattern. A pattern with no positive entry is a solid
@@ -798,7 +976,7 @@ impl<'e> PageDevice<'e> {
                 data,
             };
             if let Some(img) = encode_image(&gray) {
-                res.images.push(("Im0".into(), img));
+                let image = res.add_image(img);
                 let (x, y) = (f64::from(r.min_x), f64::from(r.min_y));
                 let (wf, hf) = (f64::from(w), f64::from(h));
                 // Top row first, as in rasterize_shading (rule
@@ -807,7 +985,7 @@ impl<'e> PageDevice<'e> {
                     .then(Matrix::scale(wf, hf))
                     .then(Matrix::translate(x, y));
                 Self::write_matrix(&mut content, place, "cm");
-                content.push_str("/Im0 Do\n");
+                let _ = writeln!(content, "/{image} Do");
                 bbox = [x, y, x + wf, y + hf];
             }
         }
@@ -976,17 +1154,44 @@ impl Device for PageDevice<'_> {
             return;
         };
         self.end_text();
-        let name = format!("Im{}", self.res.images.len());
-        self.res.images.push((name.clone(), encoded));
-        self.buf.push_str("q\n");
-        self.emit_gstate(ExtGState {
-            fill_alpha: Some(alpha),
-            blend,
-            ..ExtGState::default()
-        });
-        Self::write_matrix(&mut self.buf, ctm, "cm");
-        let _ = writeln!(self.buf, "/{name} Do");
-        self.buf.push_str("Q\n");
+        let name = self.res.add_image(encoded);
+        self.draw_named_image(&name, ctm, alpha, blend);
+    }
+
+    fn draw_glyph_image(
+        &mut self,
+        key: GlyphImageKey,
+        place: Matrix,
+        decode: &mut dyn FnMut() -> Option<GlyphImage>,
+    ) -> bool {
+        let Some(images) = self.glyph_images else {
+            let Some(gi) = decode() else {
+                return false;
+            };
+            self.draw_image(&gi.img, gi.local.then(place), 1.0, BlendMode::Normal);
+            return true;
+        };
+        let Some((encoded, hash, local)) = images.get(key, decode) else {
+            return false;
+        };
+        self.end_text();
+        let name = self.res.add_shared_image(encoded, hash);
+        self.draw_named_image(&name, local.then(place), 1.0, BlendMode::Normal);
+        true
+    }
+
+    /// Writes the glyph as text in render mode 3 (no fill, no stroke), in
+    /// the text run, so that the text of a colour glyph extracts and is
+    /// found by a search. A glyph with no code (a face that cannot be
+    /// embedded) has none.
+    fn draw_hidden_glyph(&mut self, g: &GlyphRef<'_>) {
+        let Some(face) = g.face.as_any().downcast_ref::<Face>() else {
+            return;
+        };
+        let embed = self.embed;
+        if let Some(code) = embed.code(face, g.gid) {
+            self.queue_glyph(g, code, true);
+        }
     }
 
     fn fill_glyph(&mut self, outline: &Path, color: Rgba8, blend: BlendMode) {
@@ -1014,28 +1219,7 @@ impl Device for PageDevice<'_> {
             self.fill_glyph_outline(g);
             return;
         };
-        // The alpha and the blend mode of the text apply (rule
-        // pdf-text-alpha).
-        let gs = ExtGState {
-            fill_alpha: Some(f64::from(g.color.a) / 255.0),
-            blend: g.blend,
-            ..ExtGState::default()
-        };
-        // A glyph with characters starts a cluster; the glyphs with none
-        // that follow it (the marks, the other glyphs of the letter) are
-        // part of it (rule pdf-actual-text).
-        let joins =
-            g.chars.is_empty() && self.cluster.first().is_some_and(|p| p.gs.key() == gs.key());
-        if !joins {
-            self.flush_cluster();
-            self.cluster_text = g.chars.to_vec();
-        }
-        self.cluster.push(PendingGlyph {
-            code,
-            transform: g.transform,
-            color: g.color,
-            gs,
-        });
+        self.queue_glyph(g, code, false);
     }
 
     fn fill_shading(&mut self, shader: &dyn Shader, ctm: Matrix, blend: BlendMode) {
@@ -1221,6 +1405,7 @@ impl Device for PageDevice<'_> {
         }
         let (w, h) = (f64::from(size.0), f64::from(size.1));
         let mut scratch = PageDevice::new(w, h, self.embed);
+        scratch.glyph_images = self.glyph_images;
         paint(&mut scratch);
         let (content, res) = scratch.finish();
         let forms = &mut self.res.forms;
@@ -1285,6 +1470,86 @@ mod tests {
             b: 0,
             a,
         }
+    }
+
+    // The image of a colour glyph is decoded and encoded one time for a
+    // document, however many times the pages draw it.
+    #[test]
+    fn glyph_image_is_decoded_once() {
+        let e = FontEmbedder::default();
+        let images = GlyphImages::default();
+        let key = |gid| GlyphImageKey {
+            face: 1,
+            gid,
+            size_bits: 12f64.to_bits(),
+        };
+        let mut img = Pixmap::new(2, 2, AlphaKind::Straight);
+        img.data.fill(200);
+        let mut decodes = 0;
+        let mut empty = 0;
+        for _page in 0..2 {
+            let mut d = PageDevice::new(10.0, 10.0, &e).with_glyph_images(&images);
+            for i in 0..5 {
+                let place = Matrix::translate(f64::from(i), 0.0);
+                assert!(d.draw_glyph_image(key(5), place, &mut || {
+                    decodes += 1;
+                    Some(GlyphImage {
+                        img: img.clone(),
+                        local: Matrix::IDENTITY,
+                    })
+                }));
+                // A glyph with no image is not asked again either.
+                assert!(!d.draw_glyph_image(key(6), place, &mut || {
+                    empty += 1;
+                    None
+                }));
+            }
+            let (c, res) = d.finish();
+            assert_eq!(res.images.len(), 1);
+            assert_eq!(c.matches("/Im0 Do").count(), 5);
+        }
+        assert_eq!((decodes, empty), (1, 1));
+    }
+
+    // A colour glyph is also text in render mode 3, in the run of the text
+    // around it: a `Tr` changes the mode in the one text object, and the
+    // mode is 0 again at its end. A glyph with no code has no text.
+    #[test]
+    fn hidden_glyph_is_render_mode_3() {
+        let font = include_bytes!("../../font/assets/gofont/Go-Regular.ttf");
+        let face = Arc::new(Face::load_sfnt(font).unwrap());
+        let gid = u16::try_from(face.gid(u32::from('A')).unwrap()).unwrap();
+        let mut e = FontEmbedder::default();
+        e.use_glyph(&face, gid, &['A']);
+        let mut d = PageDevice::new(100.0, 100.0, &e);
+        let glyph = |gid, x| GlyphRef {
+            face: &*face,
+            gid,
+            chars: &['A'],
+            transform: Matrix {
+                a: 10.0,
+                d: -10.0,
+                e: x,
+                f: 50.0,
+                ..Matrix::IDENTITY
+            },
+            advance: 0.0,
+            color: red(255),
+            blend: BlendMode::Normal,
+        };
+        d.draw_glyph(&glyph(gid, 0.0));
+        d.draw_hidden_glyph(&glyph(gid, 20.0));
+        d.draw_hidden_glyph(&glyph(gid + 1, 30.0));
+        d.draw_glyph(&glyph(gid, 40.0));
+        d.draw_hidden_glyph(&glyph(gid, 60.0));
+        let (c, _) = d.finish();
+        assert_eq!(c.matches("BT\n").count(), 1, "{c}");
+        assert_eq!(c.matches(" Tm\n").count(), 1, "{c}");
+        assert_eq!(c.matches("3 Tr\n").count(), 2, "{c}");
+        assert_eq!(c.matches("0 Tr\n").count(), 2, "{c}");
+        assert_eq!(c.matches(&format!("{gid:04X}")).count(), 4, "{c}");
+        assert!(!c.contains(" gs\n") && !c.contains("q\n"), "{c}");
+        assert!(c.ends_with("0 Tr\nET\n"), "{c}");
     }
 
     #[test]

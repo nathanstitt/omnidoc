@@ -1,6 +1,7 @@
 //! Font providers: a directory of font files, and the fonts of the
 //! operating system.
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use omnidoc_font::{Face, Provider};
@@ -17,6 +18,41 @@ pub trait SystemFontProvider: Send + Sync {
     fn as_provider(&self) -> Option<&dyn Provider> {
         None
     }
+
+    /// The file that [`Provider::load_styled`] of [`as_provider`] gives for
+    /// a family and style, found with no read of the file. The face cache
+    /// uses it to share one face for each file, and to apply its budget,
+    /// before it reads a file that can be hundreds of megabytes. The
+    /// default is [`Located::Unknown`]: the cache then reads the file and
+    /// compares its bytes.
+    ///
+    /// [`as_provider`]: SystemFontProvider::as_provider
+    fn locate(&self, family: &str, bold: bool, italic: bool) -> Located {
+        let _ = (family, bold, italic);
+        Located::Unknown
+    }
+}
+
+/// A face of a font file, as a provider finds it before it reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FontId {
+    /// The file.
+    pub path: PathBuf,
+    /// The face in a collection; 0 for a file of one face.
+    pub index: u32,
+    /// The bytes that the provider gives for the face.
+    pub len: u64,
+}
+
+/// What [`SystemFontProvider::locate`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Located {
+    /// The provider gives this face.
+    Found(FontId),
+    /// The provider has no face for the family.
+    Missing,
+    /// The provider cannot tell which file it gives with no read.
+    Unknown,
 }
 
 /// The font file extensions, in the order in which a name is tried.
@@ -49,27 +85,20 @@ fn style_candidates(family: &str, bold: bool, italic: bool) -> Vec<String> {
     suffixes.iter().map(|s| format!("{f}{s}")).collect()
 }
 
-impl Provider for DiskFontProvider {
-    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
-        style_candidates(family, bold, italic)
-            .iter()
-            .find_map(|name| self.load_local(name))
-    }
-}
-
-impl SystemFontProvider for DiskFontProvider {
-    fn load_local(&self, name: &str) -> Option<Vec<u8>> {
+impl DiskFontProvider {
+    /// The file of a `local()` name: the lowercase name with each
+    /// extension, then each file of the directory with no regard to case.
+    fn local_path(&self, name: &str) -> Option<PathBuf> {
         if self.dir.as_os_str().is_empty() || name.is_empty() {
             return None;
         }
         let want = to_lower(name.trim());
-        // The lowercase name with each extension, then each file of the
-        // directory with no regard to case.
-        if let Some(data) = FONT_EXTS
+        if let Some(path) = FONT_EXTS
             .iter()
-            .find_map(|ext| std::fs::read(self.dir.join(format!("{want}{ext}"))).ok())
+            .map(|ext| self.dir.join(format!("{want}{ext}")))
+            .find(|p| p.is_file())
         {
-            return Some(data);
+            return Some(path);
         }
         let mut names: Vec<String> = std::fs::read_dir(&self.dir)
             .ok()?
@@ -81,11 +110,45 @@ impl SystemFontProvider for DiskFontProvider {
         names
             .iter()
             .filter(|n| to_lower(n.rfind('.').map_or(n.as_str(), |i| &n[..i])) == want)
-            .find_map(|n| std::fs::read(self.dir.join(n)).ok())
+            .map(|n| self.dir.join(n))
+            .find(|p| p.is_file())
+    }
+
+    /// The file for a family and style.
+    fn styled_path(&self, family: &str, bold: bool, italic: bool) -> Option<PathBuf> {
+        style_candidates(family, bold, italic)
+            .iter()
+            .find_map(|name| self.local_path(name))
+    }
+}
+
+impl Provider for DiskFontProvider {
+    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+        std::fs::read(self.styled_path(family, bold, italic)?).ok()
+    }
+}
+
+impl SystemFontProvider for DiskFontProvider {
+    fn load_local(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.local_path(name)?).ok()
     }
 
     fn as_provider(&self) -> Option<&dyn Provider> {
         Some(self)
+    }
+
+    fn locate(&self, family: &str, bold: bool, italic: bool) -> Located {
+        let Some(path) = self.styled_path(family, bold, italic) else {
+            return Located::Missing;
+        };
+        match std::fs::metadata(&path) {
+            Ok(m) => Located::Found(FontId {
+                path,
+                index: 0,
+                len: m.len(),
+            }),
+            Err(_) => Located::Unknown,
+        }
     }
 }
 
@@ -110,6 +173,19 @@ impl SystemFontProvider for ChainFontProvider {
     fn as_provider(&self) -> Option<&dyn Provider> {
         Some(self)
     }
+
+    /// The file of the first provider that has the family, as
+    /// [`Provider::load_styled`] asks them. A provider that cannot tell
+    /// makes the answer unknown, since it may have the family.
+    fn locate(&self, family: &str, bold: bool, italic: bool) -> Located {
+        for p in self.0.iter().filter(|p| p.as_provider().is_some()) {
+            match p.locate(family, bold, italic) {
+                Located::Missing => {}
+                found_or_unknown => return found_or_unknown,
+            }
+        }
+        Located::Missing
+    }
 }
 
 /// The fonts that are installed on the system. The font list is made at
@@ -129,7 +205,9 @@ impl OsFontProvider {
     /// Reports whether a font file is the family that was requested. A
     /// file whose name cannot be read is accepted.
     fn declares_family(&self, data: &[u8], family: &str, filename: &str) -> bool {
-        let Some(declared) = Face::load_sfnt(data).ok().and_then(|f| f.family_name()) else {
+        // Only the `name` table is read: a face would parse the whole font
+        // and hold a second copy of it.
+        let Some(declared) = Face::sfnt_family_name(data) else {
             return true;
         };
         if family_matches(&declared, family) {
@@ -140,8 +218,9 @@ impl OsFontProvider {
     }
 }
 
-impl Provider for OsFontProvider {
-    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+impl OsFontProvider {
+    /// The file and the face in it for a family and style.
+    fn find(&self, family: &str, bold: bool, italic: bool) -> Option<(PathBuf, u32)> {
         let db = crate::scan::system_fonts();
         // A family name has no case.
         let wanted = to_lower(family.trim());
@@ -168,9 +247,16 @@ impl Provider for OsFontProvider {
         let fontdb::Source::File(path) = source else {
             return None;
         };
+        Some((path, index))
+    }
+}
+
+impl Provider for OsFontProvider {
+    fn load_styled(&self, family: &str, bold: bool, italic: bool) -> Option<Vec<u8>> {
+        let (path, index) = self.find(family, bold, italic)?;
         let filename = path.to_string_lossy().into_owned();
-        let data = match std::fs::read(&path) {
-            Ok(data) => data,
+        let mut file = match std::fs::File::open(&path) {
+            Ok(file) => file,
             Err(e) => {
                 self.log(|| format!("osfont: read {filename:?} for {family:?}: {e}"));
                 return None;
@@ -178,7 +264,7 @@ impl Provider for OsFontProvider {
         };
         // The callers read the first face of a file, so the face of a
         // collection that the query found becomes a file of its own.
-        let Some(data) = collection_face(data, index) else {
+        let Some(data) = collection_face(&mut file, index) else {
             self.log(|| format!("osfont: face {index} of {filename:?} cannot be read"));
             return None;
         };
@@ -187,47 +273,120 @@ impl Provider for OsFontProvider {
     }
 }
 
+/// Where the face of a font file is, from its header and table directory.
+enum FaceDirectory {
+    /// The file is not a collection: face 0 is the whole file, of this
+    /// length.
+    Whole(u64),
+    /// A face of a collection: the first 12 bytes of its directory and its
+    /// table records.
+    Collection { file_len: u64, dir: CollectionDir },
+}
+
+struct CollectionDir {
+    head: [u8; 12],
+    records: Vec<u8>,
+}
+
+impl CollectionDir {
+    fn header_len(&self) -> usize {
+        12 + self.records.len()
+    }
+
+    /// The length of the face as a file of its own, each table on a 4-byte
+    /// boundary.
+    fn size(&self) -> Option<usize> {
+        self.records
+            .chunks_exact(16)
+            .try_fold(self.header_len(), |n, rec| {
+                let len = usize::try_from(u32::from_be_bytes([rec[12], rec[13], rec[14], rec[15]]))
+                    .ok()?;
+                n.checked_add(len.checked_next_multiple_of(4)?)
+            })
+    }
+}
+
+/// Reads the header and the table directory of face `index`; no table.
+/// `None` if the face is not there.
+fn face_directory<R: Read + Seek>(r: &mut R, index: u32) -> Option<FaceDirectory> {
+    let file_len = r.seek(SeekFrom::End(0)).ok()?;
+    r.seek(SeekFrom::Start(0)).ok()?;
+    let mut head = [0u8; 12];
+    if file_len < 12 || r.read_exact(&mut head).is_err() || &head[..4] != b"ttcf" {
+        return (index == 0).then_some(FaceDirectory::Whole(file_len));
+    }
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    if index >= be32(&head, 8) {
+        return None;
+    }
+    let mut word = [0u8; 4];
+    r.seek(SeekFrom::Start(12 + 4 * u64::from(index))).ok()?;
+    r.read_exact(&mut word).ok()?;
+    r.seek(SeekFrom::Start(u64::from(be32(&word, 0)))).ok()?;
+    let mut dir = [0u8; 12];
+    r.read_exact(&mut dir).ok()?;
+    let num_tables = usize::from(u16::from_be_bytes([dir[4], dir[5]]));
+    let mut records = vec![0u8; 16 * num_tables];
+    r.read_exact(&mut records).ok()?;
+    Some(FaceDirectory::Collection {
+        file_len,
+        dir: CollectionDir { head: dir, records },
+    })
+}
+
+/// The length of face `index` of a font file as [`collection_face`] gives
+/// it, with no read of a table.
+fn collection_face_len<R: Read + Seek>(r: &mut R, index: u32) -> Option<u64> {
+    match face_directory(r, index)? {
+        FaceDirectory::Whole(len) => Some(len),
+        FaceDirectory::Collection { dir, .. } => u64::try_from(dir.size()?).ok(),
+    }
+}
+
 /// The face `index` of a font file as an SFNT of its own. A file that is
 /// not a collection (`ttcf`) is its face 0. For a collection, the table
 /// directory of the face and its tables are copied to a new file, each
 /// table on a 4-byte boundary (OpenType, "Font Collections"). `None` if the
 /// face is not there or its directory points past the end of the file.
-fn collection_face(data: Vec<u8>, index: u32) -> Option<Vec<u8>> {
-    if data.get(..4) != Some(b"ttcf") {
-        return (index == 0).then_some(data);
-    }
-    let be16 = |at: usize| -> Option<usize> {
-        let b = data.get(at..at.checked_add(2)?)?;
-        Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
+///
+/// Only the tables of the face are read, into the one buffer that is the
+/// answer. An emoji collection is about 200 MB: to read the whole file and
+/// then copy a face out of it holds two or three copies at one time.
+fn collection_face<R: Read + Seek>(r: &mut R, index: u32) -> Option<Vec<u8>> {
+    let be32 = |b: &[u8], at: usize| u32::from_be_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    let (file_len, dir) = match face_directory(r, index)? {
+        FaceDirectory::Whole(file_len) => {
+            r.seek(SeekFrom::Start(0)).ok()?;
+            let mut data = Vec::with_capacity(usize::try_from(file_len).ok()?);
+            r.read_to_end(&mut data).ok()?;
+            return Some(data);
+        }
+        FaceDirectory::Collection { file_len, dir } => (file_len, dir),
     };
-    let be32 = |at: usize| -> Option<usize> {
-        let b = data.get(at..at.checked_add(4)?)?;
-        usize::try_from(u32::from_be_bytes([b[0], b[1], b[2], b[3]])).ok()
-    };
-    let index = usize::try_from(index).ok()?;
-    if index >= be32(8)? {
-        return None;
+    let header_len = dir.header_len();
+    // The size of the answer, so that the buffer grows one time. A table
+    // past the end of the file fails below; the file length bounds the
+    // allocation for a directory that claims more.
+    let cap = dir
+        .size()?
+        .min(usize::try_from(file_len).ok()?.saturating_add(header_len));
+    let mut out = Vec::with_capacity(cap);
+    out.extend_from_slice(&dir.head);
+    out.resize(header_len, 0);
+    for (i, rec) in dir.records.chunks_exact(16).enumerate() {
+        let (start, len) = (be32(rec, 8), be32(rec, 12));
+        let at = out.len();
+        r.seek(SeekFrom::Start(u64::from(start))).ok()?;
+        r.by_ref().take(u64::from(len)).read_to_end(&mut out).ok()?;
+        if out.len() - at != usize::try_from(len).ok()? {
+            return None;
+        }
+        let entry = &mut out[12 + 16 * i..28 + 16 * i];
+        entry[..8].copy_from_slice(&rec[..8]);
+        entry[8..12].copy_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
+        entry[12..].copy_from_slice(&rec[12..]);
+        out.resize(out.len().next_multiple_of(4), 0);
     }
-    let dir = be32(12usize.checked_add(index.checked_mul(4)?)?)?;
-    let num_tables = be16(dir.checked_add(4)?)?;
-    let records = dir.checked_add(12)?;
-    let header_len = 12 + 16 * num_tables;
-    let mut out = data.get(dir..dir.checked_add(12)?)?.to_vec();
-    let mut tables = Vec::new();
-    let mut at = header_len;
-    for i in 0..num_tables {
-        let rec_at = records.checked_add(16 * i)?;
-        let rec = data.get(rec_at..rec_at.checked_add(16)?)?;
-        let (start, len) = (be32(rec_at + 8)?, be32(rec_at + 12)?);
-        let table = data.get(start..start.checked_add(len)?)?;
-        out.extend_from_slice(&rec[..8]);
-        out.extend_from_slice(&u32::try_from(at).ok()?.to_be_bytes());
-        out.extend_from_slice(&rec[12..16]);
-        tables.extend_from_slice(table);
-        tables.resize(tables.len().next_multiple_of(4), 0);
-        at = header_len.checked_add(tables.len())?;
-    }
-    out.extend_from_slice(&tables);
     Some(out)
 }
 
@@ -239,6 +398,20 @@ impl SystemFontProvider for OsFontProvider {
 
     fn as_provider(&self) -> Option<&dyn Provider> {
         Some(self)
+    }
+
+    fn locate(&self, family: &str, bold: bool, italic: bool) -> Located {
+        let Some((path, index)) = self.find(family, bold, italic) else {
+            return Located::Missing;
+        };
+        let len = std::fs::File::open(&path)
+            .ok()
+            .and_then(|mut file| collection_face_len(&mut file, index));
+        match len {
+            Some(len) => Located::Found(FontId { path, index, len }),
+            // `load_styled` reports the error that it meets.
+            None => Located::Unknown,
+        }
     }
 }
 
@@ -312,6 +485,7 @@ pub(crate) fn family_matches(declared: &str, want: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
 
     #[test]
     fn chain_asks_in_order() {
@@ -377,6 +551,40 @@ mod tests {
         );
         assert!(DiskFontProvider::default().load_local("webfont").is_none());
         assert_eq!(extension("A.TTF"), ".ttf");
+        // The file that `load_styled` reads, found with no read.
+        let Located::Found(id) = disk.locate("webfont", true, false) else {
+            panic!("webfont not located");
+        };
+        let data = disk.load_styled("webfont", true, false).unwrap();
+        assert_eq!((id.index, id.len), (0, data.len() as u64));
+        assert_eq!(std::fs::read(&id.path).unwrap(), data);
+        assert_eq!(disk.locate("nope", false, false), Located::Missing);
+        let chain = ChainFontProvider(vec![
+            std::sync::Arc::new(DiskFontProvider::default()),
+            std::sync::Arc::new(disk.clone()),
+        ]);
+        assert_eq!(chain.locate("webfont", true, false), Located::Found(id));
+        assert_eq!(chain.locate("nope", false, false), Located::Missing);
+        // A provider that cannot locate makes the answer unknown.
+        struct NoLocate;
+        impl SystemFontProvider for NoLocate {
+            fn load_local(&self, _: &str) -> Option<Vec<u8>> {
+                None
+            }
+            fn as_provider(&self) -> Option<&dyn Provider> {
+                Some(self)
+            }
+        }
+        impl Provider for NoLocate {
+            fn load_styled(&self, _: &str, _: bool, _: bool) -> Option<Vec<u8>> {
+                None
+            }
+        }
+        let chain = ChainFontProvider(vec![
+            std::sync::Arc::new(NoLocate),
+            std::sync::Arc::new(disk),
+        ]);
+        assert_eq!(chain.locate("webfont", false, false), Located::Unknown);
     }
 
     // A request for `Arial` does not give "Arial Unicode MS". The lookup is
@@ -449,17 +657,29 @@ mod tests {
         let families = fonts.each_ref().map(|f| family_of(f));
         assert_ne!(families[0], families[1]);
         let ttc = make_collection(&fonts);
+        let face_of = |data: &[u8], index: u32| collection_face(&mut Cursor::new(data), index);
         for (index, want) in families.iter().enumerate() {
-            let face = collection_face(ttc.clone(), index as u32).unwrap();
+            let face = face_of(&ttc, index as u32).unwrap();
             assert_eq!(&family_of(&face), want, "face {index}");
+            assert_eq!(
+                collection_face_len(&mut Cursor::new(&ttc), index as u32),
+                Some(face.len() as u64),
+                "face {index}"
+            );
+            assert_eq!(
+                omnidoc_font::parse_sfnt_tables(&face).unwrap().0,
+                omnidoc_font::parse_sfnt_tables(&fonts[index]).unwrap().0,
+                "face {index}"
+            );
         }
-        assert_eq!(collection_face(ttc.clone(), 2), None);
-        assert_eq!(collection_face(ttc[..40].to_vec(), 1), None, "cut");
-        assert_eq!(
-            collection_face(fonts[0].clone(), 0).as_ref(),
-            Some(&fonts[0])
-        );
-        assert_eq!(collection_face(fonts[0].clone(), 1), None);
+        assert_eq!(face_of(&ttc, 2), None);
+        assert_eq!(face_of(&ttc[..40], 1), None, "cut");
+        assert_eq!(face_of(&ttc[..ttc.len() - 8], 1), None, "last table cut");
+        assert_eq!(face_of(&fonts[0], 0).as_ref(), Some(&fonts[0]));
+        assert_eq!(face_of(&fonts[0], 1), None);
+        let len_of = |data: &[u8], index| collection_face_len(&mut Cursor::new(data), index);
+        assert_eq!(len_of(&fonts[0], 0), Some(fonts[0].len() as u64));
+        assert_eq!(len_of(&ttc, 2), None);
     }
 
     /// The bold face of Helvetica is face 1 of `Helvetica.ttc` on macOS.

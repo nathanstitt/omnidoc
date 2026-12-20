@@ -71,6 +71,18 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `omnidoc_xlsx::Error::StaleIndex`, in place of a panic on a stored XML child position. The
   editor does not give it for any input. `omnidoc_zip::OwnedArchive` implements `Default` (an
   archive with no entries).
+- `omnidoc_font::Face::load_sfnt_vec` (a face that keeps the bytes of an SFNT with no copy) and
+  `omnidoc_font::Face::sfnt_family_name` (the family name from the `name` table only).
+- `OpenOptions::installed_font_budget`: the most bytes of installed font files that an HTML
+  document may load. A file that does not fit is skipped with a log line, as if its family were
+  not installed. The default is `omnidoc_layout_font::DEFAULT_PROVIDER_BUDGET` (512 MiB), set on
+  a `FaceCache` with `FaceCache::set_provider_budget`. The skip is logged one time for each file.
+- `SystemFontProvider::locate(family, bold, italic)` gives the file of a family and style
+  (`Located::Found(FontId { path, index, len })`) with no read. The face cache reads each located
+  file one time for a document, and does not read a file over the budget: Apple Color Emoji was
+  read up to 8 times (once for each family name and style), each a 192 MB buffer under the cache
+  lock. The default is `Located::Unknown`, so a provider of an application keeps working, with
+  a read for each lookup.
 
 ### Changed
 
@@ -105,6 +117,26 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of a WebP or HEIC image (and of a GIF for RTF only; the other three keep a GIF as it is). Before, each was 8-bit RGB or RGBA. An extracted black-and-white
   image (a JBIG2 or CCITT scan) has no JPEG trial, and a gray one has a gray (L8) JPEG trial.
   The pixels of a PNG do not change.
+- The PDF writer does not embed the colour and bitmap tables of a font (`sbix`, `CBDT`, `CBLC`,
+  `COLR`, `CPAL`, `SVG `, `EBDT`, `EBLC`, `EBSC`, `bdat`, `bloc`, and `bhed` beside a `head`).
+  A PDF reader draws only the outlines of an embedded font, and the writer draws a colour glyph
+  as an image or as outlines. A PDF of 100 emoji of Apple Color Emoji was 188 MB; it is 250 KB.
+  The face of a collection is built one time from its tables, with no colour table.
+- The PDF writer writes one image object for equal images: a colour glyph (an emoji) is an
+  image, and the same emoji on each line and each page refers to one object. A paragraph of
+  5,000 emoji was a 7.8 MB PDF; it is 115 KB. The writer keeps up to 32 MiB of written images
+  to find an equal one; an image after that budget is written again for each page.
+- The PDF writer decodes and encodes the image of a colour glyph one time for a document (by
+  face, glyph and size), not at each draw; up to 32 MiB of encoded glyph images are kept. The
+  new `Device::draw_glyph_image` gives a backend the key of the image; its default decodes at
+  each draw, as before.
+- An emoji in a PDF that omnidoc writes is text again: a colour glyph (COLR layers, or an sbix
+  or CBDT image) is also written as text in render mode 3 (not seen) over the image, through
+  the embedded font, so that copy, search and text extraction give the emoji. The ToUnicode map
+  gives the whole cluster (a ZWJ sequence, a flag, a skin tone, U+FE0F). A font with bitmaps and
+  no outlines (Noto Color Emoji, CBDT) is embedded with empty glyphs for that. The new
+  `Device::draw_hidden_glyph` carries the glyph; its default does nothing. The pixels do not
+  change.
 
 ### Fixed
 
@@ -120,6 +152,29 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every filter-database name of a sheet when it clears or replaces them, not only the first.
   The same holds for `mergeCells`, a `pane` of a frozen view, `pivotCaches`, and the
   `definedNames` container that `set_defined_names` replaces.
+- The text of a PDF kept only the first character of a `/ToUnicode` code that maps to more
+  than one: a ligature `ff` or `fi` gave `f` ("diference" in `pdflatex-4-pages.pdf`), and an
+  emoji sequence gave its first code point. Each character is now in the text, in the extent of
+  the glyph along its baseline. `omnidoc_content::Glyph` has the new field `more_runes` (a
+  breaking change for a `GlyphSource` outside omnidoc). A map holds at most 1M characters past
+  the first of its codes, and the glyphs of a content stream give at most 64K; past either a code
+  gives its first character, with one log line. The text of an `/ActualText` span of turned text
+  is now split along its baseline, not along the page x axis.
+- An emoji sequence (a ZWJ sequence, a flag, a skin tone, a keycap, an emoji with U+FE0F) with
+  no font family set took a font for each character, so a family drew as three emoji and a flag
+  as two letters, and the joiners were lost from the text. The font fallback now chooses one font
+  for the whole grapheme cluster and shapes it there, so the sequence is the one glyph of its
+  font. A text font with the first character (DejaVu Sans has U+1F44D) does not keep a sequence
+  from the emoji fonts, and with U+FE0F an author colour emoji font comes before them.
+- The shaper output was read in work of the square of the glyph count, for each Arabic run.
+
+- A colour bitmap glyph (sbix, CBDT) was drawn upside down. It is upright
+  (`htmldoc/index.html` page 1 changes in its bitmap emoji row). It also turns with its glyph in
+  vertical writing; it stayed upright and off the line.
+- `omnidoc_font::build_sfnt` (the subset and the fonts that the PDF writer embeds) kept the
+  `head.checkSumAdjustment` of the source font. It is computed for the new file.
+- The table directory of a collection face did not check the sums of its 32-bit offsets, which
+  can wrap on a 32-bit target.
 - A float or a positioned box just above the page split of a table with a repeated header went
   to the next page.
 - A CIDFontType0 font with a `/CIDToGIDMap` stream used the stream, and not the charset of its
@@ -210,6 +265,16 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The XLSX and XLS readers made a padding cell, with a new style that was dropped at once, for
   each blank place of the used range of a sheet. A sheet keeps the cells of the file (see
   `Cells` under Breaking), and a blank cell shares the style of its row or column.
+- An HTML paragraph of emoji used about 770 MB of memory to render to PNG and 1.1 GB to convert
+  to PDF, for 100 emoji or for 5,000. The emoji font of the system (Apple Color Emoji, 192 MB)
+  was held three times by its face (the program, the shaper and the `sbix` table each had a
+  copy), and loading it read the whole collection, copied the face out, and parsed it one more
+  time to check its family name. A face now holds the font file once, the colour tables are
+  ranges of it, a collection face is read table by table, and the family check reads only the
+  `name` table. The face cache keeps one face for each file of the font provider, so a family
+  with one file in four styles, or found by name and as a fallback, is one face. The PDF writer
+  copied the font two more times to embed it whole (see Changed). Now the same paragraph uses
+  about 225 MB to render and 200 MB to convert; most of it is the one copy of the font.
 
 ## [2.0.0] — 2026-12-05
 

@@ -12,8 +12,8 @@ use crate::colr::{ColorLayer, ColrTable, CpalTable};
 use crate::encoding::rune_to_glyph_name;
 use crate::glyph_names::glyph_to_rune;
 use crate::sfnt::{
-    first_face_tables, sfnt_has_table, signature, SIG_OTTO, SIG_TRUE, SIG_TRUETYPE, SIG_TTCF,
-    SIG_WOFF, SIG_WOFF2,
+    first_face_table_ranges, first_face_tables, sfnt_has_table, signature, TableBytes, SIG_OTTO,
+    SIG_TRUE, SIG_TRUETYPE, SIG_TTCF, SIG_WOFF, SIG_WOFF2,
 };
 use crate::standard::{self, Substitute};
 use crate::woff::{decode_woff1, decode_woff2, InvalidWoff};
@@ -210,34 +210,47 @@ impl Face {
         let Some(sig) = signature(data) else {
             return Err(InvalidWoff::Malformed("data shorter than a signature").into());
         };
-        let decoded;
-        let sfnt: &[u8] = match sig {
-            SIG_TRUETYPE | SIG_TRUE | SIG_OTTO | SIG_TTCF => data,
-            SIG_WOFF => {
-                decoded = decode_woff1(data)?;
-                &decoded
-            }
-            SIG_WOFF2 => {
-                decoded = decode_woff2(data)?;
-                &decoded
-            }
+        let sfnt = match sig {
+            SIG_TRUETYPE | SIG_TRUE | SIG_OTTO | SIG_TTCF => data.to_vec(),
+            SIG_WOFF => decode_woff1(data)?,
+            SIG_WOFF2 => decode_woff2(data)?,
             _ => return Err(LoadError::UnsupportedFontProgram),
         };
-        let prog = Program::parse(sfnt, ProgramKind::TrueType)
-            .map_err(|_| LoadError::UnsupportedFontProgram)?;
-        let embed_kind = if sfnt_has_table(sfnt, b"CFF ") {
+        Face::from_sfnt(sfnt)
+    }
+
+    /// [`Face::load_sfnt`] for bytes that the caller gives away: the face
+    /// keeps the bytes of an SFNT with no copy. A font file can be hundreds
+    /// of megabytes (an emoji font), so a copy is not free.
+    pub fn load_sfnt_vec(data: Vec<u8>) -> Result<Face, LoadError> {
+        match signature(&data) {
+            Some(SIG_TRUETYPE | SIG_TRUE | SIG_OTTO | SIG_TTCF) => Face::from_sfnt(data),
+            _ => Face::load_sfnt(&data),
+        }
+    }
+
+    fn from_sfnt(sfnt: Vec<u8>) -> Result<Face, LoadError> {
+        let embed_kind = if sfnt_has_table(&sfnt, b"CFF ") {
             ProgramKind::Cff
         } else {
             ProgramKind::TrueType
         };
+        let prog = Program::parse_vec(sfnt, ProgramKind::TrueType)
+            .map_err(|_| LoadError::UnsupportedFontProgram)?;
+        let file = Arc::clone(prog.shared_data());
         let mut face = Face::from_program(prog, embed_kind);
         // The colour tables do not change how the face measures or draws
         // plain glyphs. A table that is missing or malformed gives a face
-        // with no colour data.
-        if let Some(tables) = first_face_tables(sfnt) {
-            let table = |tag: &[u8; 4]| tables.get(tag).copied();
+        // with no colour data. Each table is a range of the font file, not
+        // a copy.
+        if let Some(tables) = first_face_table_ranges(&file) {
+            let table = |tag: &[u8; 4]| {
+                tables
+                    .get(tag)
+                    .and_then(|r| TableBytes::new(&file, r.clone()))
+            };
             if let (Some(colr), Some(cpal)) = (table(b"COLR"), table(b"CPAL")) {
-                face.color = ColrTable::parse(colr).zip(CpalTable::parse(cpal));
+                face.color = ColrTable::parse(colr).zip(CpalTable::parse(&cpal));
             }
             let num_glyphs = face.prog.num_glyphs() as usize;
             face.sbix = table(b"sbix").and_then(|raw| SbixTable::parse(raw, num_glyphs));
@@ -345,13 +358,14 @@ impl Face {
         if !self.is_open_type() {
             return None;
         }
-        let tables = first_face_tables(self.prog.data())?;
-        let name = tables.get(b"name")?;
-        [16u16, 1].into_iter().find_map(|id| {
-            let s = select_name(name, id)?;
-            let s = s.trim();
-            (!s.is_empty()).then(|| s.to_string())
-        })
+        sfnt_family_name(self.prog.data())
+    }
+
+    /// The family name of SFNT bytes (an SFNT, or the first face of a
+    /// collection), as [`Face::family_name`] gives it, read from the `name`
+    /// table only. To make a face to read its name parses the whole font.
+    pub fn sfnt_family_name(data: &[u8]) -> Option<String> {
+        sfnt_family_name(data)
     }
 
     /// What the program says of the face for a PDF font descriptor (ISO
@@ -413,6 +427,35 @@ impl Face {
         colr.layers_for(gid, cpal)
     }
 
+    /// The bytes of memory that the buffers of the face hold, each region
+    /// counted once: a table that is a range of the font file adds nothing.
+    #[cfg(test)]
+    fn held_font_bytes(&self) -> usize {
+        let mut regions: Vec<std::ops::Range<usize>> = self
+            .prog
+            .buffers()
+            .into_iter()
+            .chain(self.color.iter().flat_map(|(colr, _)| colr.buffers()))
+            .chain(self.sbix.iter().flat_map(|t| t.buffers()))
+            .chain(self.cbdt.iter().flat_map(|t| t.buffers()))
+            .map(|b| {
+                let r = b.as_ptr_range();
+                r.start as usize..r.end as usize
+            })
+            .collect();
+        regions.sort_by_key(|r| r.start);
+        let mut total = 0;
+        let mut end = 0;
+        for r in regions {
+            let start = r.start.max(end);
+            if r.end > start {
+                total += r.end - start;
+                end = r.end;
+            }
+        }
+        total
+    }
+
     /// Reports whether the face has colour bitmap strikes.
     pub fn has_color_bitmaps(&self) -> bool {
         self.sbix.is_some() || self.cbdt.is_some()
@@ -428,6 +471,18 @@ impl Face {
             .and_then(|t| t.bitmap_for(gid, num_glyphs, size_pt))
             .or_else(|| self.cbdt.as_ref().and_then(|t| t.bitmap_for(gid, size_pt)))
     }
+}
+
+/// The typographic family (name ID 16), else the legacy family (ID 1), of
+/// the first face of SFNT bytes.
+fn sfnt_family_name(data: &[u8]) -> Option<String> {
+    let tables = first_face_tables(data)?;
+    let name = tables.get(b"name")?;
+    [16u16, 1].into_iter().find_map(|id| {
+        let s = select_name(name, id)?;
+        let s = s.trim();
+        (!s.is_empty()).then(|| s.to_string())
+    })
 }
 
 /// Each character to the glyph whose plain Adobe Glyph List name gives it.
@@ -608,5 +663,40 @@ mod tests {
         let go = Face::load_sfnt(ttf).unwrap().info();
         assert!(go.bold && go.italic && go.italic_angle < 0.0 && !go.fixed_pitch);
         assert_eq!(go.postscript_name.as_deref(), Some("Go-BoldItalic"));
+    }
+
+    /// Go Regular with an `sbix` table of one strike that has no images.
+    fn font_with_sbix() -> Vec<u8> {
+        let go = include_bytes!("../assets/gofont/Go-Regular.ttf");
+        let num_glyphs = Face::load_sfnt(go).unwrap().prog.num_glyphs() as usize;
+        // version 1, flags 1, one strike at 12; the strike: ppem 20, ppi
+        // 72, then numGlyphs + 1 offsets that are all equal (no image).
+        let mut sbix = vec![0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 20, 0, 72];
+        let offsets = u32::try_from(4 + (num_glyphs + 1) * 4).unwrap();
+        for _ in 0..=num_glyphs {
+            sbix.extend_from_slice(&offsets.to_be_bytes());
+        }
+        let (mut tables, flavor) = crate::sfnt::parse_sfnt_tables(go).unwrap();
+        tables.insert(*b"sbix", &sbix);
+        crate::sfnt::build_sfnt(flavor, &tables)
+    }
+
+    // A face holds the bytes of its font file once. The outlines, the
+    // shaper and the colour tables read one buffer: an emoji font is
+    // mostly its colour tables (the sbix table of Apple Color Emoji is
+    // 191 MB), so each copy is the size of the file.
+    #[test]
+    fn face_holds_its_font_bytes_once() {
+        let cbdt = include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-CBDT.ttf");
+        let colr = include_bytes!("../../../testdata/gen/fonts/NotoColorEmoji-COLRv1.ttf");
+        let sbix = font_with_sbix();
+        for (name, data) in [("CBDT", &cbdt[..]), ("COLR", &colr[..]), ("sbix", &sbix)] {
+            let face = Face::load_sfnt(data).unwrap();
+            assert!(
+                face.has_color_bitmaps() || face.has_color_glyphs(),
+                "{name}: no colour table"
+            );
+            assert_eq!(face.held_font_bytes(), data.len(), "{name}");
+        }
     }
 }

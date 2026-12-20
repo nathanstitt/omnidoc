@@ -11,7 +11,7 @@ use crate::sfnt::{
     signature, with_cmap, SIG_OTTO, SIG_TRUE, SIG_TRUETYPE, SIG_TTCF, SIG_WOFF, SIG_WOFF2,
 };
 use crate::standard;
-use crate::tounicode::parse_to_unicode;
+use crate::tounicode::{parse_to_unicode, UnicodeMap};
 use crate::{Program, ProgramKind};
 
 /// A PDF font cannot be made. Callers branch on the variant.
@@ -262,7 +262,7 @@ struct SimpleFont {
     to_rune: [u32; 256],
     /// The width in em units, where `/Widths` has the code.
     width: [Option<f64>; 256],
-    to_unicode: Option<HashMap<u32, u32>>,
+    to_unicode: Option<UnicodeMap>,
     /// `/MissingWidth` in em units.
     missing: f64,
     style: FontStyle,
@@ -398,17 +398,28 @@ impl GlyphSource for SimpleFont {
                     None if self.missing != 0.0 => self.missing,
                     None => self.program.advance_em(gid),
                 };
-                let to_unicode = self.to_unicode.as_ref().and_then(|m| m.get(&u32::from(c)));
+                let (rune, more_runes) = match mapped(self.to_unicode.as_ref(), u32::from(c)) {
+                    Some(text) => text,
+                    None => (self.to_rune[i], Arc::default()),
+                };
                 Glyph {
                     code: u32::from(c),
                     width,
-                    rune: to_unicode.copied().unwrap_or(self.to_rune[i]),
+                    rune,
+                    more_runes,
                     is_space: c == 0x20,
                     outline: self.program.outline(gid),
                 }
             })
             .collect()
     }
+}
+
+/// The characters of a code in a `/ToUnicode` map: the first, and the
+/// others.
+fn mapped(map: Option<&UnicodeMap>, code: u32) -> Option<(u32, Arc<[u32]>)> {
+    let (&first, rest) = map?.get(&code)?.split_first()?;
+    Some((first, rest.into()))
 }
 
 /// A composite font with two-byte codes that are CIDs (`Identity-H`,
@@ -419,7 +430,7 @@ struct Type0Font {
     default_width: f64,
     /// CID to width in em units.
     widths: HashMap<i64, f64>,
-    to_unicode: Option<HashMap<u32, u32>>,
+    to_unicode: Option<UnicodeMap>,
     cid_to_gid: CidToGid,
     style: FontStyle,
 }
@@ -572,6 +583,8 @@ impl GlyphSource for Type0Font {
         s.chunks_exact(2)
             .map(|pair| {
                 let cid = u32::from(u16::from_be_bytes([pair[0], pair[1]]));
+                // 0 if the font has no `/ToUnicode`.
+                let (rune, more_runes) = mapped(self.to_unicode.as_ref(), cid).unwrap_or_default();
                 Glyph {
                     code: cid,
                     width: self
@@ -579,13 +592,8 @@ impl GlyphSource for Type0Font {
                         .get(&i64::from(cid))
                         .copied()
                         .unwrap_or(self.default_width),
-                    // 0 if the font has no `/ToUnicode`.
-                    rune: self
-                        .to_unicode
-                        .as_ref()
-                        .and_then(|m| m.get(&cid))
-                        .copied()
-                        .unwrap_or(0),
+                    rune,
+                    more_runes,
                     is_space: false,
                     outline: self.program.outline(self.gid(cid)),
                 }

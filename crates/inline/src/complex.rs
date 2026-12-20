@@ -26,6 +26,20 @@ pub(crate) struct ShapedGlyph {
 /// (the order of the text). `None` if the face has no OpenType program or
 /// the shaper gives no glyph.
 pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph>> {
+    shape_with(face, text, harfrust::Direction::RightToLeft)
+}
+
+/// Shapes left-to-right text with a face (an emoji sequence, whose font
+/// makes one glyph of it with a ligature), as [`shape_complex`] does.
+pub(crate) fn shape_left_to_right(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph>> {
+    shape_with(face, text, harfrust::Direction::LeftToRight)
+}
+
+fn shape_with(
+    face: &Face,
+    text: &[u32],
+    direction: harfrust::Direction,
+) -> Option<Vec<ShapedGlyph>> {
     if text.is_empty() || !face.is_open_type() {
         return None;
     }
@@ -33,34 +47,39 @@ pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph
     if upem <= 0.0 {
         return None;
     }
+    #[cfg(test)]
+    crate::work::shaping();
     let font = harfrust::ShaperFont::new(face.program().font());
     let mut buffer = harfrust::Buffer::new();
     for (cluster, &r) in text.iter().enumerate() {
         buffer.push(r, cluster as u32);
     }
     buffer.guess_segment_properties();
-    buffer.set_direction(harfrust::Direction::RightToLeft);
+    buffer.set_direction(direction);
     harfrust::shape(&font, &mut buffer, harfrust::ShapeOptions::new()).ok()?;
     let infos = buffer.glyph_infos();
     if infos.is_empty() {
         return None;
     }
-    let cluster_of = |i: usize| infos[i].cluster as usize;
+    // The clusters in order, once each: the characters of a cluster run
+    // from it to the next higher cluster, and go to its first glyph.
+    let mut clusters: Vec<usize> = infos.iter().map(|x| x.cluster as usize).collect();
+    clusters.sort_unstable();
+    clusters.dedup();
+    let mut given = vec![false; clusters.len()];
     let mut out: Vec<ShapedGlyph> = infos
         .iter()
         .zip(buffer.glyph_positions())
-        .enumerate()
-        .map(|(i, (info, pos))| {
-            let start = cluster_of(i);
-            // The characters of the cluster go to its first glyph: from
-            // the cluster to the next higher cluster.
-            let first_of_cluster = !(0..i).any(|j| cluster_of(j) == start);
-            let end = infos
-                .iter()
-                .map(|x| x.cluster as usize)
-                .filter(|&c| c > start)
-                .min()
-                .unwrap_or(text.len());
+        .map(|(info, pos)| {
+            #[cfg(test)]
+            crate::work::step(1);
+            let start = info.cluster as usize;
+            let k = clusters.partition_point(|&c| c < start);
+            let first_of_cluster = given.get(k).is_some_and(|g| !g);
+            if let Some(g) = given.get_mut(k) {
+                *g = true;
+            }
+            let end = clusters.get(k + 1).copied().unwrap_or(text.len());
             let runes =
                 if first_of_cluster && start < text.len() && end <= text.len() && end > start {
                     text[start..end]
@@ -80,8 +99,10 @@ pub(crate) fn shape_complex(face: &Face, text: &[u32]) -> Option<Vec<ShapedGlyph
             }
         })
         .collect();
-    // The shaper gives visual order (right to left); the line is kept in
-    // logical order until its bidirectional reorder.
-    out.reverse();
+    // The shaper gives visual order; the line is kept in logical order
+    // until its bidirectional reorder.
+    if direction == harfrust::Direction::RightToLeft {
+        out.reverse();
+    }
     Some(out)
 }

@@ -14,6 +14,10 @@ pub(crate) const MAX_ACTUAL_TEXT: usize = 1024;
 /// stream (a page and its forms) give, together. A span past it keeps the
 /// text of its glyphs.
 pub(crate) const ACTUAL_TEXT_BUDGET: usize = 64 * 1024;
+/// The most characters past the first that the glyphs of one content
+/// stream give, for glyphs whose code maps to more than one character (a
+/// ligature, an emoji sequence). A glyph past it gives its first character.
+pub(crate) const MORE_TEXT_BUDGET: usize = 64 * 1024;
 /// The most marked-content sequences that are open in each other. Deeper
 /// ones are only counted, so that their `EMC` operators stay balanced.
 pub(crate) const MAX_DEPTH: usize = 256;
@@ -197,34 +201,64 @@ impl ActualSpan {
         if self.text.is_empty() {
             return Vec::new();
         }
-        let x0 = self
+        // The extent along the baseline of the base (a quarter turn): the
+        // place of each glyph along it. The other coordinate is the base's.
+        let (ux, uy) = match base.rotation {
+            1 => (0.0, 1.0),
+            2 => (-1.0, 0.0),
+            3 => (0.0, -1.0),
+            _ => (1.0, 0.0),
+        };
+        let along = |g: &TextGlyph| g.x * ux + g.y * uy;
+        let t0 = self.glyphs.iter().map(along).fold(f64::INFINITY, f64::min);
+        let t1 = self
             .glyphs
             .iter()
-            .map(|g| g.x)
-            .fold(f64::INFINITY, f64::min);
-        let x1 = self
-            .glyphs
-            .iter()
-            .map(|g| g.x + g.advance)
+            .map(|g| along(g) + g.advance)
             .fold(f64::NEG_INFINITY, f64::max);
-        let n = self.text.len();
-        let w = (x1 - x0).max(0.0) / n as f64;
-        let rtl = first_strong_is_rtl(&self.text);
-        self.text
-            .iter()
-            .enumerate()
-            .map(|(i, &c)| {
-                let slot = if rtl { n - 1 - i } else { i };
-                TextGlyph {
-                    rune: u32::from(c),
-                    x: x0 + w * slot as f64,
-                    advance: w,
-                    is_space: c.is_whitespace(),
-                    ..base.clone()
-                }
-            })
-            .collect()
+        let from = if uy == 0.0 {
+            (ux * t0, base.y)
+        } else {
+            (base.x, uy * t0)
+        };
+        let length = (t1 - t0).max(0.0);
+        share_extent(&base, from, (ux * length, uy * length), &self.text)
     }
+}
+
+/// The characters `text` as glyphs like `base` that share the extent from
+/// `from` along the baseline vector `along`, one for each character, in
+/// the order of the text, or backwards for right-to-left text (the glyphs
+/// of such text are in visual order, and the extraction reverses a
+/// right-to-left word). A span of `/ActualText` and a glyph whose code
+/// maps to more than one character give their text so.
+pub(crate) fn share_extent(
+    base: &TextGlyph,
+    from: (f64, f64),
+    along: (f64, f64),
+    text: &[char],
+) -> Vec<TextGlyph> {
+    let n = text.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let step = (along.0 / n as f64, along.1 / n as f64);
+    let advance = step.0.hypot(step.1);
+    let rtl = first_strong_is_rtl(text);
+    text.iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let slot = if rtl { n - 1 - i } else { i } as f64;
+            TextGlyph {
+                rune: u32::from(c),
+                x: from.0 + step.0 * slot,
+                y: from.1 + step.1 * slot,
+                advance,
+                is_space: c.is_whitespace(),
+                ..base.clone()
+            }
+        })
+        .collect()
 }
 
 /// The first character with a strong direction is right-to-left: Hebrew,

@@ -144,6 +144,18 @@ trusting any entry that has aged** — grep for the claimed symptom first.
   emitter (`layout_inline_vertical`, `inline_layout.rs`) does not add a glyph's `x_shift_pt` to its
   position, so a sideways Arabic glyph in `writing-mode: vertical-*` loses its `harfrust` mark placement (the dot sits
   at its base's pen). Horizontal CSS lines, margin boxes and SVG text apply it.
+- ☐ **G12. Share installed font faces across documents (`FaceStore`).** *Medium (memory).* Each
+  document's `FaceCache` reads and holds its own copy of each installed font file that it uses.
+  `OpenOptions::system_font_provider` can be shared, but it gives bytes, not parsed faces. Measured
+  2026-12-18: a document that uses Apple Color Emoji holds about 191 MB (its `sbix` table), so a host
+  that keeps N such documents open holds N copies. Design, with no process-wide state: move the
+  provider part of the cache state (the faces by file identity, the byte count and the budget of
+  `OpenOptions::installed_font_budget`) into a `pub struct FaceStore` behind a mutex; add
+  `OpenOptions::face_store(Arc<FaceStore>)` and `FaceCache::with_store`. The `@font-face` rules and
+  the fallback answers stay per document. The host owns the `Arc`, so a font is held once per store,
+  and the budget applies to all documents of the store. The store maps a file identity
+  (`SystemFontProvider::locate`) to a face, so a second document does not read the file again; a
+  provider without `locate` falls back to the content compare. Owner decision 2026-12-19: not now.
 
 ## HTML/CSS — grid
 

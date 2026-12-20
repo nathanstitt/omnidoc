@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use omnidoc_render::Path;
 
 /// A font that the interpreter can show text with: it decodes the bytes of a
@@ -29,6 +31,10 @@ pub struct Glyph {
     /// `u32`, not a `char`: a font can name a value that is not a Unicode
     /// scalar value.
     pub rune: u32,
+    /// The characters after `rune`, for a glyph that is more than one
+    /// character (a ligature `fi`, an emoji sequence): the text of a
+    /// `/ToUnicode` code that maps to a string. Empty for one character.
+    pub more_runes: Arc<[u32]>,
     /// The code is the single-byte space (word spacing applies to it).
     pub is_space: bool,
     /// The outline in em units (y up); `None` for an empty or missing glyph.
