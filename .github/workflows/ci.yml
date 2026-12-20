@@ -136,6 +136,11 @@ jobs:
     name: Fuzz seeds
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # With no --target, cargo-fuzz builds for the target that cargo-fuzz was
+      # built for. Its only Linux release binary is musl, and ASan does not
+      # work with a statically linked libc, so name the gnu host target.
+      FUZZ_TARGET: x86_64-unknown-linux-gnu
     steps:
       - uses: actions/checkout@v4
 
@@ -159,7 +164,7 @@ jobs:
         run: cargo +nightly test --manifest-path fuzz/Cargo.toml --lib --bin make_seeds
 
       - name: Build targets
-        run: cargo +nightly fuzz build
+        run: cargo +nightly fuzz build --target "$FUZZ_TARGET"
 
       - name: Replay seeds
         # Not `cargo fuzz list`: it also names make_seeds, which is no fuzz target.
@@ -167,6 +172,6 @@ jobs:
           for f in fuzz/fuzz_targets/*.rs; do
             t=$(basename "$f" .rs)
             echo "::group::$t"
-            cargo +nightly fuzz run "$t" "fuzz/corpus/$t" -- -runs=0 -timeout=30 -rss_limit_mb=2048
+            cargo +nightly fuzz run --target "$FUZZ_TARGET" "$t" "fuzz/corpus/$t" -- -runs=0 -timeout=30 -rss_limit_mb=2048
             echo "::endgroup::"
           done
