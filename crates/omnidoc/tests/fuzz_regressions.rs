@@ -117,9 +117,8 @@ fn open_webp_inputs_write_text() {
 // build.
 #[test]
 fn convert_write_inputs_write_svg() {
-    let files = inputs("convert_write");
-    assert_eq!(files.len(), 2);
-    let data = std::fs::read(&files[0]).unwrap();
+    assert_eq!(inputs("convert_write").len(), 2);
+    let data = input("convert_write-1");
     let (&selector, rest) = data.split_first().unwrap();
     assert_eq!(selector, 11);
     assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
@@ -141,13 +140,27 @@ fn convert_write_inputs_write_svg() {
 // fuzz cell budget of 3 000 now counts them, so the open fails at once.
 #[test]
 fn convert_write_tsv_over_the_fuzz_cell_budget_does_not_open() {
-    let files = inputs("convert_write");
-    let data = std::fs::read(&files[1]).unwrap();
+    let data = input("convert_write-2");
     let (&selector, rest) = data.split_first().unwrap();
     assert_eq!(selector, 59);
     assert_eq!(omnidoc::detect_format(rest, ""), Format::Unknown);
     let opts = OpenOptions::new().sheet_cell_budget(3_000);
     let res = Document::open_bytes_as(Format::Tsv, rest.to_vec(), opts);
     let err = res.err().expect("over the budget");
-    assert!(format!("{err:?}").contains("GridTooLarge"), "{err:?}");
+    assert_eq!(grid_too_large(&err), Some((527, 47, 3000)), "{err:?}");
+}
+
+/// The `GridTooLarge` error in the source chain of `err`, as (rows, cols,
+/// limit).
+fn grid_too_large(err: &omnidoc::Error) -> Option<(usize, usize, usize)> {
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = cause {
+        match e.downcast_ref::<omnidoc_xlsx::Error>() {
+            Some(omnidoc_xlsx::Error::GridTooLarge { rows, cols, limit }) => {
+                return Some((*rows, *cols, *limit))
+            }
+            _ => cause = e.source(),
+        }
+    }
+    None
 }
